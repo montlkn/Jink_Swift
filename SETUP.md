@@ -1,4 +1,4 @@
-# JinkiOS — Swift MVP Setup
+# Jink iOS — Swift MVP Setup
 
 ## Prerequisites
 - Xcode 15+
@@ -14,7 +14,7 @@ Open Xcode → File → New → Project → iOS → App
 - Team: 5JRD794HZ9
 - Minimum Deployment: iOS 17.0
 
-Save into this `JinkiOS/` folder (replace the generated folder with the one here).
+Save into this `jink/` folder (replace the generated folder with the one here).
 
 ## 2. Add Swift Package Dependencies
 File → Add Package Dependencies:

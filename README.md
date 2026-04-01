@@ -1,6 +1,6 @@
 # Jink V2 (Aura Profile Update)
 
-A React Native mobile application designed to help users explore architectural landmarks through guided walks, building identification, and personalized aesthetic experiences. This version integrates the **Aura Profile** system and expanded personalization features from the `docs/docs2` branch.
+A native iOS application designed to help users explore architectural landmarks through guided walks, building identification, and personalized aesthetic experiences. This version integrates the **Aura Profile** system and expanded personalization features, rebuilt completely in Swift.
 
 ---
 
@@ -31,7 +31,7 @@ A React Native mobile application designed to help users explore architectural l
 
 ### 📷 **Scan & Identify**
 
-* Real-time building recognition powered by Vision Camera and Supabase ML endpoints
+* Real-time building recognition powered by native iOS camera frameworks and Supabase ML endpoints
 * Historical and stylistic metadata returned instantly
 * User contributions enhance community database
 * Offline caching of common landmarks for low-data scenarios
@@ -62,41 +62,31 @@ A React Native mobile application designed to help users explore architectural l
 
 ## 🧠 Architecture & Tech Stack
 
-* **React Native + Expo** – core mobile framework
-* **React Navigation** – custom navigation with glassmorphism transitions
+* **Swift & SwiftUI** – core mobile framework and UI components
 * **Supabase** – backend database, authentication, and ML integration
-* **Vision Camera** – high-performance image recognition
-* **Zustand** – global state management
-* **Expo Blur & Reanimated** – advanced UI/UX effects
-* **Feature Facades + Gateways** – UI screens call `src/features/**` facades; all external I/O is isolated in `src/services/gateways/**`
+* **Vision & CoreML** – high-performance image recognition
+* **MapKit** – native mapping and location services
+* **Feature-Based Architecture** – UI screens call `JinkApp/Features/**` modules; services and models are kept isolated for clean abstraction.
 
 ---
 
 ## 📁 Project Structure
 
 ```
-architecture-app/
-├── src/
-│   ├── features/               # Facades, hooks, mutations (auth/home/quests/…/orb)
-│   ├── services/
-│   │   └── gateways/           # Supabase & HTTP entry points only
-│   ├── components/             # Presentational building blocks
-│   ├── navigation/             # Stack, linking, route constants
-│   ├── lib/                    # Shared runtime utils (logging, sanitizers)
-│   ├── state/                  # Global stores (Zustand)
-│   ├── utils/                  # Math, Three helpers, misc tools
-│   └── types/                  # Shared *.d.ts modules
-├── docs/
-│   ├── Navigation.md
-│   ├── Modifying-*.md
-│   ├── migrations/
-│   └── archive/                # Historical specs
-├── assets/                     # Fonts, env maps, textures
-├── archive/
-│   └── infra/                  # Infra + docker artifacts (not in runtime bundle)
-├── android/                    # Android native config
-├── ios/                        # iOS native config
-└── App.js                      # App entry point
+Jink_Swift/
+├── jink/
+│   ├── jink.xcodeproj/         # Xcode project configuration
+│   ├── JinkApp/                # Main iOS Application Target
+│   │   ├── App/                # App entry point and global state
+│   │   ├── Data/               # Data models and structures
+│   │   ├── DesignSystem/       # Shared UI components and styling
+│   │   ├── Features/           # Core feature modules (Auth, Explore, Passport, etc.)
+│   │   ├── Navigation/         # App routing and deep linking
+│   │   └── Services/           # API integrations and background tasks
+│   └── JinkWidget/             # iOS Home Screen / Lock Screen Widgets
+├── docs/                       # Project documentation, plans, and migrations
+├── supabase/                   # Supabase backend schema, migrations, and Edge Functions
+└── README.md                   # You are here
 ```
 
 ---
@@ -105,42 +95,37 @@ architecture-app/
 
 ### Prerequisites
 
-* Node.js (v18+)
-* Expo CLI
+* Xcode 15+ (macOS)
+* CocoaPods / Swift Package Manager
 * Supabase project credentials
-* Android Studio / Xcode simulators for local testing
 
 ### Steps
 
 ```bash
-git clone https://github.com/montlkn/Jink_V1.git
-cd architecture-app
-npm install
+git clone <repository_url>
+cd Jink_Swift/jink
 ```
 
-Create `.env` in the root directory:
-
-```env
-SUPABASE_URL=your_supabase_url
-SUPABASE_ANON_KEY=your_supabase_anon_key
-EXPO_PUBLIC_API_URL=https://<your-modal-app>.modal.run
-```
-
-Run the app:
+Open the Xcode project:
 
 ```bash
-npx expo start
+open jink.xcodeproj
 ```
 
-Backend summary service deployment is handled via Modal—see `docs/MODAL_DEPLOYMENT.md` for the end-to-end guide.
+Configure environment variables:
+Create a `.env` or `Secrets.xcconfig` file as required by the Xcode configuration, providing your Supabase URL and Anon Key.
+
+Run the app by selecting the `JinkApp` target and an iOS Simulator (iOS 17+) in Xcode.
+
+Backend summary service deployment and other configuration guides are available in the `docs/` directory.
 
 ---
 
 ## 🧩 Key Components
 
-### `AuraProfileCard`
+### `ArchetypeOrb` / `AuraProfileCard`
 
-Visual representation of the user's aesthetic identity. Animated gradient background reflects style preferences and exploration diversity.
+Visual representation of the user's aesthetic identity using native SwiftUI. Animated gradient background reflects style preferences and exploration diversity.
 
 ### `WalkTypeSelector`
 
@@ -148,16 +133,16 @@ Compact control for selecting between Random and Personalized Dérive modes.
 
 ### `ScanOverlay`
 
-AR overlay displaying building data, style labels, and historical snippets in real time.
+Native AR overlay displaying building data, style labels, and historical snippets in real time.
 
 ---
 
 ## 🧭 Design Principles
 
 * **Modularity** – components and services are decoupled
-* **Performance** – caching, lazy-loading, and optimized ML requests
-* **Accessibility** – large touch areas, dark/light mode support
-* **Immersion** – blur effects, motion-based transitions, and subtle haptics
+* **Performance** – caching, lazy-loading, and optimized native ML requests
+* **Accessibility** – large touch areas, dark/light mode support natively via SwiftUI
+* **Immersion** – native blur effects, motion-based transitions, and subtle haptics
 
 ---
 
