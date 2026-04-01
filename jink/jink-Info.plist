@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>BUILDINGS_SUPABASE_ANON_KEY</key>
+	<string>$(BUILDINGS_SUPABASE_ANON_KEY)</string>
+	<key>BUILDINGS_SUPABASE_URL</key>
+	<string>$(BUILDINGS_SUPABASE_URL)</string>
+	<key>MBXAccessToken</key>
+	<string>$(MAPBOX_TOKEN)</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Jink uses your camera to identify buildings.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Jink uses your location to find nearby buildings and guide your walks.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Jink uses your device motion to improve building identification accuracy.</string>
+	<key>GEMINI_API_KEY</key>
+	<string>$(GEMINI_API_KEY)</string>
+	<key>SENTRY_DSN</key>
+	<string>$(SENTRY_DSN)</string>
+	<key>POSTHOG_API_KEY</key>
+	<string>$(POSTHOG_API_KEY)</string>
+	<key>SCAN_API_URL</key>
+	<string>$(SCAN_API_URL)</string>
+	<key>SUPABASE_ANON_KEY</key>
+	<string>$(SUPABASE_ANON_KEY)</string>
+	<key>SUPABASE_URL</key>
+	<string>$(SUPABASE_URL)</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>jink</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>
