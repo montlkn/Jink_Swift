@@ -175,7 +175,7 @@ final class ListsViewModel {
                 }
 
                 let fallbackRows: [BuildingSearchRow] = (try? await semanticQuery
-                    .order("bin", ascending: true)
+                    .order("final_score", ascending: false)
                     .limit(25).execute().value) ?? []
 
                 // Client-side filter: must match at least one building_type keyword if we have them
@@ -297,7 +297,7 @@ final class ListsViewModel {
                 candidateQuery = candidateQuery.ilike("building_type", pattern: "%\(bt)%")
             }
             let candidateRows: [AestheticRow] = try await candidateQuery
-                .order("bin", ascending: true)
+                .order("final_score", ascending: false)
                 .limit(80)
                 .execute()
                 .value
