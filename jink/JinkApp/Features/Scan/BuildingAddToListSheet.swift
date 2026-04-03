@@ -91,13 +91,11 @@ struct AddToListSheet: View {
     private func fireAestheticEvent() {
         if let userId = appState.currentUser?.id.uuidString {
             Task {
-                try? await AestheticService.shared.insertEvent(
+                try? await AestheticService.shared.insertScanEvent(
                     userId: userId,
-                    eventType: "building_save",
                     buildingBbl: bin,
                     aestheticVector: aestheticVector,
-                    subtype: nil,
-                    baseWeight: 1.5
+                    subtype: "save"
                 )
                 // Process the event into the profile (triggers the RPC aggregation)
                 _ = await AestheticService.shared.processProfile(userId: userId)

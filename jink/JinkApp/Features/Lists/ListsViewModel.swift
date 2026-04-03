@@ -115,7 +115,7 @@ final class ListsViewModel {
 
         let pattern = "%\(query)%"
         let select = "bin, building_name, address, normalized_profile"
-        let db = SupabaseService.shared.buildingsClient
+        let db = SupabaseService.shared.buildingsClient!
 
         do {
             // Fire all 3 column searches in parallel
