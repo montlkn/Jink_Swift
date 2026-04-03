@@ -11,6 +11,8 @@ struct ListDetailView: View {
     @State private var editName = ""
     @State private var editTagline = ""
     @State private var editMood = ""
+    // Suggestions cached at list level — computed once, stable across sheet opens
+    @State private var cachedSuggestions: [StoredBuilding] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -95,7 +97,7 @@ struct ListDetailView: View {
             }
         }
         .fullScreenCover(isPresented: $showAddBuilding) {
-            AddBuildingSheet(list: list, vm: vm) { building in
+            AddBuildingSheet(list: list, vm: vm, cachedSuggestions: $cachedSuggestions) { building in
                 vm.addBuilding(building, to: list.id)
             }
         }
@@ -290,6 +292,7 @@ struct ListBuildingCard: View {
 struct AddBuildingSheet: View {
     let list: DisplayList
     let vm: ListsViewModel
+    @Binding var cachedSuggestions: [StoredBuilding]
     let onAdd: (StoredBuilding) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -298,7 +301,6 @@ struct AddBuildingSheet: View {
 
     // Local state — decoupled from VM to prevent mid-keystroke re-renders
     @State private var searchResults: [StoredBuilding] = []
-    @State private var suggestions: [StoredBuilding] = []
 
     var body: some View {
         NavigationStack {
@@ -354,7 +356,7 @@ struct AddBuildingSheet: View {
                     // Empty state — show suggestions or hint
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            if !suggestions.isEmpty {
+                            if !cachedSuggestions.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text("SUGGESTED FOR THIS LIST")
                                         .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -417,9 +419,10 @@ struct AddBuildingSheet: View {
                     isSearchFocused = true
                 }
                 guard !list.buildings.isEmpty else { return }
+                guard cachedSuggestions.isEmpty else { return } // already computed
                 Task {
                     let results = await vm.fetchSuggestions(for: list)
-                    suggestions = results
+                    cachedSuggestions = results
                 }
             }
             .onDisappear {
