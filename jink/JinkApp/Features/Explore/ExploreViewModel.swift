@@ -12,7 +12,8 @@ private extension Double {
 @Observable
 final class ExploreViewModel {
     var buildings: [Building] = []
-    var searchResults: [Building] = [] // Separate list for search results
+    var searchResults: [Building] = []
+    var searchSuggestions: [Building] = []
     var selectedBuilding: Building? = nil
     var isLoading = false
     var userAestheticVector: [String: Double] = [:]
@@ -215,6 +216,22 @@ final class ExploreViewModel {
         let score = calculateScore(for: building, against: userAestheticVector)
         // Extremely generous power curve (pow ^ 0.25)
         return pow(score, 0.25)
+    }
+
+    // MARK: - Quick Search (suggestions dropdown, name-only, no Gemini)
+
+    func quickSearch(query: String) async {
+        guard query.count >= 2 else { searchSuggestions = []; return }
+        let pattern = "%\(query)%"
+        guard let results: [Building] = try? await SupabaseService.shared.buildingsClient!
+            .from("buildings_full_merge_scanning")
+            .select("bin, building_name, address, geocoded_lat, geocoded_lng, primary_aesthetic, style, normalized_profile")
+            .ilike("building_name", pattern: pattern)
+            .not("geocoded_lat", operator: .is, value: AnyJSON.null)
+            .limit(6)
+            .execute()
+            .value else { return }
+        searchSuggestions = results
     }
 
     // MARK: - Search
