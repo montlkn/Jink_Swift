@@ -1,5 +1,4 @@
 import SwiftUI
-import Supabase
 
 struct ListsView: View {
     @State private var vm = ListsViewModel()
@@ -85,19 +84,9 @@ struct ListsView: View {
             CreateListSheet(vm: vm)
         }
         .navigationDestination(item: $selectedList) { list in
-            ListDetailView(listId: list.id, vm: vm)
+            ListDetailView(list: list, vm: vm)
         }
-        .onAppear {
-            vm.load()
-            // Pre-warm buildingsClient TCP connection so search is fast
-            Task {
-                _ = try? await SupabaseService.shared.buildingsClient
-                    .from("buildings_full_merge_scanning")
-                    .select("bin")
-                    .limit(1)
-                    .execute()
-            }
-        }
+        .onAppear { vm.load() }
     }
 
     private var emptyState: some View {
@@ -133,21 +122,6 @@ struct ListsView: View {
     }
 
     private func confirmDelete(_ list: DisplayList) {
-        if list.isHardcoded {
-            UINotificationFeedbackGenerator().notificationOccurred(.error)
-            let alert = UIAlertController(
-                title: "Can't Delete",
-                message: "This is a default list and can't be deleted.",
-                preferredStyle: .alert
-            )
-            alert.addAction(UIAlertAction(title: "OK", style: .default))
-            if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-               let root = scene.windows.first?.rootViewController {
-                root.present(alert, animated: true)
-            }
-            return
-        }
-        
         let alert = UIAlertController(
             title: "Delete List?",
             message: "Remove \"\(list.name)\" from your passport? This action cannot be undone.",
@@ -179,11 +153,7 @@ struct ListCardView: View {
     }
     
     private var strokeColor: Color {
-        if isEditing {
-            return list.isHardcoded ? Color.secondary.opacity(0.2) : AppColors.accent
-        } else {
-            return AppColors.accent
-        }
+        isEditing ? AppColors.accent : AppColors.accent
     }
 
     var body: some View {
@@ -221,7 +191,7 @@ struct ListCardView: View {
                     .background(Color(uiColor: .separator))
                     .cornerRadius(8)
                     
-                    if isEditing && !list.isHardcoded {
+                    if isEditing {
                         Color.black.opacity(0.1)
                             .cornerRadius(8)
                         
@@ -266,7 +236,7 @@ struct ListCardView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
                     .stroke(strokeColor, lineWidth: 2)
-                    .modifier(DashedStrokeModifier(active: isEditing && !list.isHardcoded))
+                    .modifier(DashedStrokeModifier(active: isEditing))
             )
         }
         .buttonStyle(.plain)

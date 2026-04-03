@@ -41,14 +41,12 @@ enum WalkRouteType: String, CaseIterable {
     }
 }
 
-struct WalkSummary: Identifiable, Decodable {
+struct WalkSummary: Identifiable, Codable {
     let id: String
     let startedAt: Date?
     let endedAt: Date?
     let distanceKm: Double?
     let borough: String?
-    let originLat: Double?
-    let originLng: Double?
     let xpEarned: Int?
 
     enum CodingKeys: String, CodingKey {
@@ -57,8 +55,6 @@ struct WalkSummary: Identifiable, Decodable {
         case endedAt = "ended_at"
         case distanceKm = "distance_km"
         case borough
-        case originLat = "origin_lat"
-        case originLng = "origin_lng"
         case xpEarned = "xp_earned"
     }
 }

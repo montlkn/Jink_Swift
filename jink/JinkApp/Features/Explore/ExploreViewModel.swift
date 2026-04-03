@@ -13,7 +13,6 @@ private extension Double {
 final class ExploreViewModel {
     var buildings: [Building] = []
     var searchResults: [Building] = [] // Separate list for search results
-    var searchSuggestions: [Building] = [] // Lightweight predictions for as-you-type
     var selectedBuilding: Building? = nil
     var isLoading = false
     var userAestheticVector: [String: Double] = [:]
@@ -230,37 +229,37 @@ final class ExploreViewModel {
             
             let cleanQuery = query.trimmingCharacters(in: .whitespaces)
             let queryLower = cleanQuery.lowercased()
-            // PostgREST .or() values with spaces/special chars must be double-quoted
-            let quoted = "\"*\(cleanQuery)*\""
+            let wildcardSearch = "*\(cleanQuery)*"
             
-            var results: [Building] = try await SupabaseService.shared.buildingsClient
-                .from(table)
-                .select(fields)
-                .or("building_name.ilike.\(quoted),address.ilike.\(quoted),style.ilike.\(quoted),primary_aesthetic.ilike.\(quoted)")
-                .limit(100)
-                .execute()
-                .value
+            // Fetch across multiple columns using separate ilike queries merged client-side
+            // (Supabase Swift SDK adds quotes around % patterns in .or(), breaking ilike)
+            async let nameResults: [Building] = (try? await SupabaseService.shared.buildingsClient
+                .from(table).select(fields)
+                .ilike("building_name", pattern: wildcardSearch)
+                .limit(40).execute().value) ?? []
+            async let architectResults: [Building] = (try? await SupabaseService.shared.buildingsClient
+                .from(table).select(fields)
+                .ilike("architect", pattern: wildcardSearch)
+                .limit(40).execute().value) ?? []
+            async let addressResults: [Building] = (try? await SupabaseService.shared.buildingsClient
+                .from(table).select(fields)
+                .ilike("address", pattern: wildcardSearch)
+                .limit(20).execute().value) ?? []
+            async let styleResults: [Building] = (try? await SupabaseService.shared.buildingsClient
+                .from(table).select(fields)
+                .ilike("style", pattern: wildcardSearch)
+                .limit(20).execute().value) ?? []
 
-            // 2. Semantic query detection
-            var targetVector: [String: Double] = [:]
-            
-            if queryLower.contains("gargoyle") || queryLower.contains("gothic") || queryLower.contains("tudor") || queryLower.contains("romantic") || queryLower.contains("ornate") || queryLower.contains("revival") {
-                targetVector["romantic"] = 1.0
-            } else if queryLower.contains("modern") || queryLower.contains("glass") || queryLower.contains("steel") || queryLower.contains("international") {
-                targetVector["modernist"] = 1.0
-            } else if queryLower.contains("deco") || queryLower.contains("nouveau") || queryLower.contains("stylist") || queryLower.contains("elegant") {
-                targetVector["stylist"] = 1.0
-            } else if queryLower.contains("industrial") || queryLower.contains("factory") || queryLower.contains("warehouse") || queryLower.contains("manufacturing") || queryLower.contains("exposed") {
-                targetVector["industrialist"] = 1.0
-            } else if queryLower.contains("classic") || queryLower.contains("beaux") || queryLower.contains("greek") || queryLower.contains("roman") || queryLower.contains("renaissance") || queryLower.contains("stone") || queryLower.contains("marble") {
-                targetVector["classicist"] = 1.0
-            } else if queryLower.contains("minimal") || queryLower.contains("brutal") || queryLower.contains("austerist") || queryLower.contains("simple") || queryLower.contains("concrete") {
-                targetVector["austerist"] = 1.0
-            } else if queryLower.contains("future") || queryLower.contains("visionary") || queryLower.contains("experimental") {
-                targetVector["visionary"] = 1.0
-            } else if queryLower.contains("vernacular") || queryLower.contains("rooted") || queryLower.contains("local") || queryLower.contains("colonial") || queryLower.contains("neighborhood") || queryLower.contains("brick") || queryLower.contains("terra cotta") {
-                targetVector["vernacularist"] = 1.0
+            let (nr, ar, adr, sr) = try await (nameResults, architectResults, addressResults, styleResults)
+            var seenBins = Set<String>()
+            var results: [Building] = []
+            for b in nr + ar + adr + sr {
+                guard seenBins.insert(b.bin).inserted else { continue }
+                results.append(b)
             }
+
+            // 2. Semantic query interpretation via Gemini
+            let targetVector: [String: Double] = await GeminiService.interpretQuery(cleanQuery)
 
             // 3. Distance calculation and Re-ranking
             let mapCenter = center.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude) }
@@ -292,31 +291,8 @@ final class ExploreViewModel {
 
             buildings = results
             searchResults = results
-            print("[ExploreViewModel] Search '\(query)' returned \(results.count) results")
         } catch {
             print("[ExploreViewModel]  Search error: \(error)")
-        }
-    }
-
-    /// Lightweight predictive search for as-you-type suggestions
-    func quickSearch(query: String) async {
-        guard query.count >= 2 else {
-            searchSuggestions = []
-            return
-        }
-        do {
-            let quoted = "\"*\(query)*\""
-            let results: [Building] = try await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("bin, building_name, address, geocoded_lat, geocoded_lng, style, primary_aesthetic")
-                .or("building_name.ilike.\(quoted),address.ilike.\(quoted)")
-                .not("building_name", operator: .is, value: "null")
-                .limit(8)
-                .execute()
-                .value
-            searchSuggestions = results
-        } catch {
-            print("[ExploreViewModel] Quick search error: \(error)")
         }
     }
 

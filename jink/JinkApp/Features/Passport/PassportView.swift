@@ -1,58 +1,45 @@
 import SwiftUI
 import Auth
-import MapKit
 
 struct PassportView: View {
     @Environment(AppState.self) private var appState
-    @State private var vm = PassportViewModel()
     @State private var showProfileDetail = false
     @State private var showScannedBuildings = false
-    @State private var selectedFeaturedBuilding: Building? = nil
+    @State private var showStamps = false
     @State private var selectedWalk: WalkSummary? = nil
-    @State private var selectedContribution: CommunityPost? = nil
-    @State private var showSignOutConfirm = false
+    @State private var selectedLandmark: Building? = nil
 
     var body: some View {
         NavigationStack {
             Group {
-                if vm.isLoading && vm.profile == nil {
+                if appState.passportVM.isLoading && appState.passportVM.profile == nil {
                     ProgressView("Loading passport…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let profile = vm.profile {
+                } else if let profile = appState.passportVM.profile {
                     ScrollView {
                         VStack(spacing: 24) {
                             // Passport Header
-                            HStack(alignment: .top) {
-                                PassportHeaderView(vm: vm, onScanTap: { showScannedBuildings = true })
-                                Spacer()
-                                Button {
-                                    showSignOutConfirm = true
-                                } label: {
-                                    Image(systemName: "rectangle.portrait.and.arrow.right")
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 36, height: 36)
-                                        .background(Color(.systemGray5), in: Circle())
-                                }
-                                .padding(.trailing, 20)
-                                .padding(.top, 12)
-                                .confirmationDialog("Sign Out?", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
-                                    Button("Sign Out", role: .destructive) {
-                                        Task { try? await appState.signOut() }
-                                    }
-                                    Button("Cancel", role: .cancel) { }
-                                }
-                            }
+                            PassportHeaderView(vm: appState.passportVM, onScanTap: { showScannedBuildings = true })
 
                             // Archetype Orb — use live profile from AppState, fall back to VM, then default
-                            let orbAesthetic = appState.aestheticProfile ?? vm.aestheticProfile ?? AestheticProfile.default
+                            let orbAesthetic = appState.aestheticProfile ?? appState.passportVM.aestheticProfile ?? AestheticProfile.default
                             ArchetypeOrb(aesthetic: orbAesthetic, tapAction: { showProfileDetail = true })
                                 .sheet(isPresented: $showProfileDetail) {
                                     ProfileDetailView(profile: profile, aestheticProfile: orbAesthetic)
                                 }
 
-                            // Getting started CTA for new users
-                            if vm.scanCount == 0 && vm.walkSummaries.isEmpty {
+                            // Featured Landmark
+                            if let landmark = appState.passportVM.featuredLandmark {
+                                FeaturedLandmarkCard(building: landmark)
+                                    .padding(.horizontal)
+                                    .onTapGesture { selectedLandmark = landmark }
+                                    .sheet(item: $selectedLandmark) { b in
+                                        LandmarkDossierSheet(building: b)
+                                    }
+                            }
+
+                            // Getting started CTA for new users (only after first real load)
+                            if appState.passportVM.hasLoadedOnce && appState.passportVM.scanCount == 0 && appState.passportVM.walkSummaries.isEmpty {
                                 VStack(spacing: 12) {
                                     Image(systemName: "building.2.crop.circle")
                                         .font(.system(size: 40))
@@ -70,21 +57,14 @@ struct PassportView: View {
                                 .padding(.horizontal)
                             }
 
-                            // Daily Featured Landmark
-                            if let featured = vm.featuredBuilding {
-                                DailyFeaturedCard(building: featured) {
-                                    selectedFeaturedBuilding = featured
-                                }
-                            }
-
-                            // Stats Grid — unified 2x2
+                            // Stats Grid
                             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                                NavigationLink(destination: StampsView()) {
-                                    PassportStatCard(icon: "mappin.circle.fill", value: "\(vm.stampCount)", label: "Stamps", color: AppColors.passport.stamp)
+                                Button { showStamps = true } label: {
+                                    PassportStatCard(icon: "mappin.circle.fill", value: "\(appState.passportVM.stampCount)", label: "Stamps", color: AppColors.passport.stamp)
                                 }
                                 .buttonStyle(.plain)
                                 NavigationLink(destination: AchievementsView()) {
-                                    PassportStatCard(icon: "trophy.fill", value: "\(vm.achievementCount)", label: "Achievements", color: AppColors.passport.achievement)
+                                    PassportStatCard(icon: "trophy.fill", value: "\(appState.passportVM.achievementCount)", label: "Achievements", color: AppColors.passport.achievement)
                                 }
                                 .buttonStyle(.plain)
                                 NavigationLink(destination: TourSelectView()) {
@@ -99,7 +79,7 @@ struct PassportView: View {
                             .padding(.horizontal)
 
                             // Past Jinks
-                            if !vm.walkSummaries.isEmpty {
+                            if !appState.passportVM.walkSummaries.isEmpty {
                                 VStack(spacing: 10) {
                                     Text("Past Jinks")
                                         .font(.headline)
@@ -107,7 +87,7 @@ struct PassportView: View {
                                         .padding(.horizontal)
 
                                     VStack(spacing: 8) {
-                                        ForEach(vm.walkSummaries) { walk in
+                                        ForEach(appState.passportVM.walkSummaries) { walk in
                                             WalkRichCard(walk: walk)
                                                 .onTapGesture { selectedWalk = walk }
                                         }
@@ -120,56 +100,59 @@ struct PassportView: View {
                             }
 
                             // Contributions
-                            if !vm.contributions.isEmpty {
+                            if !appState.passportVM.contributions.isEmpty {
                                 VStack(spacing: 10) {
                                     Text("Your Contributions")
                                         .font(.headline)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .padding(.horizontal)
 
-                                    List {
-                                        ForEach(vm.contributions) { post in
-                                            Button { selectedContribution = post } label: {
-                                                ContributionCard(post: post)
-                                            }
-                                            .buttonStyle(.plain)
-                                            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                                            .listRowSeparator(.hidden)
-                                            .listRowBackground(Color.clear)
-                                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                                Button(role: .destructive) {
-                                                    Task { await vm.deleteContribution(id: post.id) }
-                                                } label: {
-                                                    Label("Delete", systemImage: "trash")
+                                    VStack(spacing: 8) {
+                                        ForEach(appState.passportVM.contributions) { post in
+                                            ContributionCard(post: post)
+                                                .swipeActions(edge: .trailing) {
+                                                    Button(role: .destructive) {
+                                                        Task { await appState.passportVM.deleteContribution(id: post.id) }
+                                                    } label: {
+                                                        Label("Delete", systemImage: "trash")
+                                                    }
                                                 }
-                                            }
                                         }
                                     }
-                                    .listStyle(.plain)
-                                    .scrollDisabled(true)
-                                    .frame(height: CGFloat(vm.contributions.count) * 92)
+                                    .padding(.horizontal)
                                 }
                             }
                         }
                         .padding(.vertical, 16)
 
-                        // Version footer
-                        if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
-                           let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String {
-                            Text("v\(version) (\(build))")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(.tertiary)
-                                .padding(.bottom, 8)
+                        // Sign out + version footer
+                        VStack(spacing: 16) {
+                            Button(action: {
+                                Task { try? await appState.signOut() }
+                            }) {
+                                Text("Sign Out")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.red)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                                    .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+                            }
+                            .padding(.horizontal)
+
+                            if let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+                               let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String {
+                                Text("v\(version) (\(build))")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                            }
                         }
-                    }
-                    .sheet(item: $selectedContribution) { post in
-                        CommunityPostDetailSheet(post: post)
+                        .padding(.bottom, 8)
                     }
                 } else {
                     VStack(spacing: 12) {
                         Text("No Passport Data")
                             .font(.headline)
-                        if let error = vm.errorMessage {
+                        if let error = appState.passportVM.errorMessage {
                             Text(error)
                                 .font(.caption)
                                 .foregroundStyle(.red)
@@ -177,7 +160,7 @@ struct PassportView: View {
                         Button("Retry") {
                             if let userId = appState.currentUser?.id.uuidString {
                                 Task {
-                                    await vm.load(userId: userId, appState: appState)
+                                    await appState.passportVM.load(userId: userId)
                                 }
                             }
                         }
@@ -187,22 +170,21 @@ struct PassportView: View {
             }
 
             .sheet(isPresented: $showScannedBuildings) {
-                ScannedBuildingsSheet(buildings: vm.scannedBuildings)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-            }
-            .fullScreenCover(item: $selectedFeaturedBuilding) { building in
-                FeaturedLandmarkView(building: building)
-            }
+                    ScannedBuildingsSheet(buildings: appState.passportVM.scannedBuildings)
+                }
+            .sheet(isPresented: $showStamps) {
+                    StampsView()
+                        .environment(appState)
+                }
             .refreshable {
                 if let userId = appState.currentUser?.id.uuidString {
-                    await vm.load(userId: userId, appState: appState)
+                    await appState.passportVM.load(userId: userId)
                 }
             }
         }
         .task(id: "\(appState.passportRefreshTrigger)-\(appState.currentUser?.id.uuidString ?? "")") {
             if let userId = appState.currentUser?.id.uuidString {
-                await vm.load(userId: userId, appState: appState)
+                await appState.passportVM.load(userId: userId)
             }
         }
     }
@@ -290,7 +272,6 @@ struct PassportHeaderView: View {
 // MARK: - Scanned Buildings Sheet
 struct ScannedBuildingsSheet: View {
     let buildings: [ScannedBuilding]
-    @State private var selectedBuilding: ScannedBuilding? = nil
 
     var body: some View {
         NavigationStack {
@@ -308,9 +289,7 @@ struct ScannedBuildingsSheet: View {
                     ScrollView {
                         LazyVStack(spacing: 12) {
                             ForEach(buildings) { building in
-                                Button {
-                                    selectedBuilding = building
-                                } label: {
+                                NavigationLink(destination: BuildingInfoView(bin: building.bin, name: building.displayName, address: building.address ?? "")) {
                                     ScannedBuildingCard(building: building)
                                 }
                                 .buttonStyle(.plain)
@@ -323,11 +302,6 @@ struct ScannedBuildingsSheet: View {
             }
             .navigationTitle("Scanned Buildings")
             .navigationBarTitleDisplayMode(.inline)
-        }
-        .sheet(item: $selectedBuilding) { building in
-            BuildingInfoView(bin: building.bin, name: building.displayName, address: building.address ?? "")
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
         }
     }
 }
@@ -351,8 +325,13 @@ struct ScannedBuildingCard: View {
             .clipShape(RoundedRectangle(cornerRadius: 10))
 
             VStack(alignment: .leading, spacing: 3) {
-                // Line 1: Name or address
-                Text(building.displayName)
+                // Line 1: Name or address (never show raw BINs)
+                let safeDisplayName: String = {
+                    let n = building.displayName
+                    let isRawBin = n.allSatisfy({ $0.isNumber }) && n.count >= 5
+                    return isRawBin ? "Unnamed Building" : n
+                }()
+                Text(safeDisplayName)
                     .font(.subheadline.bold())
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -391,76 +370,6 @@ struct ScannedBuildingCard: View {
     }
 }
 
-// MARK: - Daily Featured Card
-
-struct DailyFeaturedCard: View {
-    let building: Building
-    let action: () -> Void
-
-    private var cdnUrl: URL? {
-        let bin = building.bin.replacingOccurrences(of: ".0", with: "")
-        return URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(bin)/0deg_40pitch.jpg")
-    }
-
-    var body: some View {
-        Button(action: action) {
-            ZStack(alignment: .bottom) {
-                // Hero image
-                AsyncImage(url: cdnUrl) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        Color(hex: "#0A0A0C")
-                            .overlay(
-                                Image(systemName: "building.columns")
-                                    .font(.system(size: 40))
-                                    .foregroundStyle(.white.opacity(0.15))
-                            )
-                    }
-                }
-                .frame(height: 200)
-                .clipped()
-
-                // Gradient overlay
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.75)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 200)
-
-                // Bottom content
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if let style = building.style {
-                            Text(style.uppercased())
-                                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.6))
-                                .kerning(0.8)
-                        }
-                        Text(building.name ?? building.address ?? "Featured Landmark")
-                            .font(.system(size: 18, weight: .black, design: .serif))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                    }
-                    Spacer()
-                    Text("DOSSIER")
-                        .font(.system(size: 10, weight: .black, design: .monospaced))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(AppColors.accent, in: Capsule())
-                }
-                .padding(16)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.08), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal)
-    }
-}
-
 // MARK: - Passport Stat Card (unified)
 struct PassportStatCard: View {
     let icon: String
@@ -487,6 +396,199 @@ struct PassportStatCard: View {
     }
 }
 
+// MARK: - Featured Landmark Card
+struct FeaturedLandmarkCard: View {
+    let building: Building
+
+    private var cdnImageUrl: URL? {
+        URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(building.bin)/0deg_40pitch.jpg")
+    }
+
+    private var pullQuote: String {
+        guard let desc = building.description, !desc.isEmpty else { return "" }
+        let sentence = desc.components(separatedBy: ". ").first ?? desc
+        return sentence
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            AsyncImage(url: cdnImageUrl) { phase in
+                if let image = phase.image {
+                    image.resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    Rectangle().fill(Color(.systemGray4))
+                        .overlay(Image(systemName: "building.2").font(.largeTitle).foregroundStyle(.secondary))
+                }
+            }
+            .aspectRatio(16/9, contentMode: .fit)
+            .clipped()
+
+            // Gradient overlay
+            LinearGradient(
+                colors: [.clear, .black.opacity(0.72)],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+
+            // Text content
+            VStack(alignment: .leading, spacing: 4) {
+                if !pullQuote.isEmpty {
+                    Text(pullQuote)
+                        .font(.caption.italic())
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(2)
+                }
+                Text(building.displayName)
+                    .font(.title2.bold())
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+            }
+            .padding(14)
+
+            // Read Dossier button
+            VStack {
+                HStack {
+                    Spacer()
+                    Text("Read Dossier")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(AppColors.accent, in: Capsule())
+                }
+                .padding(12)
+                Spacer()
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+// MARK: - Landmark Dossier Sheet
+struct LandmarkDossierSheet: View {
+    let building: Building
+    @Environment(\.dismiss) private var dismiss
+
+    private var cdnImageUrl: URL? {
+        URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(building.bin)/0deg_40pitch.jpg")
+    }
+
+    private var mapsUrl: URL? {
+        guard let lat = building.latitude, let lng = building.longitude else { return nil }
+        return URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w")
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    // Hero image
+                    AsyncImage(url: cdnImageUrl) { phase in
+                        if let image = phase.image {
+                            image.resizable().aspectRatio(contentMode: .fill)
+                        } else {
+                            Rectangle().fill(Color(.systemGray4))
+                                .overlay(Image(systemName: "building.2").font(.largeTitle).foregroundStyle(.secondary))
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(16/9, contentMode: .fit)
+                    .clipped()
+
+                    VStack(alignment: .leading, spacing: 20) {
+                        // Category + style chips
+                        HStack(spacing: 8) {
+                            if let style = building.style, !style.isEmpty, style != "0" {
+                                Text(style.uppercased())
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(AppColors.accent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(AppColors.accent.opacity(0.12), in: Capsule())
+                            }
+                            if building.landmark == "1" || building.landmark?.lowercased() == "true" {
+                                Text("NYC LANDMARK")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.orange)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.orange.opacity(0.12), in: Capsule())
+                            }
+                        }
+
+                        // Headline
+                        Text(building.displayName)
+                            .font(.system(size: 28, weight: .bold))
+
+                        if let address = building.address, !address.isEmpty {
+                            Text(address)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        // Navigation CTA
+                        if let url = mapsUrl {
+                            Link(destination: url) {
+                                HStack {
+                                    Image(systemName: "location.fill")
+                                    Text("Begin Navigation")
+                                        .fontWeight(.semibold)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(AppColors.accent, in: RoundedRectangle(cornerRadius: 12))
+                                .foregroundStyle(.white)
+                            }
+                        }
+
+                        Divider()
+
+                        // Article body
+                        if let description = building.description, !description.isEmpty {
+                            Text(description)
+                                .font(.body)
+                                .lineSpacing(6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+
+                        // Technical specifications
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("TECHNICAL SPECIFICATIONS")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.secondary)
+
+                            let specs: [(String, String?)] = [
+                                ("Year Built", building.yearBuilt.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }),
+                                ("Architect", building.architect.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }),
+                                ("Style", building.style.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }),
+                                ("Materials", building.materials.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 })
+                            ]
+                            ForEach(specs.filter { $0.1 != nil }, id: \.0) { spec in
+                                HStack {
+                                    Text(spec.0)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text(spec.1!)
+                                        .font(.caption.bold())
+                                }
+                                Divider()
+                            }
+                        }
+                    }
+                    .padding(20)
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Walk Rich Card
 struct WalkRichCard: View {
     let walk: WalkSummary
@@ -503,7 +605,9 @@ struct WalkRichCard: View {
         let interval = Int(end.timeIntervalSince(start))
         let hours = interval / 3600
         let minutes = (interval % 3600) / 60
-        if hours > 0 { return String(format: "%dh %02dm", hours, minutes) }
+        if hours > 0 {
+            return String(format: "%dh %02dm", hours, minutes)
+        }
         return String(format: "%dm", minutes)
     }
 
@@ -512,49 +616,56 @@ struct WalkRichCard: View {
         return String(format: "%.1f km", dist)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Top row: date + borough
-            HStack {
-                Text(walkDateStr)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if let borough = walk.borough, !borough.isEmpty {
-                    HStack(spacing: 4) {
-                        Image(systemName: "mappin")
-                            .font(.system(size: 9))
-                        Text(borough.capitalized)
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(.secondary)
-                }
-            }
+    var boroughStr: String {
+        (walk.borough?.isEmpty == false ? walk.borough! : "Jink").uppercased()
+    }
 
-            // Stats row: duration, distance, XP
-            HStack(spacing: 12) {
-                Label(walkDurationStr, systemImage: "clock")
-                if let dist = walkDistanceStr {
-                    Label(dist, systemImage: "figure.walk")
+    var body: some View {
+        HStack(spacing: 0) {
+            // Left accent bar
+            Rectangle()
+                .fill(AppColors.passport.walk)
+                .frame(width: 3)
+                .clipShape(RoundedRectangle(cornerRadius: 2))
+
+            VStack(alignment: .leading, spacing: 6) {
+                // Top row: date + borough
+                HStack {
+                    Text(walkDateStr)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(boroughStr)
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(AppColors.passport.walk.opacity(0.7), in: Capsule())
                 }
-                if let xp = walk.xpEarned, xp > 0 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "bolt.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(AppColors.accent)
-                        Text("+\(xp) XP")
+
+                // Middle: duration + distance
+                HStack(spacing: 12) {
+                    Label(walkDurationStr, systemImage: "clock")
+                    if let dist = walkDistanceStr {
+                        Label(dist, systemImage: "figure.walk")
                     }
-                    .font(.system(size: 13, weight: .bold, design: .monospaced))
-                    .foregroundStyle(AppColors.accent)
                 }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                .font(.subheadline.bold())
+
+                // Bottom: XP
+                if let xp = walk.xpEarned, xp > 0 {
+                    Text("+\(xp) XP")
+                        .font(.caption.bold())
+                        .foregroundStyle(AppColors.accent)
+                }
             }
-            .font(.subheadline.bold())
+            .padding(12)
+
+            Image(systemName: "chevron.right")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .padding(.trailing, 12)
         }
-        .padding(12)
         .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 14))
     }
 }
@@ -578,53 +689,38 @@ struct WalkSummaryDetailSheet: View {
         return date.formatted(date: .long, time: .omitted)
     }
 
-    private var walkCoordinate: CLLocationCoordinate2D? {
-        guard let lat = walk.originLat, let lng = walk.originLng else { return nil }
-        return CLLocationCoordinate2D(latitude: lat, longitude: lng)
-    }
-
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 0) {
-                    // Map snapshot at top if we have origin coordinates
-                    if let coord = walkCoordinate {
-                        Map(initialPosition: .region(MKCoordinateRegion(
-                            center: coord,
-                            span: MKCoordinateSpan(latitudeDelta: 0.015, longitudeDelta: 0.015)
-                        ))) {
-                            Marker("Walk Start", coordinate: coord)
-                                .tint(AppColors.accent)
+                VStack(spacing: 24) {
+                    // Header
+                    VStack(spacing: 4) {
+                        Text(dateStr)
+                            .font(.title3.bold())
+                        if let borough = walk.borough, !borough.isEmpty {
+                            Text(borough.uppercased())
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(.secondary)
                         }
-                        .frame(height: 200)
-                        .clipShape(RoundedRectangle(cornerRadius: 0))
-                        .allowsHitTesting(false)
                     }
+                    .padding(.top, 24)
 
-                    VStack(spacing: 24) {
-                        VStack(spacing: 4) {
-                            Text(dateStr)
-                                .font(.title3.bold())
-                            if let borough = walk.borough, !borough.isEmpty {
-                                Text(borough.uppercased())
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                            }
+                    // Stats grid
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                        WalkStatCell(icon: "clock", label: "Duration", value: durationStr)
+                        if let dist = walk.distanceKm {
+                            WalkStatCell(icon: "figure.walk", label: "Distance", value: String(format: "%.1f km", dist))
                         }
-                        .padding(.top, 24)
-
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                            WalkStatCell(icon: "clock", label: "Duration", value: durationStr)
-                            if let dist = walk.distanceKm {
-                                WalkStatCell(icon: "figure.walk", label: "Distance", value: String(format: "%.1f km", dist))
-                            }
+                        if let xp = walk.xpEarned, xp > 0 {
+                            WalkStatCell(icon: "bolt.fill", label: "XP Earned", value: "+\(xp)")
                         }
-                        .padding(.horizontal)
-
-                        Text("JINK \u{00B7} \(walk.id.prefix(8).uppercased())")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.tertiary)
                     }
+                    .padding(.horizontal)
+
+                    // Jink ID
+                    Text("JINK · \(walk.id.prefix(8).uppercased())")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.tertiary)
                 }
             }
             .navigationTitle("Walk Summary")

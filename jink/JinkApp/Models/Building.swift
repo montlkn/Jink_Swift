@@ -1,6 +1,6 @@
 import Foundation
 
-struct Building: Identifiable, Decodable {
+struct Building: Identifiable, Codable {
     let bin: String
     let bbl: String?
     let name: String?
@@ -128,6 +128,29 @@ struct Building: Identifiable, Decodable {
         self.primaryAesthetic = try? container.decodeIfPresent(String.self, forKey: .primaryAesthetic)
         self.secondaryAesthetic = try? container.decodeIfPresent(String.self, forKey: .secondaryAesthetic)
         self.heroImageUrl = try? container.decodeIfPresent(String.self, forKey: .heroImageUrl)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(bin, forKey: .bin)
+        try c.encodeIfPresent(bbl, forKey: .bbl)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encodeIfPresent(address, forKey: .address)
+        try c.encodeIfPresent(architect, forKey: .architect)
+        try c.encodeIfPresent(yearBuilt, forKey: .yearBuilt)
+        try c.encodeIfPresent(style, forKey: .style)
+        try c.encodeIfPresent(description, forKey: .description)
+        try c.encodeIfPresent(aestheticProfile, forKey: .aestheticProfile)
+        try c.encodeIfPresent(latitude, forKey: .latitude)
+        try c.encodeIfPresent(longitude, forKey: .longitude)
+        try c.encodeIfPresent(materials, forKey: .materials)
+        try c.encodeIfPresent(use, forKey: .buildingType)
+        try c.encodeIfPresent(landmark, forKey: .landmark)
+        try c.encodeIfPresent(historicDistrict, forKey: .historicDistrict)
+        try c.encodeIfPresent(borough, forKey: .borough)
+        try c.encodeIfPresent(primaryAesthetic, forKey: .primaryAesthetic)
+        try c.encodeIfPresent(secondaryAesthetic, forKey: .secondaryAesthetic)
+        try c.encodeIfPresent(heroImageUrl, forKey: .heroImageUrl)
     }
 
     /// Factory method for placeholder/fallback instances

@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ListDetailView: View {
-    let listId: String
+    let list: DisplayList
     @Bindable var vm: ListsViewModel
     @State private var showAddBuilding = false
     @State private var isEditing = false
@@ -12,29 +12,23 @@ struct ListDetailView: View {
     @State private var editTagline = ""
     @State private var editMood = ""
 
-    // Always read live from vm so edits reflect immediately
-    private var list: DisplayList? { vm.lists.first { $0.id == listId } }
-
     var body: some View {
-        guard let list else {
-            return AnyView(ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity))
-        }
-        return AnyView(
         VStack(spacing: 0) {
             List {
                 Section {
-                    heroCard(list: list)
+                    heroCard
                         .listRowInsets(EdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                 }
-
+                
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("TARGET LIST")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.secondary)
                             .tracking(1)
+                        
                         Rectangle()
                             .fill(Color(uiColor: .separator))
                             .frame(height: 2)
@@ -43,9 +37,9 @@ struct ListDetailView: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
-
+                    
                     if list.buildings.isEmpty {
-                        emptyState(list: list)
+                        emptyState
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                     } else {
@@ -55,45 +49,42 @@ struct ListDetailView: View {
                                     EmptyView()
                                 }
                                 .opacity(0)
+                                
                                 ListBuildingCard(building: building, index: index)
                             }
                             .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                if !list.isHardcoded {
-                                    Button(role: .destructive) {
-                                        vm.removeBuilding(buildingId: building.id, from: listId)
-                                    } label: {
-                                        Label("Remove", systemImage: "trash")
-                                    }
+                                Button(role: .destructive) {
+                                    vm.removeBuilding(buildingId: building.id, from: list.id)
+                                } label: {
+                                    Label("Remove", systemImage: "trash")
                                 }
                             }
                         }
                         .onMove { from, to in
-                            guard !list.isHardcoded else { return }
                             var ids = list.buildings.map { $0.id }
                             ids.move(fromOffsets: from, toOffset: to)
-                            vm.reorderBuildings(listId: listId, orderedIds: ids)
+                            vm.reorderBuildings(listId: list.id, orderedIds: ids)
                         }
                     }
                 }
             }
             .listStyle(.plain)
             .background(Color(uiColor: .systemBackground))
-            .environment(\.editMode, .constant(.inactive))
+            .environment(\.editMode, .constant(.inactive)) // Keep interactive links
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 16) {
-                    if !list.isHardcoded {
-                        Button(action: { showAddBuilding = true }) {
-                            Image(systemName: "plus.circle")
-                                .font(.system(size: 20))
-                                .foregroundStyle(AppColors.accent)
-                        }
+                    Button(action: { showAddBuilding = true }) {
+                        Image(systemName: "plus.circle")
+                            .font(.system(size: 20))
+                            .foregroundStyle(AppColors.accent)
                     }
+
                     Menu {
                         Text("Each list is a curated itinerary.")
                     } label: {
@@ -103,9 +94,9 @@ struct ListDetailView: View {
                 }
             }
         }
-        .sheet(isPresented: $showAddBuilding) {
-            BuildingSearchSheet(vm: vm) { building in
-                vm.addBuilding(building, to: listId)
+        .fullScreenCover(isPresented: $showAddBuilding) {
+            AddBuildingSheet(list: list, vm: vm) { building in
+                vm.addBuilding(building, to: list.id)
             }
         }
         .onAppear {
@@ -113,29 +104,31 @@ struct ListDetailView: View {
             editTagline = list.tagline
             editMood = list.mood
         }
-        )
     }
 
     // MARK: - Subviews
 
-    private func heroCard(list: DisplayList) -> some View {
+    private var heroCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("SUBJECT")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(AppColors.accent)
                     .tracking(1)
+                
                 Spacer()
-                if !list.isHardcoded {
-                    Button(action: { toggleEditing(list: list) }) {
-                        Text(isEditing ? "DONE" : "EDIT")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(isEditing ? AppColors.accent : .primary)
-                            .tracking(1)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(isEditing ? AppColors.accent : .primary, lineWidth: 1))
-                    }
+                
+                Button(action: toggleEditing) {
+                    Text(isEditing ? "DONE" : "EDIT")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(isEditing ? AppColors.accent : .primary)
+                        .tracking(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(isEditing ? AppColors.accent : .primary, lineWidth: 1)
+                        )
                 }
             }
             .padding(.bottom, 4)
@@ -143,6 +136,7 @@ struct ListDetailView: View {
             if isEditing {
                 TextField("List name", text: $editName)
                     .font(.system(size: 24, weight: .bold, design: .monospaced))
+                
                 TextField("Tagline", text: $editTagline)
                     .font(.system(size: 16, design: .monospaced))
                     .foregroundStyle(.secondary)
@@ -150,6 +144,7 @@ struct ListDetailView: View {
             } else {
                 Text(list.name)
                     .font(.system(size: 24, weight: .bold, design: .monospaced))
+                
                 if !list.tagline.isEmpty {
                     Text("\"\(list.tagline)\"")
                         .font(.system(size: 16, design: .monospaced))
@@ -159,11 +154,13 @@ struct ListDetailView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("\(list.buildings.count) TARGETS")
-                    .font(.system(size: 14, weight: .bold))
-                    .tracking(1)
-                    .padding(.top, 8)
-                    .overlay(Rectangle().frame(height: 1).padding(.top, -8).foregroundStyle(Color(uiColor: .separator)), alignment: .top)
+                HStack(spacing: 6) {
+                    Text("\(list.buildings.count) TARGETS")
+                        .font(.system(size: 14, weight: .bold))
+                        .tracking(1)
+                }
+                .padding(.top, 8)
+                .overlay(Rectangle().frame(height: 1).padding(.top, -8).foregroundStyle(Color(uiColor: .separator)), alignment: .top)
 
                 if isEditing {
                     TextField("Description", text: $editMood, axis: .vertical)
@@ -181,27 +178,41 @@ struct ListDetailView: View {
         .padding(20)
         .background(Color(uiColor: .secondarySystemBackground))
         .cornerRadius(12)
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(AppColors.accent, lineWidth: 2))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(AppColors.accent, lineWidth: 2)
+        )
     }
 
-    private func emptyState(list: DisplayList) -> some View {
+    private var emptyState: some View {
         VStack(spacing: 12) {
-            Image(systemName: "building.2").font(.system(size: 48)).foregroundStyle(.secondary)
-            Text("NO BUILDINGS YET").font(.system(size: 16, weight: .bold)).tracking(1)
-            Text(!list.isHardcoded ? "Tap + to add buildings to this list" : "This list is empty")
-                .font(.subheadline).foregroundStyle(.secondary)
-            if !list.isHardcoded {
-                Button(action: { showAddBuilding = true }) {
+            Image(systemName: "building.2")
+                .font(.system(size: 48))
+                .foregroundStyle(.secondary)
+            
+            Text("NO BUILDINGS YET")
+                .font(.system(size: 16, weight: .bold))
+                .tracking(1)
+            
+            Text("Tap + to add buildings to this list")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            Button(action: { showAddBuilding = true }) {
                     HStack(spacing: 8) {
-                        Image(systemName: "plus").font(.system(size: 14, weight: .bold))
-                        Text("ADD BUILDING").font(.system(size: 14, weight: .bold)).tracking(1)
+                        Image(systemName: "plus")
+                            .font(.system(size: 14, weight: .bold))
+                        Text("ADD BUILDING")
+                            .font(.system(size: 14, weight: .bold))
+                            .tracking(1)
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 20).padding(.vertical, 12)
-                    .background(AppColors.accent).cornerRadius(8)
-                }
-                .padding(.top, 8)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .background(AppColors.accent)
+                    .cornerRadius(8)
             }
+            .padding(.top, 8)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 60)
@@ -209,17 +220,19 @@ struct ListDetailView: View {
 
     // MARK: - Actions
 
-    private func toggleEditing(list: DisplayList) {
+    private func toggleEditing() {
         if isEditing {
+            // Save edits
             guard !editName.trimmingCharacters(in: .whitespaces).isEmpty else { return }
             ListStorageService.shared.updateMetadata(
-                listId: listId,
+                listId: list.id,
                 name: editName,
                 tagline: editTagline,
                 mood: editMood
             )
-            vm.load()  // refreshes vm.lists; view re-reads via `list` computed property
+            vm.load()
         } else {
+            // Start editing
             editName = list.name
             editTagline = list.tagline
             editMood = list.mood
@@ -272,95 +285,122 @@ struct ListBuildingCard: View {
     }
 }
 
-// MARK: - Building Search Sheet (predictive add)
+// MARK: - Add Building Sheet (Predictive Search + Suggestions)
 
-struct BuildingSearchSheet: View {
-    @Bindable var vm: ListsViewModel
+struct AddBuildingSheet: View {
+    let list: DisplayList
+    let vm: ListsViewModel
     let onAdd: (StoredBuilding) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>? = nil
+    @FocusState private var isSearchFocused: Bool
+
+    // Local state — decoupled from VM to prevent mid-keystroke re-renders
+    @State private var searchResults: [StoredBuilding] = []
+    @State private var suggestions: [StoredBuilding] = []
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 // Search field
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
                     TextField("Search by name or address…", text: $query)
                         .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .focused($isSearchFocused)
                         .onChange(of: query) { _, newValue in
                             searchTask?.cancel()
+                            if newValue.count < 2 { searchResults = []; return }
                             searchTask = Task {
-                                try? await Task.sleep(for: .milliseconds(150))
+                                // Debounce — wait 300ms for user to pause typing
+                                try? await Task.sleep(nanoseconds: 300_000_000)
                                 guard !Task.isCancelled else { return }
-                                await vm.searchBuildings(query: newValue)
+                                let results = await vm.searchBuildings(query: newValue)
+                                guard !Task.isCancelled else { return }
+                                searchResults = results
                             }
                         }
                     if !query.isEmpty {
-                        Button { query = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        Button { query = ""; searchResults = [] } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
-                .padding(12)
-                .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+                .padding(10)
+                .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
 
-                if vm.isSearching {
-                    VStack(spacing: 10) {
-                        ForEach(0..<3, id: \.self) { _ in
-                            ShimmerRow()
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
+                Divider()
+
+                if query.count >= 2 && searchResults.isEmpty {
                     Spacer()
-                } else if query.count >= 1 && vm.buildingSearchResults.isEmpty && !vm.isSearching {
                     VStack(spacing: 8) {
-                        Image(systemName: "building.2").font(.largeTitle).foregroundStyle(.tertiary)
-                        Text("No buildings found").foregroundStyle(.secondary)
+                        Image(systemName: "building.2")
+                            .font(.largeTitle)
+                            .foregroundStyle(.secondary)
+                        Text("No results for \"\(query)\"")
+                            .foregroundStyle(.secondary)
                     }
-                    .padding(.top, 60)
                     Spacer()
+                } else if !searchResults.isEmpty {
+                    buildingList(searchResults)
                 } else {
+                    // Empty state — show suggestions or hint
                     ScrollView {
-                        LazyVStack(spacing: 8) {
-                            ForEach(vm.buildingSearchResults) { building in
-                                Button {
-                                    onAdd(building)
-                                    dismiss()
-                                } label: {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: "building.2.fill")
-                                            .foregroundStyle(AppColors.accent)
-                                            .frame(width: 32)
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(building.name)
-                                                .font(.system(size: 15, weight: .semibold))
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(1)
-                                            if !building.address.isEmpty {
-                                                Text(building.address)
-                                                    .font(.system(size: 13))
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 16) {
+                            if !suggestions.isEmpty {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("SUGGESTED FOR THIS LIST")
+                                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal)
+                                        .padding(.top, 16)
+
+                                    ForEach(suggestions, id: \.id) { building in
+                                        Button {
+                                            onAdd(building)
+                                            dismiss()
+                                        } label: {
+                                            HStack(spacing: 12) {
+                                                VStack(alignment: .leading, spacing: 3) {
+                                                    Text(building.name)
+                                                        .font(.subheadline.bold())
+                                                        .foregroundStyle(.primary)
+                                                        .lineLimit(1)
+                                                    if !building.address.isEmpty {
+                                                        Text(building.address)
+                                                            .font(.caption)
+                                                            .foregroundStyle(.secondary)
+                                                            .lineLimit(1)
+                                                    }
+                                                }
+                                                Spacer()
+                                                Image(systemName: "plus.circle")
+                                                    .foregroundStyle(AppColors.accent)
                                             }
+                                            .padding(12)
+                                            .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
                                         }
-                                        Spacer()
-                                        Image(systemName: "plus.circle")
-                                            .foregroundStyle(AppColors.accent)
+                                        .buttonStyle(.plain)
+                                        .padding(.horizontal)
                                     }
-                                    .padding(14)
-                                    .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
                                 }
-                                .buttonStyle(.plain)
+                            } else {
+                                Spacer(minLength: 40)
+                                HStack {
+                                    Spacer()
+                                    Text("Type to search buildings")
+                                        .foregroundStyle(.tertiary)
+                                    Spacer()
+                                }
                             }
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 20)
                     }
                 }
             }
@@ -371,23 +411,57 @@ struct BuildingSearchSheet: View {
                     Button("Cancel") { dismiss() }
                 }
             }
-        }
-        .onDisappear { vm.buildingSearchResults = [] }
-    }
-}
-
-private struct ShimmerRow: View {
-    @State private var opacity: Double = 0.3
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 12)
-            .fill(Color(.systemGray5))
-            .frame(height: 56)
-            .opacity(opacity)
             .onAppear {
-                withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) {
-                    opacity = 0.7
+                // Delay focus until fullScreenCover presentation animation completes
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    isSearchFocused = true
+                }
+                guard !list.buildings.isEmpty else { return }
+                Task {
+                    let results = await vm.fetchSuggestions(for: list)
+                    suggestions = results
                 }
             }
+            .onDisappear {
+                searchTask?.cancel()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func buildingList(_ buildings: [StoredBuilding]) -> some View {
+        ScrollView {
+            LazyVStack(spacing: 8) {
+                ForEach(buildings, id: \.id) { building in
+                    Button {
+                        onAdd(building)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(building.name)
+                                    .font(.subheadline.bold())
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if !building.address.isEmpty {
+                                    Text(building.address)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: "plus.circle")
+                                .foregroundStyle(AppColors.accent)
+                        }
+                        .padding(12)
+                        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.top, 8)
+        }
     }
 }

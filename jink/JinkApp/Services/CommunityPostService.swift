@@ -9,6 +9,7 @@ struct CommunityPost: Identifiable, Decodable {
     let latitude: Double?
     let longitude: Double?
     let createdAt: Date?
+    let buildingBbl: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -18,6 +19,7 @@ struct CommunityPost: Identifiable, Decodable {
         case latitude
         case longitude
         case createdAt = "created_at"
+        case buildingBbl = "building_bbl"
     }
 }
 
@@ -68,6 +70,26 @@ final class CommunityPostService {
                 latitude: latitude,
                 longitude: longitude
             ))
+            .execute()
+    }
+
+    func fetchUserPosts(userId: String) async throws -> [CommunityPost] {
+        let posts: [CommunityPost] = try await SupabaseService.shared.client
+            .from("community_posts")
+            .select("id, user_id, image_url, caption, building_bbl, latitude, longitude, created_at")
+            .eq("user_id", value: userId)
+            .order("created_at", ascending: false)
+            .limit(20)
+            .execute()
+            .value
+        return posts
+    }
+
+    func deletePost(id: String) async throws {
+        try await SupabaseService.shared.client
+            .from("community_posts")
+            .delete()
+            .eq("id", value: id)
             .execute()
     }
 

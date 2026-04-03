@@ -19,6 +19,14 @@ struct JinkApp: App {
         // }
         WalkViewModel.cleanUpOrphanedWalk()
         _appState = State(initialValue: AppState())
+        // Warm up the buildings DB connection so first search isn't cold-started
+        Task.detached(priority: .background) {
+            _ = try? await SupabaseService.shared.buildingsClient
+                .from("buildings_full_merge_scanning")
+                .select("bin")
+                .limit(1)
+                .execute()
+        }
     }
 
     var body: some Scene {

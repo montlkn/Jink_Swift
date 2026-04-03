@@ -73,7 +73,7 @@ class CommunityPostService {
         return posts
     }
 
-    /// Delete a community post (removes from DB and community map)
+    /// Delete a community post by ID (removes from DB and community map)
     func deletePost(id: String) async throws {
         try await SupabaseService.shared.client
             .from("community_posts")

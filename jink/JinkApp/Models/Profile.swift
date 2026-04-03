@@ -1,6 +1,6 @@
 import Foundation
 
-struct Profile: Decodable, Identifiable {
+struct Profile: Codable, Identifiable {
     let id: String
     let username: String?
     let totalXp: Int
@@ -58,6 +58,6 @@ struct ScannedBuilding: Identifiable {
     var displayName: String {
         if let n = name, !n.isEmpty, n != "0" { return n }
         if let a = address, !a.isEmpty { return a }
-        return "Building \(bin)"
+        return "Unknown Building"
     }
 }

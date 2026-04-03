@@ -43,7 +43,7 @@ struct AddToListSheet: View {
                 if vm.isLoading {
                     ProgressView()
                 } else {
-                    ForEach(vm.lists.filter { !$0.isHardcoded }) { list in
+                    ForEach(vm.lists) { list in
                         Button(action: { addToList(list) }) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -91,11 +91,13 @@ struct AddToListSheet: View {
     private func fireAestheticEvent() {
         if let userId = appState.currentUser?.id.uuidString {
             Task {
-                try? await AestheticService.shared.insertScanEvent(
+                try? await AestheticService.shared.insertEvent(
                     userId: userId,
+                    eventType: "building_save",
                     buildingBbl: bin,
                     aestheticVector: aestheticVector,
-                    subtype: "save"
+                    subtype: nil,
+                    baseWeight: 1.5
                 )
                 // Process the event into the profile (triggers the RPC aggregation)
                 _ = await AestheticService.shared.processProfile(userId: userId)
