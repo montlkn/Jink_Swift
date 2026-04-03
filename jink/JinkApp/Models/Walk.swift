@@ -47,6 +47,8 @@ struct WalkSummary: Identifiable, Codable {
     let endedAt: Date?
     let distanceKm: Double?
     let borough: String?
+    let originLat: Double?
+    let originLng: Double?
     let xpEarned: Int?
 
     enum CodingKeys: String, CodingKey {
@@ -55,6 +57,8 @@ struct WalkSummary: Identifiable, Codable {
         case endedAt = "ended_at"
         case distanceKm = "distance_km"
         case borough
+        case originLat = "origin_lat"
+        case originLng = "origin_lng"
         case xpEarned = "xp_earned"
     }
 }
