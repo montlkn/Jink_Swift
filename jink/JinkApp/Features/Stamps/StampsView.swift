@@ -3,54 +3,70 @@ import Auth
 
 struct StampsView: View {
     @Environment(AppState.self) private var appState
+    @Environment(LocationService.self) private var locationService
     @State private var vm = StampsViewModel()
-    @State private var selectedStamp: StampWithDefinition? = nil
 
     let columns = [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())]
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if vm.isLoading {
-                    Spacer()
-                    ProgressView("Loading stamps…")
-                    Spacer()
-                } else if vm.filteredStamps.isEmpty {
-                    Spacer()
-                    VStack(spacing: 12) {
-                        Image(systemName: "mappin.circle")
-                            .font(.largeTitle)
-                            .foregroundStyle(.secondary)
-                        Text("No stamps yet")
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: columns, spacing: 12) {
-                            ForEach(vm.filteredStamps) { stamp in
-                                StampCard(stamp: stamp)
-                                    .onTapGesture { selectedStamp = stamp }
+        ZStack {
+            // Archival parchment background
+            Color(red: 0.94, green: 0.91, blue: 0.86).ignoresSafeArea()
+            Canvas { ctx, size in
+                var rng = SeededDetailRNG(seed: 77)
+                for _ in 0..<Int(size.width * size.height / 20) {
+                    let x = rng.next() * size.width
+                    let y = rng.next() * size.height
+                    let r = rng.next() * 0.7 + 0.2
+                    ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r, height: r)),
+                             with: .color(.black.opacity(0.04)))
+                }
+            }
+            .ignoresSafeArea()
+
+            Group {
+            if vm.isLoading && vm.stamps.isEmpty {
+                ProgressView("Collecting stamps…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if vm.stamps.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "mappin.circle")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                    Text("No stamps yet")
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 12) {
+                        ForEach(vm.stamps) { stamp in
+                            NavigationLink(destination: StampDetailSheet(stamp: stamp)) {
+                                if stamp.isUnlocked {
+                                    StampCard(stamp: stamp)
+                                } else {
+                                    LockedStampCard(stamp: stamp)
+                                }
                             }
+                            .buttonStyle(.plain)
                         }
-                        .padding()
                     }
+                    .padding()
                 }
             }
-            .navigationTitle("Stamps")
-            .navigationBarTitleDisplayMode(.inline)
-            .sheet(item: $selectedStamp) { stamp in
-                StampDetailSheet(stamp: stamp)
             }
-            .task {
-                if let userId = appState.currentUser?.id.uuidString {
-                    await vm.load(userId: userId)
-                }
+        }
+        .navigationTitle("Stamps")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarColorScheme(.light, for: .navigationBar)
+        .task {
+            if let userId = appState.currentUser?.id.uuidString {
+                await vm.load(userId: userId)
             }
-            .refreshable {
-                if let userId = appState.currentUser?.id.uuidString {
-                    await vm.load(userId: userId)
-                }
+        }
+        .refreshable {
+            if let userId = appState.currentUser?.id.uuidString {
+                await vm.load(userId: userId)
             }
         }
     }
@@ -73,73 +89,94 @@ struct StampCard: View {
     }
 }
 
+// MARK: - Locked Stamp Card
+
+struct LockedStampCard: View {
+    let stamp: StampWithDefinition
+
+    var body: some View {
+        ZStack {
+            // Ghost parchment background clipped to stamp shape
+            Color(red: 0.88, green: 0.85, blue: 0.80)
+                .opacity(0.65)
+
+            // Faint medallion circle hint
+            Circle()
+                .stroke(Color(red: 0.55, green: 0.45, blue: 0.35).opacity(0.25),
+                        style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                .frame(width: 56, height: 56)
+                .offset(y: -8)
+
+            VStack(spacing: 5) {
+                Spacer()
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 18))
+                    .foregroundStyle(Color(red: 0.45, green: 0.35, blue: 0.28).opacity(0.5))
+                Text(stamp.title)
+                    .font(.system(size: 8, weight: .semibold, design: .serif))
+                    .foregroundStyle(Color(red: 0.35, green: 0.28, blue: 0.22).opacity(0.45))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .padding(.horizontal, 8)
+                Spacer().frame(height: 6)
+            }
+        }
+        .clipShape(PerforatedStampShape(perforationRadius: 4.0))
+        .frame(width: 112, height: 142)
+        .shadow(color: .black.opacity(0.08), radius: 2, x: 0, y: 1)
+    }
+}
+
 // MARK: - Stamp Detail Sheet
 
 struct StampDetailSheet: View {
     let stamp: StampWithDefinition
-    @Environment(\.dismiss) private var dismiss
+    @State private var shareItem: UIImage? = nil
+    @State private var showShare = false
 
     var rarityFrameColor: Color {
         switch stamp.rarity {
-        case .common:    return Color(red: 0.545, green: 0.251, blue: 0.286)
-        case .rare:      return Color(red: 0.290, green: 0.420, blue: 0.541)
-        case .epic:      return Color(red: 0.420, green: 0.290, blue: 0.541)
-        case .legendary: return Color(red: 0.541, green: 0.478, blue: 0.227)
+        case .common:    return Color(red: 0.54, green: 0.25, blue: 0.28)
+        case .rare:      return Color(red: 0.29, green: 0.42, blue: 0.54)
+        case .epic:      return Color(red: 0.42, green: 0.29, blue: 0.54)
+        case .legendary: return Color(red: 0.54, green: 0.47, blue: 0.22)
         }
     }
 
-    var paperBackground: Color {
-        switch stamp.rarity {
-        case .common:    return Color(red: 0.94, green: 0.91, blue: 0.86)
-        case .rare:      return Color(red: 0.90, green: 0.92, blue: 0.94)
-        case .epic:      return Color(red: 0.92, green: 0.89, blue: 0.94)
-        case .legendary: return Color(red: 0.94, green: 0.91, blue: 0.82)
-        }
-    }
-
-    var seriesLabel: String {
-        switch stamp.series {
-        case "building": return "BUILDING STAMP"
-        case "quest": return "QUEST REWARD"
-        case "achievement": return "ACHIEVEMENT"
-        default: return stamp.series.uppercased()
-        }
-    }
-
+    var seriesLabel: String { stamp.series.uppercased() }
     var seriesIcon: String {
         switch stamp.series {
         case "building": return "building.2.fill"
-        case "quest": return "flag.fill"
-        case "achievement": return "trophy.fill"
-        default: return "star.fill"
+        case "quest":    return "flag.fill"
+        default:         return "star.fill"
         }
     }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                // Parchment background
-                paperBackground.ignoresSafeArea()
-
-                // Subtle aged paper texture overlay
-                Canvas { context, size in
-                    var rng = SeededDetailRNG(seed: 99)
-                    for _ in 0..<Int(size.width * size.height / 12) {
-                        let x = rng.next() * size.width
-                        let y = rng.next() * size.height
-                        let r = rng.next() * 0.8 + 0.2
-                        context.fill(
-                            Path(ellipseIn: CGRect(x: x, y: y, width: r, height: r)),
-                            with: .color(.black.opacity(0.04))
-                        )
-                    }
+        ZStack {
+            // Background paper color
+            Color(red: 0.94, green: 0.92, blue: 0.88).ignoresSafeArea()
+            
+            // Grainy texture
+            Canvas { context, size in
+                var rng = SeededDetailRNG(seed: 99)
+                for _ in 0..<1000 {
+                    let x = rng.next() * size.width
+                    let y = rng.next() * size.height
+                    let r = rng.next() * 0.8 + 0.2
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: x, y: y, width: r, height: r)),
+                        with: .color(.black.opacity(0.04))
+                    )
                 }
-                .ignoresSafeArea()
+            }
+            .ignoresSafeArea()
 
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 0) {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
 
-                        // ── Large Vintage Stamp ────────────────────────
+                    // ── Large Vintage Stamp ────────────────────────
+                    if stamp.isUnlocked {
                         VintageStampCard(
                             title: stamp.title,
                             rarity: stamp.rarity,
@@ -149,136 +186,154 @@ struct StampDetailSheet: View {
                         .shadow(color: .black.opacity(0.25), radius: 16, x: 2, y: 6)
                         .padding(.top, 40)
                         .padding(.bottom, 32)
-
-                        // ── Title block ────────────────────────────────
-                        VStack(spacing: 8) {
-                            // Series type chip
-                            Label(seriesLabel, systemImage: seriesIcon)
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundStyle(rarityFrameColor.opacity(0.9))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(rarityFrameColor.opacity(0.12), in: Capsule())
-                                .overlay(Capsule().stroke(rarityFrameColor.opacity(0.3), lineWidth: 0.5))
-
-                            Text(stamp.title)
-                                .font(.system(size: 26, weight: .bold, design: .serif))
-                                .foregroundStyle(Color(red: 0.15, green: 0.15, blue: 0.15))
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 24)
-
-                            // Rarity stars
-                            HStack(spacing: 4) {
-                                ForEach(0..<rarityStarCount, id: \.self) { _ in
-                                    Image(systemName: "star.fill")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(rarityFrameColor)
-                                }
-                                Text(stamp.rarity.displayName.uppercased())
-                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(rarityFrameColor)
-                            }
-                        }
-                        .padding(.bottom, 28)
-
-                        // ── Description card ───────────────────────────
-                        VStack(alignment: .leading, spacing: 0) {
-                            // Header rule
-                            HStack {
-                                Rectangle()
-                                    .fill(rarityFrameColor.opacity(0.4))
-                                    .frame(height: 0.5)
-                                Text("DETAILS")
-                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(rarityFrameColor.opacity(0.6))
-                                    .fixedSize()
-                                Rectangle()
-                                    .fill(rarityFrameColor.opacity(0.4))
-                                    .frame(height: 0.5)
-                            }
-                            .padding(.bottom, 16)
-
-                            Text(stamp.description)
-                                .font(.system(size: 15, weight: .regular, design: .serif))
-                                .foregroundStyle(Color(red: 0.20, green: 0.18, blue: 0.16))
-                                .lineSpacing(5)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .padding(20)
-                        .background(rarityFrameColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(rarityFrameColor.opacity(0.2), lineWidth: 0.8))
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 16)
-
-                        // ── Stats row ──────────────────────────────────
-                        HStack(spacing: 12) {
-                            if let earnedAt = stamp.earnedAt {
-                                StatPill(
-                                    icon: "calendar",
-                                    label: "EARNED",
-                                    value: earnedAt.formatted(date: .abbreviated, time: .omitted),
-                                    accentColor: rarityFrameColor
-                                )
-                            }
-                            if let source = stamp.userStamp.sourceType, !source.isEmpty {
-                                StatPill(
-                                    icon: "bolt.fill",
-                                    label: "SOURCE",
-                                    value: source.replacingOccurrences(of: "_", with: " ").capitalized,
-                                    accentColor: rarityFrameColor
-                                )
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 28)
-
-                        // ── Rarity lore ────────────────────────────────
-                        VStack(spacing: 0) {
-                            HStack {
-                                Rectangle()
-                                    .fill(rarityFrameColor.opacity(0.3))
-                                    .frame(height: 0.5)
-                                Text("LORE")
-                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(rarityFrameColor.opacity(0.6))
-                                    .fixedSize()
-                                Rectangle()
-                                    .fill(rarityFrameColor.opacity(0.3))
-                                    .frame(height: 0.5)
-                            }
-                            .padding(.bottom, 12)
-
-                            Text(rarityLore)
-                                .font(.system(size: 13, weight: .regular, design: .serif))
-                                .foregroundStyle(Color(red: 0.25, green: 0.22, blue: 0.18).opacity(0.7))
-                                .italic()
-                                .multilineTextAlignment(.center)
-                                .lineSpacing(4)
-                        }
-                        .padding(.horizontal, 24)
-                        .padding(.bottom, 40)
+                    } else {
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(Color(.systemGray6))
+                            .frame(width: 240, height: 300)
+                            .overlay(
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 64))
+                                    .foregroundStyle(.tertiary)
+                            )
+                            .padding(.top, 40)
+                            .padding(.bottom, 32)
                     }
-                }
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(paperBackground, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .foregroundStyle(rarityFrameColor)
-                        .fontWeight(.semibold)
+
+                    // ── Title block ────────────────────────────────
+                    VStack(spacing: 8) {
+                        // Series type chip
+                        Label(seriesLabel, systemImage: seriesIcon)
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(rarityFrameColor.opacity(0.9))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(rarityFrameColor.opacity(0.12), in: Capsule())
+
+                        Text(stamp.title)
+                            .font(.system(size: 32, weight: .black, design: .serif))
+                            .foregroundStyle(Color(red: 0.18, green: 0.15, blue: 0.12))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
+                    }
+                    .padding(.bottom, 24)
+
+                    // ── Content area (locked vs unlocked) ─────────
+                    VStack(spacing: 16) {
+                        if stamp.isUnlocked {
+                            // Flavor lore + description for earned stamps
+                            VStack(spacing: 12) {
+                                Text(rarityLore)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(Color(red: 0.35, green: 0.30, blue: 0.25))
+                                    .italic()
+                                    .multilineTextAlignment(.center)
+
+                                Divider().opacity(0.5)
+
+                                Text(stamp.description)
+                                    .font(.system(size: 16, weight: .regular, design: .serif))
+                                    .foregroundStyle(Color(red: 0.18, green: 0.15, blue: 0.12))
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(20)
+                            .background(rarityFrameColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(rarityFrameColor.opacity(0.2), lineWidth: 0.8))
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 8)
+
+                            // Earned stats
+                            HStack(spacing: 12) {
+                                if let earnedAt = stamp.earnedAt {
+                                    StatPill(
+                                        icon: "calendar",
+                                        label: "EARNED",
+                                        value: earnedAt.formatted(date: .abbreviated, time: .omitted),
+                                        accentColor: rarityFrameColor
+                                    )
+                                }
+                                if let source = stamp.userStamp?.sourceType, !source.isEmpty {
+                                    StatPill(
+                                        icon: "bolt.fill",
+                                        label: "SOURCE",
+                                        value: source.replacingOccurrences(of: "_", with: " ").capitalized,
+                                        accentColor: rarityFrameColor
+                                    )
+                                }
+                            }
+                            .padding(.horizontal, 20)
+                        } else {
+                            // HOW TO EARN for locked stamps
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("HOW TO EARN")
+                                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                                    .foregroundStyle(Color.orange.opacity(0.8))
+                                    .tracking(1)
+                                Text(StampsViewModel.requirementText(for: stamp.stampSlug, description: stamp.description))
+                                    .font(.system(size: 15, weight: .medium, design: .serif))
+                                    .foregroundStyle(Color(red: 0.35, green: 0.30, blue: 0.25))
+                                    .lineSpacing(4)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(18)
+                            .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.orange.opacity(0.25), lineWidth: 0.8))
+                            .padding(.horizontal, 20)
+                        }
+                    }
+
+                    Spacer(minLength: 60)
                 }
             }
         }
-    }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if stamp.isUnlocked {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { @MainActor in
+                            let stampSize = CGSize(width: 240, height: 300)
+                            let shareView = VStack(spacing: 16) {
+                                VintageStampCard(
+                                    title: stamp.title,
+                                    rarity: stamp.rarity,
+                                    iconName: StampsViewModel.iconName(for: stamp.stampSlug),
+                                    size: stampSize
+                                )
+                                .frame(width: stampSize.width, height: stampSize.height)
 
-    var rarityStarCount: Int {
-        switch stamp.rarity {
-        case .common: return 1
-        case .rare: return 2
-        case .epic: return 3
-        case .legendary: return 4
+                                Text(stamp.title)
+                                    .font(.system(size: 16, weight: .black, design: .serif))
+                                    .foregroundStyle(Color(red: 0.18, green: 0.15, blue: 0.12))
+
+                                Text(stamp.rarity.displayName.uppercased())
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(rarityFrameColor)
+
+                                Text("jink.app")
+                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color(red: 0.4, green: 0.35, blue: 0.30))
+                            }
+                            .padding(30)
+                            .background(Color(red: 0.94, green: 0.92, blue: 0.88))
+
+                            let renderer = ImageRenderer(content: shareView)
+                            renderer.scale = UIScreen.main.scale
+                            if let img = renderer.uiImage {
+                                shareItem = img
+                                showShare = true
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showShare) {
+            if let img = shareItem {
+                ShareSheet(items: [img])
+            }
         }
     }
 
@@ -304,6 +359,16 @@ private struct SeededDetailRNG {
         state = state &* 6364136223846793005 &+ 1442695040888963407
         return CGFloat((state >> 33)) / CGFloat(UInt32.max)
     }
+}
+
+// MARK: - Share Sheet
+
+private struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 // MARK: - Stat Pill

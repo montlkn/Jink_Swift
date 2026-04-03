@@ -9,6 +9,8 @@ final class AppState {
     var isReady: Bool = false
     var aestheticProfile: AestheticProfile? = nil
     var passportRefreshTrigger: Int = 0
+    var featuredBuilding: Building? = nil
+    var featuredBuildingDate: Date? = nil
 
     init() {
         PostHogService.shared.capture("app_opened")

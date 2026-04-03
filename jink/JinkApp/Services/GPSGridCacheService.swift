@@ -2,6 +2,10 @@ import Foundation
 import CoreLocation
 import Supabase
 
+struct NearbyResponse: Decodable, Sendable {
+    let bin: String
+}
+
 @Observable
 final class GPSGridCacheService {
     static let shared = GPSGridCacheService()
@@ -14,25 +18,51 @@ final class GPSGridCacheService {
     func initialize(lat: Double, lng: Double) async {
         guard shouldRefresh(lat: lat, lng: lng) else { return }
 
-        // Query: buildings_full_merge_scanning with bounding box ±0.002° (~220m).
-        // Uses SupabaseService.shared.buildingsClient. Stores up to 200 buildings in memory dict keyed by BIN.
-        let minLat = lat - 0.002
-        let maxLat = lat + 0.002
-        let minLng = lng - 0.002
-        let maxLng = lng + 0.002
-
         do {
             let fields = "bin, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile"
-            let results: [Building] = try await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select(fields)
-                .gte("geocoded_lat", value: minLat)
-                .lte("geocoded_lat", value: maxLat)
-                .gte("geocoded_lng", value: minLng)
-                .lte("geocoded_lng", value: maxLng)
-                .limit(200)
-                .execute()
-                .value
+            var results: [Building] = []
+            
+            let params: [String: AnyJSON] = [
+                "lat": .double(lat),
+                "lng": .double(lng),
+                "radius_km": .double(0.3),
+                "max_results": .integer(200)
+            ]
+            
+            do {
+                // Try PostGIS RPC first
+                let nearbyRows: [NearbyResponse] = try await SupabaseService.shared.buildingsClient
+                    .rpc("nearby_buildings", params: params)
+                    .execute()
+                    .value
+                
+                let bins = nearbyRows.map { $0.bin }
+                if !bins.isEmpty {
+                    results = try await SupabaseService.shared.buildingsClient
+                        .from("buildings_full_merge_scanning")
+                        .select(fields)
+                        .in("bin", values: bins)
+                        .execute()
+                        .value
+                }
+            } catch {
+                print("[GPSGridCacheService] RPC failed, falling back to bounding box: \(error.localizedDescription)")
+                let minLat = lat - 0.002
+                let maxLat = lat + 0.002
+                let minLng = lng - 0.002
+                let maxLng = lng + 0.002
+                
+                results = try await SupabaseService.shared.buildingsClient
+                    .from("buildings_full_merge_scanning")
+                    .select(fields)
+                    .gte("geocoded_lat", value: String(minLat))
+                    .lte("geocoded_lat", value: String(maxLat))
+                    .gte("geocoded_lng", value: String(minLng))
+                    .lte("geocoded_lng", value: String(maxLng))
+                    .limit(200)
+                    .execute()
+                    .value
+            }
 
             mergeBuildings(results)
             self.cacheCenter = CLLocationCoordinate2D(latitude: lat, longitude: lng)

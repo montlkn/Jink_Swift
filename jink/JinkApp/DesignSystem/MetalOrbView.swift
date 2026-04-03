@@ -277,7 +277,7 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             // Smooth gyro with exponential moving average to prevent snapping
             let rawTilt = SIMD2<Float>(
                 Float(m.gravity.x) * 0.6,
-                Float(m.gravity.y) * 0.6
+                Float(m.gravity.y + 0.6) * 0.6
             )
             let lerp: Float = 0.08
             tilt = tilt + (rawTilt - tilt) * lerp

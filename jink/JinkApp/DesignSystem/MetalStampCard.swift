@@ -579,7 +579,7 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
 
     func draw(in view: MTKView) {
         if let m = motionManager.deviceMotion {
-            let rawTilt = SIMD2<Float>(Float(m.gravity.x) * 0.6, Float(m.gravity.y) * 0.6)
+            let rawTilt = SIMD2<Float>(Float(m.gravity.x) * 0.6, Float(m.gravity.y + 0.6) * 0.6)
             let lerp: Float = 0.08
             tilt = tilt + (rawTilt - tilt) * lerp
         }

@@ -58,6 +58,6 @@ struct ScannedBuilding: Identifiable {
     var displayName: String {
         if let n = name, !n.isEmpty, n != "0" { return n }
         if let a = address, !a.isEmpty { return a }
-        return "Unknown Building"
+        return "Building \(bin)"
     }
 }

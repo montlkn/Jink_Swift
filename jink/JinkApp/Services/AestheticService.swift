@@ -9,6 +9,7 @@ struct AestheticEventPayload: Encodable, Sendable {
     let payload: [String: String]
     let aestheticVector: [String: Double]?
     let baseWeight: Double
+    let finalWeight: Double
     let eventTimestamp: String
 
     enum CodingKeys: String, CodingKey {
@@ -17,8 +18,9 @@ struct AestheticEventPayload: Encodable, Sendable {
         case eventSubtype = "event_subtype"
         case buildingBbl = "building_bbl"
         case payload
-        case aestheticVector = "building_aesthetic_profile"
+        case aestheticVector = "aesthetic_vector"
         case baseWeight = "base_weight"
+        case finalWeight = "final_weight"
         case eventTimestamp = "event_timestamp"
     }
 }
@@ -26,30 +28,6 @@ struct AestheticEventPayload: Encodable, Sendable {
 final class AestheticService {
     static let shared = AestheticService()
     private init() {}
-
-    func insertEvent(
-        userId: String,
-        eventType: String,
-        buildingBbl: String?,
-        aestheticVector: [String: Double]?,
-        subtype: String? = nil,
-        baseWeight: Double = 1.0
-    ) async throws {
-        let event = AestheticEventPayload(
-            userId: userId,
-            eventType: eventType,
-            eventSubtype: subtype,
-            buildingBbl: buildingBbl.map { String($0.prefix(10)) },
-            payload: [:],
-            aestheticVector: aestheticVector,
-            baseWeight: baseWeight,
-            eventTimestamp: ISO8601DateFormatter().string(from: Date())
-        )
-        try await SupabaseService.shared.client
-            .from("user_aesthetic_events")
-            .insert(event)
-            .execute()
-    }
 
     /// Drains unprocessed aesthetic events via RPC, then fetches the updated profile.
     /// Returns nil if the RPC fails or no profile exists yet.
@@ -83,14 +61,40 @@ final class AestheticService {
         aestheticVector: [String: Double]?,
         subtype: String? = nil
     ) async throws {
+        
+        let type: String
+        let weight: Double
+        
+        switch subtype {
+        case "like": 
+            type = "building_like"
+            weight = 6.0
+        case "save":
+            type = "building_save"
+            weight = 7.0
+        case "dislike", "unlike": 
+            type = "building_unlike"
+            weight = -3.0
+        case "dwell": 
+            type = "dwell_time_15s"
+            weight = 2.0
+        case "walk_scan":
+            type = "building_scan"
+            weight = 3.0 // repeat scan
+        default: 
+            type = "building_scan"
+            weight = 10.0 // first time scan
+        }
+
         let event = AestheticEventPayload(
             userId: userId,
-            eventType: "building_scan",
+            eventType: type,
             eventSubtype: subtype,
             buildingBbl: buildingBbl.map { String($0.prefix(10)) },
             payload: [:],
             aestheticVector: aestheticVector,
-            baseWeight: 1.0,
+            baseWeight: weight,
+            finalWeight: weight,
             eventTimestamp: ISO8601DateFormatter().string(from: Date())
         )
 

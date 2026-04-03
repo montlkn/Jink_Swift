@@ -30,6 +30,7 @@
 		5592A82D2F4D4ADF006AD44E /* SupabaseService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A8262F4D4ADF006AD44E /* SupabaseService.swift */; };
 		PH001001PH001001PH001001 /* PostHogService.swift in Sources */ = {isa = PBXBuildFile; fileRef = PH001002PH001002PH001002 /* PostHogService.swift */; };
 		EH001001EH001001EH001001 /* ErrorHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = EH001002EH001002EH001002 /* ErrorHelpers.swift */; };
+		FL001001FL001001FL001001 /* FeaturedLandmarkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FL001002FL001002FL001002 /* FeaturedLandmarkView.swift */; };
 		5592A82E2F4D4ADF006AD44E /* PassportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A8102F4D4ADF006AD44E /* PassportView.swift */; };
 		5592A82F2F4D4ADF006AD44E /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A8072F4D4ADF006AD44E /* AppState.swift */; };
 		FE001001FE001001FE001001 /* ShakeDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC001001DD001001DD001001 /* ShakeDetector.swift */; };
@@ -175,6 +176,7 @@
 		5592A80E2F4D4ADF006AD44E /* AuthViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthViewModel.swift; sourceTree = "<group>"; };
 		5592A8102F4D4ADF006AD44E /* PassportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassportView.swift; sourceTree = "<group>"; };
 		5592A8112F4D4ADF006AD44E /* PassportViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassportViewModel.swift; sourceTree = "<group>"; };
+		FL001002FL001002FL001002 /* FeaturedLandmarkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeaturedLandmarkView.swift; sourceTree = "<group>"; };
 		5592A8142F4D4ADF006AD44E /* ScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanView.swift; sourceTree = "<group>"; };
 		5592A8152F4D4ADF006AD44E /* ScanViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanViewModel.swift; sourceTree = "<group>"; };
 		5592A8172F4D4ADF006AD44E /* WalkNavView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalkNavView.swift; sourceTree = "<group>"; };
@@ -393,6 +395,7 @@
 			children = (
 				5592A8102F4D4ADF006AD44E /* PassportView.swift */,
 				5592A8112F4D4ADF006AD44E /* PassportViewModel.swift */,
+				FL001002FL001002FL001002 /* FeaturedLandmarkView.swift */,
 			);
 			path = Passport;
 			sourceTree = "<group>";
@@ -783,6 +786,7 @@
 				5592A82D2F4D4ADF006AD44E /* SupabaseService.swift in Sources */,
 				PH001001PH001001PH001001 /* PostHogService.swift in Sources */,
 				5592A82E2F4D4ADF006AD44E /* PassportView.swift in Sources */,
+				FL001001FL001001FL001001 /* FeaturedLandmarkView.swift in Sources */,
 				5592A82F2F4D4ADF006AD44E /* AppState.swift in Sources */,
 				EH001001EH001001EH001001 /* ErrorHelpers.swift in Sources */,
 				FE001001FE001001FE001001 /* ShakeDetector.swift in Sources */,

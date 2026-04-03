@@ -1,6 +1,10 @@
 -- Add indexes to Buildings DB for faster spatial queries
 -- Run this on the Buildings Supabase instance (NOT the App DB)
 
+-- Create index on bin for fast point-lookup and IN clauses
+CREATE INDEX IF NOT EXISTS idx_buildings_bin
+ON buildings_full_merge_scanning(bin);
+
 -- Create indexes on geocoded_lat and geocoded_lng for bounding box queries
 CREATE INDEX IF NOT EXISTS idx_buildings_geocoded_lat
 ON buildings_full_merge_scanning(geocoded_lat)

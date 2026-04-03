@@ -1,4 +1,5 @@
 import Foundation
+import Supabase
 
 // Unified list model for display (covers both hardcoded + stored lists)
 struct DisplayList: Identifiable, Hashable {
@@ -29,6 +30,8 @@ final class ListsViewModel {
     var newListName = ""
     var newListTagline = ""
     var newListMood = ""
+    var buildingSearchResults: [StoredBuilding] = []
+    var isSearching = false
 
     private let storage = ListStorageService.shared
 
@@ -85,5 +88,58 @@ final class ListsViewModel {
     func reorderBuildings(listId: String, orderedIds: [String]) {
         storage.updateOrder(listId: listId, buildingIds: orderedIds)
         load()
+    }
+
+    func searchBuildings(query: String) async {
+        guard query.count >= 1 else {
+            buildingSearchResults = []
+            return
+        }
+        isSearching = true
+        defer { isSearching = false }
+
+        struct BuildingSearchRow: Decodable {
+            let bin: String?
+            let buildingName: String?
+            let address: String?
+            enum CodingKeys: String, CodingKey {
+                case bin
+                case buildingName = "building_name"
+                case address
+            }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                if let binInt = try? c.decode(Int.self, forKey: .bin) {
+                    bin = String(binInt)
+                } else if let binDouble = try? c.decode(Double.self, forKey: .bin) {
+                    bin = String(Int(binDouble))
+                } else {
+                    bin = try? c.decode(String.self, forKey: .bin)
+                }
+                buildingName = try? c.decode(String.self, forKey: .buildingName)
+                address = try? c.decode(String.self, forKey: .address)
+            }
+        }
+
+        do {
+            let quoted = "\"*\(query)*\""
+            let rows: [BuildingSearchRow] = try await SupabaseService.shared.buildingsClient
+                .from("buildings_full_merge_scanning")
+                .select("bin, building_name, address")
+                .or("building_name.ilike.\(quoted),address.ilike.\(quoted)")
+                .limit(10)
+                .execute()
+                .value
+            buildingSearchResults = rows.compactMap { row in
+                guard let bin = row.bin, !bin.isEmpty else { return nil }
+                let name = row.buildingName.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }
+                let addr = row.address.flatMap { $0.isEmpty ? nil : $0 }
+                guard name != nil || addr != nil else { return nil }
+                return StoredBuilding(bin: bin, name: name ?? addr ?? bin, address: addr ?? "")
+            }
+        } catch {
+            print("[ListsViewModel] Building search error: \(error)")
+            buildingSearchResults = []
+        }
     }
 }

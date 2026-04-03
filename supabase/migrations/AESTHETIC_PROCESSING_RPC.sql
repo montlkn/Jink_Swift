@@ -97,7 +97,7 @@ BEGIN
         -- Weight the archetype contribution by event weight and building score
         IF v_style_score > 0 THEN
           v_score := COALESCE((v_raw_scores->>v_archetype)::DOUBLE PRECISION, 0);
-          v_score := v_score + (v_style_score * v_events.final_weight);
+          v_score := v_score + (v_style_score * COALESCE(v_events.final_weight, v_events.base_weight * COALESCE(v_events.contextual_weight, 1.0), 1.0));
           v_raw_scores := jsonb_set(v_raw_scores, ARRAY[v_archetype], to_jsonb(v_score));
         END IF;
       END LOOP;

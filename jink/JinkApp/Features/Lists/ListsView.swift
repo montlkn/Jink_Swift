@@ -1,4 +1,5 @@
 import SwiftUI
+import Supabase
 
 struct ListsView: View {
     @State private var vm = ListsViewModel()
@@ -84,9 +85,19 @@ struct ListsView: View {
             CreateListSheet(vm: vm)
         }
         .navigationDestination(item: $selectedList) { list in
-            ListDetailView(list: list, vm: vm)
+            ListDetailView(listId: list.id, vm: vm)
         }
-        .onAppear { vm.load() }
+        .onAppear {
+            vm.load()
+            // Pre-warm buildingsClient TCP connection so search is fast
+            Task {
+                _ = try? await SupabaseService.shared.buildingsClient
+                    .from("buildings_full_merge_scanning")
+                    .select("bin")
+                    .limit(1)
+                    .execute()
+            }
+        }
     }
 
     private var emptyState: some View {

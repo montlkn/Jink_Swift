@@ -7,8 +7,8 @@ struct CommunityPost: Identifiable, Decodable {
     let userId: String
     let imageUrl: String
     let caption: String
-    let latitude: Double
-    let longitude: Double
+    let latitude: Double?
+    let longitude: Double?
     let buildingBbl: String?
     let createdAt: Date?
     let isFlagged: Bool
@@ -30,8 +30,8 @@ struct CommunityPost: Identifiable, Decodable {
         userId = try c.decode(String.self, forKey: .userId)
         imageUrl = try c.decode(String.self, forKey: .imageUrl)
         caption = try c.decode(String.self, forKey: .caption)
-        latitude = try c.decode(Double.self, forKey: .latitude)
-        longitude = try c.decode(Double.self, forKey: .longitude)
+        latitude = try c.decodeIfPresent(Double.self, forKey: .latitude)
+        longitude = try c.decodeIfPresent(Double.self, forKey: .longitude)
         buildingBbl = try c.decodeIfPresent(String.self, forKey: .buildingBbl)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
         isFlagged = try c.decodeIfPresent(Bool.self, forKey: .isFlagged) ?? false
@@ -58,6 +58,28 @@ class CommunityPostService {
             .value
 
         return posts
+    }
+
+    /// Fetch posts created by a specific user (for passport contributions view)
+    func fetchUserPosts(userId: String) async throws -> [CommunityPost] {
+        let posts: [CommunityPost] = try await SupabaseService.shared.client
+            .from("community_posts")
+            .select("id, user_id, image_url, caption, latitude, longitude, building_bbl, created_at, is_flagged")
+            .eq("user_id", value: userId)
+            .order("created_at", ascending: false)
+            .limit(20)
+            .execute()
+            .value
+        return posts
+    }
+
+    /// Delete a community post (removes from DB and community map)
+    func deletePost(id: String) async throws {
+        try await SupabaseService.shared.client
+            .from("community_posts")
+            .delete()
+            .eq("id", value: id)
+            .execute()
     }
 
     /// Flag a community post as inappropriate

@@ -26,6 +26,11 @@ final class ProgressService {
         } else {
             print("[ProgressService] Skipped XP — already scanned bin=\(bin)")
         }
+        
+        // 2b. Award Daily Featured Bonus (even if already scanned before, but only once per day?)
+        // Let's award it every time they scan the featured building today, or just once?
+        // Usually, quest-like bonuses are once per day.
+        await checkAndAwardDailyFeaturedBonus(userId: userId, bin: bin)
 
         // 3. Update daily streak
         await callRPC("update_daily_streak", params: [
@@ -33,7 +38,7 @@ final class ProgressService {
         ])
 
         // 4. Check achievements client-side
-        await checkAndAwardAchievements(userId: userId)
+        await checkAndAwardAchievements(userId: userId, triggerBin: bin.isEmpty ? nil : bin)
 
         // 5. Recalculate aesthetic profile
         await callRPC("process_aesthetic_events_for_user", params: [
@@ -107,11 +112,11 @@ final class ProgressService {
     /// Public entry point for retroactive achievement check. Returns number of newly awarded achievements.
     @discardableResult
     func checkAndAwardAchievementsPublic(userId: String) async -> Int {
-        return await checkAndAwardAchievements(userId: userId)
+        return await checkAndAwardAchievements(userId: userId, triggerBin: nil)
     }
 
     /// Client-side achievement check since scans and achievements are on different DBs. Returns count of newly awarded.
-    private func checkAndAwardAchievements(userId: String) async -> Int {
+    private func checkAndAwardAchievements(userId: String, triggerBin: String?) async -> Int {
         var newlyAwarded = 0
         do {
             // Count scans from buildings Supabase
@@ -195,7 +200,7 @@ final class ProgressService {
 
                     // Award stamp if linked
                     if let slug = def.stamp_slug, !slug.isEmpty {
-                        await awardStampBySlug(userId: userId, slug: slug, sourceId: def.id)
+                        await awardStampBySlug(userId: userId, slug: slug, sourceId: def.id, bin: triggerBin)
                     }
 
                     // Award XP for achievement
@@ -214,9 +219,8 @@ final class ProgressService {
         return newlyAwarded
     }
 
-    private func awardStampBySlug(userId: String, slug: String, sourceId: FlexId) async {
+    private func awardStampBySlug(userId: String, slug: String, sourceId: FlexId, bin: String?) async {
         do {
-            // stamps_def.id may be bigint or UUID
             let response = try await SupabaseService.shared.client
                 .from("stamps_def")
                 .select("id")
@@ -229,18 +233,72 @@ final class ProgressService {
                 return
             }
 
+            var metadata: AnyJSON = .object([:])
+            if let bin {
+                metadata = .object(["bin": .string(bin)])
+            }
+
             try await SupabaseService.shared.client
                 .from("user_stamps")
                 .insert([
                     "user_id": AnyJSON.string(userId),
                     "stamp_id": stampId.jsonValue,
                     "source_type": AnyJSON.string("achievement_unlock"),
-                    "source_id": sourceId.jsonValue
+                    "source_id": sourceId.jsonValue,
+                    "metadata": metadata
                 ])
                 .execute()
-            print("[ProgressService] ✅ Awarded stamp: \(slug)")
+            print("[ProgressService] ✅ Awarded stamp: \(slug), bin=\(bin ?? "nil")")
         } catch {
             print("[ProgressService] ❌ awardStampBySlug failed for '\(slug)': \(error)")
+        }
+    }
+
+    private func checkAndAwardDailyFeaturedBonus(userId: String, bin: String) async {
+        guard !bin.isEmpty else { return }
+        
+        do {
+            // 1. Fetch the list of possible daily buildings (matches ViewModel logic)
+            let fields = "bin"
+            let rows: [Building] = try await SupabaseService.shared.buildingsClient
+                .from("buildings_full_merge_scanning")
+                .select(fields)
+                .not("storytelling", operator: .is, value: "null")
+                .limit(50)
+                .execute()
+                .value
+            
+            guard !rows.isEmpty else { return }
+            
+            // 2. Determine daily BIN
+            let dayOfYear = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 0
+            let index = dayOfYear % rows.count
+            let dailyBin = rows[index].bin.replacingOccurrences(of: ".0", with: "")
+            
+            // 3. Check for match
+            if bin.replacingOccurrences(of: ".0", with: "") == dailyBin {
+                // 4. Check if already awarded TODAY (prevent spam)
+                let today = ISO8601DateFormatter().string(from: Calendar.current.startOfDay(for: Date()))
+                let check: [AnyJSON]? = try? await SupabaseService.shared.client
+                    .from("xp_transactions")
+                    .select("id")
+                    .eq("user_id", value: userId)
+                    .eq("reason", value: "daily_featured_bonus")
+                    .gte("created_at", value: today)
+                    .execute()
+                    .value
+                
+                if check?.isEmpty ?? true {
+                    await callRPC("award_xp", params: [
+                        "p_user_id": AnyJSON.string(userId),
+                        "p_amount": AnyJSON.integer(50),
+                        "p_reason": AnyJSON.string("daily_featured_bonus")
+                    ])
+                    print("[ProgressService] ✅ Awarded Daily Featured Bonus! (+50 XP)")
+                }
+            }
+        } catch {
+            print("[ProgressService] checkAndAwardDailyFeaturedBonus error: \(error)")
         }
     }
 

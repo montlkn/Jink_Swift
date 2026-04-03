@@ -30,6 +30,126 @@ struct AchievementDefinition: Identifiable {
     let icon: String
     let isMissable: Bool
     let verificationText: String?
+    let conditionType: String?
+    let conditionValue: [String: String]?  // jsonb decoded as string map
+
+    init(id: String, title: String, description: String, xpReward: Int, icon: String, isMissable: Bool, verificationText: String? = nil, conditionType: String? = nil, conditionValue: [String: String]? = nil) {
+        self.id = id; self.title = title; self.description = description; self.xpReward = xpReward
+        self.icon = icon; self.isMissable = isMissable; self.verificationText = verificationText
+        self.conditionType = conditionType; self.conditionValue = conditionValue
+    }
+
+    var requirementText: String {
+        guard let type = conditionType else {
+            // No condition type — try to infer from slug/title
+            return inferredRequirement ?? (description.isEmpty ? title : description)
+        }
+        let val = conditionValue ?? [:]
+        let min = val["min"] ?? ""
+        switch type {
+        case "scan_count":
+            return "Scan \(min) unique buildings"
+        case "style_explorer":
+            if let style = val["style"] {
+                return "Scan \(min) \(style) buildings"
+            }
+            // Infer style from slug or title
+            if let inferred = inferStyleFromId() {
+                return "Scan \(min.isEmpty ? "10" : min) \(inferred) buildings"
+            }
+            return "Scan \(min) buildings of a specific style"
+        case "daily_streak":
+            return "Maintain a \(min)-day daily streak"
+        case "walk_distance":
+            return "Walk \(min) km total"
+        case "walk_count":
+            return "Complete \(min) walks"
+        case "walk_duration":
+            return "Complete a walk lasting \(min)+ minutes"
+        case "unique_boroughs":
+            return "Scan buildings in \(min) NYC boroughs"
+        case "unique_neighborhoods":
+            return "Explore \(min) different neighborhoods"
+        case "contribution_count", "building_contributions":
+            return "Contribute data for \(min) buildings"
+        case "photo_contributions":
+            return "Submit \(min) building photos"
+        case "early_bird", "dawn_completion":
+            if let hour = val["hour"] {
+                return "Scan a building before \(hour):00am"
+            }
+            return "Scan a building in the early morning"
+        case "late_completion":
+            if let hour = val["hour"] {
+                return "Scan a building after \(hour):00pm"
+            }
+            return "Scan a building late at night"
+        case "first_scan":
+            return "Scan your first building"
+        case "achievement_count":
+            return "Unlock \(min) achievements"
+        case "stamp_count":
+            return "Collect \(min) stamps"
+        case "visas_earned":
+            return "Earn \(min) visas"
+        case "quests_completed":
+            return "Complete \(min) quests"
+        case "reviews_submitted":
+            return "Submit \(min) reviews"
+        case "reviews_verified":
+            return "Have \(min) of your reviews verified by the community"
+        case "review_upvotes":
+            return "Get \(min) upvotes on your reviews"
+        case "shared_walk_completed":
+            return "Complete a shared walk with another user"
+        case "successful_referrals":
+            return "Refer \(min) friend(s) to Jink"
+        case "walks_published":
+            return "Publish \(min) walk(s)"
+        case "perfect_week":
+            return "Scan a building every day for 7 days straight"
+        default:
+            return inferredRequirement ?? (description.isEmpty ? title : description)
+        }
+    }
+
+    /// Infer style name from slug/title for style_explorer achievements
+    private func inferStyleFromId() -> String? {
+        let slug = id.lowercased()
+        if slug.contains("art_deco") || slug.contains("deco") { return "Art Deco" }
+        if slug.contains("gothic") { return "Gothic Revival" }
+        if slug.contains("modern") { return "Modernist" }
+        if slug.contains("brutalist") { return "Brutalist" }
+        if slug.contains("beaux") { return "Beaux-Arts" }
+        if slug.contains("renaissance") { return "Renaissance Revival" }
+        if slug.contains("colonial") { return "Colonial" }
+        if slug.contains("romanesque") { return "Romanesque" }
+        if slug.contains("tudor") { return "Tudor" }
+        if slug.contains("victorian") { return "Victorian" }
+        if slug.contains("neo_classical") || slug.contains("neoclassical") { return "Neo-Classical" }
+        // Try from title
+        let titleLower = title.lowercased()
+        if titleLower.contains("art deco") { return "Art Deco" }
+        if titleLower.contains("gothic") { return "Gothic Revival" }
+        if titleLower.contains("modern") { return "Modernist" }
+        if titleLower.contains("brutalist") { return "Brutalist" }
+        if titleLower.contains("beaux") { return "Beaux-Arts" }
+        return nil
+    }
+
+    /// Last-resort inferred requirement from slug patterns
+    private var inferredRequirement: String? {
+        let slug = id.lowercased()
+        if slug.contains("first_scan") { return "Scan your first building" }
+        if slug.contains("master") || slug.contains("style_explorer") {
+            if let style = inferStyleFromId() { return "Scan 10 \(style) buildings" }
+        }
+        if slug.contains("scan") { return "Scan buildings to earn this achievement" }
+        if slug.contains("walk") { return "Complete walks to earn this achievement" }
+        if slug.contains("streak") { return "Maintain a scanning streak" }
+        if slug.contains("dawn") || slug.contains("early") { return "Scan a building in the early morning" }
+        return nil
+    }
 }
 
 

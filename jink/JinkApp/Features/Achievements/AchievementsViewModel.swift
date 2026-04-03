@@ -28,10 +28,34 @@ final class AchievementsViewModel {
                 let title: String
                 let description: String?
                 let xp_reward: Int
+                let condition_type: String?
+                let condition_value: ConditionValue?
+
+                struct ConditionValue: Decodable {
+                    let min: AnyCodableInt?
+                    let style: String?
+                    let hour: AnyCodableInt?
+
+                    var asStringMap: [String: String] {
+                        var m: [String: String] = [:]
+                        if let min { m["min"] = min.stringValue }
+                        if let style { m["style"] = style }
+                        if let hour { m["hour"] = hour.stringValue }
+                        return m
+                    }
+
+                    enum CodingKeys: String, CodingKey { case min, style, hour }
+                    init(from decoder: Decoder) throws {
+                        let c = try decoder.container(keyedBy: CodingKeys.self)
+                        min = try? c.decodeIfPresent(AnyCodableInt.self, forKey: .min)
+                        style = try? c.decodeIfPresent(String.self, forKey: .style)
+                        hour = try? c.decodeIfPresent(AnyCodableInt.self, forKey: .hour)
+                    }
+                }
             }
             let defsResponse = try await SupabaseService.shared.client
                 .from("achievements_def")
-                .select("id, slug, title, description, xp_reward")
+                .select("id, slug, title, description, xp_reward, condition_type, condition_value")
                 .execute()
             let defs = try JSONDecoder().decode([AchDef].self, from: defsResponse.data)
 
@@ -60,7 +84,9 @@ final class AchievementsViewModel {
                     xpReward: def.xp_reward,
                     icon: clientDef?.icon ?? "star.fill",
                     isMissable: clientDef?.isMissable ?? false,
-                    verificationText: clientDef?.verificationText
+                    verificationText: clientDef?.verificationText,
+                    conditionType: def.condition_type,
+                    conditionValue: def.condition_value?.asStringMap
                 )
                 return AchievementWithStatus(
                     id: def.id.stringValue,
@@ -78,6 +104,23 @@ final class AchievementsViewModel {
             errorMessage = error.localizedDescription
             print("[AchievementsViewModel] Error: \(error)")
         }
+    }
+}
+
+/// Decodes Int or Double from JSON (condition_value min/hour can be either)
+enum AnyCodableInt: Decodable {
+    case int(Int)
+    case double(Double)
+    var stringValue: String {
+        switch self {
+        case .int(let v): return String(v)
+        case .double(let v): return String(Int(v))
+        }
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let i = try? c.decode(Int.self) { self = .int(i) }
+        else { self = .double(try c.decode(Double.self)) }
     }
 }
 

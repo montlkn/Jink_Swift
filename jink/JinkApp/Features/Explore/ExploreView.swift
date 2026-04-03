@@ -16,11 +16,13 @@ struct ExploreView: View {
     @State private var lastLoadCenter: CLLocationCoordinate2D? = nil
     @State private var showSearchHere = false
     @State private var searchText = ""
+    @State private var liveSearchText = ""
     @State private var mapItems: [MapItem] = []
     @State private var lastClusteredSpan: MKCoordinateSpan = MKCoordinateSpan(latitudeDelta: 0, longitudeDelta: 0)
     @State private var communityPosts: [CommunityPost] = []
     @State private var selectedPost: CommunityPost? = nil
     @State private var showCommunityPosts = true
+    @State private var searchDebounceTask: Task<Void, Never>? = nil
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -51,12 +53,14 @@ struct ExploreView: View {
                 // Community post pins
                 if showCommunityPosts {
                     ForEach(communityPosts) { post in
-                        let coord = CLLocationCoordinate2D(latitude: post.latitude, longitude: post.longitude)
-                        Annotation("", coordinate: coord) {
-                            CommunityPostPin(post: post)
-                                .onTapGesture { selectedPost = post }
+                        if let lat = post.latitude, let lng = post.longitude {
+                            let coord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                            Annotation("", coordinate: coord) {
+                                CommunityPostPin(post: post)
+                                    .onTapGesture { selectedPost = post }
+                            }
+                            .annotationTitles(.hidden)
                         }
-                        .annotationTitles(.hidden)
                     }
                 }
             }
@@ -70,57 +74,159 @@ struct ExploreView: View {
             .onChange(of: region.span.latitudeDelta) { _, _ in recomputeMapItems() }
             .onChange(of: vm.buildings.count) { _, _ in recomputeMapItems() }
             .onChange(of: vm.searchResults.count) { _, _ in recomputeMapItems() }
-            .mapControls { MapUserLocationButton(); MapCompass() }
+            .mapControls { MapCompass() }
+
+            // Top gradient banner (de-emphasizes Apple attribution at bottom via visual weight at top)
+            VStack(spacing: 0) {
+                LinearGradient(
+                    colors: [Color(.systemBackground).opacity(0.72), .clear],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: 160)
+                .allowsHitTesting(false)
+                Spacer()
+            }
 
             VStack(spacing: 0) {
                 // TOP BAR
-                HStack(alignment: .top) {
-                    Spacer().frame(width: 80)
-                    Spacer()
-                    if showSearchHere || vm.isLoading {
-                        Button {
-                            guard !vm.isLoading else { return }
-                            Task {
-                                showSearchHere = false
-                                let coord = region.center
-                                lastLoadCenter = coord
-                                let userId = appState.currentUser?.id.uuidString
-                                await vm.load(near: coord, userId: userId)
+                VStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        ExploreSearchBar(searchText: $searchText, onSearch: {
+                            guard !searchText.isEmpty else {
+                                vm.searchResults = []
+                                vm.searchSuggestions = []
+                                liveSearchText = ""
+                                return
                             }
-                        } label: {
-                            HStack(spacing: 6) {
-                                if vm.isLoading {
-                                    ProgressView().scaleEffect(0.7).tint(.primary)
-                                    Text("Searching…").font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary)
-                                } else {
-                                    Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold))
-                                    Text("Search this area").font(.system(size: 14, weight: .semibold))
+                            liveSearchText = searchText
+                            Task {
+                                vm.searchSuggestions = []
+                                await vm.search(query: searchText, center: region.center)
+                                if let first = vm.searchResults.first, let lat = first.latitude, let lng = first.longitude {
+                                    withAnimation {
+                                        region.center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                                        region.span = MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
+                                    }
                                 }
                             }
-                            .foregroundStyle(showSearchHere ? .white : .primary)
-                            .padding(.horizontal, 16).padding(.vertical, 10)
-                            .background(showSearchHere ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
-                            .shadow(color: .black.opacity(0.15), radius: 6, x: 0, y: 2)
+                        }, onTextChange: { newValue in
+                            liveSearchText = newValue
+                            searchDebounceTask?.cancel()
+                            if newValue.isEmpty {
+                                vm.searchSuggestions = []
+                                vm.searchResults = []
+                                return
+                            }
+                            searchDebounceTask = Task {
+                                try? await Task.sleep(nanoseconds: 300_000_000)
+                                guard !Task.isCancelled else { return }
+                                await vm.quickSearch(query: newValue)
+                            }
+                        })
+
+                        HStack(spacing: 10) {
+                            Button {
+                                showCommunityPosts.toggle()
+                            } label: {
+                                Image(systemName: "lightbulb.fill")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(showCommunityPosts ? .yellow : .secondary)
+                                    .frame(width: 44, height: 44)
+                                    .background(.regularMaterial, in: Circle())
+                                    .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                            }
+                            DismissButton()
+                                .accessibilityLabel("Close map")
                         }
-                        .transition(.scale.combined(with: .opacity).animation(.spring(response: 0.3, dampingFraction: 0.7)))
                     }
-                    Spacer()
-                    HStack(spacing: 8) {
-                        Button {
-                            showCommunityPosts.toggle()
-                        } label: {
-                            Image(systemName: "lightbulb.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(showCommunityPosts ? .yellow : .secondary)
-                                .frame(width: 36, height: 36)
-                                .background(.regularMaterial, in: Circle())
-                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                    .padding(.horizontal, 16).padding(.top, 52)
+
+                    // Prediction dropdown
+                    if !vm.searchSuggestions.isEmpty && !liveSearchText.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(vm.searchSuggestions.prefix(6)) { building in
+                                Button {
+                                    searchText = building.name ?? building.address ?? ""
+                                    vm.searchSuggestions = []
+                                    if let lat = building.latitude, let lng = building.longitude {
+                                        withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
+                                            region.center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                                            region.span = MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
+                                        }
+                                        vm.selectedBuilding = building
+                                    }
+                                    Task {
+                                        await vm.search(query: searchText, center: region.center)
+                                    }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "building.2")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(.secondary)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(building.name ?? "Building")
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                            if let style = building.style ?? building.primaryAesthetic {
+                                                Text(style)
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        Spacer()
+                                        Image(systemName: "arrow.up.left")
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 10)
+                                }
+                                .buttonStyle(.plain)
+
+                                if building.id != vm.searchSuggestions.prefix(6).last?.id {
+                                    Divider().padding(.leading, 42)
+                                }
+                            }
                         }
-                        DismissButton()
-                            .accessibilityLabel("Close map")
-                    }.frame(width: 80, alignment: .trailing)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
                 }
-                .padding(.horizontal, 16).padding(.top, 60)
+
+                // Search Here button floating below strip
+                if showSearchHere || vm.isLoading {
+                    Button {
+                        guard !vm.isLoading else { return }
+                        Task {
+                            showSearchHere = false
+                            let coord = region.center
+                            lastLoadCenter = coord
+                            let userId = appState.currentUser?.id.uuidString
+                            await vm.load(near: coord, userId: userId)
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if vm.isLoading {
+                                ProgressView().scaleEffect(0.7).tint(.primary)
+                                Text("Searching…").font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary)
+                            } else {
+                                Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold))
+                                Text("Search this area").font(.system(size: 14, weight: .semibold))
+                            }
+                        }
+                        .foregroundStyle(showSearchHere ? .white : .primary)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(showSearchHere ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
+                        .shadow(color: .black.opacity(0.15), radius: 6, x: 0, y: 2)
+                    }
+                    .padding(.top, 12)
+                    .transition(.scale.combined(with: .opacity).animation(.spring(response: 0.3, dampingFraction: 0.7)))
+                }
 
                 // GPS / location banner
                 if locationService.location == nil {
@@ -133,7 +239,7 @@ struct ExploreView: View {
                 }
 
                 Spacer()
-                
+
                 // BOTTOM AREA
                 VStack(spacing: 12) {
                     if !vm.searchResults.isEmpty && !searchText.isEmpty {
@@ -151,27 +257,15 @@ struct ExploreView: View {
                         }
                     }
                     .padding(.horizontal, 16)
-                    
-                    ExploreSearchBar(searchText: $searchText) {
-                        guard !searchText.isEmpty else { vm.searchResults = []; return }
-                        Task {
-                            await vm.search(query: searchText, center: region.center)
-                            if let first = vm.searchResults.first, let lat = first.latitude, let lng = first.longitude {
-                                withAnimation {
-                                    region.center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-                                    region.span = MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
-                                }
-                            }
-                        }
-                    }
                 }
                 .padding(.bottom, 20)
             }
         }
+
         .sheet(item: $vm.selectedBuilding) { b in
             BuildingDetailSheet(building: b, vm: vm)
-                .presentationDetents([PresentationDetent.height(700)])
-                .presentationDragIndicator(Visibility.visible)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .sheet(item: $selectedPost) { post in
             CommunityPostDetailSheet(post: post)
@@ -232,9 +326,9 @@ private struct DismissButton: View {
     var body: some View {
         Button { dismiss() } label: {
             Image(systemName: "xmark")
-                .font(.system(size: 14, weight: .bold))
+                .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(.primary)
-                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
                 .background(.regularMaterial, in: Circle())
                 .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
         }

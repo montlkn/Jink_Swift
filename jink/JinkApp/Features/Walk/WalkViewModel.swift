@@ -3,6 +3,7 @@ import UIKit
 import CoreLocation
 import MapKit
 import Supabase
+import SwiftUI
 
 // MARK: - BuildingStop
 
@@ -332,7 +333,6 @@ final class WalkViewModel {
             currentStepIndex = 0
             // Reset map reveal for new stop
             mapRevealedForStopId = nil
-            mapSnapshotImage = nil
             mapRevealError = nil
             // Check cache before clearing so there's no flash of empty state
             if let stop = currentStop, let cached = insightCache[stop.id] {
@@ -403,20 +403,73 @@ final class WalkViewModel {
             return
         }
 
-        // Capture a static map snapshot
+        // Snapshot options
         let options = MKMapSnapshotter.Options()
-        options.region = MKCoordinateRegion(
-            center: stop.coordinate,
-            span: MKCoordinateSpan(latitudeDelta: 0.004, longitudeDelta: 0.004)
-        )
-        options.size = CGSize(width: 380, height: 320)
+        options.size = CGSize(width: 380, height: 280)
         options.mapType = .standard
         options.pointOfInterestFilter = .excludingAll
+
+        // Calculate region to fit both user and building
+        if let userLoc = currentLocation {
+            let uCoord = userLoc
+            let sCoord = stop.coordinate
+            
+            let minLat = min(uCoord.latitude, sCoord.latitude)
+            let maxLat = max(uCoord.latitude, sCoord.latitude)
+            let minLng = min(uCoord.longitude, sCoord.longitude)
+            let maxLng = max(uCoord.longitude, sCoord.longitude)
+            
+            let center = CLLocationCoordinate2D(
+                latitude: (minLat + maxLat) / 2.0,
+                longitude: (minLng + maxLng) / 2.0
+            )
+            // Add padding (at least 2x the distance)
+            let latDelta = Swift.max(abs(maxLat - minLat) * 2.2, 0.003)
+            let lngDelta = Swift.max(abs(maxLng - minLng) * 2.2, 0.003)
+            options.region = MKCoordinateRegion(center: center, span: MKCoordinateSpan(latitudeDelta: latDelta, longitudeDelta: lngDelta))
+        } else {
+            options.region = MKCoordinateRegion(center: stop.coordinate, span: MKCoordinateSpan(latitudeDelta: 0.004, longitudeDelta: 0.004))
+        }
 
         let snapshotter = MKMapSnapshotter(options: options)
         do {
             let snapshot = try await snapshotter.start()
-            mapSnapshotImage = applyNolliFilter(to: snapshot.image)
+            let baseImage = applyNolliFilter(to: snapshot.image)
+            
+            // Draw markers onto the static image
+            let renderer = UIGraphicsImageRenderer(size: options.size)
+            let finalImage = renderer.image { context in
+                baseImage.draw(at: .zero)
+                
+                // Building point
+                let sPoint = snapshot.point(for: stop.coordinate)
+                context.cgContext.setFillColor(AppColors.accent.cgColor ?? UIColor.systemOrange.cgColor)
+                context.cgContext.fillEllipse(in: CGRect(x: sPoint.x - 6, y: sPoint.y - 6, width: 12, height: 12))
+                context.cgContext.setStrokeColor(UIColor.white.cgColor)
+                context.cgContext.strokeEllipse(in: CGRect(x: sPoint.x - 7, y: sPoint.y - 7, width: 14, height: 14))
+
+                // User point with bearing arrow
+                if let userLoc = currentLocation {
+                    let uPoint = snapshot.point(for: userLoc)
+                    context.cgContext.saveGState()
+                    context.cgContext.translateBy(x: uPoint.x, y: uPoint.y)
+                    context.cgContext.rotate(by: CGFloat((userHeading - 90) * .pi / 180.0))
+                    
+                    // Draw a simple arrow head
+                    let path = UIBezierPath()
+                    path.move(to: CGPoint(x: 10, y: 0))
+                    path.addLine(to: CGPoint(x: -8, y: -6))
+                    path.addLine(to: CGPoint(x: -4, y: 0))
+                    path.addLine(to: CGPoint(x: -8, y: 6))
+                    path.close()
+                    
+                    UIColor.systemBlue.setFill()
+                    path.fill()
+                    context.cgContext.restoreGState()
+                }
+            }
+            
+            mapSnapshotImage = finalImage
             mapRevealedForStopId = stop.id
         } catch {
             mapRevealError = "Couldn't load map"

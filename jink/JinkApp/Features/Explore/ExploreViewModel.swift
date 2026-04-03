@@ -13,6 +13,7 @@ private extension Double {
 final class ExploreViewModel {
     var buildings: [Building] = []
     var searchResults: [Building] = [] // Separate list for search results
+    var searchSuggestions: [Building] = [] // Lightweight predictions for as-you-type
     var selectedBuilding: Building? = nil
     var isLoading = false
     var userAestheticVector: [String: Double] = [:]
@@ -229,12 +230,13 @@ final class ExploreViewModel {
             
             let cleanQuery = query.trimmingCharacters(in: .whitespaces)
             let queryLower = cleanQuery.lowercased()
-            let wildcardSearch = "*\(cleanQuery)*"
+            // PostgREST .or() values with spaces/special chars must be double-quoted
+            let quoted = "\"*\(cleanQuery)*\""
             
             var results: [Building] = try await SupabaseService.shared.buildingsClient
                 .from(table)
                 .select(fields)
-                .or("building_name.ilike.\(wildcardSearch),address.ilike.\(wildcardSearch),style.ilike.\(wildcardSearch),primary_aesthetic.ilike.\(wildcardSearch),mat_prim.ilike.\(wildcardSearch),year_built.ilike.\(wildcardSearch)")
+                .or("building_name.ilike.\(quoted),address.ilike.\(quoted),style.ilike.\(quoted),primary_aesthetic.ilike.\(quoted)")
                 .limit(100)
                 .execute()
                 .value
@@ -290,8 +292,31 @@ final class ExploreViewModel {
 
             buildings = results
             searchResults = results
+            print("[ExploreViewModel] Search '\(query)' returned \(results.count) results")
         } catch {
             print("[ExploreViewModel]  Search error: \(error)")
+        }
+    }
+
+    /// Lightweight predictive search for as-you-type suggestions
+    func quickSearch(query: String) async {
+        guard query.count >= 2 else {
+            searchSuggestions = []
+            return
+        }
+        do {
+            let quoted = "\"*\(query)*\""
+            let results: [Building] = try await SupabaseService.shared.buildingsClient
+                .from("buildings_full_merge_scanning")
+                .select("bin, building_name, address, geocoded_lat, geocoded_lng, style, primary_aesthetic")
+                .or("building_name.ilike.\(quoted),address.ilike.\(quoted)")
+                .not("building_name", operator: .is, value: "null")
+                .limit(8)
+                .execute()
+                .value
+            searchSuggestions = results
+        } catch {
+            print("[ExploreViewModel] Quick search error: \(error)")
         }
     }
 

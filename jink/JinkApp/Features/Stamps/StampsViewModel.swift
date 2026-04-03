@@ -19,11 +19,12 @@ struct UserStamp: Identifiable {
     let stampId: String
     let issuedAt: Date?
     let sourceType: String?
+    let bin: String?   // building BIN stored in metadata.bin at award time
 }
 
 struct StampWithDefinition: Identifiable {
     let id: String
-    let userStamp: UserStamp
+    let userStamp: UserStamp?
     let definition: StampDefinition?
 
     var title: String { definition?.title ?? "Stamp" }
@@ -31,7 +32,9 @@ struct StampWithDefinition: Identifiable {
     var rarity: StampRarity { definition?.rarity ?? .common }
     var series: String { definition?.series ?? "building" }
     var stampSlug: String { definition?.slug ?? "" }
-    var earnedAt: Date? { userStamp.issuedAt }
+    var earnedAt: Date? { userStamp?.issuedAt }
+    var isUnlocked: Bool { userStamp != nil }
+    var bin: String? { userStamp?.bin }
 }
 
 @Observable
@@ -58,10 +61,19 @@ final class StampsViewModel {
                 let stamp_id: FlexId
                 let issued_at: String?
                 let source_type: String?
+                let metadata: [String: AnyCodable]?
+
+                struct AnyCodable: Decodable {
+                    let stringValue: String?
+                    init(from decoder: Decoder) throws {
+                        let c = try decoder.singleValueContainer()
+                        stringValue = try? c.decode(String.self)
+                    }
+                }
             }
             let response = try await SupabaseService.shared.client
                 .from("user_stamps")
-                .select("id, stamp_id, issued_at, source_type")
+                .select("id, stamp_id, issued_at, source_type, metadata")
                 .eq("user_id", value: userId)
                 .order("issued_at", ascending: false)
                 .execute()
@@ -74,7 +86,8 @@ final class StampsViewModel {
                     id: raw.id.stringValue,
                     stampId: raw.stamp_id.stringValue,
                     issuedAt: raw.issued_at.flatMap { iso.date(from: $0) },
-                    sourceType: raw.source_type
+                    sourceType: raw.source_type,
+                    bin: raw.metadata?["bin"]?.stringValue
                 )
             }
 
@@ -93,33 +106,35 @@ final class StampsViewModel {
                 .execute()
             let stampDefs = try JSONDecoder().decode([StampDefRow].self, from: defsResponse.data)
 
-            // Build definition map keyed by stamp def ID
+            // Build definition map keyed by stamp slug
             let hardcodedMap = Dictionary(
                 uniqueKeysWithValues: PassportContent.stampCollection.map { ($0.slug, $0) }
             )
-            var defById: [String: StampDefinition] = [:]
-            for row in stampDefs {
-                // Prefer DB data, fall back to hardcoded for any missing fields
-                let hardcoded = hardcodedMap[row.slug]
-                let rarity: StampRarity = StampRarity(rawValue: row.rarity ?? "") ?? hardcoded?.rarity ?? .common
-                let def = StampDefinition(
-                    id: row.id.stringValue,
-                    slug: row.slug,
-                    title: row.title ?? hardcoded?.title ?? row.slug.replacingOccurrences(of: "_", with: " ").capitalized,
-                    description: row.description ?? hardcoded?.description ?? "",
-                    rarity: rarity,
-                    series: row.series ?? hardcoded?.series ?? "achievement"
-                )
-                defById[row.id.stringValue] = def
-            }
 
-            stamps = userStamps.map { userStamp in
-                let def = defById[userStamp.stampId]
+            stamps = stampDefs.map { defRow in
+                let hardcoded = hardcodedMap[defRow.slug]
+                let rarity: StampRarity = StampRarity(rawValue: defRow.rarity ?? "") ?? hardcoded?.rarity ?? .common
+                let def = StampDefinition(
+                    id: defRow.id.stringValue,
+                    slug: defRow.slug,
+                    title: defRow.title ?? hardcoded?.title ?? defRow.slug.replacingOccurrences(of: "_", with: " ").capitalized,
+                    description: defRow.description ?? hardcoded?.description ?? "",
+                    rarity: rarity,
+                    series: defRow.series ?? hardcoded?.series ?? "achievement"
+                )
+                
+                let userStamp = userStamps.first { $0.stampId == defRow.id.stringValue }
+                
                 return StampWithDefinition(
-                    id: userStamp.id,
+                    id: defRow.id.stringValue,
                     userStamp: userStamp,
                     definition: def
                 )
+            }.sorted { a, b in
+                let aUnlocked = a.userStamp != nil
+                let bUnlocked = b.userStamp != nil
+                if aUnlocked != bUnlocked { return aUnlocked }
+                return a.title < b.title
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -154,6 +169,48 @@ final class StampsViewModel {
         if slug.contains("modern") { return "building.2.fill" }
         if slug.contains("brutalist") { return "square.stack.3d.up.fill" }
         return "mappin.circle.fill"
+    }
+
+    static func requirementText(for slug: String, description: String) -> String {
+        switch slug {
+        case "explorer": return "Scan your first building"
+        case "curious": return "Scan 10 unique buildings"
+        case "dedicated": return "Scan 50 unique buildings"
+        case "power_user": return "Scan 100 unique buildings"
+        case "power_scanner": return "Scan 250 unique buildings"
+        case "legend": return "Scan 500 unique buildings"
+        case "centurion": return "Scan 100 unique buildings"
+        case "consistent": return "Scan every day for 3 days in a row"
+        case "weekly_warrior": return "Maintain a 7-day scanning streak"
+        case "dedicated_explorer": return "Maintain a 14-day scanning streak"
+        case "monthly_master": return "Maintain a 30-day scanning streak"
+        case "creator": return "Contribute data or photos for buildings"
+        case "data_validator": return "Validate building data submitted by other users"
+        case "early_bird": return "Scan a building before 7:00 AM"
+        default:
+            // Style master slugs: art_deco_master, gothic_master, etc.
+            if slug.contains("art_deco") { return "Scan 10 Art Deco style buildings to master this architectural movement" }
+            if slug.contains("gothic") { return "Scan 10 Gothic Revival buildings to earn this stamp" }
+            if slug.contains("modern") { return "Scan 10 Modernist buildings to earn this stamp" }
+            if slug.contains("brutalist") { return "Scan 10 Brutalist buildings to earn this stamp" }
+            if slug.contains("beaux") { return "Scan 10 Beaux-Arts buildings to earn this stamp" }
+            if slug.contains("renaissance") { return "Scan 10 Renaissance Revival buildings to earn this stamp" }
+            if slug.contains("colonial") { return "Scan 10 Colonial style buildings to earn this stamp" }
+            if slug.contains("romanesque") { return "Scan 10 Romanesque buildings to earn this stamp" }
+            if slug.contains("neo_classical") || slug.contains("neoclassical") { return "Scan 10 Neo-Classical buildings to earn this stamp" }
+            if slug.contains("tudor") { return "Scan 10 Tudor style buildings to earn this stamp" }
+            if slug.contains("victorian") { return "Scan 10 Victorian buildings to earn this stamp" }
+            // Generic style master fallback
+            if slug.contains("master") {
+                let styleName = slug.replacingOccurrences(of: "_master", with: "")
+                    .replacingOccurrences(of: "_", with: " ").capitalized
+                return "Scan 10 \(styleName) style buildings"
+            }
+            if slug.contains("walk") { return "Complete a walk to earn this stamp" }
+            if slug.contains("quest") { return "Complete a quest to earn this stamp" }
+            if slug.contains("streak") { return "Maintain a daily scanning streak" }
+            return description.isEmpty ? "Explore the city to earn this stamp" : description
+        }
     }
 
     static func rarityIndex(for rarity: StampRarity) -> Int {

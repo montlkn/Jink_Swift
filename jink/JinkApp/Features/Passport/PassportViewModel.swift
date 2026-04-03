@@ -10,6 +10,8 @@ final class PassportViewModel {
     var scanCount: Int = 0
     var walkSummaries: [WalkSummary] = []
     var scannedBuildings: [ScannedBuilding] = []
+    var featuredBuilding: Building? = nil
+    var contributions: [CommunityPost] = []
     var isLoading = false
     var errorMessage: String? = nil
 
@@ -38,7 +40,7 @@ final class PassportViewModel {
         return fmt.string(from: date).uppercased()
     }
 
-    func load(userId: String) async {
+    func load(userId: String, appState: AppState? = nil) async {
         self.userId = userId
         isLoading = true
         errorMessage = nil
@@ -51,6 +53,8 @@ final class PassportViewModel {
             group.addTask { await self.fetchAchievementCount(userId: userId) }
             group.addTask { await self.fetchWalkSummaries(userId: userId) }
             group.addTask { await self.fetchScannedBuildings(userId: userId) }
+            group.addTask { await self.fetchFeaturedBuilding(appState: appState) }
+            group.addTask { await self.fetchContributions(userId: userId) }
         }
 
         // Retroactively check and award achievements, only re-fetch counts if new ones were awarded
@@ -135,20 +139,23 @@ final class PassportViewModel {
         do {
             let uniqueScans = try await fetchRawScans(userId: userId)
 
-            // Set scan count immediately from raw data — don't wait for enrichment
-            scanCount = uniqueScans.count
-
-            // Phase 1: Build list immediately with cached data
+            // Phase 1: Build filtered list with cached data
             scannedBuildings = buildScannedList(from: uniqueScans, infoMap: buildingInfoCache)
+            scanCount = scannedBuildings.count
 
             // Phase 2: Enrich uncached BINs in background
             let uncachedBins = uniqueScans.map(\.bin).filter { buildingInfoCache[$0] == nil }
             if !uncachedBins.isEmpty {
-                let newInfo = await enrichBuildings(bins: uncachedBins)
-                for (bin, info) in newInfo {
-                    buildingInfoCache[bin] = info
+                Task {
+                    let newInfo = await self.enrichBuildings(bins: uncachedBins)
+                    await MainActor.run {
+                        for (bin, info) in newInfo {
+                            self.buildingInfoCache[bin] = info
+                        }
+                        self.scannedBuildings = self.buildScannedList(from: uniqueScans, infoMap: self.buildingInfoCache)
+                        self.scanCount = self.scannedBuildings.count
+                    }
                 }
-                scannedBuildings = buildScannedList(from: uniqueScans, infoMap: buildingInfoCache)
             }
         } catch {
             print("[PassportViewModel] Scanned buildings error: \(error)")
@@ -173,6 +180,8 @@ final class PassportViewModel {
             .select("confirmed_bin, user_photo_url, user_contributed_address, created_at")
             .eq("user_id", value: userId)
             .not("confirmed_bin", operator: .is, value: "null")
+            .neq("confirmed_bin", value: "")
+            .neq("confirmed_bin", value: "0")
             .order("created_at", ascending: false)
             .execute()
             .value
@@ -180,7 +189,7 @@ final class PassportViewModel {
         var seenBins = Set<String>()
         var uniqueScans: [(bin: String, photoUrl: String?, address: String?, date: Date?)] = []
         for row in rows {
-            guard let bin = row.confirmedBin, !bin.isEmpty, !seenBins.contains(bin) else { continue }
+            guard let bin = row.confirmedBin, !bin.isEmpty, bin != "0", bin != "null", !seenBins.contains(bin) else { continue }
             seenBins.insert(bin)
             uniqueScans.append((bin: bin, photoUrl: row.userPhotoUrl, address: row.userContributedAddress, date: row.createdAt))
         }
@@ -255,8 +264,19 @@ final class PassportViewModel {
                 yearBuilt: info?.yearBuilt,
                 architect: info?.architect
             )
-            // Filter out "Unknown Building" entries
-            return building.displayName == "Unknown Building" ? nil : building
+
+            // If enrichment ran but found nothing useful, this is an unsuccessful scan
+            if info != nil {
+                let hasName = building.name != nil && !building.name!.isEmpty && building.name != "0"
+                let hasAddress = building.address != nil && !building.address!.isEmpty
+                // Must have at least a name or address to be a valid scan
+                if !hasName && !hasAddress { return nil }
+            } else if scan.address == nil || scan.address?.isEmpty == true {
+                // No enrichment yet AND no user-contributed address — skip
+                return nil
+            }
+
+            return building
         }
     }
 
@@ -264,9 +284,8 @@ final class PassportViewModel {
         do {
             let summaries: [WalkSummary] = try await SupabaseService.shared.client
                 .from("walk_summaries")
-                .select("id, started_at, ended_at, distance_km, borough")
+                .select("id, started_at, ended_at, distance_km, borough, origin_lat, origin_lng, xp_earned")
                 .eq("user_id", value: userId)
-                .not("ended_at", operator: .is, value: "null")
                 .order("ended_at", ascending: false)
                 .limit(5)
                 .execute()
@@ -274,6 +293,101 @@ final class PassportViewModel {
             walkSummaries = summaries
         } catch {
             print("[PassportViewModel] Walk summaries error: \(error)")
+        }
+    }
+
+    private func fetchContributions(userId: String) async {
+        do {
+            contributions = try await CommunityPostService.shared.fetchUserPosts(userId: userId)
+        } catch {
+            print("[PassportViewModel] Contributions fetch error: \(error)")
+        }
+    }
+
+    @MainActor
+    func deleteContribution(id: String) async {
+        do {
+            try await CommunityPostService.shared.deletePost(id: id)
+            contributions.removeAll { $0.id == id }
+        } catch {
+            print("[PassportViewModel] Delete contribution error: \(error)")
+        }
+    }
+
+    private func fetchFeaturedBuilding(appState: AppState? = nil) async {
+        // Use cached value if it's from today
+        if let appState,
+           let cached = appState.featuredBuilding,
+           let cachedDate = appState.featuredBuildingDate,
+           Calendar.current.isDateInToday(cachedDate) {
+            featuredBuilding = cached
+            return
+        }
+
+        do {
+            let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, borough"
+
+            // Use a task with timeout to avoid cold-TCP hangs on buildingsClient
+            let queryTask = Task<[Building], Error> {
+                try await SupabaseService.shared.buildingsClient
+                    .from("buildings_full_merge_scanning")
+                    .select(fields)
+                    .not("landmark", operator: .is, value: "null")
+                    .neq("landmark", value: "0")
+                    .not("building_name", operator: .is, value: "null")
+                    .order("bin", ascending: true)
+                    .limit(30)
+                    .execute()
+                    .value
+            }
+            let timeoutTask = Task<[Building], Error> {
+                try await Task.sleep(nanoseconds: 8_000_000_000)
+                queryTask.cancel()
+                throw URLError(.timedOut)
+            }
+            let rows: [Building]
+            do {
+                rows = try await queryTask.value
+                timeoutTask.cancel()
+                print("[PassportViewModel] Featured building query returned \(rows.count) landmarks")
+            } catch {
+                timeoutTask.cancel()
+                print("[PassportViewModel] Featured building query failed/timed out: \(error)")
+                rows = []
+            }
+
+            if rows.isEmpty {
+                // Fallback: try multiple well-known BINs
+                let fallbackBins = ["1015383", "1001830", "1001028", "1000484"]
+                for fallbackBin in fallbackBins {
+                    if let fallback = try? await SupabaseService.shared.buildingsClient
+                        .from("buildings_full_merge_scanning")
+                        .select(fields)
+                        .eq("bin", value: fallbackBin)
+                        .limit(1)
+                        .execute()
+                        .value as [Building],
+                       let building = fallback.first {
+                        featuredBuilding = building
+                        appState?.featuredBuilding = building
+                        appState?.featuredBuildingDate = Date()
+                        print("[PassportViewModel] Featured building fallback success: \(building.displayName)")
+                        return
+                    }
+                }
+                print("[PassportViewModel] All featured building fallbacks failed")
+                return
+            }
+
+            let dayOfYear = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 0
+            let result = rows[dayOfYear % rows.count]
+
+            featuredBuilding = result
+            appState?.featuredBuilding = result
+            appState?.featuredBuildingDate = Date()
+            print("[PassportViewModel] Featured building: \(result.displayName)")
+        } catch {
+            print("[PassportViewModel] Featured building error: \(error)")
         }
     }
 }

@@ -62,7 +62,7 @@ final class XPOrbRenderer: NSObject, MTKViewDelegate {
             motionManager.deviceMotionUpdateInterval = 1.0 / 60
             motionManager.startDeviceMotionUpdates(to: .main) { [weak self] m, _ in
                 guard let m else { return }
-                self?.tilt = SIMD2<Float>(Float(m.gravity.x) * 0.4, Float(m.gravity.y) * 0.4)
+                self?.tilt = SIMD2<Float>(Float(m.gravity.x) * 0.4, Float(m.gravity.y + 0.6) * 0.4)
             }
         }
     }
