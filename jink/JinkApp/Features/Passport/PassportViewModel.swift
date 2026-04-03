@@ -17,6 +17,8 @@ final class PassportViewModel {
     private(set) var hasLoadedOnce = false
 
     private var userId: String? = nil
+    private var cachedFeaturedBuilding: Building? = nil
+    private var cachedFeaturedBuildingDate: Date? = nil
     private var buildingInfoCache: [String: BuildingInfo] = [:]
 
     private struct BuildingInfo {
@@ -41,7 +43,7 @@ final class PassportViewModel {
         return fmt.string(from: date).uppercased()
     }
 
-    func load(userId: String, appState: AppState? = nil) async {
+    func load(userId: String) async {
         self.userId = userId
         // Show cached data immediately, skip spinner if we have it
         loadFromCache(userId: userId)
@@ -56,7 +58,7 @@ final class PassportViewModel {
             group.addTask { await self.fetchAchievementCount(userId: userId) }
             group.addTask { await self.fetchWalkSummaries(userId: userId) }
             group.addTask { await self.fetchScannedBuildings(userId: userId) }
-            group.addTask { await self.fetchFeaturedBuilding(appState: appState) }
+            group.addTask { await self.fetchFeaturedBuilding() }
             group.addTask { await self.fetchContributions(userId: userId) }
         }
 
@@ -348,11 +350,10 @@ final class PassportViewModel {
         }
     }
 
-    private func fetchFeaturedBuilding(appState: AppState? = nil) async {
+    private func fetchFeaturedBuilding() async {
         // Use cached value if it's from today
-        if let appState,
-           let cached = appState.featuredBuilding,
-           let cachedDate = appState.featuredBuildingDate,
+        if let cached = cachedFeaturedBuilding,
+           let cachedDate = cachedFeaturedBuildingDate,
            Calendar.current.isDateInToday(cachedDate) {
             featuredBuilding = cached
             return
@@ -403,8 +404,8 @@ final class PassportViewModel {
                         .value as [Building],
                        let building = fallback.first {
                         featuredBuilding = building
-                        appState?.featuredBuilding = building
-                        appState?.featuredBuildingDate = Date()
+                        cachedFeaturedBuilding = building
+                        cachedFeaturedBuildingDate = Date()
                         print("[PassportViewModel] Featured building fallback success: \(building.displayName)")
                         return
                     }
@@ -417,8 +418,8 @@ final class PassportViewModel {
             let result = rows[dayOfYear % rows.count]
 
             featuredBuilding = result
-            appState?.featuredBuilding = result
-            appState?.featuredBuildingDate = Date()
+            cachedFeaturedBuilding = result
+            cachedFeaturedBuildingDate = Date()
             print("[PassportViewModel] Featured building: \(result.displayName)")
         } catch {
             print("[PassportViewModel] Featured building error: \(error)")

@@ -177,7 +177,7 @@ struct PassportView: View {
                         Button("Retry") {
                             if let userId = appState.currentUser?.id.uuidString {
                                 Task {
-                                    await vm.load(userId: userId, appState: appState)
+                                    await vm.load(userId: userId)
                                 }
                             }
                         }
@@ -196,13 +196,13 @@ struct PassportView: View {
             }
             .refreshable {
                 if let userId = appState.currentUser?.id.uuidString {
-                    await vm.load(userId: userId, appState: appState)
+                    await vm.load(userId: userId)
                 }
             }
         }
         .task(id: "\(appState.passportRefreshTrigger)-\(appState.currentUser?.id.uuidString ?? "")") {
             if let userId = appState.currentUser?.id.uuidString {
-                await vm.load(userId: userId, appState: appState)
+                await vm.load(userId: userId)
             }
         }
     }
