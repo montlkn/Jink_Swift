@@ -364,7 +364,7 @@ struct AddBuildingSheet: View {
                                         .padding(.horizontal)
                                         .padding(.top, 16)
 
-                                    ForEach(suggestions, id: \.id) { building in
+                                    ForEach(cachedSuggestions, id: \.id) { building in
                                         Button {
                                             onAdd(building)
                                             dismiss()

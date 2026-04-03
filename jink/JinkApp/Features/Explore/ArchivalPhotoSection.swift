@@ -12,8 +12,13 @@ private struct ArchiveListResponse: Decodable {
         let io_id: String
         let url: String
     }
-    let count: Int
-    let images: [Item]
+    let count: Int?
+    let images: [Item]?
+    /// `"block"` when the proxy widened beyond exact BBL lot (1940 labels differ).
+    let extent: String?
+    /// Total survey frames matched before the server down-sampled for the UI.
+    let total_found: Int?
+    let capped: Bool?
 }
 
 // MARK: - Archival Photo Section
@@ -25,6 +30,12 @@ struct ArchivalPhotoSection: View {
     @State private var isLoading = true
     @State private var hasError = false
     @State private var selectedImage: ArchiveImage? = nil
+    /// True when results include other lots on the tax block (proxy widened past strict BBL lot).
+    @State private var includesOtherLotsOnBlock = false
+    @State private var moreFramesAvailable: Int? = nil
+
+    /// Down-sample on the server (evenly spaced along browse order) so blocks with many angles stay usable.
+    private static let listLimit = 16
 
     private var proxyBase: String {
         #if targetEnvironment(simulator)
@@ -89,6 +100,20 @@ struct ArchivalPhotoSection: View {
                     .font(.system(size: 10).monospaced())
                     .foregroundStyle(.tertiary)
                     .textCase(.uppercase)
+
+                if includesOtherLotsOnBlock {
+                    Text("The 1940 survey often uses a different lot number than today’s BBL; these frames may include other parcels on the same block.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let extra = moreFramesAvailable, extra > 0 {
+                    Text("Showing a sample of \(images.count) frames; \(extra) more exist for this lot or block in the archives.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .task { await loadImages() }
@@ -102,24 +127,62 @@ struct ArchivalPhotoSection: View {
         let cleanBbl = bbl
             .replacingOccurrences(of: ".0", with: "")
             .trimmingCharacters(in: .whitespaces)
-        
+
         // BBL must be at least 10 chars (1 borough + 5 block + 4 lot) for the proxy to parse
-        guard cleanBbl.count >= 10,
-              let listUrl = URL(string: "\(proxyBase)/list?bbl=\(cleanBbl)") else {
-            hasError = true; isLoading = false; return
+        guard cleanBbl.count >= 10 else {
+            hasError = true
+            isLoading = false
+            return
         }
+
+        let lim = Self.listLimit
+        let strictUrl = URL(string: "\(proxyBase)/list?bbl=\(cleanBbl)&extent=lot&strict=1&limit=\(lim)")
+        let wideUrl = URL(string: "\(proxyBase)/list?bbl=\(cleanBbl)&extent=lot&limit=\(lim)")
+        guard let strictUrl, let wideUrl else {
+            hasError = true
+            isLoading = false
+            return
+        }
+
         do {
-            let (data, _) = try await URLSession.shared.data(from: listUrl)
-            let response = try JSONDecoder().decode(ArchiveListResponse.self, from: data)
-            let loaded = response.images.compactMap { item -> ArchiveImage? in
-                guard let url = URL(string: item.url) else { return nil }
-                return ArchiveImage(id: item.io_id, url: url)
+            // Prefer exact block+lot only; then widen if the 1940 index used another lot on the block.
+            let (data0, resp0) = try await URLSession.shared.data(from: strictUrl)
+            if let http0 = resp0 as? HTTPURLResponse, http0.statusCode == 200,
+               let parsed = try? JSONDecoder().decode(ArchiveListResponse.self, from: data0),
+               let imgs = parsed.images, !imgs.isEmpty {
+                images = Self.mapArchiveItems(imgs)
+                includesOtherLotsOnBlock = false
+                moreFramesAvailable = Self.extraFrameCount(parsed: parsed, shown: imgs.count)
+            } else {
+                let (data1, resp1) = try await URLSession.shared.data(from: wideUrl)
+                guard let http1 = resp1 as? HTTPURLResponse, http1.statusCode == 200,
+                      let parsed = try? JSONDecoder().decode(ArchiveListResponse.self, from: data1),
+                      let imgs = parsed.images, !imgs.isEmpty else {
+                    hasError = true
+                    isLoading = false
+                    return
+                }
+                images = Self.mapArchiveItems(imgs)
+                includesOtherLotsOnBlock = parsed.extent == "block"
+                moreFramesAvailable = Self.extraFrameCount(parsed: parsed, shown: imgs.count)
             }
-            images = loaded
         } catch {
             hasError = true
         }
         isLoading = false
+    }
+
+    private static func mapArchiveItems(_ items: [ArchiveListResponse.Item]) -> [ArchiveImage] {
+        items.compactMap { item -> ArchiveImage? in
+            guard let url = URL(string: item.url) else { return nil }
+            return ArchiveImage(id: item.io_id, url: url)
+        }
+    }
+
+    private static func extraFrameCount(parsed: ArchiveListResponse, shown: Int) -> Int? {
+        guard parsed.capped == true, let total = parsed.total_found else { return nil }
+        let extra = total - shown
+        return extra > 0 ? extra : nil
     }
 }
 

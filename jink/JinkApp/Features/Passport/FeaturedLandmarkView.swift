@@ -217,19 +217,38 @@ struct FeaturedLandmarkView: View {
             loadingArchival = false; return
         }
         let proxy = "https://nyc-archive-proxy.archivalimages.workers.dev"
-        guard let url = URL(string: "\(proxy)/list?bbl=\(bbl)") else { return }
-        
+        let lim = 16
+        let strictUrl = URL(string: "\(proxy)/list?bbl=\(bbl)&extent=lot&strict=1&limit=\(lim)")
+        let wideUrl = URL(string: "\(proxy)/list?bbl=\(bbl)&extent=lot&limit=\(lim)")
+        guard let strictUrl, let wideUrl else { loadingArchival = false; return }
+
         do {
-            let (data, _) = try await URLSession.shared.data(from: url)
-            let response = try JSONDecoder().decode(ArchiveListResponse.self, from: data)
-            archivalImages = response.images.compactMap { item -> ArchiveImage? in
-                guard let url = URL(string: item.url) else { return nil }
-                return ArchiveImage(id: item.io_id, url: url)
+            let (data0, resp0) = try await URLSession.shared.data(from: strictUrl)
+            if let http0 = resp0 as? HTTPURLResponse, http0.statusCode == 200,
+               let parsed = try? JSONDecoder().decode(ArchiveListResponse.self, from: data0),
+               let imgs = parsed.images, !imgs.isEmpty {
+                archivalImages = Self.mapArchiveItems(imgs)
+            } else {
+                let (data1, resp1) = try await URLSession.shared.data(from: wideUrl)
+                guard let http1 = resp1 as? HTTPURLResponse, http1.statusCode == 200,
+                      let parsed = try? JSONDecoder().decode(ArchiveListResponse.self, from: data1),
+                      let imgs = parsed.images, !imgs.isEmpty else {
+                    loadingArchival = false
+                    return
+                }
+                archivalImages = Self.mapArchiveItems(imgs)
             }
         } catch {
             print("Failed to load hero archival: \(error)")
         }
         loadingArchival = false
+    }
+
+    private static func mapArchiveItems(_ items: [ArchiveListResponse.Item]) -> [ArchiveImage] {
+        items.compactMap { item -> ArchiveImage? in
+            guard let url = URL(string: item.url) else { return nil }
+            return ArchiveImage(id: item.io_id, url: url)
+        }
     }
 }
 
@@ -286,5 +305,6 @@ private struct ArchiveListResponse: Decodable {
         let io_id: String
         let url: String
     }
-    let images: [Item]
+    let images: [Item]?
+    let extent: String?
 }

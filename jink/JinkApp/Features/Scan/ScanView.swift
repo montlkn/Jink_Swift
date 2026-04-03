@@ -151,8 +151,23 @@ struct ScanView: View {
                     .padding(.bottom, 24)
                 }
 
-                if vm.isScanning {
-                    loadingOverlay
+                if vm.immersiveState != .idle {
+                    ZStack {
+                        ImmersiveScanOverlayView(state: vm.immersiveState, capturedImage: capturedImage)
+                        
+                        if vm.showRetryButton {
+                            VStack {
+                                Spacer()
+                                Button("Retry / Cancel") {
+                                    vm.isScanning = false
+                                    vm.immersiveState = .idle
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(AppColors.accent)
+                                .padding(.bottom, 60)
+                            }
+                        }
+                    }
                 }
 
                 // Error toast
@@ -235,34 +250,6 @@ struct ScanView: View {
                     .font(.caption.monospaced())
                     .foregroundStyle(.white.opacity(0.7))
                     .padding(.bottom, 160)
-            }
-        }
-    }
-
-    private var loadingOverlay: some View {
-        ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .ignoresSafeArea()
-            
-            VStack(spacing: 20) {
-                ProgressView()
-                    .scaleEffect(1.5)
-                    .tint(AppColors.accent)
-                
-                Text(vm.loadingMessage)
-                    .font(.headline.monospaced())
-                    .foregroundStyle(.primary)
-                    .animation(.easeInOut, value: vm.loadingMessage)
-                
-                if vm.showRetryButton {
-                    Button("Retry") {
-                        vm.isScanning = false // Cancels current wait logically for user
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(AppColors.accent)
-                    .padding(.top)
-                }
             }
         }
     }

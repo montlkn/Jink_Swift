@@ -2,8 +2,18 @@ import Foundation
 import UIKit
 import CoreLocation
 
+enum ImmersiveScanState: Equatable {
+    case idle
+    case coneOfVision(lat: Double, lng: Double, bearing: Double)
+    case processingImage
+    case databaseSearch
+    case matchFound(match: ScanMatch)
+    case error
+}
+
 @Observable
 final class ScanViewModel {
+    var immersiveState: ImmersiveScanState = .idle
     var isScanning = false
     var scanResult: ScanAPIResponse? = nil
     var errorMessage: String? = nil
@@ -58,23 +68,23 @@ final class ScanViewModel {
              return
         }
 
-        // 3. Progressive messages
-        let messageTask = Task {
-            let messages = [
-                (3, "Analyzing architecture..."),
-                (8, "Running deep scan..."),
-                (15, "Still working...")
-            ]
+        self.immersiveState = .coneOfVision(lat: lat, lng: lng, bearing: bearing)
+
+        let immersiveTask = Task {
+            // State 1: Cone of vision (0 - 1.5s)
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if Task.isCancelled { return }
+            await MainActor.run { self.immersiveState = .processingImage }
             
-            for (delay, msg) in messages {
-                if Task.isCancelled { break }
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                if Task.isCancelled { break }
-                await MainActor.run {
-                    self.loadingMessage = msg
-                    if delay == 15 { self.showRetryButton = true }
-                }
-            }
+            // State 2: Processing Image / CLIP extraction (1.5 - 3.5s)
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if Task.isCancelled { return }
+            await MainActor.run { self.immersiveState = .databaseSearch }
+            
+            // State 3: Database Search (> 3.5s)
+            try? await Task.sleep(nanoseconds: 11_500_000_000)
+            if Task.isCancelled { return }
+            await MainActor.run { self.showRetryButton = true }
         }
 
         do {
@@ -88,7 +98,7 @@ final class ScanViewModel {
                 userId: userId
             )
 
-            messageTask.cancel()
+            immersiveTask.cancel()
 
             if let perf = result.performance {
                 print("[ScanViewModel] ⏱ \(perf.summary)")
@@ -100,16 +110,27 @@ final class ScanViewModel {
                 let confidence = result.topMatch?.confidence ?? 0
                 PostHogService.shared.capture("scan_completed", properties: ["method": "api", "building_bin": bin, "confidence": confidence])
                 self.scanResult = result
+                
+                if let match = result.topMatch {
+                    await MainActor.run { self.immersiveState = .matchFound(match: match) }
+                    try? await Task.sleep(nanoseconds: 800_000_000) // Show match for 0.8s
+                }
+                
                 self.showResult = true
+                await MainActor.run { self.immersiveState = .idle }
             } else {
                 print("[ScanViewModel] Scan successful but no buildings found in cone.")
                 PostHogService.shared.capture("scan_failed", properties: ["reason": "no_match_in_cone"])
                 self.scanResult = result
                 self.notFound = true
+                await MainActor.run { self.immersiveState = .idle }
             }
         } catch {
             print("[ScanViewModel] Scan API Error: \(error)")
-            messageTask.cancel()
+            immersiveTask.cancel()
+            await MainActor.run { self.immersiveState = .error }
+            try? await Task.sleep(nanoseconds: 1_000_000_000) // briefly show error state if needed
+            await MainActor.run { self.immersiveState = .idle }
             PostHogService.shared.capture("scan_failed", properties: ["reason": error.localizedDescription])
             errorMessage = error.userMessage
             // Do NOT set notFound = true here, so we stay on ScanView and show the error toast

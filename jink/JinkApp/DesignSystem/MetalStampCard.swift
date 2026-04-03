@@ -10,6 +10,14 @@ struct MetalStampCard: UIViewRepresentable {
     let rarity: Int   // 0=common, 1=rare, 2=epic, 3=legendary
     let crestType: Int // 0-7
     let size: CGSize
+    let isBack: Bool
+
+    init(rarity: Int, crestType: Int, size: CGSize, isBack: Bool = false) {
+        self.rarity = rarity
+        self.crestType = crestType
+        self.size = size
+        self.isBack = isBack
+    }
 
     func makeUIView(context: Context) -> MTKView {
         let view = MTKView()
@@ -33,10 +41,11 @@ struct MetalStampCard: UIViewRepresentable {
     func updateUIView(_ uiView: MTKView, context: Context) {
         context.coordinator.rarity = rarity
         context.coordinator.crestType = crestType
+        context.coordinator.isBack = isBack
     }
 
     func makeCoordinator() -> StampCardRenderer {
-        StampCardRenderer(rarity: rarity, crestType: crestType)
+        StampCardRenderer(rarity: rarity, crestType: crestType, isBack: isBack)
     }
 }
 
@@ -51,10 +60,12 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
     private var tilt = SIMD2<Float>(0, 0)
     var rarity: Int
     var crestType: Int
+    var isBack: Bool
 
-    init(rarity: Int, crestType: Int) {
+    init(rarity: Int, crestType: Int, isBack: Bool = false) {
         self.rarity = rarity
         self.crestType = crestType
+        self.isBack = isBack
         super.init()
         startMotion()
     }
@@ -102,7 +113,15 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
             return v;
         }
 
-        struct Uniforms { float time; float2 tilt; int rarity; int crestType; };
+        struct Uniforms { 
+            float time; 
+            float _pad0;
+            float2 tilt; 
+            int rarity; 
+            int crestType; 
+            int isBack; 
+            int _pad1;
+        };
 
         // Matrix rot
         float2x2 rotX(float a) { float c=cos(a),s=sin(a); return float2x2(c,-s,s,c); }
@@ -179,7 +198,7 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
                 float base = sdBox(p - float2(0.0, -0.34), float2(0.22, 0.025));
                 float outer = min(body, min(roof, min(merlons, base)));
                 float cutouts = min(door, window);
-                return max(outer, -cutouts); // True 3D needs actual negative space here
+                return max(outer, -cutouts); 
             }
             if (cType == 1) {
                 float lc = sdBox(p - float2(-0.12, 0.0), float2(0.04, 0.28));
@@ -372,31 +391,45 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
         }
 
         // ==========================================
-        // 3D SCENE MAP (EXTRUSION)
+        // 3D SCENE MAP (EXTRUSION / ENGRAVING)
         // ==========================================
-        float map(float3 p, int cType, float time, thread int &matID) {
+        float map(float3 p, int cType, float time, int isBack, thread int &matID) {
             float dShield2D = sdShield(p.xy);
             
-            // Base Shield Plate (thick)
-            float2 wShield = float2(dShield2D, abs(p.z) - 0.04);
+            float zOffset = (isBack == 1) ? 0.04 : 0.0;
+            float shieldThick = (isBack == 1) ? 0.02 : 0.04;
+            
+            // Base Shield Plate
+            float2 wShield = float2(dShield2D, abs(p.z + zOffset) - shieldThick);
             float dShield = min(max(wShield.x, wShield.y), 0.0) + length(max(wShield, 0.0)) - 0.015;
             
+            if (isBack == 1) {
+                // Engraved Bowl Effect
+                float bowl = sdShield(p.xy / 0.9) * 0.9;
+                float2 wBowl = float2(bowl, abs(p.z - 0.03) - 0.04);
+                float dBowl = min(max(wBowl.x, wBowl.y), 0.0) + length(max(wBowl, 0.0)) - 0.01;
+                dShield = max(dShield, -dBowl);
+            }
+
             float d = dShield;
             matID = 0; // Field enamel
             
-            // Outer Border Rim (sticks out more)
+            // Outer Border Rim
             float dB1_2D = abs(dShield2D + 0.015) - 0.012;
-            float2 wB1 = float2(dB1_2D, abs(p.z + 0.01) - 0.045); // shifted toward -z
+            float borderZ = (isBack == 1) ? 0.01 : -0.01;
+            float2 wB1 = float2(dB1_2D, abs(p.z + borderZ) - 0.045); 
             float dB1 = min(max(wB1.x, wB1.y), 0.0) + length(max(wB1, 0.0)) - 0.005;
             
             // Inner Border Rim
             float dB2_2D = abs(dShield2D + 0.12) - 0.004;
-            float2 wB2 = float2(dB2_2D, abs(p.z + 0.01) - 0.045);
+            float2 wB2 = float2(dB2_2D, abs(p.z + borderZ) - 0.045);
             float dB2 = min(max(wB2.x, wB2.y), 0.0) + length(max(wB2, 0.0)) - 0.004;
             
             // Crest elements
             float dCrest2D = crestSDF(p.xy, cType, time);
-            float2 wCrest = float2(dCrest2D, abs(p.z + 0.01) - 0.05); // Thickest
+            float crestZ = (isBack == 1) ? 0.03 : -0.01;
+            float crestThick = (isBack == 1) ? 0.015 : 0.05;
+            float2 wCrest = float2(dCrest2D, abs(p.z + crestZ) - crestThick);
             float dCrest = min(max(wCrest.x, wCrest.y), 0.0) + length(max(wCrest, 0.0)) - 0.006;
             
             if (dB1 < d) { d = dB1; matID = 1; }
@@ -409,13 +442,13 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
         // ==========================================
         // NORMAL CALCULATION
         // ==========================================
-        float3 calcNormal(float3 p, int cType, float time) {
+        float3 calcNormal(float3 p, int cType, float time, int isBack) {
             int dummy;
             float2 e = float2(0.002, 0.0);
             return normalize(float3(
-                map(p + e.xyy, cType, time, dummy) - map(p - e.xyy, cType, time, dummy),
-                map(p + e.yxy, cType, time, dummy) - map(p - e.yxy, cType, time, dummy),
-                map(p + e.yyx, cType, time, dummy) - map(p - e.yyx, cType, time, dummy)
+                map(p + e.xyy, cType, time, isBack, dummy) - map(p - e.xyy, cType, time, isBack, dummy),
+                map(p + e.yxy, cType, time, isBack, dummy) - map(p - e.yxy, cType, time, isBack, dummy),
+                map(p + e.yyx, cType, time, isBack, dummy) - map(p - e.yyx, cType, time, isBack, dummy)
             ));
         }
 
@@ -428,128 +461,98 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
             uv.y *= 1.28; // correct aspect ratio mapping for shield
 
             // Ray setup
-            float3 ro = float3(0.0, 0.0, -2.4);
-            float3 rd = normalize(float3(uv, 2.0)); // Narrow FOV to avoid harsh 3D perspective distortion
+            float3 ro = float3(0.0, 0.0, -0.85);
+            float3 rd = normalize(float3(uv, 2.0)); 
 
             float t = 0.0;
             int matID = -1;
             float d = 0.0;
             float minD = 100.0;
 
-            // Emphasize the tilt to show off the 3D depth
-            float2x2 rx = rotX(-u.tilt.y * 1.5);
-            float2x2 ry = rotY(u.tilt.x * 1.5);
+            float2x2 rx = rotX(-u.tilt.y * 0.8);
+            float2x2 ry = rotY(u.tilt.x * 0.8);
 
             for(int i = 0; i < 70; i++) {
                 float3 p = ro + rd * t;
-                
-                // Inverse rotate space to tilt object
                 float3 p_rot = p;
                 p_rot.yz = rx * p_rot.yz;
                 p_rot.xz = ry * p_rot.xz;
                 
-                d = map(p_rot, u.crestType, u.time, matID);
+                d = map(p_rot, u.crestType, u.time, u.isBack, matID);
                 minD = min(minD, d);
                 
                 if(d < 0.001 || t > 4.0) break;
-                t += d * 0.75; // slightly cautious stepping for complex unions
+                t += d * 0.75; 
             }
 
-            // Anti-aliased missed edge
             if (d >= 0.001) {
                 float alpha = smoothstep(0.02, 0.0, minD);
                 if (alpha <= 0.0) return float4(0);
-                
                 float3 bg, trim;
                 getFieldColors(u.crestType, bg, trim);
-                return float4(trim * 0.2, alpha); // dark outer antialiased edge
+                return float4(trim * 0.1, alpha); 
             }
 
-            // HIT! Calculate normal and rotate back to world space
             float3 p = ro + rd * t;
             float3 p_rot = p;
             p_rot.yz = rx * p_rot.yz;
             p_rot.xz = ry * p_rot.xz;
 
-            float3 n = calcNormal(p_rot, u.crestType, u.time);
-            
-            // Transpose (inverse) to bring normal back to world
+            float3 n = calcNormal(p_rot, u.crestType, u.time, u.isBack);
             float2x2 invRy = float2x2(ry[0][0], ry[1][0], ry[0][1], ry[1][1]);
             float2x2 invRx = float2x2(rx[0][0], rx[1][0], rx[0][1], rx[1][1]);
             n.xz = invRy * n.xz;
             n.yz = invRx * n.yz;
 
-            // Setup Lighting
-            float3 lightDir = normalize(float3(0.4, 0.8, -1.0));
+            // CITRUS ORCHARD PURE SKY LIGHTING
+            float3 sunDir = normalize(float3(0.8, 0.3, -1.0));
+            float3 sunCol = float3(1.0, 0.85, 0.65);
+            float3 skyCol = mix(float3(0.4, 0.6, 1.0), float3(0.85, 0.9, 1.0), n.y * 0.5 + 0.5);
+            float3 groundCol = float3(0.15, 0.12, 0.1);
+
             float3 viewDir = -rd;
             float3 refl = reflect(-viewDir, n);
 
             float3 bg, trim;
             getFieldColors(u.crestType, bg, trim);
 
-            // Special dawn gradient
             if (u.crestType == 7 && matID == 0) {
                 bg = mix(float3(0.38, 0.18, 0.06), float3(0.06, 0.08, 0.22), p_rot.y + 0.5);
             }
 
-            float3 baseAlbedo = (matID == 0) ? bg : trim;
-            float3 finalColor = baseAlbedo * 0.1; // base ambient
-
-            // Spherical Environment Map calculation
-            float m = 2.0 * sqrt(refl.x*refl.x + refl.y*refl.y + (refl.z+1.0)*(refl.z+1.0));
-            float2 muv = refl.xy / m + 0.5;
+            float diff = max(0.0, dot(n, sunDir));
+            float3 ambient = mix(groundCol, skyCol, n.y * 0.5 + 0.5) * 0.4;
+            
+            float3 finalColor = 0;
 
             if (matID == 0) {
-                // MATTE ENAMEL FIELD
-                float diff = max(0.0, dot(n, lightDir));
+                // FIELD ENAMEL
                 float damask = fbm2(p_rot.xy * 12.0 + float2(u.time * 0.01), 3);
-                finalColor += bg * diff * (0.8 + damask * 0.2);
-                
+                finalColor = bg * (ambient + diff * sunCol * (0.8 + damask * 0.2));
                 float fresnel = pow(max(0.0, 1.0 - dot(n, viewDir)), 4.0);
-                finalColor += trim * fresnel * 0.3; // soft edge glow
+                finalColor += sunCol * fresnel * 0.4;
             } else {
-                // HIGHLY POLISHED METAL (Trim & Crest)
-                float env1 = smoothstep(0.4, 0.6, sin(muv.y * 25.0 + muv.x * 15.0));
-                float env2 = pow(max(0.0, sin(muv.x * 20.0 - muv.y * 30.0)), 4.0);
-                float env = env1 * 0.3 + env2 * 0.7 + 0.15;
+                // POLISHED METAL
+                float3 metalCol = (u.rarity == 0) ? float3(0.8, 0.82, 0.85) : 
+                                  (u.rarity == 1) ? float3(0.85, 0.6, 0.3) :
+                                  (u.rarity == 2) ? float3(0.9, 0.92, 0.98) :
+                                                    float3(1.0, 0.85, 0.3);
                 
-                float fresnel = pow(max(0.0, 1.0 - dot(n, viewDir)), 3.0);
+                // Optimized Environment Map
+                float3 env = mix(skyCol, sunCol, pow(max(0.0, dot(refl, sunDir)), 8.0));
+                env = mix(env, groundCol, smoothstep(0.1, -0.1, refl.y));
                 
-                if (u.rarity == 0) {
-                    // Common: Brushed Silver
-                    finalColor += trim * env * 1.2;
-                    finalColor += float3(0.9) * fresnel * 0.5;
-                } else if (u.rarity == 1) {
-                    // Rare: Bronze
-                    float3 bronze = float3(0.8, 0.5, 0.2);
-                    finalColor += bronze * env * 1.6;
-                    finalColor += float3(0.9, 0.7, 0.5) * fresnel * 0.8;
-                } else if (u.rarity == 2) {
-                    // Epic: Silver (Polished)
-                    float3 silver = float3(0.9, 0.9, 0.95);
-                    finalColor += silver * env * 1.8;
-                    finalColor += float3(1.0) * fresnel * 1.0;
-                } else {
-                    // Legendary: Holographic Gold
-                    float hue = refl.x * 6.0 + refl.y * 6.0 + u.time;
-                    float3 holo = float3(0.5+0.5*sin(hue), 0.5+0.5*sin(hue+2.1), 0.5+0.5*sin(hue+4.2));
-                    float3 gold = float3(1.0, 0.85, 0.3);
-                    finalColor += mix(gold, holo, 0.4) * env * 2.2;
-                    finalColor += holo * fresnel * 1.2;
-                }
+                // Anisotropy / Brushed effect
+                float angle = atan2(refl.z, refl.x);
+                float brush = noise2(float2(angle * 5.0, refl.y * 20.0)) * 0.15;
                 
-                // Micro-scratch / brushed texture for realism
-                float grain = noise2(p_rot.xy * 250.0) * 0.04;
-                finalColor += grain;
-                
-                // Specular highlight from light source
-                float spec = pow(max(0.0, dot(refl, lightDir)), 50.0);
-                finalColor += spec * 1.8;
+                finalColor = metalCol * (env + brush);
+                float spec = pow(max(0.0, dot(refl, sunDir)), 64.0);
+                finalColor += sunCol * spec * 1.5;
             }
 
-            // Depth/AO darkening (simulated occlusion from ray depth)
-            float depthDarkening = clamp((t - 2.2) * 5.0, 0.0, 1.0);
-            finalColor *= (1.0 - depthDarkening * 0.2);
+            float depthDarkening = clamp((t - 0.8) * 4.0, 0.0, 1.0);
+            finalColor *= (1.0 - depthDarkening * 0.3);
 
             return float4(finalColor, 1.0);
         }
@@ -579,7 +582,7 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
 
     func draw(in view: MTKView) {
         if let m = motionManager.deviceMotion {
-            let rawTilt = SIMD2<Float>(Float(m.gravity.x) * 0.6, Float(m.gravity.y + 0.6) * 0.6)
+            let rawTilt = SIMD2<Float>(Float(m.gravity.x) * 0.35, Float(m.gravity.y + 0.6) * 0.35)
             let lerp: Float = 0.08
             tilt = tilt + (rawTilt - tilt) * lerp
         }
@@ -594,12 +597,23 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
 
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: descriptor) else { return }
 
-        struct Uniforms { var time: Float; var tilt: SIMD2<Float>; var rarity: Int32; var crestType: Int32 }
+        struct Uniforms { 
+            var time: Float
+            var _pad0: Float
+            var tilt: SIMD2<Float>
+            var rarity: Int32
+            var crestType: Int32
+            var isBack: Int32
+            var _pad1: Int32
+        }
         var uniforms = Uniforms(
             time: Float(Date().timeIntervalSince(StampCardRenderer.sharedStartTime)),
+            _pad0: 0,
             tilt: tilt,
             rarity: Int32(rarity),
-            crestType: Int32(crestType)
+            crestType: Int32(crestType),
+            isBack: isBack ? 1 : 0,
+            _pad1: 0
         )
 
         encoder.setRenderPipelineState(pipeline)

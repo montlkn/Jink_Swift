@@ -82,7 +82,7 @@ struct ScanAPIResponse: Decodable {
     }
 }
 
-struct ScanMatch: Decodable {
+struct ScanMatch: Decodable, Equatable {
     let bin: String
     let bbl: String?
     let name: String?
