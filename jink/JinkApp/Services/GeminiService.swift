@@ -5,50 +5,86 @@ enum GeminiService {
         Bundle.main.object(forInfoDictionaryKey: "GEMINI_API_KEY") as? String ?? ""
     }
 
-    // Session-scoped cache for aesthetic query interpretations
+    // Session-scoped caches
     private static var aestheticCache: [String: [String: Double]] = [:]
+    private static var fullInterpretCache: [String: QueryInterpretation] = [:]
 
-    /// Interprets a natural-language building search query into an aesthetic vector.
-    /// Returns a dict of aesthetic keys → 0.0-1.0 scores, or empty dict on failure.
-    static func interpretQuery(_ query: String) async -> [String: Double] {
+    struct QueryInterpretation {
+        let aestheticVector: [String: Double]  // aesthetic scores 0–1
+        let styleFamily: String?               // one of: victorian, beaux_arts, deco_modern, early, postmodern, other
+        let buildingTypeKeywords: [String]     // partial matches for building_type column
+        let primaryAesthetic: String?          // DB primary_aesthetic value e.g. "Vernacularist"
+    }
+
+    /// Full interpretation — aesthetic vector + type/style filters for DB queries.
+    static func interpretQueryFull(_ query: String) async -> QueryInterpretation {
         let cacheKey = query.lowercased().trimmingCharacters(in: .whitespaces)
-        if let cached = aestheticCache[cacheKey] { return cached }
+        if let cached = fullInterpretCache[cacheKey] { return cached }
 
-        // Fast synchronous fallback for obvious keywords — no network cost
-        let fallback = keywordFallback(cacheKey)
-        if !fallback.isEmpty {
-            aestheticCache[cacheKey] = fallback
+        let prompt = """
+        You are an architectural classifier for a NYC building discovery app.
+        The user typed: "\(query)"
+
+        Return a single JSON object with these fields:
+        - "aesthetics": object mapping aesthetic categories to scores 0.0–1.0 (sum ≤ 2.0)
+          Categories: classicist, romantic, stylist, modernist, industrialist, visionary, popCulturalist, vernacularist, austerist
+        - "style_family": one of [victorian, beaux_arts, deco_modern, early, postmodern, other] or null if not style-specific
+        - "building_types": array of partial strings matching NYC building types like "row house", "apartment", "tenement", "town house", "church", "office", "warehouse", "factory", "school", "hotel" — empty array if not type-specific
+        - "primary_aesthetic": one of [Classicist, Romantic, Stylist, Modernist, Industrialist, Visionary, Pop Culturalist, Vernacularist, Austerist] or null
+
+        Examples:
+        "tudor style houses" → {"aesthetics":{"romantic":0.9},"style_family":"victorian","building_types":["row house","town house","house"],"primary_aesthetic":"Romantic"}
+        "art deco skyscrapers" → {"aesthetics":{"stylist":0.9},"style_family":"deco_modern","building_types":[],"primary_aesthetic":"Stylist"}
+        "vernacular brick apartments" → {"aesthetics":{"vernacularist":0.9},"style_family":null,"building_types":["apartment","tenement","flats"],"primary_aesthetic":"Vernacularist"}
+        "SOM glass towers" → {"aesthetics":{"modernist":1.0},"style_family":null,"building_types":[],"primary_aesthetic":"Modernist"}
+        "beaux arts banks" → {"aesthetics":{"classicist":1.0},"style_family":"beaux_arts","building_types":["bank","commercial"],"primary_aesthetic":"Classicist"}
+
+        Respond with ONLY the JSON object.
+        """
+
+        let fallbackVector = keywordFallback(cacheKey)
+        let fallback = QueryInterpretation(aestheticVector: fallbackVector, styleFamily: keywordStyleFamily(cacheKey), buildingTypeKeywords: keywordBuildingTypes(cacheKey), primaryAesthetic: nil)
+
+        guard let text = await generate(prompt: prompt, maxTokens: 150, temperature: 0.1) else {
+            fullInterpretCache[cacheKey] = fallback
             return fallback
         }
 
-        let prompt = """
-        You are an architectural aesthetics classifier for a building discovery app.
-        The user typed this search query: "\(query)"
-
-        Return a JSON object mapping these 9 aesthetic categories to scores (0.0–1.0).
-        Only assign non-zero scores to clearly relevant aesthetics. Sum should not exceed 2.0.
-        Categories: classicist, romantic, stylist, modernist, industrialist, visionary, popCulturalist, vernacularist, austerist
-
-        Examples:
-        "art deco 1920s" → {"stylist": 0.9, "classicist": 0.2}
-        "gothic gargoyles" → {"romantic": 1.0}
-        "glass tower" → {"modernist": 0.9}
-        "luxurious grand lobby" → {"classicist": 0.8, "stylist": 0.3}
-        "retro diner" → {"popCulturalist": 0.8, "stylist": 0.3}
-        "cozy neighborhood brick" → {"vernacularist": 0.8}
-
-        Respond with ONLY the JSON object, no explanation.
-        """
-
-        guard let text = await generate(prompt: prompt, maxTokens: 80, temperature: 0.1) else {
-            return [:]
-        }
-
-        let result = parseAestheticJSON(text)
-        if !result.isEmpty {
-            aestheticCache[cacheKey] = result
-        }
+        let result = parseFullInterpretation(text, fallback: fallback)
+        fullInterpretCache[cacheKey] = result
         return result
+    }
+
+    /// Legacy — aesthetic vector only. Used by ExploreViewModel re-ranking.
+    static func interpretQuery(_ query: String) async -> [String: Double] {
+        let cacheKey = query.lowercased().trimmingCharacters(in: .whitespaces)
+        if let cached = aestheticCache[cacheKey] { return cached }
+        let fallback = keywordFallback(cacheKey)
+        if !fallback.isEmpty { aestheticCache[cacheKey] = fallback; return fallback }
+        let full = await interpretQueryFull(query)
+        aestheticCache[cacheKey] = full.aestheticVector
+        return full.aestheticVector
+    }
+
+    private static func parseFullInterpretation(_ text: String, fallback: QueryInterpretation) -> QueryInterpretation {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let start = clean.firstIndex(of: "{"), let end = clean.lastIndex(of: "}"),
+              let data = String(clean[start...end]).data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return fallback
+        }
+        let aestheticsDict = parsed["aesthetics"] as? [String: Any] ?? [:]
+        let validKeys = Set(["classicist","romantic","stylist","modernist","industrialist","visionary","popCulturalist","vernacularist","austerist"])
+        var vector: [String: Double] = [:]
+        for (k, v) in aestheticsDict {
+            guard validKeys.contains(k) else { continue }
+            if let d = v as? Double { vector[k] = max(0, min(1, d)) }
+            else if let i = v as? Int { vector[k] = max(0, min(1, Double(i))) }
+        }
+        let styleFamily = parsed["style_family"] as? String
+        let buildingTypes = parsed["building_types"] as? [String] ?? []
+        let primaryAesthetic = parsed["primary_aesthetic"] as? String
+        return QueryInterpretation(aestheticVector: vector, styleFamily: styleFamily, buildingTypeKeywords: buildingTypes, primaryAesthetic: primaryAesthetic)
     }
 
     private static func parseAestheticJSON(_ text: String) -> [String: Double] {
@@ -79,15 +115,37 @@ enum GeminiService {
     }
 
     private static func keywordFallback(_ q: String) -> [String: Double] {
-        if q.contains("gothic") || q.contains("gargoyle") || q.contains("tudor") { return ["romantic": 1.0] }
+        if q.contains("gothic") || q.contains("gargoyle") || q.contains("tudor") || q.contains("victorian") { return ["romantic": 1.0] }
         if q.contains("deco") || q.contains("nouveau") || q.contains("1920") || q.contains("1930") || q.contains("retro") || q.contains("gilded") { return ["stylist": 0.9] }
-        if q.contains("glass tower") || q.contains("international style") { return ["modernist": 1.0] }
-        if q.contains("warehouse") || q.contains("factory") || q.contains("exposed brick") { return ["industrialist": 1.0] }
-        if q.contains("beaux arts") || q.contains("greek revival") || q.contains("roman") { return ["classicist": 1.0] }
-        if q.contains("brutal") || q.contains("austere") { return ["austerist": 1.0] }
+        if q.contains("glass tower") || q.contains("international style") || q.contains("modernist") { return ["modernist": 1.0] }
+        if q.contains("warehouse") || q.contains("factory") || q.contains("exposed brick") || q.contains("industrial") { return ["industrialist": 1.0] }
+        if q.contains("beaux arts") || q.contains("greek revival") || q.contains("roman") || q.contains("classical") { return ["classicist": 1.0] }
+        if q.contains("brutal") || q.contains("austere") || q.contains("concrete") { return ["austerist": 1.0] }
         if q.contains("experimental") || q.contains("futurist") { return ["visionary": 1.0] }
         if q.contains("neon") || q.contains("pop art") || q.contains("diner") { return ["popCulturalist": 1.0] }
+        if q.contains("vernacular") || q.contains("rowhouse") || q.contains("row house") || q.contains("brownstone") || q.contains("tenement") { return ["vernacularist": 1.0] }
         return [:]
+    }
+
+    private static func keywordStyleFamily(_ q: String) -> String? {
+        if q.contains("tudor") || q.contains("gothic") || q.contains("victorian") || q.contains("romanesque") { return "victorian" }
+        if q.contains("deco") || q.contains("moderne") || q.contains("streamline") { return "deco_modern" }
+        if q.contains("beaux arts") || q.contains("classical") || q.contains("greek revival") { return "beaux_arts" }
+        if q.contains("colonial") || q.contains("federal") || q.contains("georgian") { return "early" }
+        if q.contains("postmodern") || q.contains("post-modern") { return "postmodern" }
+        return nil
+    }
+
+    private static func keywordBuildingTypes(_ q: String) -> [String] {
+        var types: [String] = []
+        if q.contains("house") || q.contains("home") || q.contains("residential") || q.contains("rowhouse") || q.contains("row house") { types += ["row house", "town house", "house"] }
+        if q.contains("apartment") || q.contains("tenement") || q.contains("flats") { types += ["apartment", "tenement", "flats"] }
+        if q.contains("warehouse") || q.contains("factory") || q.contains("industrial") { types += ["warehouse", "factory", "industrial"] }
+        if q.contains("church") || q.contains("cathedral") || q.contains("synagogue") { types += ["church", "synagogue", "cathedral"] }
+        if q.contains("office") || q.contains("skyscraper") || q.contains("tower") { types += ["office", "loft"] }
+        if q.contains("hotel") { types += ["hotel"] }
+        if q.contains("school") { types += ["school"] }
+        return types
     }
 
     /// Calls Gemini 2.0 Flash Lite and returns the first text response, or nil on failure.

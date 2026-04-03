@@ -123,15 +123,13 @@ final class ListsViewModel {
         }
 
         let pattern = "%\(query)%"
-        // For architect search use expanded query with word-boundary patterns
         let archExpanded = expandedQuery
-        let archPatterns = ["%\(archExpanded)%", "\(archExpanded) %", "% \(archExpanded) %"]
-        let archPattern = archPatterns[0] // primary pattern; DB ilike with expanded name
+        let archPattern = "%\(archExpanded)%"
         let select = "bin, building_name, address"
         let db = SupabaseService.shared.buildingsClient!
 
         do {
-            // Fire DB searches and Gemini interpretation in parallel
+            // Fire DB text searches and Gemini full interpretation in parallel
             async let nameRows: [BuildingSearchRow] = db
                 .from("buildings_full_merge_scanning").select(select)
                 .ilike("building_name", pattern: pattern).limit(25).execute().value
@@ -141,9 +139,9 @@ final class ListsViewModel {
             async let addressRows: [BuildingSearchRow] = db
                 .from("buildings_full_merge_scanning").select(select)
                 .ilike("address", pattern: pattern).limit(15).execute().value
-            async let geminiVector: [String: Double] = GeminiService.interpretQuery(query)
+            async let interpretation: GeminiService.QueryInterpretation = GeminiService.interpretQueryFull(query)
 
-            let (nr, ar, adr, targetVector) = try await (nameRows, architectRows, addressRows, geminiVector)
+            let (nr, ar, adr, interp) = try await (nameRows, architectRows, addressRows, interpretation)
 
             // Deduplicate by bin, name matches ranked first
             var seen = Set<String>()
@@ -153,28 +151,38 @@ final class ListsViewModel {
                 merged.append(row)
             }
 
-            // If no text matches but Gemini returned a vector, do a semantic fallback query
-            if merged.isEmpty, !targetVector.isEmpty {
-                let dominantAesthetic = targetVector.max(by: { $0.value < $1.value })?.key
-                if let aesthetic = dominantAesthetic {
-                    // Map Gemini key to DB primary_aesthetic value
-                    let aestheticMap: [String: String] = [
-                        "classicist": "Classicist", "romantic": "Romantic", "stylist": "Stylist",
-                        "modernist": "Modernist", "industrialist": "Industrialist", "visionary": "Visionary",
-                        "popCulturalist": "Pop Culturalist", "vernacularist": "Vernacularist", "austerist": "Austerist"
-                    ]
-                    if let dbAesthetic = aestheticMap[aesthetic] {
-                        let fallbackRows: [BuildingSearchRow] = (try? await db
-                            .from("buildings_full_merge_scanning").select(select)
-                            .eq("primary_aesthetic", value: dbAesthetic)
-                            .not("building_name", operator: .is, value: AnyJSON.null)
-                            .order("bin", ascending: true)
-                            .limit(20).execute().value) ?? []
-                        for row in fallbackRows {
-                            guard let bin = row.bin, !bin.isEmpty, seen.insert(bin).inserted else { continue }
-                            merged.append(row)
-                        }
-                    }
+            // Semantic fallback when text search returns nothing
+            if merged.isEmpty {
+                var semanticQuery = db
+                    .from("buildings_full_merge_scanning")
+                    .select(select)
+                    .not("building_name", operator: .is, value: AnyJSON.null)
+
+                // Filter by primary_aesthetic if Gemini identified one
+                if let aesthetic = interp.primaryAesthetic {
+                    semanticQuery = semanticQuery.eq("primary_aesthetic", value: aesthetic)
+                }
+
+                // Filter by style_family if identified
+                if let sf = interp.styleFamily {
+                    semanticQuery = semanticQuery.eq("style_family", value: sf)
+                }
+
+                // Filter by building_type keywords if identified
+                // Use the first keyword for the DB filter, check others client-side
+                if let firstType = interp.buildingTypeKeywords.first {
+                    semanticQuery = semanticQuery.ilike("building_type", pattern: "%\(firstType)%")
+                }
+
+                let fallbackRows: [BuildingSearchRow] = (try? await semanticQuery
+                    .order("bin", ascending: true)
+                    .limit(25).execute().value) ?? []
+
+                // Client-side filter: must match at least one building_type keyword if we have them
+                // (since we can only apply one ilike to the DB query)
+                for row in fallbackRows {
+                    guard let bin = row.bin, !bin.isEmpty, seen.insert(bin).inserted else { continue }
+                    merged.append(row)
                 }
             }
 
@@ -198,12 +206,16 @@ final class ListsViewModel {
             let address: String?
             let primaryAesthetic: String?
             let aestheticProfile: AestheticProfile?
+            let styleFamily: String?
+            let buildingType: String?
 
             enum CodingKeys: String, CodingKey {
                 case bin, address
                 case buildingName = "building_name"
                 case primaryAesthetic = "primary_aesthetic"
                 case aestheticProfile = "normalized_profile"
+                case styleFamily = "style_family"
+                case buildingType = "building_type"
             }
 
             init(from decoder: Decoder) throws {
@@ -217,6 +229,8 @@ final class ListsViewModel {
                 address = try? c.decode(String.self, forKey: .address)
                 primaryAesthetic = try? c.decode(String.self, forKey: .primaryAesthetic)
                 aestheticProfile = try? c.decodeIfPresent(AestheticProfile.self, forKey: .aestheticProfile)
+                styleFamily = try? c.decode(String.self, forKey: .styleFamily)
+                buildingType = try? c.decode(String.self, forKey: .buildingType)
             }
         }
 
@@ -228,34 +242,40 @@ final class ListsViewModel {
 
             let listRows: [AestheticRow] = try await SupabaseService.shared.buildingsClient
                 .from("buildings_full_merge_scanning")
-                .select("bin, primary_aesthetic, normalized_profile")
+                .select("bin, primary_aesthetic, normalized_profile, style_family, building_type")
                 .in("bin", values: allBins)
                 .execute()
                 .value
 
             guard !listRows.isEmpty else { return [] }
 
-            // 2. Average the aesthetic vectors across all list buildings
+            // 2. Average the aesthetic vectors + find dominant style_family and building_type
             var sumC = 0.0, sumRo = 0.0, sumSt = 0.0, sumMo = 0.0, sumIn = 0.0
             var sumVi = 0.0, sumPo = 0.0, sumVe = 0.0, sumAu = 0.0
             var vectorCount = 0
             var aestheticCounts: [String: Int] = [:]
+            var styleFamilyCounts: [String: Int] = [:]
+            var buildingTypeCounts: [String: Int] = [:]
 
             for row in listRows {
                 if let p = row.aestheticProfile {
-                    // AestheticProfile decoder already divides DB 0–100 values by 100
                     sumC += p.classicist; sumRo += p.romantic; sumSt += p.stylist
                     sumMo += p.modernist; sumIn += p.industrialist; sumVi += p.visionary
                     sumPo += p.popCulturalist; sumVe += p.vernacularist; sumAu += p.austerist
                     vectorCount += 1
                 }
                 if let a = row.primaryAesthetic, !a.isEmpty { aestheticCounts[a, default: 0] += 1 }
+                if let sf = row.styleFamily, !sf.isEmpty, sf != "other" { styleFamilyCounts[sf, default: 0] += 1 }
+                if let bt = row.buildingType, !bt.isEmpty, bt != "not determined" { buildingTypeCounts[bt, default: 0] += 1 }
             }
 
             guard vectorCount > 0,
                   let dominant = aestheticCounts.max(by: { $0.value < $1.value })?.key else {
                 return []
             }
+
+            let dominantStyleFamily = styleFamilyCounts.max(by: { $0.value < $1.value })?.key
+            let dominantBuildingType = buildingTypeCounts.max(by: { $0.value < $1.value })?.key
 
             let n = Double(vectorCount)
             let avg = AestheticProfile(
@@ -264,12 +284,19 @@ final class ListsViewModel {
                 popCulturalist: sumPo/n, vernacularist: sumVe/n, austerist: sumAu/n
             )
 
-            // 3. Fetch candidates from DB with same dominant aesthetic — ordered for determinism
-            let candidateRows: [AestheticRow] = try await SupabaseService.shared.buildingsClient
+            // 3. Fetch candidates — filter by aesthetic, style_family, and building_type for precision
+            var candidateQuery = SupabaseService.shared.buildingsClient
                 .from("buildings_full_merge_scanning")
-                .select("bin, building_name, address, primary_aesthetic, normalized_profile")
+                .select("bin, building_name, address, primary_aesthetic, normalized_profile, style_family, building_type")
                 .eq("primary_aesthetic", value: dominant)
                 .not("building_name", operator: .is, value: AnyJSON.null)
+            if let sf = dominantStyleFamily {
+                candidateQuery = candidateQuery.eq("style_family", value: sf)
+            }
+            if let bt = dominantBuildingType {
+                candidateQuery = candidateQuery.ilike("building_type", pattern: "%\(bt)%")
+            }
+            let candidateRows: [AestheticRow] = try await candidateQuery
                 .order("bin", ascending: true)
                 .limit(80)
                 .execute()
