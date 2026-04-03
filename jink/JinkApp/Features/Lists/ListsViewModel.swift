@@ -296,9 +296,10 @@ final class ListsViewModel {
             if let bt = dominantBuildingType {
                 candidateQuery = candidateQuery.ilike("building_type", pattern: "%\(bt)%")
             }
+            // Fetch 200 rows without pre-sorting — dot-product client-side picks the closest matches
+            // (pgvector would do this in SQL but profile is JSONB not vector type)
             let candidateRows: [AestheticRow] = try await candidateQuery
-                .order("final_score", ascending: false)
-                .limit(80)
+                .limit(200)
                 .execute()
                 .value
 
