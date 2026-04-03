@@ -14,6 +14,7 @@ enum GeminiService {
         let styleFamily: String?               // one of: victorian, beaux_arts, deco_modern, early, postmodern, other
         let buildingTypeKeywords: [String]     // partial matches for building_type column
         let primaryAesthetic: String?          // DB primary_aesthetic value e.g. "Vernacularist"
+        let poiQuery: String?                  // e.g. "bar", "cafe", "restaurant", "museum", "gallery"
     }
 
     /// Full interpretation — aesthetic vector + type/style filters for DB queries.
@@ -22,7 +23,7 @@ enum GeminiService {
         if let cached = fullInterpretCache[cacheKey] { return cached }
 
         let prompt = """
-        You are an architectural classifier for a NYC building discovery app.
+        You are an architectural and POI classifier for a NYC building discovery app.
         The user typed: "\(query)"
 
         Return a single JSON object with these fields:
@@ -31,19 +32,22 @@ enum GeminiService {
         - "style_family": one of [victorian, beaux_arts, deco_modern, early, postmodern, other] or null if not style-specific
         - "building_types": array of partial strings matching NYC building types like "row house", "apartment", "tenement", "town house", "church", "office", "warehouse", "factory", "school", "hotel" — empty array if not type-specific
         - "primary_aesthetic": one of [Classicist, Romantic, Stylist, Modernist, Industrialist, Visionary, Pop Culturalist, Vernacularist, Austerist] or null
+        - "poi_query": a string representing a point-of-interest category (e.g. "bar", "cafe", "restaurant", "museum", "gallery", "library", "park") or null if not a business/POI search.
 
         Examples:
-        "tudor style houses" → {"aesthetics":{"romantic":0.9},"style_family":"victorian","building_types":["row house","town house","house"],"primary_aesthetic":"Romantic"}
-        "art deco skyscrapers" → {"aesthetics":{"stylist":0.9},"style_family":"deco_modern","building_types":[],"primary_aesthetic":"Stylist"}
-        "vernacular brick apartments" → {"aesthetics":{"vernacularist":0.9},"style_family":null,"building_types":["apartment","tenement","flats"],"primary_aesthetic":"Vernacularist"}
-        "SOM glass towers" → {"aesthetics":{"modernist":1.0},"style_family":null,"building_types":[],"primary_aesthetic":"Modernist"}
-        "beaux arts banks" → {"aesthetics":{"classicist":1.0},"style_family":"beaux_arts","building_types":["bank","commercial"],"primary_aesthetic":"Classicist"}
+        "art deco bar" → {"aesthetics":{"stylist":0.9},"style_family":"deco_modern","building_types":[],"primary_aesthetic":"Stylist","poi_query":"bar"}
+        "tudor style houses" → {"aesthetics":{"romantic":0.9},"style_family":"victorian","building_types":["row house","town house","house"],"primary_aesthetic":"Romantic","poi_query":null}
+        "art deco skyscrapers" → {"aesthetics":{"stylist":0.9},"style_family":"deco_modern","building_types":[],"primary_aesthetic":"Stylist","poi_query":null}
+        "vernacular brick apartments" → {"aesthetics":{"vernacularist":0.9},"style_family":null,"building_types":["apartment","tenement","flats"],"primary_aesthetic":"Vernacularist","poi_query":null}
+        "SOM glass towers" → {"aesthetics":{"modernist":1.0},"style_family":null,"building_types":[],"primary_aesthetic":"Modernist","poi_query":null}
+        "beaux arts banks" → {"aesthetics":{"classicist":1.0},"style_family":"beaux_arts","building_types":["bank","commercial"],"primary_aesthetic":"Classicist","poi_query":null}
+        "modernist cafe" → {"aesthetics":{"modernist":0.9},"style_family":null,"building_types":[],"primary_aesthetic":"Modernist","poi_query":"cafe"}
 
         Respond with ONLY the JSON object.
         """
 
         let fallbackVector = keywordFallback(cacheKey)
-        let fallback = QueryInterpretation(aestheticVector: fallbackVector, styleFamily: keywordStyleFamily(cacheKey), buildingTypeKeywords: keywordBuildingTypes(cacheKey), primaryAesthetic: nil)
+        let fallback = QueryInterpretation(aestheticVector: fallbackVector, styleFamily: keywordStyleFamily(cacheKey), buildingTypeKeywords: keywordBuildingTypes(cacheKey), primaryAesthetic: nil, poiQuery: keywordPOI(cacheKey))
 
         guard let text = await generate(prompt: prompt, maxTokens: 150, temperature: 0.1) else {
             fullInterpretCache[cacheKey] = fallback
@@ -84,7 +88,8 @@ enum GeminiService {
         let styleFamily = parsed["style_family"] as? String
         let buildingTypes = parsed["building_types"] as? [String] ?? []
         let primaryAesthetic = parsed["primary_aesthetic"] as? String
-        return QueryInterpretation(aestheticVector: vector, styleFamily: styleFamily, buildingTypeKeywords: buildingTypes, primaryAesthetic: primaryAesthetic)
+        let poiQuery = parsed["poi_query"] as? String
+        return QueryInterpretation(aestheticVector: vector, styleFamily: styleFamily, buildingTypeKeywords: buildingTypes, primaryAesthetic: primaryAesthetic, poiQuery: poiQuery)
     }
 
     private static func parseAestheticJSON(_ text: String) -> [String: Double] {
@@ -146,6 +151,16 @@ enum GeminiService {
         if q.contains("hotel") { types += ["hotel"] }
         if q.contains("school") { types += ["school"] }
         return types
+    }
+
+    private static func keywordPOI(_ q: String) -> String? {
+        if q.contains("bar") || q.contains("pub") || q.contains("speakeasy") { return "bar" }
+        if q.contains("cafe") || q.contains("coffee") { return "cafe" }
+        if q.contains("restaurant") || q.contains("diner") || q.contains("bistro") { return "restaurant" }
+        if q.contains("museum") || q.contains("gallery") { return "museum" }
+        if q.contains("park") || q.contains("garden") { return "park" }
+        if q.contains("library") { return "library" }
+        return nil
     }
 
     /// Calls Gemini 2.0 Flash Lite and returns the first text response, or nil on failure.

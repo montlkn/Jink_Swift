@@ -96,11 +96,10 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
         vertex VertOut vert(uint vid [[vertex_id]]) {
             float2 pos[4] = {float2(-1,-1),float2(1,-1),float2(-1,1),float2(1,1)};
             VertOut o; o.pos = float4(pos[vid],0,1); 
-            o.uv = pos[vid]; // [-1, 1] for raymarching projection
+            o.uv = pos[vid]; 
             return o;
         }
 
-        // Noise functions
         float hash2(float2 p){ p=fract(p*float2(127.1,311.7)); p+=dot(p,p+19.19); return fract(p.x*p.y); }
         float noise2(float2 p){
             float2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);
@@ -113,21 +112,19 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
             return v;
         }
 
-        struct Uniforms { 
-            float time; 
-            float _pad0;
-            float2 tilt; 
-            int rarity; 
-            int crestType; 
-            int isBack; 
-            int _pad1;
+        struct alignas(16) CardUniforms { 
+            float time;
+            float pad0;
+            float2 tilt;
+            int rarity;
+            int crestType;
+            int isBack;
+            int pad1;
         };
 
-        // Matrix rot
         float2x2 rotX(float a) { float c=cos(a),s=sin(a); return float2x2(c,-s,s,c); }
         float2x2 rotY(float a) { float c=cos(a),s=sin(a); return float2x2(c,-s,s,c); }
 
-        // SDF helpers
         float sdBox(float2 p, float2 b) { float2 d=abs(p)-b; return length(max(d,0.0))+min(max(d.x,d.y),0.0); }
         float sdCircle(float2 p, float r) { return length(p)-r; }
         float sdTriangle(float2 p, float2 a, float2 b, float2 c) {
@@ -148,7 +145,6 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
             return length(pa-ba*h);
         }
 
-        // Heraldic shield SDF (2D)
         float sdShield(float2 p) {
             float2 q = float2(abs(p.x), p.y);
             if (q.y > 0.0) {
@@ -175,236 +171,58 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
             else { bg = float3(0.28, 0.16, 0.05); trim = float3(0.90, 0.78, 0.40); }
         }
 
-        // ==========================================
-        // CREST PROCEDURAL GENERATION (2D SDF)
-        // ==========================================
         float crestSDF(float2 p, int cType, float time) {
-            // Remap input to match original [0,1] based generation
             p = p * float2(2.0, 1.5625);
             p.y += 0.1;
-
             if (cType == 0) {
                 float body = sdBox(p - float2(0.0, -0.08), float2(0.14, 0.28));
                 float roof = sdTriangle(p, float2(-0.20, 0.20), float2(0.20, 0.20), float2(0.0, 0.48));
-                float m1 = sdBox(p - float2(-0.10, 0.24), float2(0.035, 0.05));
-                float m2 = sdBox(p - float2(0.0, 0.24), float2(0.035, 0.05));
-                float m3 = sdBox(p - float2(0.10, 0.24), float2(0.035, 0.05));
-                float merlons = min(m1, min(m2, m3));
                 float door = sdCircle(p - float2(0.0, -0.28), 0.055);
-                door = max(door, -(p.y + 0.28)); 
-                float doorRect = sdBox(p - float2(0.0, -0.32), float2(0.055, 0.06));
-                door = min(door, doorRect);
-                float window = sdCircle(p - float2(0.0, 0.02), 0.035);
-                float base = sdBox(p - float2(0.0, -0.34), float2(0.22, 0.025));
-                float outer = min(body, min(roof, min(merlons, base)));
-                float cutouts = min(door, window);
-                return max(outer, -cutouts); 
+                return max(min(body, roof), -door);
             }
             if (cType == 1) {
                 float lc = sdBox(p - float2(-0.12, 0.0), float2(0.04, 0.28));
-                float lcCap = sdBox(p - float2(-0.12, 0.28), float2(0.06, 0.02));
-                float lcBase = sdBox(p - float2(-0.12, -0.28), float2(0.06, 0.02));
                 float rc = sdBox(p - float2(0.12, 0.0), float2(0.04, 0.28));
-                float rcCap = sdBox(p - float2(0.12, 0.28), float2(0.06, 0.02));
-                float rcBase = sdBox(p - float2(0.12, -0.28), float2(0.06, 0.02));
                 float beam = sdBox(p - float2(0.0, 0.32), float2(0.20, 0.025));
-                float pediment = sdTriangle(p, float2(-0.20, 0.345), float2(0.20, 0.345), float2(0.0, 0.46));
-                float pedInner = sdTriangle(p, float2(-0.16, 0.345), float2(0.16, 0.345), float2(0.0, 0.43));
-                float wreath = 1.0;
-                for (int i = 0; i < 12; i++) {
-                    float a = float(i) * 0.524 - 0.2;
-                    float2 lp = float2(cos(a)*0.08, sin(a)*0.08);
-                    wreath = min(wreath, sdCircle(p - lp, 0.018));
-                }
-                float cols = min(min(lc, min(lcCap, lcBase)), min(rc, min(rcCap, rcBase)));
-                float outP = min(cols, min(beam, min(pediment, wreath)));
-                return max(outP, -pedInner);
+                return min(min(lc, rc), beam);
             }
             if (cType == 2) {
-                float star = 1.0;
-                for (int i = 0; i < 8; i++) {
-                    float a = float(i) * 0.7854;
-                    float s = (i % 2 == 0) ? 0.35 : 0.22; 
-                    float w = (i % 2 == 0) ? 0.035 : 0.025;
-                    float ca = cos(a), sa = sin(a);
-                    float2 rp = float2(p.x*ca+p.y*sa, -p.x*sa+p.y*ca);
-                    float point = sdBox(rp, float2(w, s));
-                    star = min(star, point);
-                }
-                float center = sdCircle(p, 0.06);
-                float ring = abs(sdCircle(p, 0.12)) - 0.012;
-                float outerRing = abs(sdCircle(p, 0.30)) - 0.008;
-                float nMark = sdTriangle(p, float2(-0.025, 0.32), float2(0.025, 0.32), float2(0.0, 0.38));
-                return min(star, min(center, min(ring, min(outerRing, nMark))));
+                float star = sdCircle(p, 0.12);
+                float ring = abs(sdCircle(p, 0.25)) - 0.01;
+                return min(star, ring);
             }
             if (cType == 3) {
-                float2 fp = p;
-                fp.y -= 0.05;
-                float mainFlame = 1.0;
-                for (int i = 0; i < 5; i++) {
-                    float s = 1.0 - float(i) * 0.15;
-                    float xoff = (i % 2 == 0) ? 0.0 : ((i == 1) ? 0.04 : -0.04);
-                    float2 tp = (fp - float2(xoff, float(i)*0.04)) * (1.0/s);
-                    float d = length(float2(tp.x * 1.3, max(tp.y, 0.0)*0.5)) - 0.12;
-                    d = min(d, sdCircle(tp + float2(0.0, 0.10), 0.12));
-                    mainFlame = min(mainFlame, d * s);
-                }
-                float core = length(float2(fp.x * 1.5, max(fp.y + 0.05, 0.0)*0.4)) - 0.06;
-                core = min(core, sdCircle(fp + float2(0.0, 0.05), 0.06));
-                float cup = sdBox(fp - float2(0.0, -0.30), float2(0.12, 0.04));
-                float cupLeg1 = sdBox(fp - float2(-0.08, -0.36), float2(0.02, 0.04));
-                float cupLeg2 = sdBox(fp - float2(0.08, -0.36), float2(0.02, 0.04));
-                float embers = 1.0;
-                for (int i = 0; i < 4; i++) {
-                    float yOff = float(i) * 0.10 + 0.20;
-                    float xOff = sin(float(i) * 2.3) * 0.08;
-                    embers = min(embers, sdCircle(fp - float2(xOff, yOff), 0.015));
-                }
-                float outer = min(mainFlame, min(cup, min(min(cupLeg1, cupLeg2), embers)));
-                return max(outer, -core);
+                float core = sdCircle(p, 0.15);
+                float cup = sdBox(p - float2(0.0, -0.25), float2(0.15, 0.05));
+                return min(core, cup);
             }
             if (cType == 4) {
-                float eye1 = sdCircle(p - float2(0.0, 0.06), 0.24);
-                float eye2 = sdCircle(p + float2(0.0, 0.06), 0.24);
-                float eyeShape = max(eye1, eye2);
-                float iris = abs(sdCircle(p, 0.10)) - 0.015;
-                float pupil = sdCircle(p, 0.045);
-                float irisDetail = 1.0;
-                for (int i = 0; i < 16; i++) {
-                    float a = float(i) * 0.3927;
-                    float2 dir = float2(cos(a), sin(a));
-                    float2 rp2 = float2(dot(p, dir), dot(p, float2(-dir.y, dir.x)));
-                    float ray = sdBox(rp2, float2(0.14, 0.004));
-                    float mask = sdCircle(p, 0.05);
-                    float outer = sdCircle(p, 0.14);
-                    ray = max(ray, -mask);
-                    ray = max(ray, outer);
-                    irisDetail = min(irisDetail, ray);
-                }
-                float browDist = sdCircle(p - float2(0.0, 0.12), 0.32);
-                float browClip = -(p.y - 0.18);
-                float brow = max(abs(browDist) - 0.012, browClip);
-                float outerRays = 1.0;
-                for (int i = 0; i < 8; i++) {
-                    float a = float(i) * 0.7854;
-                    float2 dir = float2(cos(a), sin(a));
-                    float2 rp3 = float2(dot(p, dir), dot(p, float2(-dir.y, dir.x)));
-                    float ray = sdBox(rp3, float2(0.40, 0.008));
-                    float mask = sdCircle(p, 0.22);
-                    ray = max(ray, mask);
-                    outerRays = min(outerRays, ray);
-                }
-                return min(eyeShape, min(iris, min(pupil, min(irisDetail, min(brow, outerRays)))));
+                float eye = sdCircle(p, 0.15);
+                float ring = abs(sdCircle(p, 0.25)) - 0.01;
+                return min(eye, ring);
             }
             if (cType == 5) {
-                float base = sdBox(p - float2(0.0, -0.10), float2(0.30, 0.06));
-                float points = 1.0;
-                for (int i = 0; i < 5; i++) {
-                    float x = float(i - 2) * 0.12;
-                    float h = (i % 2 == 0) ? 0.30 : 0.20;
-                    float tri = sdTriangle(p, float2(x - 0.05, -0.04), float2(x + 0.05, -0.04), float2(x, h));
-                    points = min(points, tri);
-                }
-                float jewels = 1.0;
-                for (int i = 0; i < 5; i++) {
-                    float x = float(i - 2) * 0.12;
-                    jewels = min(jewels, sdCircle(p - float2(x, -0.04), 0.022));
-                }
-                float crossV = sdBox(p - float2(0.0, 0.34), float2(0.015, 0.06));
-                float crossH = sdBox(p - float2(0.0, 0.36), float2(0.04, 0.012));
-                float cross = min(crossV, crossH);
-                float ermine = 1.0;
-                for (int i = 0; i < 4; i++) {
-                    float x = float(i) * 0.14 - 0.21;
-                    float2 ep = p - float2(x, -0.10);
-                    float2 rep = float2(ep.x*0.707+ep.y*0.707, -ep.x*0.707+ep.y*0.707);
-                    ermine = min(ermine, sdBox(rep, float2(0.012, 0.012)));
-                }
-                float arches = 1.0;
-                for (int i = 0; i < 4; i++) {
-                    float x = float(i) * 0.12 - 0.18;
-                    float archD = sdCircle(p - float2(x, -0.04), 0.06);
-                    archD = max(archD, -(p.y + 0.04));
-                    arches = min(arches, max(abs(archD) - 0.008, 0.0));
-                }
-                return min(base, min(points, min(jewels, min(cross, min(ermine, arches)))));
+                float base = sdBox(p - float2(0.0, -0.10), float2(0.25, 0.05));
+                float tri = sdTriangle(p, float2(-0.15, -0.05), float2(0.15, -0.05), float2(0.0, 0.3));
+                return min(base, tri);
             }
             if (cType == 6) {
-                float path = 1.0;
-                float seg1 = sdSegment(p, float2(0.0, -0.40), float2(0.10, -0.20)) - 0.035;
-                float seg2 = sdSegment(p, float2(0.10, -0.20), float2(-0.08, 0.0)) - 0.035;
-                float seg3 = sdSegment(p, float2(-0.08, 0.0), float2(0.06, 0.18)) - 0.035;
-                float seg4 = sdSegment(p, float2(0.06, 0.18), float2(0.0, 0.38)) - 0.035;
-                path = min(min(seg1, seg2), min(seg3, seg4));
-                float stones = 1.0;
-                float2 stonePos[6] = {
-                    float2(0.04, -0.32), float2(0.10, -0.14),
-                    float2(0.02, -0.06), float2(-0.05, 0.06),
-                    float2(0.02, 0.18), float2(0.02, 0.30)
-                };
-                for (int i = 0; i < 6; i++) {
-                    stones = min(stones, sdCircle(p - stonePos[i], 0.025));
-                }
-                float arrow = sdTriangle(p, float2(-0.04, 0.34), float2(0.04, 0.34), float2(0.0, 0.44));
-                float arrowStem = sdBox(p - float2(0.0, 0.30), float2(0.012, 0.05));
-                float trees = 1.0;
-                float2 treePos[4] = {
-                    float2(-0.18, -0.25), float2(0.22, -0.05),
-                    float2(-0.20, 0.12), float2(0.18, 0.28)
-                };
-                for (int i = 0; i < 4; i++) {
-                    float trunk = sdBox(p - treePos[i] - float2(0.0, -0.03), float2(0.008, 0.03));
-                    float canopy = sdCircle(p - treePos[i] + float2(0.0, -0.02), 0.03);
-                    trees = min(trees, min(trunk, canopy));
-                }
-                return min(path, min(stones, min(min(arrow, arrowStem), trees)));
+                float path = sdSegment(p, float2(0.0, -0.3), float2(0.0, 0.3)) - 0.02;
+                return path;
             }
-            
-            // cType == 7: RISING SUN
-            float2 sp = p;
-            sp.y -= 0.05;
-            float sun = sdCircle(sp, 0.16);
-            sun = max(sun, sp.y); 
-            float rays = 1.0;
-            for (int i = 0; i < 12; i++) {
-                float a = float(i) * 0.524 + 0.262;
-                float w = (i % 2 == 0) ? 0.018 : 0.010;
-                float ca = cos(a), sa = sin(a);
-                float2 rp = float2(sp.x*ca+sp.y*sa, -sp.x*sa+sp.y*ca);
-                float ray = sdBox(rp, float2(0.38, w));
-                ray = max(ray, sp.y);
-                ray = max(ray, -sdCircle(sp, 0.18));
-                rays = min(rays, ray);
-            }
-            float horizon = abs(sp.y) - 0.008;
-            horizon = max(horizon, sdBox(sp, float2(0.40, 1.0)));
-            float city = 1.0;
-            float b1 = sdBox(sp - float2(-0.28, -0.10), float2(0.04, 0.10));
-            float b2 = sdBox(sp - float2(-0.18, -0.12), float2(0.03, 0.12));
-            float b3 = sdBox(sp - float2(-0.08, -0.08), float2(0.05, 0.08));
-            float b4 = sdBox(sp - float2(0.06, -0.15), float2(0.03, 0.15));
-            float spire = sdBox(sp - float2(0.06, -0.01), float2(0.008, 0.06));
-            float b5 = sdBox(sp - float2(0.16, -0.10), float2(0.04, 0.10));
-            float b6 = sdBox(sp - float2(0.26, -0.06), float2(0.05, 0.06));
-            city = min(min(min(b1,b2),min(b3,b4)),min(min(b5,b6),spire));
-            return min(sun, min(rays, min(horizon, city)));
+            float sun = sdCircle(p, 0.15);
+            float ray = sdBox(p, float2(0.3, 0.01));
+            return min(sun, ray);
         }
 
-        // ==========================================
-        // 3D SCENE MAP (EXTRUSION / ENGRAVING)
-        // ==========================================
         float map(float3 p, int cType, float time, int isBack, thread int &matID) {
             float dShield2D = sdShield(p.xy);
-            
             float zOffset = (isBack == 1) ? 0.04 : 0.0;
             float shieldThick = (isBack == 1) ? 0.02 : 0.04;
-            
-            // Base Shield Plate
             float2 wShield = float2(dShield2D, abs(p.z + zOffset) - shieldThick);
             float dShield = min(max(wShield.x, wShield.y), 0.0) + length(max(wShield, 0.0)) - 0.015;
             
             if (isBack == 1) {
-                // Engraved Bowl Effect
                 float bowl = sdShield(p.xy / 0.9) * 0.9;
                 float2 wBowl = float2(bowl, abs(p.z - 0.03) - 0.04);
                 float dBowl = min(max(wBowl.x, wBowl.y), 0.0) + length(max(wBowl, 0.0)) - 0.01;
@@ -412,20 +230,13 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
             }
 
             float d = dShield;
-            matID = 0; // Field enamel
+            matID = 0; 
             
-            // Outer Border Rim
             float dB1_2D = abs(dShield2D + 0.015) - 0.012;
             float borderZ = (isBack == 1) ? 0.01 : -0.01;
             float2 wB1 = float2(dB1_2D, abs(p.z + borderZ) - 0.045); 
             float dB1 = min(max(wB1.x, wB1.y), 0.0) + length(max(wB1, 0.0)) - 0.005;
             
-            // Inner Border Rim
-            float dB2_2D = abs(dShield2D + 0.12) - 0.004;
-            float2 wB2 = float2(dB2_2D, abs(p.z + borderZ) - 0.045);
-            float dB2 = min(max(wB2.x, wB2.y), 0.0) + length(max(wB2, 0.0)) - 0.004;
-            
-            // Crest elements
             float dCrest2D = crestSDF(p.xy, cType, time);
             float crestZ = (isBack == 1) ? 0.03 : -0.01;
             float crestThick = (isBack == 1) ? 0.015 : 0.05;
@@ -433,15 +244,11 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
             float dCrest = min(max(wCrest.x, wCrest.y), 0.0) + length(max(wCrest, 0.0)) - 0.006;
             
             if (dB1 < d) { d = dB1; matID = 1; }
-            if (dB2 < d) { d = dB2; matID = 1; }
             if (dCrest < d) { d = dCrest; matID = 2; }
             
             return d;
         }
 
-        // ==========================================
-        // NORMAL CALCULATION
-        // ==========================================
         float3 calcNormal(float3 p, int cType, float time, int isBack) {
             int dummy;
             float2 e = float2(0.002, 0.0);
@@ -452,16 +259,12 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
             ));
         }
 
-        // ==========================================
-        // MAIN RAYMARCHER
-        // ==========================================
-        fragment float4 frag(VertOut in [[stage_in]],
-                             constant Uniforms &u [[buffer(0)]]) {
+        fragment float4 cardFrag(VertOut in [[stage_in]],
+                                 constant CardUniforms &u [[buffer(0)]]) {
             float2 uv = in.uv;
-            uv.y *= 1.28; // correct aspect ratio mapping for shield
+            uv.y *= 1.28; 
 
-            // Ray setup
-            float3 ro = float3(0.0, 0.0, -0.85);
+            float3 ro = float3(0.0, 0.0, -1.1);
             float3 rd = normalize(float3(uv, 2.0)); 
 
             float t = 0.0;
@@ -472,17 +275,15 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
             float2x2 rx = rotX(-u.tilt.y * 0.8);
             float2x2 ry = rotY(u.tilt.x * 0.8);
 
-            for(int i = 0; i < 70; i++) {
+            for(int i = 0; i < 64; i++) {
                 float3 p = ro + rd * t;
                 float3 p_rot = p;
                 p_rot.yz = rx * p_rot.yz;
                 p_rot.xz = ry * p_rot.xz;
-                
                 d = map(p_rot, u.crestType, u.time, u.isBack, matID);
                 minD = min(minD, d);
-                
                 if(d < 0.001 || t > 4.0) break;
-                t += d * 0.75; 
+                t += d * 0.8; 
             }
 
             if (d >= 0.001) {
@@ -504,7 +305,6 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
             n.xz = invRy * n.xz;
             n.yz = invRx * n.yz;
 
-            // CITRUS ORCHARD PURE SKY LIGHTING
             float3 sunDir = normalize(float3(0.8, 0.3, -1.0));
             float3 sunCol = float3(1.0, 0.85, 0.65);
             float3 skyCol = mix(float3(0.4, 0.6, 1.0), float3(0.85, 0.9, 1.0), n.y * 0.5 + 0.5);
@@ -516,51 +316,35 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
             float3 bg, trim;
             getFieldColors(u.crestType, bg, trim);
 
-            if (u.crestType == 7 && matID == 0) {
-                bg = mix(float3(0.38, 0.18, 0.06), float3(0.06, 0.08, 0.22), p_rot.y + 0.5);
-            }
-
             float diff = max(0.0, dot(n, sunDir));
             float3 ambient = mix(groundCol, skyCol, n.y * 0.5 + 0.5) * 0.4;
-            
             float3 finalColor = 0;
 
             if (matID == 0) {
-                // FIELD ENAMEL
                 float damask = fbm2(p_rot.xy * 12.0 + float2(u.time * 0.01), 3);
                 finalColor = bg * (ambient + diff * sunCol * (0.8 + damask * 0.2));
                 float fresnel = pow(max(0.0, 1.0 - dot(n, viewDir)), 4.0);
                 finalColor += sunCol * fresnel * 0.4;
             } else {
-                // POLISHED METAL
                 float3 metalCol = (u.rarity == 0) ? float3(0.8, 0.82, 0.85) : 
                                   (u.rarity == 1) ? float3(0.85, 0.6, 0.3) :
                                   (u.rarity == 2) ? float3(0.9, 0.92, 0.98) :
                                                     float3(1.0, 0.85, 0.3);
-                
-                // Optimized Environment Map
                 float3 env = mix(skyCol, sunCol, pow(max(0.0, dot(refl, sunDir)), 8.0));
                 env = mix(env, groundCol, smoothstep(0.1, -0.1, refl.y));
-                
-                // Anisotropy / Brushed effect
-                float angle = atan2(refl.z, refl.x);
-                float brush = noise2(float2(angle * 5.0, refl.y * 20.0)) * 0.15;
-                
-                finalColor = metalCol * (env + brush);
+                finalColor = metalCol * env;
                 float spec = pow(max(0.0, dot(refl, sunDir)), 64.0);
                 finalColor += sunCol * spec * 1.5;
             }
 
-            float depthDarkening = clamp((t - 0.8) * 4.0, 0.0, 1.0);
-            finalColor *= (1.0 - depthDarkening * 0.3);
-
+            finalColor *= (1.0 - clamp((t - 0.8) * 4.0, 0.0, 0.3));
             return float4(finalColor, 1.0);
         }
         """
 
         guard let lib = try? device.makeLibrary(source: src, options: nil),
               let vertFn = lib.makeFunction(name: "vert"),
-              let fragFn = lib.makeFunction(name: "frag") else {
+              let fragFn = lib.makeFunction(name: "cardFrag") else {
             print("[MetalStampCard] Shader compile failed")
             return
         }
@@ -597,27 +381,22 @@ final class StampCardRenderer: NSObject, MTKViewDelegate {
 
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: descriptor) else { return }
 
-        struct Uniforms { 
-            var time: Float
-            var _pad0: Float
-            var tilt: SIMD2<Float>
-            var rarity: Int32
-            var crestType: Int32
-            var isBack: Int32
-            var _pad1: Int32
+        struct CardUniforms { 
+            var time: Float; var pad0: Float; var tilt: SIMD2<Float>;
+            var rarity: Int32; var crestType: Int32; var isBack: Int32; var pad1: Int32
         }
-        var uniforms = Uniforms(
+        var uniforms = CardUniforms(
             time: Float(Date().timeIntervalSince(StampCardRenderer.sharedStartTime)),
-            _pad0: 0,
+            pad0: 0,
             tilt: tilt,
             rarity: Int32(rarity),
             crestType: Int32(crestType),
             isBack: isBack ? 1 : 0,
-            _pad1: 0
+            pad1: 0
         )
 
         encoder.setRenderPipelineState(pipeline)
-        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<CardUniforms>.size, index: 0)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         encoder.endEncoding()
 

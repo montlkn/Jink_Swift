@@ -1,6 +1,7 @@
 import Foundation
 import CoreLocation
 import Supabase
+import MapKit
 
 private extension Double {
     func rounded(toPlaces places: Int) -> Double {
@@ -240,6 +241,9 @@ final class ExploreViewModel {
         guard !query.isEmpty else { return }
         isLoading = true
         defer { isLoading = false }
+        
+        let searchCenter = center ?? loadCenter ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060) // NYC Default
+        
         do {
             let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile"
             let table = "buildings_full_merge_scanning"
@@ -248,8 +252,12 @@ final class ExploreViewModel {
             let queryLower = cleanQuery.lowercased()
             let wildcardSearch = "*\(cleanQuery)*"
             
-            // Fetch across multiple columns using separate ilike queries merged client-side
-            // (Supabase Swift SDK adds quotes around % patterns in .or(), breaking ilike)
+            // 1. Semantic query interpretation via Gemini (now includes POI detection)
+            let interpretation = await GeminiService.interpretQueryFull(cleanQuery)
+            
+            // 2. Parallel Fetches: Supabase (Architecture) and MapKit (POI)
+            
+            // Task A: Supabase column matches
             async let nameResults: [Building] = (try? await SupabaseService.shared.buildingsClient
                 .from(table).select(fields)
                 .ilike("building_name", pattern: wildcardSearch)
@@ -266,21 +274,58 @@ final class ExploreViewModel {
                 .from(table).select(fields)
                 .ilike("style", pattern: wildcardSearch)
                 .limit(20).execute().value) ?? []
+            
+            // Task B: Supabase Style Fallback (if Gemini found a primary aesthetic/style)
+            async let styleFallback: [Building] = {
+                if let style = interpretation.primaryAesthetic {
+                    return (try? await SupabaseService.shared.buildingsClient
+                        .from(table).select(fields)
+                        .eq("primary_aesthetic", value: style)
+                        .limit(60).execute().value) ?? []
+                }
+                return []
+            }()
 
-            let (nr, ar, adr, sr) = try await (nameResults, architectResults, addressResults, styleResults)
+            // Task C: Apple Maps POI Search (if Gemini detected a POI)
+            async let poiItems: [MKMapItem]? = {
+                guard let poi = interpretation.poiQuery else { return nil }
+                let request = MKLocalSearch.Request()
+                request.naturalLanguageQuery = poi
+                // 5km span around search center
+                request.region = MKCoordinateRegion(center: searchCenter, latitudinalMeters: 5000, longitudinalMeters: 5000)
+                let search = MKLocalSearch(request: request)
+                return try? await search.start().mapItems
+            }()
+
+            let (nr, ar, adr, sr, sf, pois) = try await (nameResults, architectResults, addressResults, styleResults, styleFallback, poiItems)
+            
             var seenBins = Set<String>()
             var results: [Building] = []
-            for b in nr + ar + adr + sr {
+            for b in nr + ar + adr + sr + sf {
                 guard seenBins.insert(b.bin).inserted else { continue }
                 results.append(b)
             }
 
-            // 2. Semantic query interpretation via Gemini
-            let targetVector: [String: Double] = await GeminiService.interpretQuery(cleanQuery)
+            // 3. Intersection Logic (if POIs were found)
+            if let pois = pois, !pois.isEmpty {
+                print("[ExploreViewModel]  Found \(pois.count) POIs for '\(interpretation.poiQuery ?? "")'. Intersecting with \(results.count) buildings.")
+                
+                results = results.filter { building in
+                    guard let bLat = building.latitude, let bLng = building.longitude else { return false }
+                    let bLoc = CLLocation(latitude: bLat, longitude: bLng)
+                    
+                    // Check if any POI is within 60 meters of this building
+                    return pois.contains { poi in
+                        let pLoc = CLLocation(latitude: poi.placemark.coordinate.latitude, longitude: poi.placemark.coordinate.longitude)
+                        return bLoc.distance(from: pLoc) < 60.0
+                    }
+                }
+                print("[ExploreViewModel]  Intersection complete: \(results.count) buildings remaining.")
+            }
 
-            // 3. Distance calculation and Re-ranking
-            let mapCenter = center.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude) }
-            let vectorToMatch = targetVector.isEmpty ? userAestheticVector : targetVector
+            // 4. Distance calculation and Re-ranking
+            let mapCenter = CLLocation(latitude: searchCenter.latitude, longitude: searchCenter.longitude)
+            let vectorToMatch = interpretation.aestheticVector.isEmpty ? userAestheticVector : interpretation.aestheticVector
             
             results.sort { b1, b2 in
                 let n1 = b1.name?.lowercased() ?? ""
@@ -298,11 +343,10 @@ final class ExploreViewModel {
                 let match2 = calculateScore(for: b2, against: vectorToMatch)
                 if abs(match1 - match2) > 0.05 { return match1 > match2 }
                 
-                if let centerLoc = mapCenter {
-                    let d1 = b1.latitude.map { centerLoc.distance(from: CLLocation(latitude: $0, longitude: b1.longitude ?? 0)) } ?? Double.infinity
-                    let d2 = b2.latitude.map { centerLoc.distance(from: CLLocation(latitude: $0, longitude: b2.longitude ?? 0)) } ?? Double.infinity
-                    if abs(d1 - d2) > 1000 { return d1 < d2 }
-                }
+                let d1 = b1.latitude.map { mapCenter.distance(from: CLLocation(latitude: $0, longitude: b1.longitude ?? 0)) } ?? Double.infinity
+                let d2 = b2.latitude.map { mapCenter.distance(from: CLLocation(latitude: $0, longitude: b2.longitude ?? 0)) } ?? Double.infinity
+                if abs(d1 - d2) > 1000 { return d1 < d2 }
+                
                 return match1 > match2
             }
 
