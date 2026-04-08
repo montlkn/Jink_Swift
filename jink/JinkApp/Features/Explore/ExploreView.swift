@@ -169,86 +169,6 @@ struct ExploreView: View {
                     }
                     .padding(.horizontal, 16).padding(.top, 52)
 
-                    // Row 2: layer toggles
-                    HStack(spacing: 10) {
-                        // Buildings
-                        Button {
-                            showBuildings.toggle()
-                        } label: {
-                            Image(systemName: "building.2.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(showBuildings ? .white : .secondary)
-                                .frame(width: 44, height: 44)
-                                .background(
-                                    showBuildings
-                                        ? AnyShapeStyle(AppColors.accent)
-                                        : AnyShapeStyle(.regularMaterial),
-                                    in: Circle()
-                                )
-                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
-                        }
-                        // Community posts
-                        Button {
-                            showCommunityPosts.toggle()
-                        } label: {
-                            Image(systemName: "person.2.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(showCommunityPosts ? Color(hex: "#F5A623") : .secondary)
-                                .frame(width: 44, height: 44)
-                                .background(
-                                    showCommunityPosts
-                                        ? AnyShapeStyle(Color(hex: "#F5A623").opacity(0.18))
-                                        : AnyShapeStyle(.regularMaterial),
-                                    in: Circle()
-                                )
-                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
-                        }
-                        // Wikipedia pins
-                        Button {
-                            vm.showWikipedia.toggle()
-                            if vm.showWikipedia {
-                                Task { await vm.loadLoreItems(near: region.center) }
-                            } else {
-                                vm.loreItems = []
-                            }
-                        } label: {
-                            Image(systemName: "globe")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(vm.showWikipedia ? .white : .secondary)
-                                .frame(width: 44, height: 44)
-                                .background(
-                                    vm.showWikipedia
-                                        ? AnyShapeStyle(Color(hex: "#1D6FA4"))
-                                        : AnyShapeStyle(.regularMaterial),
-                                    in: Circle()
-                                )
-                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
-                        }
-                        // Curated lore events
-                        Button {
-                            vm.showLoreEvents.toggle()
-                            if vm.showLoreEvents {
-                                Task { await vm.loadLoreItems(near: region.center) }
-                            } else {
-                                vm.loreEvents = []
-                            }
-                        } label: {
-                            Image(systemName: "flame.fill")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(vm.showLoreEvents ? .white : .secondary)
-                                .frame(width: 44, height: 44)
-                                .background(
-                                    vm.showLoreEvents
-                                        ? AnyShapeStyle(Color(hex: "#C00000"))
-                                        : AnyShapeStyle(.regularMaterial),
-                                    in: Circle()
-                                )
-                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-
                     // Prediction dropdown
                     if !vm.searchSuggestions.isEmpty && !liveSearchText.isEmpty {
                         VStack(spacing: 0) {
@@ -354,9 +274,53 @@ struct ExploreView: View {
                         ExploreSearchResultsView(buildings: vm.searchResults, vm: vm, region: $region)
                     }
 
-                    HStack(alignment: .bottom) {
-                        ArchetypeLegend().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)).shadow(color: .black.opacity(0.1), radius: 4, y: 2)
+                    HStack(alignment: .bottom, spacing: 10) {
+                        // Buildings
+                        Button { showBuildings.toggle() } label: {
+                            Image(systemName: "building.2.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(showBuildings ? .white : .secondary)
+                                .frame(width: 44, height: 44)
+                                .background(showBuildings ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Circle())
+                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        }
+                        // Community posts
+                        Button { showCommunityPosts.toggle() } label: {
+                            Image(systemName: "person.2.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(showCommunityPosts ? Color(hex: "#F5A623") : .secondary)
+                                .frame(width: 44, height: 44)
+                                .background(showCommunityPosts ? AnyShapeStyle(Color(hex: "#F5A623").opacity(0.18)) : AnyShapeStyle(.regularMaterial), in: Circle())
+                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        }
+                        // Wikipedia pins
+                        Button {
+                            vm.showWikipedia.toggle()
+                            if vm.showWikipedia { Task { await vm.loadLoreItems(near: region.center) } }
+                            else { vm.loreItems = [] }
+                        } label: {
+                            Image(systemName: "globe")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(vm.showWikipedia ? .white : .secondary)
+                                .frame(width: 44, height: 44)
+                                .background(vm.showWikipedia ? AnyShapeStyle(Color(hex: "#1D6FA4")) : AnyShapeStyle(.regularMaterial), in: Circle())
+                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        }
+                        // Curated lore events
+                        Button {
+                            vm.showLoreEvents.toggle()
+                            if vm.showLoreEvents { Task { await vm.loadLoreItems(near: region.center) } }
+                            else { vm.loreEvents = [] }
+                        } label: {
+                            Image(systemName: "flame.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(vm.showLoreEvents ? .white : .secondary)
+                                .frame(width: 44, height: 44)
+                                .background(vm.showLoreEvents ? AnyShapeStyle(Color(hex: "#C00000")) : AnyShapeStyle(.regularMaterial), in: Circle())
+                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        }
                         Spacer()
+                        // Location button
                         Button {
                             let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
                             withAnimation { region.center = coord }
