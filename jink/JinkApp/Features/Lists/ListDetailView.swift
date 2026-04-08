@@ -1,8 +1,10 @@
 import SwiftUI
 
 struct ListDetailView: View {
-    let list: DisplayList
+    let listId: String
     @Bindable var vm: ListsViewModel
+
+    private var list: DisplayList? { vm.lists.first { $0.id == listId } }
     @State private var showAddBuilding = false
     @State private var isEditing = false
     @Environment(\.dismiss) private var dismiss
@@ -11,10 +13,9 @@ struct ListDetailView: View {
     @State private var editName = ""
     @State private var editTagline = ""
     @State private var editMood = ""
-    // Suggestions cached at list level — computed once, stable across sheet opens
-    @State private var cachedSuggestions: [StoredBuilding] = []
 
     var body: some View {
+        if let list {
         VStack(spacing: 0) {
             List {
                 Section {
@@ -25,21 +26,6 @@ struct ListDetailView: View {
                 }
                 
                 Section {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("TARGET LIST")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .tracking(1)
-                        
-                        Rectangle()
-                            .fill(Color(uiColor: .separator))
-                            .frame(height: 2)
-                    }
-                    .padding(.top, 8)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                    
                     if list.buildings.isEmpty {
                         emptyState
                             .listRowSeparator(.hidden)
@@ -86,18 +72,11 @@ struct ListDetailView: View {
                             .font(.system(size: 20))
                             .foregroundStyle(AppColors.accent)
                     }
-
-                    Menu {
-                        Text("Each list is a curated itinerary.")
-                    } label: {
-                        Image(systemName: "info.circle")
-                            .font(.system(size: 20))
-                    }
                 }
             }
         }
         .fullScreenCover(isPresented: $showAddBuilding) {
-            AddBuildingSheet(list: list, vm: vm, cachedSuggestions: $cachedSuggestions) { building in
+            AddBuildingSheet(list: list, vm: vm) { building in
                 vm.addBuilding(building, to: list.id)
             }
         }
@@ -106,6 +85,7 @@ struct ListDetailView: View {
             editTagline = list.tagline
             editMood = list.mood
         }
+        } // if let list
     }
 
     // MARK: - Subviews
@@ -144,11 +124,11 @@ struct ListDetailView: View {
                     .foregroundStyle(.secondary)
                     .italic()
             } else {
-                Text(list.name)
+                Text(list?.name ?? "")
                     .font(.system(size: 24, weight: .bold, design: .monospaced))
-                
-                if !list.tagline.isEmpty {
-                    Text("\"\(list.tagline)\"")
+
+                if !(list?.tagline.isEmpty ?? true) {
+                    Text("\"\(list?.tagline ?? "")\"")
                         .font(.system(size: 16, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .italic()
@@ -157,7 +137,7 @@ struct ListDetailView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
-                    Text("\(list.buildings.count) TARGETS")
+                    Text("\(list?.buildings.count ?? 0) Buildings")
                         .font(.system(size: 14, weight: .bold))
                         .tracking(1)
                 }
@@ -169,8 +149,8 @@ struct ListDetailView: View {
                         .font(.system(size: 14, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(3...6)
-                } else if !list.mood.isEmpty {
-                    Text(list.mood)
+                } else if !(list?.mood.isEmpty ?? true) {
+                    Text(list?.mood ?? "")
                         .font(.system(size: 14, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineSpacing(4)
@@ -227,7 +207,7 @@ struct ListDetailView: View {
             // Save edits
             guard !editName.trimmingCharacters(in: .whitespaces).isEmpty else { return }
             ListStorageService.shared.updateMetadata(
-                listId: list.id,
+                listId: listId,
                 name: editName,
                 tagline: editTagline,
                 mood: editMood
@@ -235,9 +215,9 @@ struct ListDetailView: View {
             vm.load()
         } else {
             // Start editing
-            editName = list.name
-            editTagline = list.tagline
-            editMood = list.mood
+            editName = list?.name ?? ""
+            editTagline = list?.tagline ?? ""
+            editMood = list?.mood ?? ""
         }
         isEditing.toggle()
     }
@@ -249,41 +229,45 @@ struct ListBuildingCard: View {
     let building: DisplayBuilding
     let index: Int
 
+    private var imageURL: URL? {
+        let clean = building.bin.replacingOccurrences(of: ".0", with: "")
+        return URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(clean)/0deg_40pitch.jpg")
+    }
+
     var body: some View {
-        HStack(spacing: 16) {
-            ZStack {
-                Circle()
-                    .fill(Color.primary)
-                    .frame(width: 32, height: 32)
-                
-                Text(String(format: "%02d", index + 1))
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(Color(uiColor: .systemBackground))
+        HStack(spacing: 12) {
+            // Building thumbnail
+            AsyncImage(url: imageURL) { phase in
+                switch phase {
+                case .success(let img):
+                    img.resizable().scaledToFill()
+                default:
+                    Color(.systemGray5)
+                        .overlay(Image(systemName: "building.2").foregroundStyle(.tertiary))
+                }
             }
+            .frame(width: 56, height: 56)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(building.name)
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(.primary)
-                
+                    .lineLimit(1)
                 Text(building.address)
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-            
+
             Spacer()
-            
+
             Image(systemName: "line.3.horizontal")
                 .foregroundStyle(.tertiary)
-                .font(.title3)
         }
-        .padding(16)
+        .padding(12)
         .background(Color(uiColor: .secondarySystemBackground))
         .cornerRadius(12)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color(uiColor: .separator), lineWidth: 1)
-        )
     }
 }
 
@@ -292,7 +276,6 @@ struct ListBuildingCard: View {
 struct AddBuildingSheet: View {
     let list: DisplayList
     let vm: ListsViewModel
-    @Binding var cachedSuggestions: [StoredBuilding]
     let onAdd: (StoredBuilding) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -301,6 +284,7 @@ struct AddBuildingSheet: View {
 
     // Local state — decoupled from VM to prevent mid-keystroke re-renders
     @State private var searchResults: [StoredBuilding] = []
+    @State private var suggestions: [StoredBuilding] = []
 
     var body: some View {
         NavigationStack {
@@ -356,7 +340,7 @@ struct AddBuildingSheet: View {
                     // Empty state — show suggestions or hint
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            if !cachedSuggestions.isEmpty {
+                            if !suggestions.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text("SUGGESTED FOR THIS LIST")
                                         .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -364,7 +348,7 @@ struct AddBuildingSheet: View {
                                         .padding(.horizontal)
                                         .padding(.top, 16)
 
-                                    ForEach(cachedSuggestions, id: \.id) { building in
+                                    ForEach(suggestions, id: \.id) { building in
                                         Button {
                                             onAdd(building)
                                             dismiss()
@@ -418,11 +402,9 @@ struct AddBuildingSheet: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     isSearchFocused = true
                 }
-                guard !list.buildings.isEmpty else { return }
-                guard cachedSuggestions.isEmpty else { return } // already computed
                 Task {
                     let results = await vm.fetchSuggestions(for: list)
-                    cachedSuggestions = results
+                    suggestions = results
                 }
             }
             .onDisappear {

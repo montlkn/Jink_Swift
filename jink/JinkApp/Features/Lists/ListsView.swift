@@ -84,7 +84,7 @@ struct ListsView: View {
             CreateListSheet(vm: vm)
         }
         .navigationDestination(item: $selectedList) { list in
-            ListDetailView(list: list, vm: vm)
+            ListDetailView(listId: list.id, vm: vm)
         }
         .onAppear { vm.load() }
     }
@@ -148,96 +148,47 @@ struct ListCardView: View {
     let isEditing: Bool
     let action: () -> Void
 
-    var previewBuildings: [DisplayBuilding] {
-        Array(list.buildings.prefix(4))
-    }
-    
-    private var strokeColor: Color {
-        isEditing ? AppColors.accent : AppColors.accent
-    }
-
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 12) {
-                // Card Header
-                HStack {
-                    Text("REF")
-                        .font(.caption2.bold())
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(list.id.prefix(4).uppercased())
-                        .font(.caption2.bold().monospaced())
-                        .foregroundStyle(AppColors.accent)
-                }
-
-                // Preview Grid
-                ZStack {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 2), GridItem(.flexible(), spacing: 2)], spacing: 2) {
-                        ForEach(0..<4, id: \.self) { idx in
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 4)
-                                    .fill(Color(uiColor: .systemBackground))
-                                
-                                if idx < previewBuildings.count {
-                                    Text(String(previewBuildings[idx].name.prefix(1)))
-                                        .font(.subheadline.bold())
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .aspectRatio(1, contentMode: .fit)
-                        }
-                    }
-                    .padding(2)
-                    .background(Color(uiColor: .separator))
-                    .cornerRadius(8)
-                    
-                    if isEditing {
-                        Color.black.opacity(0.1)
-                            .cornerRadius(8)
-                        
-                        Image(systemName: "trash.fill")
-                            .foregroundStyle(.white)
-                            .padding(8)
-                            .background(AppColors.accent)
-                            .clipShape(Circle())
-                            .offset(x: 35, y: -35)
-                    }
-                }
-
-                // Card Body
-                VStack(alignment: .leading, spacing: 4) {
+            ZStack(alignment: .topTrailing) {
+                VStack(alignment: .leading, spacing: 10) {
                     Text(list.name)
-                        .font(.subheadline.bold())
+                        .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(.primary)
-                        .lineLimit(1)
+                        .lineLimit(2)
 
                     Text(list.tagline.isEmpty ? "No description" : list.tagline)
-                        .font(.caption2)
+                        .font(.system(size: 13))
                         .italic()
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    
+                        .lineLimit(2)
+
+                    Spacer(minLength: 0)
+
                     HStack {
                         Text("\(list.buildings.count) ENTRIES")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(AppColors.accent)
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.tertiary)
                         Spacer()
                         Image(systemName: "arrow.right")
                             .font(.caption2.bold())
-                            .foregroundStyle(AppColors.accent)
+                            .foregroundStyle(.secondary)
                     }
-                    .padding(.top, 4)
-                    .overlay(Divider().padding(.top, -4), alignment: .top)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
+                .background(Color(uiColor: .secondarySystemBackground))
+                .cornerRadius(12)
+
+                if isEditing {
+                    Image(systemName: "trash.fill")
+                        .foregroundStyle(.white)
+                        .padding(7)
+                        .background(Color.red)
+                        .clipShape(Circle())
+                        .offset(x: 6, y: -6)
                 }
             }
-            .padding(12)
-            .background(Color(uiColor: .secondarySystemBackground))
-            .cornerRadius(12)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(strokeColor, lineWidth: 2)
-                    .modifier(DashedStrokeModifier(active: isEditing))
-            )
         }
         .buttonStyle(.plain)
     }

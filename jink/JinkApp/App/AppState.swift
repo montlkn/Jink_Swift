@@ -9,7 +9,10 @@ final class AppState {
     var isReady: Bool = false
     var aestheticProfile: AestheticProfile? = nil
     var passportRefreshTrigger: Int = 0
+    var requestedTab: String? = nil  // "scan" | "walk" | nil
     var passportVM = PassportViewModel()
+    var stampsVM = StampsViewModel()
+    var achievementsVM = AchievementsViewModel()
 
     init() {
         PostHogService.shared.capture("app_opened")

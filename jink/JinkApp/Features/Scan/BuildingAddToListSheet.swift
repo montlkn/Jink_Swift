@@ -44,19 +44,23 @@ struct AddToListSheet: View {
                     ProgressView()
                 } else {
                     ForEach(vm.lists) { list in
+                        let inList = alreadyInList(list)
                         Button(action: { addToList(list) }) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(list.name).font(.subheadline.bold())
-                                    Text("\(list.buildings.count) buildings")
+                                    Text(list.name)
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(inList ? .secondary : .primary)
+                                    Text(inList ? "Already added" : "\(list.buildings.count) buildings")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Image(systemName: "plus.circle")
-                                    .foregroundStyle(AppColors.accent)
+                                Image(systemName: inList ? "checkmark.circle.fill" : "plus.circle")
+                                    .foregroundStyle(inList ? .secondary : AppColors.accent)
                             }
                         }
                         .buttonStyle(.plain)
+                        .disabled(inList)
                     }
                 }
             }
@@ -81,7 +85,12 @@ struct AddToListSheet: View {
         dismiss()
     }
 
+    private func alreadyInList(_ list: DisplayList) -> Bool {
+        list.buildings.contains(where: { $0.bin == bin })
+    }
+
     private func addToList(_ list: DisplayList) {
+        guard !alreadyInList(list) else { return }
         let building = StoredBuilding(bin: bin, name: buildingName, address: address)
         vm.addBuilding(building, to: list.id)
         fireAestheticEvent()
@@ -91,13 +100,16 @@ struct AddToListSheet: View {
     private func fireAestheticEvent() {
         if let userId = appState.currentUser?.id.uuidString {
             Task {
-                try? await AestheticService.shared.insertScanEvent(
-                    userId: userId,
-                    buildingBbl: bin,
-                    aestheticVector: aestheticVector,
-                    subtype: "save"
-                )
-                // Process the event into the profile (triggers the RPC aggregation)
+                do {
+                    try await AestheticService.shared.insertScanEvent(
+                        userId: userId,
+                        buildingBbl: bin,
+                        aestheticVector: aestheticVector,
+                        subtype: "save"
+                    )
+                } catch {
+                    print("[AddToListSheet] Aesthetic event insert failed: \(error)")
+                }
                 _ = await AestheticService.shared.processProfile(userId: userId)
                 await appState.refreshAestheticProfile()
                 await MainActor.run { appState.passportRefreshTrigger += 1 }

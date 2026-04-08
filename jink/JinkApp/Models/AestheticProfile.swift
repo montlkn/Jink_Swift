@@ -21,7 +21,7 @@ struct AestheticProfile: Codable {
         case vernacularist, austerist
     }
 
-    init(classicist: Double, romantic: Double, stylist: Double, modernist: Double,
+    nonisolated init(classicist: Double, romantic: Double, stylist: Double, modernist: Double,
          industrialist: Double, visionary: Double, popCulturalist: Double,
          vernacularist: Double, austerist: Double) {
         self.classicist = classicist; self.romantic = romantic; self.stylist = stylist

@@ -74,7 +74,7 @@ enum MapItem: Identifiable {
 
 // MARK: - Clustering
 
-func computeMapItems(buildings: [Building], span: MKCoordinateSpan) -> [MapItem] {
+nonisolated func computeMapItems(buildings: [Building], span: MKCoordinateSpan) -> [MapItem] {
     let threshold = clusterThreshold(for: span)
     guard threshold > 0 else { return buildings.map { .single($0) } }
 
@@ -105,7 +105,7 @@ func computeMapItems(buildings: [Building], span: MKCoordinateSpan) -> [MapItem]
             let lat = group.compactMap(\.latitude).reduce(0, +) / Double(group.count)
             let lng = group.compactMap(\.longitude).reduce(0, +) / Double(group.count)
             let aesthetics = group.compactMap { b -> String? in
-                b.aestheticProfile?.dominant?.name.lowercased() ?? b.primaryAesthetic?.lowercased() ?? b.style?.lowercased()
+                b.primaryAesthetic?.lowercased() ?? b.style?.lowercased()
             }
             let counts = aesthetics.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
             items.append(.cluster(count: group.count,
@@ -116,7 +116,7 @@ func computeMapItems(buildings: [Building], span: MKCoordinateSpan) -> [MapItem]
     return items
 }
 
-private func clusterThreshold(for span: MKCoordinateSpan) -> Double {
+nonisolated private func clusterThreshold(for span: MKCoordinateSpan) -> Double {
     switch span.latitudeDelta {
     case ..<0.001: return 0        // tight zoom
     case ..<0.003: return 0.0002

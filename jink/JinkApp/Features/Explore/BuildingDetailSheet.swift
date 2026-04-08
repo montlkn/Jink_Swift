@@ -1,4 +1,5 @@
 import SwiftUI
+import Supabase
 
 // MARK: - Building Detail Sheet
 
@@ -6,9 +7,12 @@ struct BuildingDetailSheet: View {
     let building: Building
     let vm: ExploreViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppState.self) private var appState
 
     @State private var aiOneLiner: String? = nil
     @State private var loadingOneLiner = false
+    @State private var showAddToList = false
+    @State private var userPhotoUrl: String? = nil
 
     private var score: Double { vm.matchScore(for: building) }
     private var accentColor: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
@@ -80,8 +84,20 @@ struct BuildingDetailSheet: View {
                             img.resizable().scaledToFill()
                         } else if phase.error != nil {
                             AsyncImage(url: URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(building.bin)/0deg_0pitch.jpg")) { phase2 in
-                                if let img2 = phase2.image { img2.resizable().scaledToFill() }
-                                else { Rectangle().fill(Color(.systemGray6)).overlay(Image(systemName: "photo").foregroundStyle(.secondary)) }
+                                if let img2 = phase2.image {
+                                    img2.resizable().scaledToFill()
+                                } else if phase2.error != nil {
+                                    if let urlStr = userPhotoUrl, let url = URL(string: urlStr) {
+                                        AsyncImage(url: url) { phase3 in
+                                            if let img3 = phase3.image { img3.resizable().scaledToFill() }
+                                            else { Rectangle().fill(Color(.systemGray6)).overlay(Image(systemName: "photo").foregroundStyle(.secondary)) }
+                                        }
+                                    } else {
+                                        Rectangle().fill(Color(.systemGray6)).overlay(Image(systemName: "photo").foregroundStyle(.secondary))
+                                    }
+                                } else {
+                                    Rectangle().fill(Color(.systemGray6)).overlay(ProgressView().scaleEffect(0.5))
+                                }
                             }
                         } else { Rectangle().fill(Color(.systemGray6)).overlay(ProgressView().scaleEffect(0.5)) }
                     }
@@ -163,6 +179,29 @@ struct BuildingDetailSheet: View {
                     ArchivalPhotoSection(bbl: bbl)
                 }
 
+                // ── Save to List ─────────────────────────────────────
+                Button {
+                    showAddToList = true
+                } label: {
+                    Label("Save to List", systemImage: "bookmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .background(Color(.systemGray5), in: RoundedRectangle(cornerRadius: 14))
+                        .foregroundStyle(.primary)
+                }
+                .sheet(isPresented: $showAddToList) {
+                    AddToListSheet(
+                        bin: building.bin,
+                        buildingName: building.displayName,
+                        address: building.address ?? "",
+                        aestheticVector: building.aestheticProfile.map { p in
+                            Dictionary(uniqueKeysWithValues: p.all.map { ($0.name.lowercased(), $0.score) })
+                        }
+                    )
+                    .environment(appState)
+                }
+
                 // ── Directions ───────────────────────────────────────
                 if let lat = building.latitude, let lng = building.longitude {
                     Button {
@@ -184,11 +223,33 @@ struct BuildingDetailSheet: View {
             .padding(22)
         }
         .task(id: building.bin) {
+            if let userId = appState.currentUser?.id.uuidString {
+                await fetchUserPhotoUrl(userId: userId)
+            }
             guard cleanDescription == nil else { return }
             loadingOneLiner = true
             aiOneLiner = await GeminiOneLiner.fetch(for: building)
             loadingOneLiner = false
         }
+    }
+
+    private func fetchUserPhotoUrl(userId: String) async {
+        struct ScanRow: Decodable {
+            let userPhotoUrl: String?
+            enum CodingKeys: String, CodingKey { case userPhotoUrl = "user_photo_url" }
+        }
+        let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
+        let rows: [ScanRow]? = try? await SupabaseService.shared.client
+            .from("scans")
+            .select("user_photo_url")
+            .eq("user_id", value: userId)
+            .eq("confirmed_bin", value: cleanBin)
+            .not("user_photo_url", operator: .is, value: "null")
+            .order("created_at", ascending: false)
+            .limit(1)
+            .execute()
+            .value
+        userPhotoUrl = rows?.first?.userPhotoUrl
     }
 
     private var topArchetypeNames: String {

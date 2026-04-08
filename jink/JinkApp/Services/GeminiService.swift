@@ -15,6 +15,10 @@ enum GeminiService {
         let buildingTypeKeywords: [String]     // partial matches for building_type column
         let primaryAesthetic: String?          // DB primary_aesthetic value e.g. "Vernacularist"
         let poiQuery: String?                  // e.g. "bar", "cafe", "restaurant", "museum", "gallery"
+        let architecturalQuery: String?        // building style/name/architect for ilike search
+        let materialKeywords: [String]         // partial matches for mat_prim column e.g. ["limestone", "terracotta"]
+        let yearFrom: Int?                     // earliest year built filter
+        let yearTo: Int?                       // latest year built filter
     }
 
     /// Full interpretation — aesthetic vector + type/style filters for DB queries.
@@ -23,33 +27,54 @@ enum GeminiService {
         if let cached = fullInterpretCache[cacheKey] { return cached }
 
         let prompt = """
-        You are an architectural and POI classifier for a NYC building discovery app.
+        You are an architectural classifier for a NYC building discovery app.
         The user typed: "\(query)"
 
-        Return a single JSON object with these fields:
-        - "aesthetics": object mapping aesthetic categories to scores 0.0–1.0 (sum ≤ 2.0)
-          Categories: classicist, romantic, stylist, modernist, industrialist, visionary, popCulturalist, vernacularist, austerist
-        - "style_family": one of [victorian, beaux_arts, deco_modern, early, postmodern, other] or null if not style-specific
-        - "building_types": array of partial strings matching NYC building types like "row house", "apartment", "tenement", "town house", "church", "office", "warehouse", "factory", "school", "hotel" — empty array if not type-specific
-        - "primary_aesthetic": one of [Classicist, Romantic, Stylist, Modernist, Industrialist, Visionary, Pop Culturalist, Vernacularist, Austerist] or null
-        - "poi_query": a string representing a point-of-interest category (e.g. "bar", "cafe", "restaurant", "museum", "gallery", "library", "park") or null if not a business/POI search.
+        ## DB Taxonomy Reference (use these EXACT values for fuzzy matching)
 
-        Examples:
-        "art deco bar" → {"aesthetics":{"stylist":0.9},"style_family":"deco_modern","building_types":[],"primary_aesthetic":"Stylist","poi_query":"bar"}
-        "tudor style houses" → {"aesthetics":{"romantic":0.9},"style_family":"victorian","building_types":["row house","town house","house"],"primary_aesthetic":"Romantic","poi_query":null}
-        "art deco skyscrapers" → {"aesthetics":{"stylist":0.9},"style_family":"deco_modern","building_types":[],"primary_aesthetic":"Stylist","poi_query":null}
-        "vernacular brick apartments" → {"aesthetics":{"vernacularist":0.9},"style_family":null,"building_types":["apartment","tenement","flats"],"primary_aesthetic":"Vernacularist","poi_query":null}
-        "SOM glass towers" → {"aesthetics":{"modernist":1.0},"style_family":null,"building_types":[],"primary_aesthetic":"Modernist","poi_query":null}
-        "beaux arts banks" → {"aesthetics":{"classicist":1.0},"style_family":"beaux_arts","building_types":["bank","commercial"],"primary_aesthetic":"Classicist","poi_query":null}
-        "modernist cafe" → {"aesthetics":{"modernist":0.9},"style_family":null,"building_types":[],"primary_aesthetic":"Modernist","poi_query":"cafe"}
+        style_family values: early, victorian, beaux_arts, deco_modern, postmodern, other
+
+        Key style values (use closest match for architectural_query ilike search):
+        renaissance revival, neo-grec, italianate, romanesque revival, greek revival, queen anne, colonial revival, beaux-arts, tudor revival, art deco, gothic revival, medieval revival, neo-tudor, collegiate gothic, federal, georgian, second empire, french renaissance, jacobean revival, dutch colonial, spanish colonial revival, moderne, streamline moderne, international style, brutalism, postmodern, deconstructivist, prairie style
+
+        building_type values (partial match ok):
+        row house, free-standing house, apartment building, two-family house, warehouse, office building, church, school, factory, hotel, mansion, bank, theater, museum, library, garage, synagogue, loft building, town house, commercial building
+
+        mat_prim values (use exact casing for materials array):
+        Brick, Brownstone, Limestone, Brick and Terra Cotta, Limestone and Terra Cotta, Concrete, Wood Frame, Cast Iron, Glass and Steel, Marble, Granite, Stucco, Terra Cotta, Stone
+
+        era values: pre-1850, 1850-1900, 1900-1930, 1930-1950, 1950-1980, post-1980
+
+        ## Fields to return (JSON object):
+        - "aesthetics": scores 0.0–1.0 (sum ≤ 2.0). Keys: classicist, romantic, stylist, modernist, industrialist, visionary, popCulturalist, vernacularist, austerist
+        - "style_family": one of the style_family values above or null
+        - "building_types": array of building_type partial strings — empty if not type-specific
+        - "primary_aesthetic": one of [Classicist, Romantic, Stylist, Modernist, Industrialist, Visionary, Pop Culturalist, Vernacularist, Austerist] or null
+        - "poi_query": POI category (e.g. "bar", "cafe", "restaurant", "museum") or null
+        - "architectural_query": ALWAYS expand firm acronyms (OMA→"Office for Metropolitan Architecture Rem Koolhaas", SOM→"Skidmore Owings Merrill", KPF→"Kohn Pedersen Fox", BIG→"Bjarke Ingels Group", SANAA→"Sejima Nishizawa", SHoP→"SHoP Architects", RCR→"RCR Arquitectes", MVRDV→"MVRDV"). For fuzzy style queries use the closest style value from the taxonomy above (e.g. "tudor" → "tudor revival", "medieval revival", "neo-tudor"). null if purely material/date/type.
+        - "materials": array matching mat_prim values above — empty if no material mentioned
+        - "year_from": integer or null. Map eras: "gilded age"→1880, "pre-war"→null, "post-war"→1945, "victorian era"→1837, decade "1920s"→1920
+        - "year_to": integer or null. Map eras: "pre-war"→1940, "gilded age"→1910, decade "1920s"→1929
+
+        ## Examples:
+        "art deco bar" → {"aesthetics":{"stylist":0.9},"style_family":"deco_modern","building_types":[],"primary_aesthetic":"Stylist","poi_query":"bar","architectural_query":"art deco","materials":[],"year_from":null,"year_to":null}
+        "tudor houses" → {"aesthetics":{"romantic":0.9},"style_family":"victorian","building_types":["row house","town house"],"primary_aesthetic":"Romantic","poi_query":null,"architectural_query":"tudor revival, medieval revival, neo-tudor, collegiate gothic","materials":[],"year_from":null,"year_to":null}
+        "OMA" → {"aesthetics":{"visionary":1.0},"style_family":null,"building_types":[],"primary_aesthetic":"Visionary","poi_query":null,"architectural_query":"Office for Metropolitan Architecture Rem Koolhaas","materials":[],"year_from":null,"year_to":null}
+        "limestone beaux arts" → {"aesthetics":{"classicist":1.0},"style_family":"beaux_arts","building_types":[],"primary_aesthetic":"Classicist","poi_query":null,"architectural_query":"beaux-arts, renaissance revival, french renaissance","materials":["Limestone"],"year_from":null,"year_to":null}
+        "1920s warehouses" → {"aesthetics":{"industrialist":0.7},"style_family":null,"building_types":["warehouse","factory"],"primary_aesthetic":"Industrialist","poi_query":null,"architectural_query":null,"materials":[],"year_from":1920,"year_to":1929}
+        "pre-war brick apartments" → {"aesthetics":{"vernacularist":0.8},"style_family":null,"building_types":["apartment building"],"primary_aesthetic":"Vernacularist","poi_query":null,"architectural_query":null,"materials":["Brick"],"year_from":null,"year_to":1940}
+        "SOM glass towers" → {"aesthetics":{"modernist":1.0},"style_family":null,"building_types":["office building"],"primary_aesthetic":"Modernist","poi_query":null,"architectural_query":"Skidmore Owings Merrill","materials":["Glass and Steel"],"year_from":null,"year_to":null}
+        "cast iron buildings 1880s" → {"aesthetics":{"industrialist":0.8},"style_family":null,"building_types":[],"primary_aesthetic":"Industrialist","poi_query":null,"architectural_query":null,"materials":["Cast Iron"],"year_from":1880,"year_to":1889}
+        "brutalist concrete" → {"aesthetics":{"austerist":1.0},"style_family":"postmodern","building_types":[],"primary_aesthetic":"Austerist","poi_query":null,"architectural_query":"brutalism","materials":["Concrete"],"year_from":null,"year_to":null}
+        "mckim mead white" → {"aesthetics":{"classicist":1.0},"style_family":"beaux_arts","building_types":[],"primary_aesthetic":"Classicist","poi_query":null,"architectural_query":"McKim Mead White","materials":[],"year_from":null,"year_to":null}
 
         Respond with ONLY the JSON object.
         """
 
         let fallbackVector = keywordFallback(cacheKey)
-        let fallback = QueryInterpretation(aestheticVector: fallbackVector, styleFamily: keywordStyleFamily(cacheKey), buildingTypeKeywords: keywordBuildingTypes(cacheKey), primaryAesthetic: nil, poiQuery: keywordPOI(cacheKey))
+        let fallback = QueryInterpretation(aestheticVector: fallbackVector, styleFamily: keywordStyleFamily(cacheKey), buildingTypeKeywords: keywordBuildingTypes(cacheKey), primaryAesthetic: nil, poiQuery: keywordPOI(cacheKey), architecturalQuery: query, materialKeywords: [], yearFrom: nil, yearTo: nil)
 
-        guard let text = await generate(prompt: prompt, maxTokens: 150, temperature: 0.1) else {
+        guard let text = await generate(prompt: prompt, maxTokens: 300, temperature: 0.1) else {
             fullInterpretCache[cacheKey] = fallback
             return fallback
         }
@@ -89,7 +114,11 @@ enum GeminiService {
         let buildingTypes = parsed["building_types"] as? [String] ?? []
         let primaryAesthetic = parsed["primary_aesthetic"] as? String
         let poiQuery = parsed["poi_query"] as? String
-        return QueryInterpretation(aestheticVector: vector, styleFamily: styleFamily, buildingTypeKeywords: buildingTypes, primaryAesthetic: primaryAesthetic, poiQuery: poiQuery)
+        let archQuery = parsed["architectural_query"] as? String
+        let materials = parsed["materials"] as? [String] ?? []
+        let yearFrom = (parsed["year_from"] as? Int) ?? (parsed["year_from"] as? Double).map { Int($0) }
+        let yearTo = (parsed["year_to"] as? Int) ?? (parsed["year_to"] as? Double).map { Int($0) }
+        return QueryInterpretation(aestheticVector: vector, styleFamily: styleFamily, buildingTypeKeywords: buildingTypes, primaryAesthetic: primaryAesthetic, poiQuery: poiQuery, architecturalQuery: archQuery, materialKeywords: materials, yearFrom: yearFrom, yearTo: yearTo)
     }
 
     private static func parseAestheticJSON(_ text: String) -> [String: Double] {
@@ -161,6 +190,12 @@ enum GeminiService {
         if q.contains("park") || q.contains("garden") { return "park" }
         if q.contains("library") { return "library" }
         return nil
+    }
+
+    /// Establishes the HTTP connection to Gemini so the first real query is fast.
+    /// Fires the smallest valid request and discards the result — does NOT populate any cache.
+    static func warmUp() async {
+        _ = await generate(prompt: "hi", maxTokens: 1, temperature: 0.0)
     }
 
     /// Calls Gemini 2.0 Flash Lite and returns the first text response, or nil on failure.

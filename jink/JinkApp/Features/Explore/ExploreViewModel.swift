@@ -11,6 +11,7 @@ private extension Double {
 }
 
 @Observable
+@MainActor
 final class ExploreViewModel {
     var buildings: [Building] = []
     var searchResults: [Building] = []
@@ -63,81 +64,29 @@ final class ExploreViewModel {
             let nearby = rows.compactMap { row -> Building? in
                 guard let bLat = row.geocoded_lat.flatMap(Double.init),
                       let bLng = row.geocoded_lng.flatMap(Double.init) else { return nil }
-                      
-                let name = (row.building_name != nil && row.building_name != "0" && !row.building_name!.isEmpty) ? row.building_name! : row.address ?? "Building"
-                
-                var aestheticProfile: AestheticProfile? = nil
-                if let val = row.normalized_profile {
-                    var dict: [String: Double] = [:]
-                    switch val {
-                    case .string(let str):
-                        if let data = str.data(using: .utf8),
-                           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                            for (k, v) in parsed {
-                                if let doubleVal = v as? Double {
-                                    dict[k] = doubleVal
-                                } else if let strVal = v as? String, let doubleVal = Double(strVal) {
-                                    dict[k] = doubleVal
-                                }
-                            }
-                        }
-                    case .dictionary(let d):
-                        dict = d
-                    case .fallback: break
-                    }
-                    if !dict.isEmpty {
-                        let sum = dict.values.reduce(0, +)
-                        let factor = sum > 0 ? (sum > 1.0 ? sum : 1.0) : 1.0
-                        
-                        func score(_ key: String) -> Double {
-                            let raw = dict[key] ?? 0.0
-                            return sum > 1.0 ? raw / factor : raw
-                        }
-                        aestheticProfile = AestheticProfile(
-                            classicist: score("classicist"), romantic: score("romantic"), stylist: score("stylist"),
-                            modernist: score("modernist"), industrialist: score("industrialist"), visionary: score("visionary"),
-                            popCulturalist: score("pop_culturalist"), vernacularist: score("vernacularist"), austerist: score("austerist")
-                        )
-                    }
-                }
-                
+                let name = (row.building_name != nil && row.building_name != "0" && !row.building_name!.isEmpty)
+                    ? row.building_name! : row.address ?? "Building"
                 return Building.placeholder(
-                    bin: row.bin ?? "",
-                    bbl: row.bbl,
-                    name: name,
-                    address: row.address ?? "",
-                    latitude: bLat,
-                    longitude: bLng,
-                    primaryAesthetic: row.primary_aesthetic,
-                    secondaryAesthetic: nil,
-                    storytelling: row.storytelling,
-                    style: row.style,
-                    yearBuilt: row.year_built,
-                    architect: row.architect,
-                    materials: row.mat_prim,
-                    aestheticProfile: aestheticProfile
+                    bin: row.bin ?? "", bbl: row.bbl, name: name,
+                    address: row.address ?? "", latitude: bLat, longitude: bLng,
+                    primaryAesthetic: row.primary_aesthetic, secondaryAesthetic: nil,
+                    storytelling: row.storytelling, style: row.style, yearBuilt: row.year_built,
+                    architect: row.architect, materials: row.mat_prim,
+                    aestheticProfile: buildAestheticProfile(from: row.normalized_profile)
                 )
             }
             
-            // Deduplicate buildings with same name/address within tight radius (e.g., Empire State)
-            var uniqueBuildings: [Building] = []
+            // Deduplicate by BIN (primary key) — O(n) via dictionary
+            var seen = [String: Building]()
             for b in nearby {
-                let duplicateIndex = uniqueBuildings.firstIndex { u in
-                    u.name == b.name || u.address == b.address
-                }
-                
-                if let idx = duplicateIndex {
-                    let existing = uniqueBuildings[idx]
-                    let existingHasStory = (existing.description?.count ?? 0) > 0
-                    let newHasStory = (b.description?.count ?? 0) > 0
-                    
-                    if newHasStory && !existingHasStory {
-                        uniqueBuildings[idx] = b
-                    }
+                let key = b.bin
+                if let existing = seen[key] {
+                    if (b.description?.count ?? 0) > (existing.description?.count ?? 0) { seen[key] = b }
                 } else {
-                    uniqueBuildings.append(b)
+                    seen[key] = b
                 }
             }
+            let uniqueBuildings = Array(seen.values)
             
             print("[ExploreViewModel]  fetched \(uniqueBuildings.count) unique buildings via RPC (from \(nearby.count) raw)")
             buildings = uniqueBuildings
@@ -226,8 +175,8 @@ final class ExploreViewModel {
         let pattern = "%\(query)%"
         guard let results: [Building] = try? await SupabaseService.shared.buildingsClient!
             .from("buildings_full_merge_scanning")
-            .select("bin, building_name, address, geocoded_lat, geocoded_lng, primary_aesthetic, style, normalized_profile")
-            .ilike("building_name", pattern: pattern)
+            .select("bin, building_name, address, geocoded_lat, geocoded_lng, primary_aesthetic, style, normalized_profile, architect")
+            .or("building_name.ilike.\(pattern),address.ilike.\(pattern),architect.ilike.\(pattern),style.ilike.\(pattern)")
             .not("geocoded_lat", operator: .is, value: AnyJSON.null)
             .limit(6)
             .execute()
@@ -236,125 +185,303 @@ final class ExploreViewModel {
     }
 
     // MARK: - Search
-    
+
+    /// Converts an aesthetic dict to a 9-element array in canonical DB column order.
+    nonisolated private func orderedVector(_ v: [String: Double]) -> [Double] {
+        let keys = ["classicist","romantic","stylist","modernist","industrialist",
+                    "visionary","popCulturalist","vernacularist","austerist"]
+        return keys.map { v[$0] ?? 0.0 }
+    }
+
+    /// Normalizes a street address for loose matching (lowercase, abbreviate, strip punctuation).
+    private func normalizeAddr(_ s: String) -> String {
+        s.lowercased()
+         .replacingOccurrences(of: "street", with: "st")
+         .replacingOccurrences(of: "avenue", with: "ave")
+         .replacingOccurrences(of: "boulevard", with: "blvd")
+         .components(separatedBy: .punctuationCharacters).joined()
+         .components(separatedBy: .whitespaces).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    private func fetchByArchitecturalQuery(_ archQuery: String, fields: String, table: String) async -> [Building] {
+        let terms = archQuery.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let orClauses = terms.flatMap { term -> [String] in
+            let p = "%\(term)%"
+            return ["architect.ilike.\(p)", "style.ilike.\(p)", "building_name.ilike.\(p)"]
+        }.joined(separator: ",")
+        return (try? await SupabaseService.shared.buildingsClient
+            .from(table).select(fields)
+            .or(orClauses)
+            .not("geocoded_lat", operator: .is, value: AnyJSON.null)
+            .limit(40).execute().value) ?? []
+    }
+
     func search(query: String, center: CLLocationCoordinate2D? = nil) async {
         guard !query.isEmpty else { return }
         isLoading = true
         defer { isLoading = false }
-        
-        let searchCenter = center ?? loadCenter ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060) // NYC Default
-        
-        do {
-            let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile"
-            let table = "buildings_full_merge_scanning"
-            
-            let cleanQuery = query.trimmingCharacters(in: .whitespaces)
-            let queryLower = cleanQuery.lowercased()
-            let wildcardSearch = "*\(cleanQuery)*"
-            
-            // 1. Semantic query interpretation via Gemini (now includes POI detection)
-            let interpretation = await GeminiService.interpretQueryFull(cleanQuery)
-            
-            // 2. Parallel Fetches: Supabase (Architecture) and MapKit (POI)
-            
-            // Task A: Supabase column matches
-            async let nameResults: [Building] = (try? await SupabaseService.shared.buildingsClient
-                .from(table).select(fields)
-                .ilike("building_name", pattern: wildcardSearch)
-                .limit(40).execute().value) ?? []
-            async let architectResults: [Building] = (try? await SupabaseService.shared.buildingsClient
-                .from(table).select(fields)
-                .ilike("architect", pattern: wildcardSearch)
-                .limit(40).execute().value) ?? []
-            async let addressResults: [Building] = (try? await SupabaseService.shared.buildingsClient
-                .from(table).select(fields)
-                .ilike("address", pattern: wildcardSearch)
-                .limit(20).execute().value) ?? []
-            async let styleResults: [Building] = (try? await SupabaseService.shared.buildingsClient
-                .from(table).select(fields)
-                .ilike("style", pattern: wildcardSearch)
-                .limit(20).execute().value) ?? []
-            
-            // Task B: Supabase Style Fallback (if Gemini found a primary aesthetic/style)
-            async let styleFallback: [Building] = {
-                if let style = interpretation.primaryAesthetic {
-                    return (try? await SupabaseService.shared.buildingsClient
-                        .from(table).select(fields)
-                        .eq("primary_aesthetic", value: style)
-                        .limit(60).execute().value) ?? []
+
+        let searchCenter = center ?? loadCenter ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
+        let cleanQuery = query.trimmingCharacters(in: .whitespaces)
+        let queryLower = cleanQuery.lowercased()
+
+        let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile"
+        let table = "buildings_full_merge_scanning"
+
+        // 1. Interpret query and kick off POI search concurrently
+        async let interpretFetch = GeminiService.interpretQueryFull(cleanQuery)
+
+            let interpretation = await interpretFetch
+
+            // 2. Kick off POI search + all four building query tracks concurrently
+            let aestheticVec = interpretation.aestheticVector
+
+            // Track A: architectural/style ilike (architect, style, building_name)
+            async let trackA: [Building] = {
+                guard let archQuery = interpretation.architecturalQuery, !archQuery.isEmpty else { return [] }
+                return await self.fetchByArchitecturalQuery(archQuery, fields: fields, table: table)
+            }()
+
+            // Track B: style_family exact match — fast indexed column, no vector needed
+            async let trackB: [Building] = {
+                guard let sf = interpretation.styleFamily else { return [] }
+                return (try? await SupabaseService.shared.buildingsClient
+                    .from(table).select(fields)
+                    .eq("style_family", value: sf)
+                    .not("geocoded_lat", operator: .is, value: AnyJSON.null)
+                    .limit(60).execute().value) ?? []
+            }()
+
+            // Track C: vector RPC (bonus — kept but not load-bearing)
+            // Pre-compute on MainActor before handing off to async let closure
+            let vecForRPC = orderedVector(aestheticVec)
+            let vecJSONForRPC = AnyJSON.array(vecForRPC.map { .double($0) })
+            let vecRadiusKm = interpretation.poiQuery != nil ? 3.0 : 5.0
+            async let trackC: [Building] = {
+                guard !aestheticVec.isEmpty else { return [] }
+                let params: [String: AnyJSON] = [
+                    "query_vector": vecJSONForRPC,
+                    "center_lat": .double(searchCenter.latitude),
+                    "center_lng": .double(searchCenter.longitude),
+                    "radius_km": .double(vecRadiusKm)
+                ]
+                print("[ExploreViewModel] [vector] query='\(cleanQuery)' vec=\(vecForRPC.map { String(format: "%.2f", $0) })")
+                struct VectorRow: Decodable {
+                    let bin: String?; let bbl: String?; let building_name: String?; let address: String?
+                    let architect: String?; let year_built: String?; let style: String?; let storytelling: String?
+                    let landmark: String?; let mat_prim: String?; let building_type: String?
+                    let geocoded_lat: String?; let geocoded_lng: String?
+                    let primary_aesthetic: String?; let secondary_aesthetic: String?
+                    let normalized_profile: AnyValue?; let similarity: Double?
                 }
-                return []
+                let rows: [VectorRow] = (try? await SupabaseService.shared.buildingsClient
+                    .rpc("search_buildings_by_vector", params: params).execute().value) ?? []
+                print("[ExploreViewModel] [vector] returned \(rows.count)")
+                return rows.compactMap { row -> Building? in
+                    guard let bLat = row.geocoded_lat.flatMap(Double.init),
+                          let bLng = row.geocoded_lng.flatMap(Double.init) else { return nil }
+                    let name = (row.building_name != nil && row.building_name != "0" && !row.building_name!.isEmpty)
+                        ? row.building_name! : row.address ?? "Building"
+                    return Building.placeholder(bin: row.bin ?? "", bbl: row.bbl, name: name,
+                        address: row.address ?? "", latitude: bLat, longitude: bLng,
+                        primaryAesthetic: row.primary_aesthetic, secondaryAesthetic: row.secondary_aesthetic,
+                        storytelling: row.storytelling, style: row.style, yearBuilt: row.year_built,
+                        architect: row.architect, materials: row.mat_prim,
+                        aestheticProfile: buildAestheticProfile(from: row.normalized_profile))
+                }
             }()
 
-            // Task C: Apple Maps POI Search (if Gemini detected a POI)
-            async let poiItems: [MKMapItem]? = {
-                guard let poi = interpretation.poiQuery else { return nil }
-                let request = MKLocalSearch.Request()
-                request.naturalLanguageQuery = poi
-                // 5km span around search center
-                request.region = MKCoordinateRegion(center: searchCenter, latitudinalMeters: 5000, longitudinalMeters: 5000)
-                let search = MKLocalSearch(request: request)
-                return try? await search.start().mapItems
+            // Track D: broad ilike safety net — always runs
+            async let trackD: [Building] = {
+                let p = "%\(cleanQuery)%"
+                return (try? await SupabaseService.shared.buildingsClient
+                    .from(table).select(fields)
+                    .or("building_name.ilike.\(p),address.ilike.\(p),architect.ilike.\(p),style.ilike.\(p),mat_prim.ilike.\(p)")
+                    .not("geocoded_lat", operator: .is, value: AnyJSON.null)
+                    .limit(40).execute().value) ?? []
             }()
 
-            let (nr, ar, adr, sr, sf, pois) = try await (nameResults, architectResults, addressResults, styleResults, styleFallback, poiItems)
-            
-            var seenBins = Set<String>()
+            // Await all four tracks and merge — arch results rank first
+            let (a, b, c, d) = await (trackA, trackB, trackC, trackD)
+            print("[ExploreViewModel] tracks: A=\(a.count) B=\(b.count) C=\(c.count) D=\(d.count)")
             var results: [Building] = []
-            for b in nr + ar + adr + sr + sf {
-                guard seenBins.insert(b.bin).inserted else { continue }
-                results.append(b)
+            var seenBins = Set<String>()
+            for building in a + b + c + d {
+                if seenBins.insert(building.bin).inserted { results.append(building) }
+            }
+            print("[ExploreViewModel] merged \(results.count) unique buildings")
+
+            // 3. Apply structured filters (material, year, building type, style)
+            let materials = interpretation.materialKeywords.map { $0.lowercased() }
+            let buildingTypes = interpretation.buildingTypeKeywords.map { $0.lowercased() }
+            // Parse comma-separated architecturalQuery into style terms for soft post-filter
+            let styleTerms: [String] = interpretation.architecturalQuery
+                .map { $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() } } ?? []
+
+            if !materials.isEmpty || interpretation.yearFrom != nil || interpretation.yearTo != nil || !buildingTypes.isEmpty {
+                results = results.filter { bld in
+                    // Material filter
+                    if !materials.isEmpty {
+                        let mat = (bld.materials ?? "").lowercased()
+                        if !materials.contains(where: { mat.contains($0) }) { return false }
+                    }
+                    // Year filter
+                    if let from = interpretation.yearFrom, let yearStr = bld.yearBuilt, let year = Int(yearStr.replacingOccurrences(of: ".0", with: "")) {
+                        if year < from { return false }
+                    }
+                    if let to = interpretation.yearTo, let yearStr = bld.yearBuilt, let year = Int(yearStr.replacingOccurrences(of: ".0", with: "")) {
+                        if year > to { return false }
+                    }
+                    // Building type filter
+                    if !buildingTypes.isEmpty {
+                        let bType = (bld.type ?? "").lowercased()
+                        if !buildingTypes.contains(where: { bType.contains($0) || $0.contains(bType) }) { return false }
+                    }
+                    return true
+                }
+                print("[ExploreViewModel] After structured filters: \(results.count) buildings (mat=\(materials) year=\(interpretation.yearFrom?.description ?? "-")–\(interpretation.yearTo?.description ?? "-") type=\(buildingTypes))")
             }
 
-            // 3. Intersection Logic (if POIs were found)
-            if let pois = pois, !pois.isEmpty {
-                print("[ExploreViewModel]  Found \(pois.count) POIs for '\(interpretation.poiQuery ?? "")'. Intersecting with \(results.count) buildings.")
-                
-                results = results.filter { building in
-                    guard let bLat = building.latitude, let bLng = building.longitude else { return false }
-                    let bLoc = CLLocation(latitude: bLat, longitude: bLng)
-                    
-                    // Check if any POI is within 60 meters of this building
-                    return pois.contains { poi in
-                        let pLoc = CLLocation(latitude: poi.placemark.coordinate.latitude, longitude: poi.placemark.coordinate.longitude)
-                        return bLoc.distance(from: pLoc) < 60.0
+            // Soft style filter — if style terms present and we have >10 results, prefer matches
+            // Guard: don't apply if it would eliminate architectural ilike results (track A)
+            if !styleTerms.isEmpty && results.count > 10 {
+                let styleMatches = results.filter { b in
+                    let bStyle = (b.style ?? "").lowercased()
+                    let bArch = (b.architect ?? "").lowercased()
+                    return styleTerms.contains(where: { bStyle.contains($0) || bArch.contains($0) })
+                }
+                if styleMatches.count >= a.count && !styleMatches.isEmpty { results = styleMatches }
+            }
+
+            // 3b. No-results citywide fallback — ilike without geo restriction
+            if results.isEmpty {
+                print("[ExploreViewModel] All tracks returned 0 — citywide ilike fallback")
+                let p = "%\(cleanQuery)%"
+                async let cwArch: [Building] = {
+                    guard let archQuery = interpretation.architecturalQuery, !archQuery.isEmpty else { return [] }
+                    return await self.fetchByArchitecturalQuery(archQuery, fields: fields, table: table)
+                }()
+                async let cwIlike: [Building] = (try? await SupabaseService.shared.buildingsClient
+                    .from(table).select(fields)
+                    .or("building_name.ilike.\(p),architect.ilike.\(p),style.ilike.\(p)")
+                    .not("geocoded_lat", operator: .is, value: AnyJSON.null)
+                    .limit(40).execute().value) ?? []
+                let (cwa, cwi) = await (cwArch, cwIlike)
+                var cwSeen = Set<String>()
+                var cwMerged: [Building] = []
+                for building in cwa + cwi {
+                    if cwSeen.insert(building.bin).inserted { cwMerged.append(building) }
+                }
+                results = cwMerged
+                print("[ExploreViewModel] Citywide ilike fallback: \(results.count) buildings")
+            }
+
+            // 4. POI filter — for each style-matched building, check if MapKit finds the POI inside it
+            // Style is primary; POI is a filter applied on top of style results
+            if let poiQuery = interpretation.poiQuery, !results.isEmpty {
+                let candidates = results  // check all style buildings, not just nearest 20
+                print("[ExploreViewModel] POI filter '\(poiQuery)' against \(candidates.count) style buildings")
+
+                // Fire all MapKit searches concurrently — one per candidate building
+                var matched: [(Building, String?)] = []
+                await withTaskGroup(of: (Building, String?)?.self) { group in
+                    for building in candidates {
+                        group.addTask {
+                            guard let lat = building.latitude, let lng = building.longitude else { return nil }
+                            let bLoc = CLLocation(latitude: lat, longitude: lng)
+                            let req = MKLocalSearch.Request()
+                            req.naturalLanguageQuery = poiQuery
+                            req.region = MKCoordinateRegion(
+                                center: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                                latitudinalMeters: 80, longitudinalMeters: 80)
+                            guard let items = try? await MKLocalSearch(request: req).start().mapItems else { return nil }
+                            let hit = items.first {
+                                let pLoc = CLLocation(latitude: $0.placemark.coordinate.latitude,
+                                                      longitude: $0.placemark.coordinate.longitude)
+                                let dist = bLoc.distance(from: pLoc)
+                                return dist <= 40
+                            }
+                            if let hit {
+                                print("[ExploreViewModel] ✓ '\(building.name ?? building.address ?? building.bin)' has '\(hit.name ?? "?")' at \(String(format: "%.0f", bLoc.distance(from: CLLocation(latitude: hit.placemark.coordinate.latitude, longitude: hit.placemark.coordinate.longitude))))m")
+                            }
+                            return hit.map { (building, $0.name ?? poiQuery) }
+                        }
+                    }
+                    for await result in group {
+                        if let (bld, venueName) = result {
+                            matched.append((bld, venueName))
+                        }
                     }
                 }
-                print("[ExploreViewModel]  Intersection complete: \(results.count) buildings remaining.")
+
+                print("[ExploreViewModel] POI filter: \(matched.count)/\(candidates.count) buildings have '\(poiQuery)' inside")
+                if matched.isEmpty {
+                    print("[ExploreViewModel] No POI matches — showing style results unfiltered")
+                    // results unchanged — fall through to ranking
+                } else {
+                    results = matched.map { (bld, venue) in
+                        var tagged = bld
+                        tagged.poiName = venue
+                        return tagged
+                    }
+                }
             }
 
-            // 4. Distance calculation and Re-ranking
+            // 4. Ranking
             let mapCenter = CLLocation(latitude: searchCenter.latitude, longitude: searchCenter.longitude)
-            let vectorToMatch = interpretation.aestheticVector.isEmpty ? userAestheticVector : interpretation.aestheticVector
-            
+            let vectorToMatch = aestheticVec.isEmpty ? userAestheticVector : aestheticVec
+            let hasPOI = interpretation.poiQuery != nil
+
             results.sort { b1, b2 in
+                if hasPOI {
+                    let d1 = b1.latitude.map { mapCenter.distance(from: CLLocation(latitude: $0, longitude: b1.longitude ?? 0)) } ?? Double.infinity
+                    let d2 = b2.latitude.map { mapCenter.distance(from: CLLocation(latitude: $0, longitude: b2.longitude ?? 0)) } ?? Double.infinity
+                    if abs(d1 - d2) > 15 { return d1 < d2 }
+                }
                 let n1 = b1.name?.lowercased() ?? ""
                 let n2 = b2.name?.lowercased() ?? ""
-                
                 let exact1 = n1 == queryLower ? 1 : 0
                 let exact2 = n2 == queryLower ? 1 : 0
                 if exact1 != exact2 { return exact1 > exact2 }
-                
-                let pre1 = n1.hasPrefix(queryLower) ? 1 : 0
-                let pre2 = n2.hasPrefix(queryLower) ? 1 : 0
-                if pre1 != pre2 { return pre1 > pre2 }
-                
                 let match1 = calculateScore(for: b1, against: vectorToMatch)
                 let match2 = calculateScore(for: b2, against: vectorToMatch)
                 if abs(match1 - match2) > 0.05 { return match1 > match2 }
-                
                 let d1 = b1.latitude.map { mapCenter.distance(from: CLLocation(latitude: $0, longitude: b1.longitude ?? 0)) } ?? Double.infinity
                 let d2 = b2.latitude.map { mapCenter.distance(from: CLLocation(latitude: $0, longitude: b2.longitude ?? 0)) } ?? Double.infinity
-                if abs(d1 - d2) > 1000 { return d1 < d2 }
-                
-                return match1 > match2
+                return d1 < d2
             }
 
-            buildings = results
-            searchResults = results
-        } catch {
-            print("[ExploreViewModel]  Search error: \(error)")
+        buildings = results
+        searchResults = Array(results.prefix(20))
+    }
+
+    nonisolated private func buildAestheticProfile(from val: AnyValue?) -> AestheticProfile? {
+        guard let val else { return nil }
+        var dict: [String: Double] = [:]
+        switch val {
+        case .string(let str):
+            if let data = str.data(using: .utf8),
+               let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                for (k, v) in parsed {
+                    if let d = v as? Double { dict[k] = d }
+                    else if let s = v as? String, let d = Double(s) { dict[k] = d }
+                }
+            }
+        case .dictionary(let d): dict = d
+        case .fallback: break
         }
+        guard !dict.isEmpty else { return nil }
+        let sum = dict.values.reduce(0, +)
+        let factor = sum > 1.0 ? sum : 1.0
+        func score(_ key: String) -> Double {
+            let raw = dict[key] ?? 0.0
+            return sum > 1.0 ? raw / factor : raw
+        }
+        return AestheticProfile(
+            classicist: score("classicist"), romantic: score("romantic"), stylist: score("stylist"),
+            modernist: score("modernist"), industrialist: score("industrialist"), visionary: score("visionary"),
+            popCulturalist: score("pop_culturalist"), vernacularist: score("vernacularist"), austerist: score("austerist")
+        )
     }
 
     private func calculateScore(for building: Building, against vector: [String: Double]) -> Double {

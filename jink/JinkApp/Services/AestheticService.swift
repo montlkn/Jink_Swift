@@ -32,12 +32,21 @@ final class AestheticService {
     /// Drains unprocessed aesthetic events via RPC, then fetches the updated profile.
     /// Returns nil if the RPC fails or no profile exists yet.
     func processProfile(userId: String) async -> AestheticProfile? {
-        // Fire-and-forget the RPC (it writes to user_aesthetic_profiles internally)
-        _ = try? await SupabaseService.shared.client
-            .rpc("process_aesthetic_events_for_user", params: ["p_user_id": AnyJSON.string(userId), "p_batch_size": AnyJSON.integer(50)])
-            .execute()
-        // Now fetch the freshly-written profile
-        return await fetchProfile(userId: userId)
+        do {
+            _ = try await SupabaseService.shared.client
+                .rpc("process_aesthetic_events_for_user", params: ["p_user_id": AnyJSON.string(userId), "p_batch_size": AnyJSON.integer(50)])
+                .execute()
+            print("[AestheticService] ✓ RPC process_aesthetic_events_for_user succeeded")
+        } catch {
+            print("[AestheticService] ✗ RPC failed: \(error)")
+        }
+        let profile = await fetchProfile(userId: userId)
+        if let p = profile {
+            print("[AestheticService] ✓ Profile fetched — dominant: \(p.dominant?.name ?? "none")")
+        } else {
+            print("[AestheticService] ✗ Profile fetch returned nil")
+        }
+        return profile
     }
 
     func fetchProfile(userId: String) async -> AestheticProfile? {
@@ -61,36 +70,37 @@ final class AestheticService {
         aestheticVector: [String: Double]?,
         subtype: String? = nil
     ) async throws {
-        
+
         let type: String
         let weight: Double
-        
+
         switch subtype {
-        case "like": 
+        case "like":
             type = "building_like"
-            weight = 6.0
+            weight = 3.0
         case "save":
             type = "building_save"
-            weight = 7.0
-        case "dislike", "unlike": 
+            weight = 4.0
+        case "dislike":
             type = "building_unlike"
-            weight = -3.0
-        case "dwell": 
+            weight = -2.0
+        case "dwell":
             type = "dwell_time_15s"
-            weight = 2.0
+            weight = 1.0
         case "walk_scan":
             type = "building_scan"
-            weight = 3.0 // repeat scan
-        default: 
+            weight = 1.5
+        default:
             type = "building_scan"
-            weight = 10.0 // first time scan
+            weight = 5.0
         }
 
+        let cleanedBbl = buildingBbl.map { String($0.replacingOccurrences(of: ".0", with: "")) }
         let event = AestheticEventPayload(
             userId: userId,
             eventType: type,
             eventSubtype: subtype,
-            buildingBbl: buildingBbl.map { String($0.prefix(10)) },
+            buildingBbl: cleanedBbl,
             payload: [:],
             aestheticVector: aestheticVector,
             baseWeight: weight,
@@ -98,9 +108,15 @@ final class AestheticService {
             eventTimestamp: ISO8601DateFormatter().string(from: Date())
         )
 
-        try await SupabaseService.shared.client
-            .from("user_aesthetic_events")
-            .insert(event)
-            .execute()
+        do {
+            try await SupabaseService.shared.client
+                .from("user_aesthetic_events")
+                .insert(event)
+                .execute()
+            print("[AestheticService] ✓ Inserted event type=\(type) subtype=\(subtype ?? "nil") bbl=\(cleanedBbl ?? "nil") vector=\(aestheticVector?.keys.sorted().joined(separator: ",") ?? "nil")")
+        } catch {
+            print("[AestheticService] ✗ Insert failed: \(error)")
+            throw error
+        }
     }
 }

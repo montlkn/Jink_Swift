@@ -9,12 +9,16 @@ struct AchievementWithStatus: Identifiable {
 }
 
 @Observable
+@MainActor
 final class AchievementsViewModel {
     var achievements: [AchievementWithStatus] = []
     var isLoading = false
     var errorMessage: String? = nil
+    private var isLoaded = false
 
-    func load(userId: String) async {
+    func load(userId: String, force: Bool = false) async {
+        guard !isLoaded || force else { return }
+        isLoaded = true
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }

@@ -43,13 +43,15 @@ final class StampsViewModel {
     var isLoading = false
     var errorMessage: String? = nil
     var selectedTab: StampTab = .all
+    private var isLoaded = false
 
     var filteredStamps: [StampWithDefinition] {
         guard selectedTab != .all else { return stamps }
         return stamps.filter { $0.series == selectedTab.rawValue }
     }
 
-    func load(userId: String) async {
+    func load(userId: String, force: Bool = false) async {
+        guard !isLoaded || force else { return }
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
@@ -136,6 +138,7 @@ final class StampsViewModel {
                 if aUnlocked != bUnlocked { return aUnlocked }
                 return a.title < b.title
             }
+            isLoaded = true
         } catch {
             errorMessage = error.localizedDescription
             print("[StampsViewModel] Error: \(error)")

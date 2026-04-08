@@ -57,7 +57,14 @@ struct SearchResultCard: View {
                         .font(.system(size: 14, weight: .bold))
                         .lineLimit(1)
                         .foregroundStyle(.primary)
-                    
+
+                    if let poi = building.poiName {
+                        Text(poi)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
                     HStack(spacing: 4) {
                         Text("\(Int(score * 100))% MATCH")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))

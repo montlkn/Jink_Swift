@@ -12,6 +12,34 @@ final class BuildingInfoViewModel {
     var isLiked = false
     var isDisliked = false
     var contributedMaterials: String? = nil
+    var userPhotoUrl: String? = nil
+    var streetViewUrl: String? = nil
+    var carouselPage: Int = 0
+
+    func fetchUserPhotoUrl(userId: String, bin: String) async {
+        struct ScanRow: Decodable {
+            let userPhotoUrl: String?
+            enum CodingKeys: String, CodingKey { case userPhotoUrl = "user_photo_url" }
+        }
+        let cleanBin = bin.replacingOccurrences(of: ".0", with: "")
+        let rows: [ScanRow]? = try? await SupabaseService.shared.buildingsClient
+            .from("scans")
+            .select("user_photo_url")
+            .eq("user_id", value: userId)
+            .eq("confirmed_bin", value: cleanBin)
+            .not("user_photo_url", operator: .is, value: "null")
+            .order("created_at", ascending: false)
+            .limit(1)
+            .execute()
+            .value
+        await MainActor.run { self.userPhotoUrl = rows?.first?.userPhotoUrl }
+    }
+
+    func buildStreetViewUrl(latitude: Double, longitude: Double) {
+        guard let key = Bundle.main.infoDictionary?["MAPS_API_KEY"] as? String,
+              !key.isEmpty, !key.hasPrefix("$(") else { return }
+        streetViewUrl = "https://maps.googleapis.com/maps/api/streetview?size=800x400&location=\(latitude),\(longitude)&fov=90&pitch=10&key=\(key)"
+    }
 
     /// Instantly populate building from scan match data (no network)
     func loadFromMatch(_ match: ScanMatch) {
@@ -30,7 +58,7 @@ final class BuildingInfoViewModel {
         )
     }
 
-    func load(bin: String? = nil, name: String? = nil, latitude: Double? = nil, longitude: Double? = nil) async {
+    func load(bin: String? = nil, name: String? = nil, latitude: Double? = nil, longitude: Double? = nil, userId: String? = nil) async {
         let hadPrefetch = building != nil
         if !hadPrefetch { isLoading = true }
         errorMessage = nil
@@ -43,7 +71,7 @@ final class BuildingInfoViewModel {
         if let bin, !bin.isEmpty, bin != "unknown" {
             let binStr = bin.replacingOccurrences(of: ".0", with: "")
 
-            let (exactResults, suffixedResults): ([Building]?, [Building]?) = await (
+            let (exactResults, suffixedResults): ([Building]?, [Building]?) = (
                 (try? await withTimeout(seconds: 3) {
                     try await SupabaseService.shared.buildingsClient
                         .from(table).select(fields).eq("bin", value: binStr).limit(1).execute().value
@@ -57,6 +85,7 @@ final class BuildingInfoViewModel {
             if let first = exactResults?.first ?? suffixedResults?.first {
                 self.building = first
                 await fetchContributedMaterials()
+                if let userId { await fetchLikeState(userId: userId) }
                 return
             }
         }
@@ -70,6 +99,7 @@ final class BuildingInfoViewModel {
             if let first = results?.first {
                 self.building = first
                 await fetchContributedMaterials()
+                if let userId { await fetchLikeState(userId: userId) }
                 return
             }
         }
@@ -86,6 +116,7 @@ final class BuildingInfoViewModel {
             if let first = results?.first {
                 self.building = first
                 await fetchContributedMaterials()
+                if let userId { await fetchLikeState(userId: userId) }
                 return
             }
         }
@@ -125,19 +156,67 @@ final class BuildingInfoViewModel {
     }
     
     func toggleLike(userId: String, appState: AppState) {
-        guard !isLiked, let building = building else { return }
-        isLiked = true
-        isDisliked = false
-        PostHogService.shared.capture("building_liked", properties: ["building_bin": building.bin ?? ""])
-        sendAestheticEvent(userId: userId, building: building, subtype: "like", appState: appState)
+        guard let building = building else { return }
+        let bbl = (building.bbl ?? building.bin).replacingOccurrences(of: ".0", with: "")
+        if isLiked {
+            // Un-like: remove row only, no aesthetic event
+            isLiked = false
+            Task {
+                try? await SupabaseService.shared.client
+                    .from("user_building_likes")
+                    .delete()
+                    .eq("user_id", value: userId)
+                    .eq("building_bbl", value: bbl)
+                    .execute()
+            }
+        } else {
+            isLiked = true
+            isDisliked = false
+            PostHogService.shared.capture("building_liked", properties: ["building_bin": building.bin])
+            Task {
+                struct LikeRow: Encodable {
+                    let user_id: String
+                    let building_bbl: String
+                }
+                do {
+                    try await SupabaseService.shared.client
+                        .from("user_building_likes")
+                        .insert(LikeRow(user_id: userId, building_bbl: bbl))
+                        .execute()
+                    // Insert succeeded → new like → fire aesthetic event
+                    sendAestheticEvent(userId: userId, building: building, subtype: "like", appState: appState)
+                } catch {
+                    // Primary key violation → already liked → skip duplicate event
+                    print("[BuildingInfoViewModel] Like already exists, skipping event")
+                }
+            }
+        }
     }
 
     func toggleDislike(userId: String, appState: AppState) {
-        guard !isDisliked, let building = building else { return }
-        isDisliked = true
-        isLiked = false
-        PostHogService.shared.capture("building_disliked", properties: ["building_bin": building.bin ?? ""])
-        sendAestheticEvent(userId: userId, building: building, subtype: "dislike", appState: appState)
+        guard let building = building else { return }
+        if isDisliked {
+            isDisliked = false
+        } else {
+            isDisliked = true
+            isLiked = false
+            PostHogService.shared.capture("building_disliked", properties: ["building_bin": building.bin])
+            sendAestheticEvent(userId: userId, building: building, subtype: "dislike", appState: appState)
+        }
+    }
+
+    private func fetchLikeState(userId: String) async {
+        guard let bbl = (building?.bbl ?? building?.bin)?
+            .replacingOccurrences(of: ".0", with: "") else { return }
+        let rows: [[String: String]]? = try? await SupabaseService.shared.client
+            .from("user_building_likes")
+            .select("building_bbl")
+            .eq("user_id", value: userId)
+            .eq("building_bbl", value: bbl)
+            .limit(1)
+            .execute()
+            .value
+        await MainActor.run { self.isLiked = (rows?.isEmpty == false) }
     }
 
     func recordDwellTime(userId: String, timeSpentSeconds: TimeInterval, appState: AppState) {

@@ -49,7 +49,8 @@ struct WalkSummary: Identifiable, Codable {
     let borough: String?
     let originLat: Double?
     let originLng: Double?
-    let xpEarned: Int?
+    let durationSec: Int?    // from walks.duration_sec (set by complete_walk_session RPC)
+    let scanCount: Int?      // nil until DB column added
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -59,6 +60,15 @@ struct WalkSummary: Identifiable, Codable {
         case borough
         case originLat = "origin_lat"
         case originLng = "origin_lng"
-        case xpEarned = "xp_earned"
+        case durationSec = "duration_sec"
+        case scanCount = "scan_count"
+    }
+
+    var xpEarned: Int? { nil } // not stored in walks table yet
+
+    var durationSeconds: Int? {
+        if let d = durationSec { return d }
+        guard let s = startedAt, let e = endedAt else { return nil }
+        return Int(e.timeIntervalSince(s))
     }
 }

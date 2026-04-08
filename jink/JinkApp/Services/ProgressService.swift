@@ -38,7 +38,7 @@ final class ProgressService {
         ])
 
         // 4. Check achievements client-side
-        await checkAndAwardAchievements(userId: userId, triggerBin: bin.isEmpty ? nil : bin)
+        _ = await checkAndAwardAchievements(userId: userId, triggerBin: bin.isEmpty ? nil : bin)
 
         // 5. Recalculate aesthetic profile
         await callRPC("process_aesthetic_events_for_user", params: [

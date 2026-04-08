@@ -51,6 +51,9 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     private var orbColors: [SIMD4<Float>] = []
     private let motionManager = CMMotionManager()
     private var tilt = SIMD2<Float>(0, 0)
+    private var rawTilt = SIMD2<Float>(0, 0)   // gyro-integrated accumulator
+    private var tiltVel = SIMD2<Float>(0, 0)   // second-order smoothing velocity
+    private var lastDrawTime: Double = 0
     let size: CGFloat
 
     init(size: CGFloat) {
@@ -121,7 +124,7 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             float3 norm = normalize(float3(uv, z));
 
             // Gyro-shifted light
-            float3 L = normalize(float3(0.45 + u.tilt.x*0.5, 0.6 + u.tilt.y*0.5, 1.0));
+            float3 L = normalize(float3(0.45 + u.tilt.x*0.25, 0.6 + u.tilt.y*0.25, 1.0));
 
             // === LAYER 1: WISPY SMOKE TENDRILS (inside the glass) ===
             float ang = u.time * 0.04;
@@ -133,7 +136,7 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             float3 refN = normalize(float3(refractedUV, sqrt(max(0.001, 1.0 - dot(refractedUV, refractedUV)))));
 
             float2 sp = rot * (refN.xy * 0.75 + float2(refN.z * 0.20));
-            sp += u.tilt * 0.15;
+            sp += u.tilt * 0.08;
 
             // Multi-octave warped FBM for colored wisps
             float2 warp0 = float2(fbm(sp*1.8 + float2(0.0,  u.time*0.04), 3),
@@ -161,7 +164,7 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             // === LAYER 1B: WHITE SMOKE OVERLAY (visible through entire orb) ===
             // Separate, higher-freq noise so tendrils are distinct from the color
             float2 wsp = rot * (refN.xy * 1.1 + float2(refN.z * 0.2));
-            wsp += u.tilt * 0.08 + float2(7.7, 3.1);  // offset so pattern differs
+            wsp += u.tilt * 0.04 + float2(7.7, 3.1);  // offset so pattern differs
             float2 wq = float2(fbm(wsp*2.5 + float2(0.0, u.time*0.03), 3),
                                fbm(wsp*2.5 + float2(4.1, u.time*0.025), 3));
             float whiteRaw = fbm(wsp*1.8 + 3.5*wq + u.time*0.02, 5);
@@ -197,25 +200,25 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             glassAlpha = clamp(glassAlpha, 0.0, 0.70);
 
             // === LAYER 3: GYRO-REACTIVE ENVIRONMENT REFLECTION ===
-            float2 reflectUV = norm.xy * 0.5 + u.tilt * 0.35;
-            float envHighlight = exp(-dot(reflectUV - float2(0.15, 0.25), reflectUV - float2(0.15, 0.25)) * 6.0);
-            float2 reflUV2 = norm.xy * 0.5 + u.tilt * 0.2 + float2(0.3, -0.2);
-            float envHighlight2 = exp(-dot(reflUV2, reflUV2) * 10.0) * 0.4;
-            float3 envCol = float3(1.0, 0.99, 0.96) * (envHighlight + envHighlight2) * 0.25;
+            float2 reflectUV = norm.xy * 0.5 + u.tilt * 0.18;
+            float envHighlight = exp(-dot(reflectUV - float2(0.15, 0.25), reflectUV - float2(0.15, 0.25)) * 1.8);
+            float2 reflUV2 = norm.xy * 0.5 + u.tilt * 0.10 + float2(0.3, -0.2);
+            float envHighlight2 = exp(-dot(reflUV2, reflUV2) * 3.0) * 0.4;
+            float3 envCol = float3(1.0, 0.99, 0.96) * (envHighlight + envHighlight2) * 0.18;
 
             // === LAYER 4: WHITE RIM BACKLIGHT (directly follows gyro) ===
             float2 rimLightPos = normalize(float2(u.tilt.x, u.tilt.y) + float2(0.001, 0.001));
             float2 pixelRimDir = normalize(uv + float2(0.001, 0.001));
             float rimAlign = dot(pixelRimDir, rimLightPos);
-            float rimBright = pow(max(0.0, rimAlign), 8.0);
+            float rimBright = pow(max(0.0, rimAlign), 4.0);
             float rimEdge = smoothstep(0.65, 0.95, r);
-            float rimLight = rimBright * rimEdge * 0.22;
+            float rimLight = rimBright * rimEdge * 0.14;
             float3 rimCol = float3(1.0, 0.99, 0.97) * rimLight;
 
             // === LAYER 5: SPECULAR CAUSTIC (moves with tilt) ===
-            float2 specPos = float2(-0.25 + u.tilt.x * 0.3, 0.30 + u.tilt.y * 0.3);
+            float2 specPos = float2(-0.25 + u.tilt.x * 0.08, 0.30 + u.tilt.y * 0.08);
             float specDist = length(uv - specPos);
-            float specular = exp(-specDist * specDist * 28.0) * 0.10;
+            float specular = exp(-specDist * specDist * 5.0) * 0.07;
             float3 specColor = float3(1.0, 0.98, 0.94) * specular;
 
             // === GLASS BASE TINT ===
@@ -273,14 +276,25 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
+        // Real dt so the integration is frame-rate independent
+        let now = Date().timeIntervalSince(OrbRenderer.sharedStartTime)
+        let dt = Float(lastDrawTime > 0 ? min(now - lastDrawTime, 0.05) : 1.0 / 60.0)
+        lastDrawTime = now
+
         if let m = motionManager.deviceMotion {
-            // Smooth gyro with exponential moving average to prevent snapping
-            let rawTilt = SIMD2<Float>(
-                Float(m.gravity.x) * 0.6,
-                Float(m.gravity.y + 0.6) * 0.6
+            // Use gravity vector for absolute device attitude — no drift or
+            // accumulation. Scale and clamp to a tiny range so the highlight
+            // barely moves; it only shifts noticeably with deliberate tilts.
+            let g = m.gravity
+            let target = SIMD2<Float>(
+                min(0.08, max(-0.08, Float(g.x) * 0.12)),
+                min(0.08, max(-0.08, Float(-g.y) * 0.10))
             )
-            let lerp: Float = 0.08
-            tilt = tilt + (rawTilt - tilt) * lerp
+
+            // Single-pole low-pass: alpha controls lag. 0.97 = very slow,
+            // premium feel — the highlight eases toward the new angle over ~2s.
+            let alpha: Float = 0.97
+            tilt = tilt * alpha + target * (1.0 - alpha)
         }
 
         guard let pipeline = pipelineState,

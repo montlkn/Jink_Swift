@@ -10,6 +10,7 @@ struct ArchetypeOrb: View {
     @State private var pulse = false
     @State private var orbScale: Double = 1.0
     @State private var isSquishing = false
+    @State private var breathe: Bool = false
 
     init(
         aesthetic: AestheticProfile,
@@ -58,7 +59,7 @@ struct ArchetypeOrb: View {
         }
     }
 
-    var topThree: [(name: String, score: Double, color: Color, bio: String)] {
+var topThree: [(name: String, score: Double, color: Color, bio: String)] {
         let all = aesthetic.all
         let sorted = all.sorted { $0.score > $1.score }
         let first3 = Array(sorted.prefix(3))
@@ -111,6 +112,16 @@ struct ArchetypeOrb: View {
                     .scaleEffect(pulse ? 1.02 : 0.99)
                     .animation(.easeInOut(duration: 2.0).repeatForever(autoreverses: true), value: pulse)
 
+                // Slow breath glow — passport only, ebbs between dim and bright
+                if tapAction != nil {
+                    Circle()
+                        .fill(dominantColor.opacity(breathe ? 0.30 : 0.10))
+                        .frame(width: size + 60, height: size + 60)
+                        .blur(radius: 55)
+                        .scaleEffect(breathe ? 1.08 : 0.95)
+                        .animation(.easeInOut(duration: 4.0).repeatForever(autoreverses: true), value: breathe)
+                }
+
                 // Metal orb
                 MetalOrbView(colors: orbColors, dominantColor: dominantColor, size: size)
                     .frame(width: size, height: size)
@@ -128,7 +139,7 @@ struct ArchetypeOrb: View {
             .contentShape(Circle().inset(by: 40))
             .onAppear {
                 pulse = true
-                // Warm up haptic engines so first tap is instant
+                breathe = true
                 heavyHaptic.prepare()
                 lightHaptic.prepare()
             }

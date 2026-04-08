@@ -23,6 +23,8 @@ struct ExploreView: View {
     @State private var selectedPost: CommunityPost? = nil
     @State private var showCommunityPosts = true
     @State private var searchDebounceTask: Task<Void, Never>? = nil
+    @State private var clusterDebounceTask: Task<Void, Never>? = nil
+    @State private var geminiWarmedUp = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -69,6 +71,8 @@ struct ExploreView: View {
             .onMapCameraChange { context in
                 region = context.region
                 updateSearchHereVisibility()
+            }
+            .onMapCameraChange(frequency: .onEnd) { context in
                 Task { await loadCommunityPosts() }
             }
             .onChange(of: region.span.latitudeDelta) { _, _ in recomputeMapItems() }
@@ -122,6 +126,10 @@ struct ExploreView: View {
                                 guard !Task.isCancelled else { return }
                                 await vm.quickSearch(query: newValue)
                             }
+                        }, onFocus: {
+                            guard !geminiWarmedUp else { return }
+                            geminiWarmedUp = true
+                            Task { await GeminiService.warmUp() }
                         })
 
                         HStack(spacing: 10) {
@@ -164,7 +172,7 @@ struct ExploreView: View {
                                             .font(.system(size: 12))
                                             .foregroundStyle(.secondary)
                                         VStack(alignment: .leading, spacing: 1) {
-                                            Text(building.name ?? "Building")
+                                            Text(building.displayName)
                                                 .font(.system(size: 14, weight: .semibold))
                                                 .foregroundStyle(.primary)
                                                 .lineLimit(1)
@@ -274,6 +282,8 @@ struct ExploreView: View {
         }
         .navigationBarHidden(true)
         .task {
+            // Pre-warm Gemini connection so first search is fast
+            Task { await GeminiService.warmUp() }
             let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
             withAnimation { region.center = coord }
             lastLoadCenter = coord
@@ -285,12 +295,19 @@ struct ExploreView: View {
     }
 
     private func recomputeMapItems() {
-        let source = vm.searchResults.isEmpty ? vm.buildings : vm.searchResults
-        let filtered = source.filter { $0.latitude != nil && $0.longitude != nil }
-        let currentSpan = region.span
-        Task.detached(priority: .userInitiated) {
-            let items = computeMapItems(buildings: filtered, span: currentSpan)
-            await MainActor.run { self.mapItems = items; self.lastClusteredSpan = currentSpan }
+        clusterDebounceTask?.cancel()
+        clusterDebounceTask = Task {
+            try? await Task.sleep(nanoseconds: 100_000_000) // 100ms debounce
+            guard !Task.isCancelled else { return }
+            let source = vm.searchResults.isEmpty ? vm.buildings : vm.searchResults
+            let filtered = source.filter { $0.latitude != nil && $0.longitude != nil }
+            let span = region.span
+            let items = await Task.detached(priority: .userInitiated) {
+                computeMapItems(buildings: filtered, span: span)
+            }.value
+            guard !Task.isCancelled else { return }
+            mapItems = items
+            lastClusteredSpan = span
         }
     }
 

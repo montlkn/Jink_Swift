@@ -13,6 +13,7 @@ struct BuildingInfoView: View {
     var longitude: Double? = nil
     var fromScan: Bool = false
     var scanMatch: ScanMatch? = nil
+    var scanPhoto: UIImage? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -32,7 +33,7 @@ struct BuildingInfoView: View {
             ScrollView {
                 VStack(spacing: 0) {
                     // Top Image Section
-                    imageSection
+                    carouselSection
                         .background(GeometryReader { geo in
                             Color.clear.preference(key: ScrollOffsetPreferenceKey.self, value: geo.frame(in: .global).minY)
                         })
@@ -80,10 +81,22 @@ struct BuildingInfoView: View {
             BuildingListingsView(buildingBin: vm.building?.bin ?? bin, buildingName: vm.building?.displayName ?? name)
         }
         .task {
-            if let match = scanMatch {
-                vm.loadFromMatch(match)
+            if let match = scanMatch { vm.loadFromMatch(match) }
+            if let lat = latitude, let lng = longitude {
+                vm.buildStreetViewUrl(latitude: lat, longitude: lng)
             }
-            await vm.load(bin: bin.isEmpty ? nil : bin, name: name, latitude: latitude, longitude: longitude)
+            let userId = appState.currentUser?.id.uuidString
+            async let loadTask: () = vm.load(
+                bin: bin.isEmpty ? nil : bin,
+                name: name, latitude: latitude, longitude: longitude,
+                userId: userId
+            )
+            async let photoTask: () = {
+                if !fromScan, let uid = userId, !bin.isEmpty {
+                    await vm.fetchUserPhotoUrl(userId: uid, bin: bin)
+                }
+            }()
+            _ = await (loadTask, photoTask)
         }
         .onAppear {
             viewStartTime = Date()
@@ -119,61 +132,23 @@ struct BuildingInfoView: View {
 
     // MARK: - Subviews
 
-    private var imageSection: some View {
-        let currentBin = vm.building?.bin ?? bin
-        let imageUrl = "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(currentBin)/0deg_40pitch.jpg"
-        let displayBuilding = vm.building
-
-        let heroImageUrl = displayBuilding?.heroImageUrl
-        let placeholder = Color.gray.opacity(0.15)
-            .overlay {
-                VStack(spacing: 8) {
-                    Image(systemName: "building.columns.fill")
-                        .font(.system(size: 40))
-                        .foregroundStyle(.secondary)
-                    Text("No image available")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+    private var carouselSection: some View {
+        ZStack(alignment: .bottom) {
+            TabView(selection: $vm.carouselPage) {
+                ForEach(Array(carouselCards.enumerated()), id: \.offset) { index, card in
+                    card.tag(index)
                 }
             }
+            .tabViewStyle(.page(indexDisplayMode: carouselCards.count > 1 ? .automatic : .never))
+            .indexViewStyle(.page(backgroundDisplayMode: .always))
 
-        return ZStack(alignment: .bottom) {
-            AsyncImage(url: URL(string: imageUrl)) { phase in
-                switch phase {
-                case .success(let image):
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                case .failure:
-                    if let heroUrl = heroImageUrl {
-                        AsyncImage(url: URL(string: heroUrl)) { heroPhase in
-                            if let img = heroPhase.image {
-                                img.resizable().aspectRatio(contentMode: .fill)
-                            } else if heroPhase.error != nil {
-                                placeholder
-                            } else {
-                                ProgressView()
-                            }
-                        }
-                    } else {
-                        placeholder
-                    }
-                case .empty:
-                    ProgressView()
-                @unknown default:
-                    EmptyView()
-                }
-            }
-
-            // Gradient overlay + name/year
             LinearGradient(
                 colors: [.clear, .black.opacity(0.3), .black.opacity(0.75)],
                 startPoint: .center,
                 endPoint: .bottom
-            )
+            ).allowsHitTesting(false)
 
-            // Building name + year overlaid at bottom of image
-            if let building = displayBuilding {
+            if let building = vm.building {
                 VStack(alignment: .leading, spacing: 4) {
                     if fromScan {
                         Text("+50 XP")
@@ -188,8 +163,7 @@ struct BuildingInfoView: View {
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.5), radius: 4)
                     if let year = building.yearBuilt, !year.isEmpty {
-                        let cleanYear = year.replacingOccurrences(of: ".0", with: "")
-                        Text("Est. \(cleanYear)")
+                        Text("Est. \(year.replacingOccurrences(of: ".0", with: ""))")
                             .font(.subheadline)
                             .foregroundStyle(.white.opacity(0.85))
                     }
@@ -197,10 +171,95 @@ struct BuildingInfoView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 40)
+                .allowsHitTesting(false)
             }
         }
         .frame(height: 380)
         .clipped()
+    }
+
+    private var carouselCards: [AnyView] {
+        var cards: [AnyView] = []
+
+        // Card 1a: scan photo in-memory (fromScan=true)
+        if let photo = scanPhoto {
+            cards.append(AnyView(
+                Image(uiImage: photo)
+                    .resizable().aspectRatio(contentMode: .fill)
+                    .frame(height: 380).clipped()
+            ))
+        }
+        // Card 1b: user photo URL from DB (fromScan=false)
+        if !fromScan, let urlStr = vm.userPhotoUrl, let url = URL(string: urlStr) {
+            cards.append(AnyView(
+                AsyncImage(url: url) { phase in
+                    if let img = phase.image {
+                        img.resizable().aspectRatio(contentMode: .fill).frame(height: 380).clipped()
+                    } else {
+                        Color.clear.frame(height: 380)
+                    }
+                }
+            ))
+        }
+        // Card 2: Google Street View static image
+        if let svUrl = vm.streetViewUrl, let url = URL(string: svUrl) {
+            cards.append(AnyView(
+                AsyncImage(url: url) { phase in
+                    if let img = phase.image {
+                        img.resizable().aspectRatio(contentMode: .fill).frame(height: 380).clipped()
+                    } else if phase.error != nil {
+                        Color.clear.frame(height: 380)
+                    } else {
+                        ProgressView().frame(height: 380)
+                    }
+                }
+            ))
+        }
+        // Card 3: R2 CDN → heroImageUrl → placeholder (always present)
+        let currentBin = vm.building?.bin ?? bin
+        let r2Url = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(currentBin)/0deg_40pitch.jpg")
+        let heroUrl = vm.building?.heroImageUrl.flatMap(URL.init)
+        cards.append(AnyView(
+            AsyncImage(url: r2Url) { phase in
+                switch phase {
+                case .success(let img):
+                    img.resizable().aspectRatio(contentMode: .fill).frame(height: 380).clipped()
+                case .failure:
+                    if let heroUrl {
+                        AsyncImage(url: heroUrl) { p in
+                            if let img = p.image {
+                                img.resizable().aspectRatio(contentMode: .fill).frame(height: 380).clipped()
+                            } else if p.error != nil {
+                                imagePlaceholder
+                            } else {
+                                ProgressView().frame(height: 380)
+                            }
+                        }
+                    } else {
+                        imagePlaceholder
+                    }
+                case .empty:
+                    ProgressView().frame(height: 380)
+                @unknown default:
+                    EmptyView()
+                }
+            }
+        ))
+        return cards
+    }
+
+    private var imagePlaceholder: some View {
+        Color.gray.opacity(0.15).frame(height: 380)
+            .overlay {
+                VStack(spacing: 8) {
+                    Image(systemName: "building.columns.fill")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.secondary)
+                    Text("No image available")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
     }
 
     private var headerOverlay: some View {

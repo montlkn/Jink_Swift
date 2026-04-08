@@ -4,14 +4,15 @@ struct ExploreSearchBar: View {
     @Binding var searchText: String
     let onSearch: () -> Void
     var onTextChange: ((String) -> Void)? = nil
+    var onFocus: (() -> Void)? = nil
     @State private var localText: String = ""
     @FocusState private var isFocused: Bool
-    
+
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            
+
             TextField("Search buildings, styles, architects...", text: $localText)
                 .submitLabel(.search)
                 .focused($isFocused)
@@ -35,6 +36,9 @@ struct ExploreSearchBar: View {
             }
         }
         .onAppear { localText = searchText }
+        .onChange(of: isFocused) { _, focused in
+            if focused { onFocus?() }
+        }
         .onChange(of: localText) { _, newValue in
             // Only notify for predictions — do NOT update searchText binding
             // This prevents the entire ExploreView from re-rendering on every keystroke

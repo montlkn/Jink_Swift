@@ -2,6 +2,7 @@ import Foundation
 import Supabase
 
 @Observable
+@MainActor
 final class PassportViewModel {
     var profile: Profile? = nil
     var aestheticProfile: AestheticProfile? = nil
@@ -43,7 +44,8 @@ final class PassportViewModel {
         return fmt.string(from: date).uppercased()
     }
 
-    func load(userId: String) async {
+    func load(userId: String, force: Bool = false) async {
+        guard !hasLoadedOnce || force else { return }
         self.userId = userId
         // Show cached data immediately, skip spinner if we have it
         loadFromCache(userId: userId)
@@ -90,7 +92,7 @@ final class PassportViewModel {
         scanCount = d.integer(forKey: cacheKey("scans", userId: userId))
         if let data = d.data(forKey: cacheKey("walks", userId: userId)),
            let w = try? JSONDecoder().decode([WalkSummary].self, from: data) {
-            walkSummaries = w
+            walkSummaries = w.filter { ($0.durationSeconds ?? 0) >= 120 && ($0.scanCount ?? 0) >= 1 }
         }
     }
 
@@ -319,14 +321,20 @@ final class PassportViewModel {
     private func fetchWalkSummaries(userId: String) async {
         do {
             let summaries: [WalkSummary] = try await SupabaseService.shared.client
-                .from("walk_summaries")
-                .select("id, started_at, ended_at, distance_km, borough, origin_lat, origin_lng, xp_earned")
+                .from("walks")
+                .select("id, started_at, ended_at, distance_km, borough, origin_lat, origin_lng, duration_sec, scan_count")
                 .eq("user_id", value: userId)
+                .not("ended_at", operator: .is, value: AnyJSON.null)
                 .order("ended_at", ascending: false)
-                .limit(5)
+                .limit(20)
                 .execute()
                 .value
-            walkSummaries = summaries
+            // Gate: must be >= 2 min AND have at least 1 verified scanned building
+            walkSummaries = summaries.filter { walk in
+                guard let secs = walk.durationSeconds, secs >= 120 else { return false }
+                guard let scans = walk.scanCount, scans >= 1 else { return false }
+                return true
+            }.prefix(5).map { $0 }
         } catch {
             print("[PassportViewModel] Walk summaries error: \(error)")
         }
@@ -350,8 +358,16 @@ final class PassportViewModel {
         }
     }
 
+    private static func persistFeaturedBuilding(_ building: Building) {
+        let d = UserDefaults.standard
+        if let data = try? JSONEncoder().encode(building) {
+            d.set(data, forKey: "featuredBuilding_data")
+            d.set(Date(), forKey: "featuredBuilding_date")
+        }
+    }
+
     private func fetchFeaturedBuilding() async {
-        // Use cached value if it's from today
+        // Use in-memory cache if it's from today
         if let cached = cachedFeaturedBuilding,
            let cachedDate = cachedFeaturedBuildingDate,
            Calendar.current.isDateInToday(cachedDate) {
@@ -359,11 +375,23 @@ final class PassportViewModel {
             return
         }
 
-        do {
-            let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, borough"
+        // Try UserDefaults persistence across cold launches
+        let d = UserDefaults.standard
+        if let storedDate = d.object(forKey: "featuredBuilding_date") as? Date,
+           Calendar.current.isDateInToday(storedDate),
+           let storedData = d.data(forKey: "featuredBuilding_data"),
+           let storedBuilding = try? JSONDecoder().decode(Building.self, from: storedData) {
+            featuredBuilding = storedBuilding
+            cachedFeaturedBuilding = storedBuilding
+            cachedFeaturedBuildingDate = storedDate
+            print("[PassportViewModel] Featured building loaded from UserDefaults: \(storedBuilding.displayName)")
+            return
+        }
 
-            // Use a task with timeout to avoid cold-TCP hangs on buildingsClient
-            let queryTask = Task<[Building], Error> {
+        let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, borough"
+
+        // Use a task with timeout to avoid cold-TCP hangs on buildingsClient
+        let queryTask = Task<[Building], Error> {
                 try await SupabaseService.shared.buildingsClient
                     .from("buildings_full_merge_scanning")
                     .select(fields)
@@ -406,6 +434,7 @@ final class PassportViewModel {
                         featuredBuilding = building
                         cachedFeaturedBuilding = building
                         cachedFeaturedBuildingDate = Date()
+                        Self.persistFeaturedBuilding(building)
                         print("[PassportViewModel] Featured building fallback success: \(building.displayName)")
                         return
                     }
@@ -420,9 +449,47 @@ final class PassportViewModel {
             featuredBuilding = result
             cachedFeaturedBuilding = result
             cachedFeaturedBuildingDate = Date()
+            Self.persistFeaturedBuilding(result)
             print("[PassportViewModel] Featured building: \(result.displayName)")
-        } catch {
-            print("[PassportViewModel] Featured building error: \(error)")
+    }
+
+    func walkSummaryText(for walk: WalkSummary, userId: String) async -> String? {
+        guard let start = walk.startedAt, let end = walk.endedAt else { return nil }
+        struct ScanRow: Decodable {
+            let confirmed_bin: String?
+            let building_name: String?
+            let style: String?
+            let primary_aesthetic: String?
         }
+        let fmt = ISO8601DateFormatter()
+        let rows: [ScanRow] = (try? await SupabaseService.shared.buildingsClient
+            .from("scans")
+            .select("confirmed_bin, building_name, style, primary_aesthetic")
+            .eq("user_id", value: userId)
+            .gte("scanned_at", value: fmt.string(from: start))
+            .lte("scanned_at", value: fmt.string(from: end))
+            .limit(20).execute().value) ?? []
+
+        let descs = rows.compactMap { r -> String? in
+            guard let bin = r.confirmed_bin else { return nil }
+            let name = r.building_name.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 } ?? "Building \(bin)"
+            let style = r.style.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
+            let aesthetic = r.primary_aesthetic.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
+            return [name, style, aesthetic].compactMap { $0 }.joined(separator: " — ")
+        }
+        guard !descs.isEmpty else { return nil }
+
+        let secs = walk.durationSeconds ?? 0
+        let h = secs / 3600; let m = (secs % 3600) / 60
+        let dur = h > 0 ? "\(h)h \(m)m" : "\(m)m"
+        let borough = walk.borough.flatMap { $0.isEmpty ? nil : $0 } ?? "New York"
+        let prompt = """
+        Write a 2–3 sentence evocative walk debrief for an architecture enthusiast who completed a \(dur) walk in \(borough), NYC.
+        Buildings encountered:
+        \(descs.joined(separator: "\n"))
+
+        Rules: authoritative tone, no exclamation marks, no markdown, no invented facts. Open with the architectural character of the walk, close with what made it distinctive.
+        """
+        return await GeminiService.generate(prompt: prompt, maxTokens: 120)
     }
 }

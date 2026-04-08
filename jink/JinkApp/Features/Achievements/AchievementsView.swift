@@ -3,7 +3,7 @@ import Auth
 
 struct AchievementsView: View {
     @Environment(AppState.self) private var appState
-    @State private var vm = AchievementsViewModel()
+    private var vm: AchievementsViewModel { appState.achievementsVM }
 
     let columns = [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())]
 
@@ -20,20 +20,6 @@ struct AchievementsView: View {
 
     var body: some View {
         ZStack {
-            // Same parchment background as stamps for visual consistency
-            Color(red: 0.94, green: 0.91, blue: 0.86).ignoresSafeArea()
-            Canvas { ctx, size in
-                var rng = SeededAchRNG(seed: 42)
-                for _ in 0..<Int(size.width * size.height / 20) {
-                    let x = rng.next() * size.width
-                    let y = rng.next() * size.height
-                    let r = rng.next() * 0.7 + 0.2
-                    ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r, height: r)),
-                             with: .color(.black.opacity(0.04)))
-                }
-            }
-            .ignoresSafeArea()
-
             Group {
                 if vm.isLoading {
                     ProgressView("Loading achievements…")
@@ -78,19 +64,9 @@ struct AchievementsView: View {
         }
         .refreshable {
             if let userId = appState.currentUser?.id.uuidString {
-                await vm.load(userId: userId)
+                await vm.load(userId: userId, force: true)
             }
         }
-    }
-}
-
-// MARK: - Seeded RNG
-private struct SeededAchRNG {
-    private var state: UInt64
-    init(seed: UInt64) { state = seed }
-    mutating func next() -> CGFloat {
-        state = state &* 6364136223846793005 &+ 1442695040888963407
-        return CGFloat((state >> 33)) / CGFloat(UInt32.max)
     }
 }
 
@@ -128,19 +104,20 @@ struct AchievementShieldCard: View {
         if achievement.isUnlocked {
             ZStack {
                 MetalStampCard(rarity: rarityIndex, crestType: crestType, size: CGSize(width: 112, height: 142))
-                    .frame(width: 140, height: 180)
-                    .scaleEffect(1.15)
+                    .frame(width: 112, height: 142)
                     .allowsHitTesting(false)
                 Color.clear
                     .contentShape(Rectangle())
             }
             .frame(width: 112, height: 142)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .shadow(color: .black.opacity(0.2), radius: 4, x: 1, y: 2)
+            // No clipShape — the Metal shader renders the shield SDF with transparent
+            // background; clipping to RoundedRectangle cuts off the shield's pointed bottom.
+            .shadow(color: .black.opacity(0.25), radius: 6, x: 1, y: 3)
             .frame(maxWidth: .infinity)
         } else {
             ZStack {
-                Color(red: 0.88, green: 0.85, blue: 0.80).opacity(0.65)
+                ShieldShape()
+                    .fill(Color(red: 0.88, green: 0.85, blue: 0.80).opacity(0.65))
                 Circle()
                     .stroke(Color(red: 0.55, green: 0.45, blue: 0.35).opacity(0.25),
                             style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
@@ -161,7 +138,7 @@ struct AchievementShieldCard: View {
                 }
             }
             .frame(width: 112, height: 142)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .clipShape(ShieldShape())
             .shadow(color: .black.opacity(0.08), radius: 2, x: 0, y: 1)
             .frame(maxWidth: .infinity)
         }
@@ -200,9 +177,6 @@ struct AchievementDetailSheet: View {
             let medalHeight = medalWidth * 1.25
 
             ZStack {
-                // Warm parchment/off-white background
-                Color(red: 0.96, green: 0.94, blue: 0.90).ignoresSafeArea()
-
                 // Subtle pulsing vignette glow
                 if achievement.isUnlocked {
                     RadialGradient(
@@ -233,7 +207,6 @@ struct AchievementDetailSheet: View {
                                 crestType: AchievementsView.crestType(for: achievement.definition.id),
                                 size: CGSize(width: medalWidth, height: medalHeight)
                             )
-                            .scaleEffect(1.15)
                         } else {
                             LockedShieldFace(title: achievement.definition.title)
                         }
@@ -292,8 +265,8 @@ struct AchievementBackFace: View {
                 size: size,
                 isBack: true
             )
-            .scaleEffect(1.15)
-            
+            .frame(width: size.width, height: size.height)
+
             // Physical Content Overlay
             VStack(spacing: 24) {
                 // Status Header — engraved, subtle
@@ -378,6 +351,7 @@ struct AchievementBackFace: View {
             .padding(.horizontal, 32)
             .padding(.vertical, 48)
         }
+        .frame(width: size.width, height: size.height)
     }
 }
 

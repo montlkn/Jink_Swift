@@ -23,6 +23,7 @@ struct Building: Identifiable, Codable {
     let primaryAesthetic: String?
     let secondaryAesthetic: String?
     let heroImageUrl: String?
+    var poiName: String?   // set client-side when building matched via a POI search; never stored in DB
 
     var id: String { bin }
 
@@ -46,6 +47,7 @@ struct Building: Identifiable, Codable {
         case primaryAesthetic = "primary_aesthetic"
         case secondaryAesthetic = "secondary_aesthetic"
         case heroImageUrl = "hero_image_url"
+        case poiName = "poi_name"
     }
 
     init(from decoder: Decoder) throws {
@@ -128,6 +130,7 @@ struct Building: Identifiable, Codable {
         self.primaryAesthetic = try? container.decodeIfPresent(String.self, forKey: .primaryAesthetic)
         self.secondaryAesthetic = try? container.decodeIfPresent(String.self, forKey: .secondaryAesthetic)
         self.heroImageUrl = try? container.decodeIfPresent(String.self, forKey: .heroImageUrl)
+        self.poiName = try? container.decodeIfPresent(String.self, forKey: .poiName)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -151,10 +154,11 @@ struct Building: Identifiable, Codable {
         try c.encodeIfPresent(primaryAesthetic, forKey: .primaryAesthetic)
         try c.encodeIfPresent(secondaryAesthetic, forKey: .secondaryAesthetic)
         try c.encodeIfPresent(heroImageUrl, forKey: .heroImageUrl)
+        try c.encodeIfPresent(poiName, forKey: .poiName)
     }
 
     /// Factory method for placeholder/fallback instances
-    static func placeholder(
+    nonisolated static func placeholder(
         bin: String,
         bbl: String? = nil,
         name: String,
@@ -182,7 +186,7 @@ struct Building: Identifiable, Codable {
         )
     }
 
-    private init(bin: String, bbl: String?, name: String?, address: String?, architect: String?, yearBuilt: String?, style: String?, description: String?, aestheticProfile: AestheticProfile?, latitude: Double?, longitude: Double?, materials: String?, use: String?, type: String?, landmark: String?, historicDistrict: String?, borough: String?, primaryAesthetic: String?, secondaryAesthetic: String?, heroImageUrl: String?) {
+    nonisolated private init(bin: String, bbl: String?, name: String?, address: String?, architect: String?, yearBuilt: String?, style: String?, description: String?, aestheticProfile: AestheticProfile?, latitude: Double?, longitude: Double?, materials: String?, use: String?, type: String?, landmark: String?, historicDistrict: String?, borough: String?, primaryAesthetic: String?, secondaryAesthetic: String?, heroImageUrl: String?) {
         self.bin = bin
         self.bbl = bbl
         self.name = name
@@ -203,5 +207,6 @@ struct Building: Identifiable, Codable {
         self.primaryAesthetic = primaryAesthetic
         self.secondaryAesthetic = secondaryAesthetic
         self.heroImageUrl = heroImageUrl
+        self.poiName = nil
     }
 }

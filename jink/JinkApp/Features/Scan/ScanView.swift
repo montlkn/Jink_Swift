@@ -193,7 +193,8 @@ struct ScanView: View {
                         latitude: match.latitude,
                         longitude: match.longitude,
                         fromScan: true,
-                        scanMatch: match
+                        scanMatch: match,
+                        scanPhoto: vm.scanPhoto
                     )
                 }
             }
@@ -386,7 +387,7 @@ struct CommunityPostSheet: View {
     }
 
     private func submitPost() {
-        guard let userId = appState.currentUser?.id.uuidString,
+        guard appState.currentUser?.id.uuidString != nil,
               let imageData = image.jpegData(compressionQuality: 0.8) else {
             errorMessage = "Not signed in"
             return

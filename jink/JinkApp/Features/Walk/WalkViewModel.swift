@@ -274,7 +274,7 @@ final class WalkViewModel {
                         "scanned": .bool(true),
                         "timestamp": .string(ISO8601DateFormatter().string(from: Date()))
                     ]
-                    try? await SupabaseService.shared.client
+                    _ = try? await SupabaseService.shared.client
                         .from("walk_seen_points")
                         .insert(seenPayload)
                         .execute()
@@ -674,18 +674,37 @@ final class WalkViewModel {
                 .reduce(0.0) { $0 + $1.0.distance(to: $1.1) } / 1000.0
             : nil
 
-        // Persist distance to the walk record
-        if let distanceKm = distance {
-            do {
-                _ = try await SupabaseService.shared.client
-                    .from("walks")
-                    .update(["distance_km": AnyJSON.double(distanceKm)])
-                    .eq("id", value: walkId)
-                    .execute()
-            } catch {
-                print("[WalkViewModel] Distance write failed for walk \(walkId): \(error)")
-                PostHogService.shared.capture("walk_distance_write_failed", properties: ["walk_id": walkId, "error": error.localizedDescription])
-            }
+        // Count verified scans during this walk from buildings DB
+        var verifiedScanCount = 0
+        if let walkStart = walkStartTime {
+            let fmt = ISO8601DateFormatter()
+            struct ScanBin: Decodable { let confirmed_bin: String? }
+            let scanRows: [ScanBin] = (try? await SupabaseService.shared.buildingsClient
+                .from("scans")
+                .select("confirmed_bin")
+                .eq("user_id", value: userId)
+                .gte("created_at", value: fmt.string(from: walkStart))
+                .lte("created_at", value: fmt.string(from: Date()))
+                .not("confirmed_bin", operator: .is, value: "null")
+                .neq("confirmed_bin", value: "")
+                .neq("confirmed_bin", value: "0")
+                .execute()
+                .value) ?? []
+            verifiedScanCount = Set(scanRows.compactMap(\.confirmed_bin)).count
+        }
+
+        // Persist distance and scan_count to the walk record
+        do {
+            var update: [String: AnyJSON] = ["scan_count": .integer(verifiedScanCount)]
+            if let distanceKm = distance { update["distance_km"] = .double(distanceKm) }
+            _ = try await SupabaseService.shared.client
+                .from("walks")
+                .update(update)
+                .eq("id", value: walkId)
+                .execute()
+        } catch {
+            print("[WalkViewModel] Walk record update failed for \(walkId): \(error)")
+            PostHogService.shared.capture("walk_distance_write_failed", properties: ["walk_id": walkId, "error": error.localizedDescription])
         }
         
         // Trigger real-time progress updates (Streaks, Achievements, Algo)

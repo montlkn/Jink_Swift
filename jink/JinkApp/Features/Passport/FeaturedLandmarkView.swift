@@ -58,15 +58,20 @@ struct FeaturedLandmarkView: View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
-                    
+
                     // Hero image
                     ZStack(alignment: .bottomLeading) {
                         DefaultHero(bin: building.bin)
                             .frame(height: 300)
+                            .clipped()
                             .overlay(
                                 LinearGradient(
-                                    colors: [.clear, Color(uiColor: .systemBackground)],
-                                    startPoint: .center,
+                                    stops: [
+                                        .init(color: .clear, location: 0.3),
+                                        .init(color: Color(uiColor: .systemBackground).opacity(0.6), location: 0.75),
+                                        .init(color: Color(uiColor: .systemBackground), location: 1.0)
+                                    ],
+                                    startPoint: .top,
                                     endPoint: .bottom
                                 )
                             )
@@ -83,6 +88,18 @@ struct FeaturedLandmarkView: View {
                         .padding(.vertical, 6)
                         .background(.ultraThinMaterial, in: Capsule())
                         .padding(20)
+
+                        // Dismiss button — top-right overlay
+                        Button { dismiss() } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 36, height: 36)
+                                .background(.regularMaterial, in: Circle())
+                                .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .padding(16)
                     }
 
                     VStack(alignment: .leading, spacing: 20) {
@@ -194,18 +211,6 @@ struct FeaturedLandmarkView: View {
             }
             .navigationTitle("Featured")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 44, height: 44)
-                            .background(.regularMaterial, in: Circle())
-                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
-                    }
-                }
-            }
         }
         .task {
             await loadArchivalData()
@@ -286,10 +291,19 @@ private struct DefaultHero: View {
         let cleanBin = bin.replacingOccurrences(of: ".0", with: "")
         AsyncImage(url: URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_40pitch.jpg")) { phase in
             if let image = phase.image {
-                image.resizable().scaledToFill()
+                image.resizable().scaledToFill().clipped()
+            } else if phase.error != nil {
+                AsyncImage(url: URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_0pitch.jpg")) { phase2 in
+                    if let image2 = phase2.image {
+                        image2.resizable().scaledToFill().clipped()
+                    } else {
+                        Color(.systemGray6)
+                            .overlay(Image(systemName: "building.columns").font(.largeTitle).foregroundStyle(.tertiary))
+                    }
+                }
             } else {
                 Color(.systemGray6)
-                    .overlay(Image(systemName: "building.columns").font(.largeTitle).foregroundStyle(.tertiary))
+                    .overlay(ProgressView().scaleEffect(0.8))
             }
         }
     }

@@ -4,26 +4,12 @@ import Auth
 struct StampsView: View {
     @Environment(AppState.self) private var appState
     @Environment(LocationService.self) private var locationService
-    @State private var vm = StampsViewModel()
+    private var vm: StampsViewModel { appState.stampsVM }
 
     let columns = [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())]
 
     var body: some View {
         ZStack {
-            // Archival parchment background
-            Color(red: 0.94, green: 0.91, blue: 0.86).ignoresSafeArea()
-            Canvas { ctx, size in
-                var rng = SeededDetailRNG(seed: 77)
-                for _ in 0..<Int(size.width * size.height / 20) {
-                    let x = rng.next() * size.width
-                    let y = rng.next() * size.height
-                    let r = rng.next() * 0.7 + 0.2
-                    ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r, height: r)),
-                             with: .color(.black.opacity(0.04)))
-                }
-            }
-            .ignoresSafeArea()
-
             Group {
             if vm.isLoading && vm.stamps.isEmpty {
                 ProgressView("Collecting stamps…")
@@ -39,19 +25,57 @@ struct StampsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVGrid(columns: columns, spacing: 12) {
-                        ForEach(vm.stamps) { stamp in
-                            NavigationLink(destination: StampDetailSheet(stamp: stamp)) {
-                                if stamp.isUnlocked {
-                                    StampCard(stamp: stamp)
-                                } else {
-                                    LockedStampCard(stamp: stamp)
+                    // Legendary stamps get a full-width featured row; others use 3-col grid
+                    let legendary = vm.stamps.filter { $0.rarity == .legendary && $0.isUnlocked }
+                    let rest = vm.stamps.filter { $0.rarity != .legendary || !$0.isUnlocked }
+
+                    LazyVStack(spacing: 16) {
+                        if !legendary.isEmpty {
+                            VStack(spacing: 10) {
+                                Text("LEGENDARY")
+                                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                                    .foregroundStyle(Color(red: 0.54, green: 0.47, blue: 0.22).opacity(0.8))
+                                    .tracking(1.5)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal)
+
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 14) {
+                                        ForEach(legendary) { stamp in
+                                            NavigationLink(destination: StampDetailSheet(stamp: stamp)) {
+                                                VintageStampCard(
+                                                    title: stamp.title,
+                                                    rarity: stamp.rarity,
+                                                    iconName: StampsViewModel.iconName(for: stamp.stampSlug),
+                                                    size: CGSize(width: 160, height: 200)
+                                                )
+                                                .shadow(color: Color(red: 0.54, green: 0.47, blue: 0.22).opacity(0.35), radius: 10, x: 0, y: 4)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                    .padding(.horizontal)
                                 }
                             }
-                            .buttonStyle(.plain)
+                        }
+
+                        if !rest.isEmpty {
+                            LazyVGrid(columns: columns, spacing: 12) {
+                                ForEach(rest) { stamp in
+                                    NavigationLink(destination: StampDetailSheet(stamp: stamp)) {
+                                        if stamp.isUnlocked {
+                                            StampCard(stamp: stamp)
+                                        } else {
+                                            LockedStampCard(stamp: stamp)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal)
                         }
                     }
-                    .padding()
+                    .padding(.vertical)
                 }
             }
             }
@@ -66,7 +90,7 @@ struct StampsView: View {
         }
         .refreshable {
             if let userId = appState.currentUser?.id.uuidString {
-                await vm.load(userId: userId)
+                await vm.load(userId: userId, force: true)
             }
         }
     }
@@ -154,24 +178,6 @@ struct StampDetailSheet: View {
 
     var body: some View {
         ZStack {
-            // Background paper color
-            Color(red: 0.94, green: 0.92, blue: 0.88).ignoresSafeArea()
-            
-            // Grainy texture
-            Canvas { context, size in
-                var rng = SeededDetailRNG(seed: 99)
-                for _ in 0..<1000 {
-                    let x = rng.next() * size.width
-                    let y = rng.next() * size.height
-                    let r = rng.next() * 0.8 + 0.2
-                    context.fill(
-                        Path(ellipseIn: CGRect(x: x, y: y, width: r, height: r)),
-                        with: .color(.black.opacity(0.04))
-                    )
-                }
-            }
-            .ignoresSafeArea()
-
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 0) {
 
@@ -348,16 +354,6 @@ struct StampDetailSheet: View {
         case .legendary:
             return "A relic of singular dedication. Those who bear this crest have left their mark on the city's living record."
         }
-    }
-}
-
-// MARK: - Seeded RNG for detail sheet grain
-private struct SeededDetailRNG {
-    private var state: UInt64
-    init(seed: UInt64) { state = seed }
-    mutating func next() -> CGFloat {
-        state = state &* 6364136223846793005 &+ 1442695040888963407
-        return CGFloat((state >> 33)) / CGFloat(UInt32.max)
     }
 }
 

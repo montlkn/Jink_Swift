@@ -43,6 +43,16 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in
             showFeedback = true
         }
+        .onChange(of: appState.requestedTab) { _, tab in
+            if let tab {
+                switch tab {
+                case "scan": selectedTab = .scan
+                case "walk": selectedTab = .walk
+                default: break
+                }
+                appState.requestedTab = nil
+            }
+        }
         .onAppear { locationService.requestPermission() }
         .task {
             if debugForceOnboarding {

@@ -193,7 +193,7 @@ final class ScanAPIService {
     }
 
     func confirmScan(scanId: String, confirmedBin: String, userId: String) async {
-        var baseString = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let baseString = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let endpoint = URL(string: "\(baseString)/api/scans/\(scanId)/confirm") else { return }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"

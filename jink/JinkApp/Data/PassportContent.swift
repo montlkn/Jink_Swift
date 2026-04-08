@@ -214,22 +214,6 @@ enum PassportContent {
     // MARK: Stamps
     static let stampCollection: [StampDefinition] = [
         StampDefinition(
-            id: "flatiron_first_scan",
-            slug: "flatiron_first_scan",
-            title: "Flatiron First Scan",
-            description: "You scanned the iconic Flatiron Building — a true NYC landmark.",
-            rarity: .common,
-            series: "building"
-        ),
-        StampDefinition(
-            id: "quest_midtown_marvels",
-            slug: "quest_midtown_marvels",
-            title: "Quest: Midtown Marvels",
-            description: "Completed the Midtown Marvels quest and earned your place in history.",
-            rarity: .rare,
-            series: "quest"
-        ),
-        StampDefinition(
             id: "achievement_first_scan",
             slug: "achievement_first_scan",
             title: "Achievement: First Scan",
@@ -238,33 +222,9 @@ enum PassportContent {
             series: "achievement"
         ),
         StampDefinition(
-            id: "ticker_tape_legend",
-            slug: "ticker_tape_legend",
-            title: "Ticker Tape Legend",
-            description: "You walked the historic route of NYC's ticker-tape parade corridor.",
-            rarity: .epic,
-            series: "building"
-        ),
-        StampDefinition(
-            id: "quest_dumbo_steel",
-            slug: "quest_dumbo_steel",
-            title: "Quest: DUMBO Steel",
-            description: "Navigated DUMBO's industrial waterfront and lived to tell the tale.",
-            rarity: .rare,
-            series: "quest"
-        ),
-        StampDefinition(
-            id: "aia_open_house",
-            slug: "aia_open_house",
-            title: "AIA Open House",
-            description: "Attended AIA Open House NYC and explored behind closed doors.",
-            rarity: .epic,
-            series: "building"
-        ),
-        StampDefinition(
-            id: "achievement_perfect_week",
-            slug: "achievement_perfect_week",
-            title: "Achievement: Perfect Week",
+            id: "achievement_weekly_warrior",
+            slug: "achievement_weekly_warrior",
+            title: "Achievement: Weekly Warrior",
             description: "Scanned buildings every day for a full week. Dedication personified.",
             rarity: .legendary,
             series: "achievement"
@@ -281,6 +241,7 @@ enum PassportContent {
 
     // MARK: Achievements
     static let achievementLedger: [AchievementDefinition] = [
+        // Scan milestones
         AchievementDefinition(
             id: "first_scan",
             title: "First Scan",
@@ -291,58 +252,207 @@ enum PassportContent {
             verificationText: "Automatically verified on first scan"
         ),
         AchievementDefinition(
+            id: "early_explorer",
+            title: "Early Explorer",
+            description: "Scan 10 buildings",
+            xpReward: 100,
+            icon: "binoculars.fill",
+            isMissable: false,
+            verificationText: "Verified by scan count"
+        ),
+        AchievementDefinition(
+            id: "dedicated_scanner",
+            title: "Dedicated Scanner",
+            description: "Scan 50 buildings",
+            xpReward: 250,
+            icon: "building.fill",
+            isMissable: false,
+            verificationText: "Verified by scan count"
+        ),
+        AchievementDefinition(
             id: "100_scans",
             title: "Century Scanner",
-            description: "Scan 100 buildings",
+            description: "Scan 100 unique buildings",
             xpReward: 500,
             icon: "building.2.fill",
             isMissable: false,
             verificationText: "Verified by scan count"
         ),
         AchievementDefinition(
-            id: "style_explorer_modern",
-            title: "Style Explorer: Modern",
-            description: "Scan 10 modernist buildings",
+            id: "power_scanner",
+            title: "Power Scanner",
+            description: "Scan 250 buildings",
+            xpReward: 1000,
+            icon: "bolt.fill",
+            isMissable: false,
+            verificationText: "Verified by scan count"
+        ),
+        AchievementDefinition(
+            id: "legend",
+            title: "Legend",
+            description: "Scan 500 buildings",
+            xpReward: 2000,
+            icon: "crown.fill",
+            isMissable: false,
+            verificationText: "Verified by scan count"
+        ),
+        // Streaks
+        AchievementDefinition(
+            id: "streak_starter",
+            title: "Streak Starter",
+            description: "Maintain a 3-day scanning streak",
+            xpReward: 100,
+            icon: "flame",
+            isMissable: false,
+            verificationText: "Verified by daily streak"
+        ),
+        AchievementDefinition(
+            id: "weekly_warrior",
+            title: "Weekly Warrior",
+            description: "Maintain a 7-day scanning streak",
+            xpReward: 200,
+            icon: "flame.fill",
+            isMissable: false,
+            verificationText: "Verified by daily streak"
+        ),
+        AchievementDefinition(
+            id: "dedicated_explorer",
+            title: "Dedicated Explorer",
+            description: "Maintain a 30-day scanning streak",
+            xpReward: 1000,
+            icon: "calendar.badge.clock",
+            isMissable: false,
+            verificationText: "Verified by daily streak"
+        ),
+        AchievementDefinition(
+            id: "monthly_master",
+            title: "Monthly Master",
+            description: "Maintain a 60-day scanning streak",
+            xpReward: 2500,
+            icon: "medal.fill",
+            isMissable: false,
+            verificationText: "Verified by daily streak"
+        ),
+        AchievementDefinition(
+            id: "centurion",
+            title: "Centurion",
+            description: "Maintain a 100-day scanning streak",
+            xpReward: 5000,
+            icon: "shield.fill",
+            isMissable: false,
+            verificationText: "Verified by daily streak"
+        ),
+        // Neighborhoods & geography
+        AchievementDefinition(
+            id: "neighborhood_explorer",
+            title: "Neighborhood Explorer",
+            description: "Scan buildings in 5 different neighborhoods",
+            xpReward: 300,
+            icon: "map.fill",
+            isMissable: false,
+            verificationText: "Verified by unique neighborhoods"
+        ),
+        AchievementDefinition(
+            id: "borough_master",
+            title: "Borough Master",
+            description: "Scan buildings in all 5 NYC boroughs",
+            xpReward: 500,
+            icon: "mappin.and.ellipse",
+            isMissable: false,
+            verificationText: "Verified by unique boroughs"
+        ),
+        AchievementDefinition(
+            id: "first_visa",
+            title: "First Visa",
+            description: "Earn your first neighborhood visa",
+            xpReward: 100,
+            icon: "doc.text.fill",
+            isMissable: false,
+            verificationText: "Verified by visas earned"
+        ),
+        // Architectural styles
+        AchievementDefinition(
+            id: "art_deco_expert",
+            title: "Art Deco Expert",
+            description: "Scan 10 Art Deco buildings",
+            xpReward: 200,
+            icon: "diamond.fill",
+            isMissable: false,
+            verificationText: "Verified by style scans"
+        ),
+        AchievementDefinition(
+            id: "modernist_maven",
+            title: "Modernist Maven",
+            description: "Scan 10 Modernist buildings",
             xpReward: 200,
             icon: "square.stack.3d.up.fill",
             isMissable: false,
-            verificationText: "Verified by archetype scans"
+            verificationText: "Verified by style scans"
         ),
+        AchievementDefinition(
+            id: "gothic_scholar",
+            title: "Gothic Scholar",
+            description: "Scan 10 Gothic Revival buildings",
+            xpReward: 200,
+            icon: "archivebox.fill",
+            isMissable: false,
+            verificationText: "Verified by style scans"
+        ),
+        AchievementDefinition(
+            id: "beaux_arts_buff",
+            title: "Beaux-Arts Buff",
+            description: "Scan 10 Beaux-Arts buildings",
+            xpReward: 200,
+            icon: "building.columns.fill",
+            isMissable: false,
+            verificationText: "Verified by style scans"
+        ),
+        AchievementDefinition(
+            id: "brutalist_believer",
+            title: "Brutalist Believer",
+            description: "Scan 10 Brutalist buildings",
+            xpReward: 200,
+            icon: "rectangle.3.group.fill",
+            isMissable: false,
+            verificationText: "Verified by style scans"
+        ),
+        // Walks
         AchievementDefinition(
             id: "dedicated_traveler",
             title: "Dedicated Traveler",
-            description: "Complete 5 walks",
+            description: "Complete a walk lasting 90+ minutes",
             xpReward: 200,
             icon: "figure.walk",
             isMissable: false,
-            verificationText: "Verified by walk count"
+            verificationText: "Verified by walk duration"
         ),
         AchievementDefinition(
-            id: "perfect_week",
-            title: "Perfect Week",
-            description: "Scan every day for 7 days in a row",
-            xpReward: 1200,
-            icon: "calendar.badge.checkmark",
-            isMissable: true,
-            verificationText: "Must maintain 7-day streak"
+            id: "long_walker",
+            title: "Long Walker",
+            description: "Complete a walk lasting 120+ minutes",
+            xpReward: 300,
+            icon: "figure.walk.motion",
+            isMissable: false,
+            verificationText: "Verified by walk duration"
         ),
+        // Time-based
         AchievementDefinition(
             id: "dawn_scanner",
             title: "Dawn Scanner",
-            description: "Scan a building before 7am",
+            description: "Scan a building before 8am",
             xpReward: 150,
             icon: "sunrise.fill",
             isMissable: true,
             verificationText: "Verified by scan timestamp"
         ),
         AchievementDefinition(
-            id: "collection_champion",
-            title: "Collection Champion",
-            description: "Complete all stamps in a series",
-            xpReward: 10000,
-            icon: "star.circle.fill",
+            id: "night_owl",
+            title: "Night Owl",
+            description: "Scan a building after 10pm",
+            xpReward: 150,
+            icon: "moon.stars.fill",
             isMissable: true,
-            verificationText: "Verified by stamp completion"
+            verificationText: "Verified by scan timestamp"
         ),
     ]
 
