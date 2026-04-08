@@ -95,7 +95,6 @@ struct ExploreView: View {
             }
             .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
             .environment(\.colorScheme, .light)
-            .grayscale(0.9)
             .ignoresSafeArea(.all, edges: .top)
             .onMapCameraChange { context in
                 region = context.region
@@ -111,6 +110,12 @@ struct ExploreView: View {
             .onChange(of: vm.buildings.count) { _, _ in recomputeMapItems() }
             .onChange(of: vm.searchResults.count) { _, _ in recomputeMapItems() }
             .mapControls { }
+
+            // Desaturate map tiles without affecting annotation pins
+            Color.white.opacity(0.45)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .blendMode(.normal)
 
             // Top gradient banner (de-emphasizes Apple attribution at bottom via visual weight at top)
             VStack(spacing: 0) {
@@ -274,13 +279,15 @@ struct ExploreView: View {
                         ExploreSearchResultsView(buildings: vm.searchResults, vm: vm, region: $region)
                     }
 
-                    HStack(alignment: .bottom) {
-                        ArchetypeLegend()
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                            .shadow(color: .black.opacity(0.1), radius: 4, y: 2)
-                        Spacer()
+                    if showBuildings {
+                        HStack(alignment: .bottom) {
+                            ArchetypeLegend(mapItems: mapItems)
+                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                                .shadow(color: .black.opacity(0.1), radius: 4, y: 2)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 16)
                     }
-                    .padding(.horizontal, 16)
 
                     HStack(alignment: .bottom, spacing: 10) {
                         // Buildings
@@ -338,7 +345,7 @@ struct ExploreView: View {
                     }
                     .padding(.horizontal, 16)
                 }
-                .padding(.bottom, 20)
+                .padding(.bottom, 48)
             }
         }
 
@@ -468,19 +475,38 @@ private struct BuildingCallout: View {
 // MARK: - Archetype Legend
 
 private struct ArchetypeLegend: View {
-    private let entries: [(name: String, color: Color)] = [
-        ("Classicist", AppColors.archetypes.classicist), ("Modernist", AppColors.archetypes.modernist),
-        ("Vernacularist", AppColors.archetypes.vernacularist), ("Industrialist", AppColors.archetypes.industrialist)
-    ]
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(entries, id: \.name) { entry in
-                HStack(spacing: 6) {
-                    Circle().fill(entry.color).frame(width: 8, height: 8)
-                    Text(entry.name).font(.system(size: 10, weight: .semibold)).foregroundStyle(.primary)
+    let mapItems: [MapItem]
+
+    private var entries: [(name: String, color: Color)] {
+        var seen: [String: Color] = [:]
+        for item in mapItems {
+            switch item {
+            case .single(let b):
+                let key = b.primaryAesthetic ?? b.style ?? ""
+                if !key.isEmpty, seen[key] == nil {
+                    seen[key] = archetypeColor(for: key)
+                }
+            case .cluster(_, _, let dominant):
+                if let d = dominant, seen[d] == nil {
+                    seen[d] = archetypeColor(for: d)
                 }
             }
-        }.padding(.horizontal, 10).padding(.vertical, 8)
+        }
+        return seen.map { ($0.key.capitalized, $0.value) }
+            .sorted { $0.0 < $1.0 }
+    }
+
+    var body: some View {
+        if entries.isEmpty { EmptyView() } else {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(entries, id: \.0) { name, color in
+                    HStack(spacing: 6) {
+                        Circle().fill(color).frame(width: 8, height: 8)
+                        Text(name).font(.system(size: 10, weight: .semibold)).foregroundStyle(.primary)
+                    }
+                }
+            }.padding(.horizontal, 10).padding(.vertical, 8)
+        }
     }
 }
 
