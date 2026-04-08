@@ -21,6 +21,7 @@ struct ExploreView: View {
     @State private var lastClusteredSpan: MKCoordinateSpan = MKCoordinateSpan(latitudeDelta: 0, longitudeDelta: 0)
     @State private var communityPosts: [CommunityPost] = []
     @State private var selectedPost: CommunityPost? = nil
+    @State private var showBuildings = true
     @State private var showCommunityPosts = true
     @State private var selectedLoreItem: LoreItem? = nil
     @State private var selectedLoreEvent: LoreEvent? = nil
@@ -35,23 +36,25 @@ struct ExploreView: View {
                 set: { if let r = $0.region { region = r } }
             )) {
                 UserAnnotation()
-                ForEach(mapItems) { item in
-                    Annotation("", coordinate: item.coordinate) {
-                        switch item {
-                        case .single(let b):
-                            BuildingCallout(building: b, isSelected: vm.selectedBuilding?.bin == b.bin)
-                                .onTapGesture { vm.selectedBuilding = b }
-                        case .cluster(let n, _, let d):
-                            ClusterPin(count: n, dominantAesthetic: d)
-                                .onTapGesture {
-                                    withAnimation {
-                                        region.center = item.coordinate
-                                        region.span = MKCoordinateSpan(latitudeDelta: region.span.latitudeDelta * 0.4, longitudeDelta: region.span.longitudeDelta * 0.4)
+                if showBuildings {
+                    ForEach(mapItems) { item in
+                        Annotation("", coordinate: item.coordinate) {
+                            switch item {
+                            case .single(let b):
+                                BuildingCallout(building: b, isSelected: vm.selectedBuilding?.bin == b.bin)
+                                    .onTapGesture { vm.selectedBuilding = b }
+                            case .cluster(let n, _, let d):
+                                ClusterPin(count: n, dominantAesthetic: d)
+                                    .onTapGesture {
+                                        withAnimation {
+                                            region.center = item.coordinate
+                                            region.span = MKCoordinateSpan(latitudeDelta: region.span.latitudeDelta * 0.4, longitudeDelta: region.span.longitudeDelta * 0.4)
+                                        }
                                     }
-                                }
+                            }
                         }
+                        .annotationTitles(.hidden)
                     }
-                    .annotationTitles(.hidden)
                 }
 
                 // Community post pins
@@ -91,7 +94,8 @@ struct ExploreView: View {
                 }
             }
             .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
-            .environment(\.colorScheme, .dark)
+            .environment(\.colorScheme, .light)
+            .grayscale(0.9)
             .ignoresSafeArea(.all, edges: .top)
             .onMapCameraChange { context in
                 region = context.region
@@ -167,6 +171,22 @@ struct ExploreView: View {
 
                     // Row 2: layer toggles
                     HStack(spacing: 10) {
+                        // Buildings
+                        Button {
+                            showBuildings.toggle()
+                        } label: {
+                            Image(systemName: "building.2.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(showBuildings ? .white : .secondary)
+                                .frame(width: 44, height: 44)
+                                .background(
+                                    showBuildings
+                                        ? AnyShapeStyle(AppColors.accent)
+                                        : AnyShapeStyle(.regularMaterial),
+                                    in: Circle()
+                                )
+                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        }
                         // Community posts
                         Button {
                             showCommunityPosts.toggle()
@@ -287,7 +307,7 @@ struct ExploreView: View {
                 }
 
                 // Search Here button floating below strip
-                if showSearchHere || vm.isLoading {
+                if showBuildings && (showSearchHere || vm.isLoading) {
                     Button {
                         guard !vm.isLoading else { return }
                         Task {
