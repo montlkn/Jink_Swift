@@ -274,6 +274,14 @@ struct ExploreView: View {
                         ExploreSearchResultsView(buildings: vm.searchResults, vm: vm, region: $region)
                     }
 
+                    HStack(alignment: .bottom) {
+                        ArchetypeLegend()
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                            .shadow(color: .black.opacity(0.1), radius: 4, y: 2)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+
                     HStack(alignment: .bottom, spacing: 10) {
                         // Buildings
                         Button { showBuildings.toggle() } label: {
