@@ -82,7 +82,6 @@ struct StampsView: View {
         }
         .navigationTitle("Stamps")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarColorScheme(.light, for: .navigationBar)
         .task {
             if let userId = appState.currentUser?.id.uuidString {
                 await vm.load(userId: userId)

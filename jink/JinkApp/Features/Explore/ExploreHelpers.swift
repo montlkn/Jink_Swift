@@ -16,6 +16,20 @@ struct Triangle: Shape {
 
 // MARK: - Archetype color helper
 
+struct DiagonalHatchPattern: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let spacing: CGFloat = 6
+        let offset = rect.height + rect.width
+        
+        for i in stride(from: 0, through: offset, by: spacing) {
+            path.move(to: CGPoint(x: 0, y: i))
+            path.addLine(to: CGPoint(x: i, y: 0))
+        }
+        return path
+    }
+}
+
 func archetypeColor(for name: String?) -> Color {
     let lowerName = name?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
     if lowerName.isEmpty { return AppColors.accent }

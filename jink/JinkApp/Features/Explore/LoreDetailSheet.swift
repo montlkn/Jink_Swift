@@ -29,7 +29,6 @@ struct LoreDetailSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-
                 // ── Hero image ───────────────────────────────────────
                 if let thumbURL = item.thumbnailURL {
                     AsyncImage(url: thumbURL) { phase in
@@ -115,6 +114,7 @@ struct LoreDetailSheet: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 16)
             }
+            .frame(maxWidth: .infinity)
         }
     }
 }

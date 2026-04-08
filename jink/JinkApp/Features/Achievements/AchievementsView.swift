@@ -56,7 +56,6 @@ struct AchievementsView: View {
         }
         .navigationTitle("Achievements")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarColorScheme(.light, for: .navigationBar)
         .task {
             if let userId = appState.currentUser?.id.uuidString {
                 await vm.load(userId: userId)

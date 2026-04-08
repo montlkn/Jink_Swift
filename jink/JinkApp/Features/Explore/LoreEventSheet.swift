@@ -126,6 +126,7 @@ struct LoreEventSheet: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 16)
             }
+            .frame(maxWidth: .infinity)
         }
     }
 }

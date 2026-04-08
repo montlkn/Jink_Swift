@@ -1,5 +1,7 @@
 import SwiftUI
 import MapKit
+import Supabase
+import Auth
 
 struct ExploreSearchResultsView: View {
     let buildings: [Building]
@@ -31,10 +33,13 @@ struct SearchResultCard: View {
     let building: Building
     let vm: ExploreViewModel
     let action: () -> Void
-    
+
+    @Environment(AppState.self) private var appState
+    @State private var userPhotoUrl: String? = nil
+
     private var score: Double { vm.matchScore(for: building) }
     private var color: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
-    
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
@@ -44,13 +49,27 @@ struct SearchResultCard: View {
                         img.resizable().scaledToFill()
                     } else if phase.error != nil {
                         AsyncImage(url: URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(building.bin)/0deg_0pitch.jpg")) { phase2 in
-                            if let img2 = phase2.image { img2.resizable().scaledToFill() }
-                            else { Rectangle().fill(Color(.systemGray6)).overlay(Image(systemName: "building.2").foregroundStyle(.secondary)) }
+                            if let img2 = phase2.image {
+                                img2.resizable().scaledToFill()
+                            } else if phase2.error != nil {
+                                if let urlStr = userPhotoUrl, let url = URL(string: urlStr) {
+                                    AsyncImage(url: url) { phase3 in
+                                        if let img3 = phase3.image { img3.resizable().scaledToFill() }
+                                        else { Rectangle().fill(Color(.systemGray6)).overlay(Image(systemName: "building.2").foregroundStyle(.secondary)) }
+                                    }
+                                } else {
+                                    Rectangle().fill(Color(.systemGray6)).overlay(Image(systemName: "building.2").foregroundStyle(.secondary))
+                                }
+                            } else { Rectangle().fill(Color(.systemGray6)).overlay(ProgressView().scaleEffect(0.5)) }
                         }
                     } else { Rectangle().fill(Color(.systemGray6)).overlay(ProgressView().scaleEffect(0.5)) }
                 }
                 .frame(width: 50, height: 50)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
+                .task(id: building.bin) {
+                    guard let userId = appState.currentUser?.id.uuidString else { return }
+                    userPhotoUrl = await fetchUserPhotoUrl(userId: userId, bin: building.bin)
+                }
                 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(building.name ?? building.address ?? "Building")
@@ -90,5 +109,24 @@ struct SearchResultCard: View {
             .shadow(color: .black.opacity(0.1), radius: 4, y: 2)
         }
         .buttonStyle(.plain)
+    }
+
+    private func fetchUserPhotoUrl(userId: String, bin: String) async -> String? {
+        struct ScanRow: Decodable {
+            let userPhotoUrl: String?
+            enum CodingKeys: String, CodingKey { case userPhotoUrl = "user_photo_url" }
+        }
+        let cleanBin = bin.replacingOccurrences(of: ".0", with: "")
+        let rows: [ScanRow]? = try? await SupabaseService.shared.buildingsClient
+            .from("scans")
+            .select("user_photo_url")
+            .eq("user_id", value: userId)
+            .eq("confirmed_bin", value: cleanBin)
+            .not("user_photo_url", operator: .is, value: "null")
+            .order("created_at", ascending: false)
+            .limit(1)
+            .execute()
+            .value
+        return rows?.first?.userPhotoUrl
     }
 }

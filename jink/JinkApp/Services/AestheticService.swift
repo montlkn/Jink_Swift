@@ -77,22 +77,22 @@ final class AestheticService {
         switch subtype {
         case "like":
             type = "building_like"
-            weight = 3.0
+            weight = 1.5
         case "save":
             type = "building_save"
-            weight = 4.0
+            weight = 2.0
         case "dislike":
             type = "building_unlike"
-            weight = -2.0
+            weight = -1.0
         case "dwell":
             type = "dwell_time_15s"
             weight = 1.0
         case "walk_scan":
             type = "building_scan"
-            weight = 1.5
+            weight = 1.0
         default:
             type = "building_scan"
-            weight = 5.0
+            weight = 2.0
         }
 
         let cleanedBbl = buildingBbl.map { String($0.replacingOccurrences(of: ".0", with: "")) }

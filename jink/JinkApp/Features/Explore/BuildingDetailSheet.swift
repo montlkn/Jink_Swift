@@ -15,6 +15,7 @@ struct BuildingDetailSheet: View {
     @State private var userPhotoUrl: String? = nil
     @State private var redditPosts: [RedditPost] = []
     @State private var loadingReddit = false
+    @State private var isSavedToList = false
 
     private var score: Double { vm.matchScore(for: building) }
     private var accentColor: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
@@ -247,7 +248,7 @@ struct BuildingDetailSheet: View {
                 Button {
                     showAddToList = true
                 } label: {
-                    Label("Save to List", systemImage: "bookmark")
+                    Label(isSavedToList ? "Saved to List" : "Save to List", systemImage: isSavedToList ? "bookmark.fill" : "bookmark")
                         .font(.system(size: 15, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 15)
@@ -265,6 +266,8 @@ struct BuildingDetailSheet: View {
                     )
                     .environment(appState)
                 }
+                .onAppear { checkSavedState() }
+                .onChange(of: showAddToList) { _, _ in checkSavedState() }
 
                 // ── Directions ───────────────────────────────────────
                 if let lat = building.latitude, let lng = building.longitude {
@@ -310,7 +313,7 @@ struct BuildingDetailSheet: View {
             enum CodingKeys: String, CodingKey { case userPhotoUrl = "user_photo_url" }
         }
         let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
-        let rows: [ScanRow]? = try? await SupabaseService.shared.client
+        let rows: [ScanRow]? = try? await SupabaseService.shared.buildingsClient
             .from("scans")
             .select("user_photo_url")
             .eq("user_id", value: userId)
@@ -321,6 +324,12 @@ struct BuildingDetailSheet: View {
             .execute()
             .value
         userPhotoUrl = rows?.first?.userPhotoUrl
+    }
+
+    private func checkSavedState() {
+        isSavedToList = ListStorageService.shared.getAllLists().contains { list in
+            ListStorageService.shared.getBuildings(for: list.id).contains { $0.bin == building.bin }
+        }
     }
 
     private var topArchetypeNames: String {

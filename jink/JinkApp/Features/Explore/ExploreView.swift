@@ -111,12 +111,6 @@ struct ExploreView: View {
             .onChange(of: vm.searchResults.count) { _, _ in recomputeMapItems() }
             .mapControls { }
 
-            // Desaturate map tiles without affecting annotation pins
-            Color.white.opacity(0.45)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .blendMode(.normal)
-
             // Top gradient banner (de-emphasizes Apple attribution at bottom via visual weight at top)
             VStack(spacing: 0) {
                 LinearGradient(
@@ -460,11 +454,36 @@ private struct ClusterPin: View {
 private struct BuildingCallout: View {
     let building: Building
     let isSelected: Bool
+    @Environment(AppState.self) private var appState
+    
     private var color: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
     private var label: String { building.address ?? building.name ?? "Building" }
+    private var isScanned: Bool {
+        appState.passportVM.scannedBuildings.contains { $0.bin == building.bin }
+    }
+    
     var body: some View {
         VStack(spacing: 0) {
-            Text(label).font(.system(size: 9, weight: .semibold)).foregroundStyle(.white).lineLimit(1).frame(maxWidth: 130).padding(.horizontal, 7).padding(.vertical, 4).background(color).clipShape(RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).stroke(.white, lineWidth: isSelected ? 1.5 : 0)).scaleEffect(isSelected ? 1.08 : 1.0)
+            Text(label)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .frame(maxWidth: 130)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(
+                    ZStack {
+                        color
+                        if isScanned {
+                            DiagonalHatchPattern()
+                                .stroke(Color.white.opacity(0.3), lineWidth: 1)
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white, lineWidth: isSelected ? 1.5 : 0))
+                .scaleEffect(isSelected ? 1.08 : 1.0)
             Triangle().fill(color).frame(width: 8, height: 6)
         }.shadow(color: .black.opacity(0.25), radius: 2, x: 0, y: 1).animation(.easeOut(duration: 0.15), value: isSelected)
     }
@@ -482,17 +501,22 @@ private struct ArchetypeLegend: View {
         for item in mapItems {
             switch item {
             case .single(let b):
-                let key = b.primaryAesthetic ?? b.style ?? ""
-                if !key.isEmpty, seen[key] == nil {
-                    seen[key] = archetypeColor(for: key)
+                if let rawName = b.primaryAesthetic, !rawName.isEmpty {
+                    let mappedName = rawName.capitalized
+                    if ArchetypeInfo.all[mappedName] != nil {
+                        seen[mappedName] = archetypeColor(for: mappedName)
+                    }
                 }
             case .cluster(_, _, let dominant):
-                if let d = dominant, seen[d] == nil {
-                    seen[d] = archetypeColor(for: d)
+                if let rawName = dominant, !rawName.isEmpty {
+                    let mappedName = rawName.capitalized
+                    if ArchetypeInfo.all[mappedName] != nil {
+                        seen[mappedName] = archetypeColor(for: mappedName)
+                    }
                 }
             }
         }
-        return seen.map { ($0.key.capitalized, $0.value) }
+        return seen.map { ($0.key, $0.value) }
             .sorted { $0.0 < $1.0 }
     }
 

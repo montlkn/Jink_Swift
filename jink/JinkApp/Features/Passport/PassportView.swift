@@ -354,17 +354,9 @@ struct ScannedBuildingCard: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // User's scan photo
-            AsyncImage(url: URL(string: building.photoUrl ?? "")) { phase in
-                if let image = phase.image {
-                    image.resizable().aspectRatio(contentMode: .fill)
-                } else {
-                    Rectangle().fill(Color(.systemGray5))
-                        .overlay(Image(systemName: "building.2").foregroundStyle(.secondary))
-                }
-            }
-            .frame(width: 64, height: 64)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            // User's scan photo with R2 CDN fallback for older scans
+            thumbnailImage
+
 
             VStack(alignment: .leading, spacing: 3) {
                 // Line 1: Name or address
@@ -404,6 +396,40 @@ struct ScannedBuildingCard: View {
         }
         .padding(12)
         .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    @ViewBuilder
+    private var thumbnailImage: some View {
+        let r2Url = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(building.bin)/0deg_40pitch.jpg")
+        let userUrl = building.photoUrl.flatMap(URL.init)
+        if let userUrl {
+            AsyncImage(url: userUrl) { phase in
+                if let img = phase.image {
+                    img.resizable().aspectRatio(contentMode: .fill)
+                } else if phase.error != nil {
+                    AsyncImage(url: r2Url) { p in
+                        if let img = p.image { img.resizable().aspectRatio(contentMode: .fill) }
+                        else { Rectangle().fill(Color(.systemGray5)).overlay(Image(systemName: "building.2").foregroundStyle(.secondary)) }
+                    }
+                } else {
+                    Rectangle().fill(Color(.systemGray5)).overlay(ProgressView().scaleEffect(0.7))
+                }
+            }
+            .frame(width: 64, height: 64)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+        } else {
+            AsyncImage(url: r2Url) { phase in
+                if let img = phase.image {
+                    img.resizable().aspectRatio(contentMode: .fill)
+                } else if phase.error != nil {
+                    Rectangle().fill(Color(.systemGray5)).overlay(Image(systemName: "building.2").foregroundStyle(.secondary))
+                } else {
+                    Rectangle().fill(Color(.systemGray5)).overlay(ProgressView().scaleEffect(0.7))
+                }
+            }
+            .frame(width: 64, height: 64)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
     }
 }
 

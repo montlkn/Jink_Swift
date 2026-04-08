@@ -1,4 +1,6 @@
 import SwiftUI
+import Supabase
+import Auth
 
 struct ListDetailView: View {
     let listId: String
@@ -229,6 +231,9 @@ struct ListBuildingCard: View {
     let building: DisplayBuilding
     let index: Int
 
+    @Environment(AppState.self) private var appState
+    @State private var userPhotoUrl: String? = nil
+
     private var imageURL: URL? {
         let clean = building.bin.replacingOccurrences(of: ".0", with: "")
         return URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(clean)/0deg_40pitch.jpg")
@@ -241,13 +246,41 @@ struct ListBuildingCard: View {
                 switch phase {
                 case .success(let img):
                     img.resizable().scaledToFill()
+                case .failure:
+                    if let urlStr = userPhotoUrl, let url = URL(string: urlStr) {
+                        AsyncImage(url: url) { p in
+                            if let img = p.image { img.resizable().scaledToFill() }
+                            else { Color(.systemGray5).overlay(Image(systemName: "building.2").foregroundStyle(.tertiary)) }
+                        }
+                    } else {
+                        Color(.systemGray5)
+                            .overlay(Image(systemName: "building.2").foregroundStyle(.tertiary))
+                    }
                 default:
-                    Color(.systemGray5)
-                        .overlay(Image(systemName: "building.2").foregroundStyle(.tertiary))
+                    Color(.systemGray5).overlay(ProgressView().scaleEffect(0.5))
                 }
             }
             .frame(width: 56, height: 56)
             .clipShape(RoundedRectangle(cornerRadius: 8))
+            .task(id: building.bin) {
+                guard let userId = appState.currentUser?.id.uuidString else { return }
+                let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
+                struct ScanRow: Decodable {
+                    let userPhotoUrl: String?
+                    enum CodingKeys: String, CodingKey { case userPhotoUrl = "user_photo_url" }
+                }
+                let rows: [ScanRow]? = try? await SupabaseService.shared.buildingsClient
+                    .from("scans")
+                    .select("user_photo_url")
+                    .eq("user_id", value: userId)
+                    .eq("confirmed_bin", value: cleanBin)
+                    .not("user_photo_url", operator: .is, value: "null")
+                    .order("created_at", ascending: false)
+                    .limit(1)
+                    .execute()
+                    .value
+                userPhotoUrl = rows?.first?.userPhotoUrl
+            }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(building.name)
