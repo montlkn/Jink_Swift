@@ -68,8 +68,8 @@ struct ExploreView: View {
                     }
                 }
 
-                // Lore pins (Wikipedia)
-                if vm.showLore && vm.searchResults.isEmpty {
+                // Wikipedia lore pins
+                if vm.showWikipedia && vm.searchResults.isEmpty {
                     ForEach(vm.loreItems) { item in
                         Annotation("", coordinate: item.coordinate) {
                             LorePin(item: item)
@@ -77,8 +77,10 @@ struct ExploreView: View {
                         }
                         .annotationTitles(.hidden)
                     }
+                }
 
-                    // Curated lore event pins (crime, pop culture, history, weird, disaster)
+                // Curated lore event pins (crime, pop culture, history, weird, disaster)
+                if vm.showLoreEvents && vm.searchResults.isEmpty {
                     ForEach(vm.loreEvents) { event in
                         Annotation("", coordinate: event.coordinate) {
                             LoreEventPin(event: event)
@@ -89,6 +91,7 @@ struct ExploreView: View {
                 }
             }
             .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+            .environment(\.colorScheme, .dark)
             .ignoresSafeArea(.all, edges: .top)
             .onMapCameraChange { context in
                 region = context.region
@@ -96,12 +99,14 @@ struct ExploreView: View {
             }
             .onMapCameraChange(frequency: .onEnd) { context in
                 Task { await loadCommunityPosts() }
-                Task { await vm.loadLoreItems(near: context.region.center) }
+                if vm.showWikipedia || vm.showLoreEvents {
+                    Task { await vm.loadLoreItems(near: context.region.center) }
+                }
             }
             .onChange(of: region.span.latitudeDelta) { _, _ in recomputeMapItems() }
             .onChange(of: vm.buildings.count) { _, _ in recomputeMapItems() }
             .onChange(of: vm.searchResults.count) { _, _ in recomputeMapItems() }
-            .mapControls { MapCompass() }
+            .mapControls { }
 
             // Top gradient banner (de-emphasizes Apple attribution at bottom via visual weight at top)
             VStack(spacing: 0) {
@@ -117,7 +122,8 @@ struct ExploreView: View {
             VStack(spacing: 0) {
                 // TOP BAR
                 VStack(spacing: 0) {
-                    HStack(spacing: 12) {
+                    // Row 1: search bar + dismiss
+                    HStack(spacing: 10) {
                         ExploreSearchBar(searchText: $searchText, onSearch: {
                             guard !searchText.isEmpty else {
                                 vm.searchResults = []
@@ -154,44 +160,74 @@ struct ExploreView: View {
                             geminiWarmedUp = true
                             Task { await GeminiService.warmUp() }
                         })
-
-                        HStack(spacing: 10) {
-                            Button {
-                                showCommunityPosts.toggle()
-                            } label: {
-                                Image(systemName: "lightbulb.fill")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(showCommunityPosts ? .yellow : .secondary)
-                                    .frame(width: 44, height: 44)
-                                    .background(.regularMaterial, in: Circle())
-                                    .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
-                            }
-                            Button {
-                                vm.showLore.toggle()
-                                if vm.showLore {
-                                    Task { await vm.loadLoreItems(near: region.center) }
-                                } else {
-                                    vm.loreItems = []
-                                    vm.loreEvents = []
-                                }
-                            } label: {
-                                Image(systemName: "books.vertical.fill")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(vm.showLore ? .white : .secondary)
-                                    .frame(width: 44, height: 44)
-                                    .background(
-                                        vm.showLore
-                                            ? AnyShapeStyle(Color(hex: "#C00000"))
-                                            : AnyShapeStyle(.regularMaterial),
-                                        in: Circle()
-                                    )
-                                    .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
-                            }
-                            DismissButton()
-                                .accessibilityLabel("Close map")
-                        }
+                        DismissButton()
+                            .accessibilityLabel("Close map")
                     }
                     .padding(.horizontal, 16).padding(.top, 52)
+
+                    // Row 2: layer toggles
+                    HStack(spacing: 10) {
+                        // Community posts
+                        Button {
+                            showCommunityPosts.toggle()
+                        } label: {
+                            Image(systemName: "person.2.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(showCommunityPosts ? Color(hex: "#F5A623") : .secondary)
+                                .frame(width: 44, height: 44)
+                                .background(
+                                    showCommunityPosts
+                                        ? AnyShapeStyle(Color(hex: "#F5A623").opacity(0.18))
+                                        : AnyShapeStyle(.regularMaterial),
+                                    in: Circle()
+                                )
+                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        }
+                        // Wikipedia pins
+                        Button {
+                            vm.showWikipedia.toggle()
+                            if vm.showWikipedia {
+                                Task { await vm.loadLoreItems(near: region.center) }
+                            } else {
+                                vm.loreItems = []
+                            }
+                        } label: {
+                            Image(systemName: "globe")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(vm.showWikipedia ? .white : .secondary)
+                                .frame(width: 44, height: 44)
+                                .background(
+                                    vm.showWikipedia
+                                        ? AnyShapeStyle(Color(hex: "#1D6FA4"))
+                                        : AnyShapeStyle(.regularMaterial),
+                                    in: Circle()
+                                )
+                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        }
+                        // Curated lore events
+                        Button {
+                            vm.showLoreEvents.toggle()
+                            if vm.showLoreEvents {
+                                Task { await vm.loadLoreItems(near: region.center) }
+                            } else {
+                                vm.loreEvents = []
+                            }
+                        } label: {
+                            Image(systemName: "flame.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(vm.showLoreEvents ? .white : .secondary)
+                                .frame(width: 44, height: 44)
+                                .background(
+                                    vm.showLoreEvents
+                                        ? AnyShapeStyle(Color(hex: "#C00000"))
+                                        : AnyShapeStyle(.regularMaterial),
+                                    in: Circle()
+                                )
+                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
 
                     // Prediction dropdown
                     if !vm.searchSuggestions.isEmpty && !liveSearchText.isEmpty {

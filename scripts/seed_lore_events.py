@@ -76,6 +76,13 @@ CATEGORY_MAP = {
     "Category:Former buildings and structures in New York City":"history",
     "Category:Demolished buildings and structures in New York City": "history",
     "Category:Bridges in New York City":                        "history",
+    "Category:Abandoned buildings and structures in New York City": "weird",
+    "Category:Tunnels in New York City":                        "weird",
+    "Category:Power stations in New York City":                 "weird",
+    "Category:Prisons in New York City":                        "weird",
+    "Category:Cemeteries in New York City":                     "weird",
+    "Category:New York City in fiction":                        "popcult",
+    "Category:Hospitals in New York City":                      "history",
 }
 
 # ── Wikipedia helpers ───────────────────────────────────────────────────────────

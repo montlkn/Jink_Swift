@@ -299,6 +299,9 @@ struct BuildingDetailSheet: View {
                 loadingOneLiner = false
             }()
             async let redditFetch: Void = {
+                // Only fetch Reddit for named buildings — generic addresses return irrelevant results
+                let hasRealName = building.name.map { !$0.isEmpty && $0 != "0" && $0 != "Building" } ?? false
+                guard hasRealName else { return }
                 loadingReddit = true
                 redditPosts = await LoreService.shared.fetchRedditPosts(for: building)
                 loadingReddit = false

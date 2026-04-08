@@ -24,14 +24,15 @@ final class ExploreViewModel {
     // Lore layer
     var loreItems: [LoreItem] = []
     var loreEvents: [LoreEvent] = []
-    var showLore = false
+    var showWikipedia = false
+    var showLoreEvents = false
 
     func loadLoreItems(near coord: CLLocationCoordinate2D) async {
-        guard showLore, searchResults.isEmpty else { return }
+        guard (showWikipedia || showLoreEvents), searchResults.isEmpty else { return }
         async let wikipedia = LoreService.shared.fetchLoreItems(near: coord)
         async let events = LoreService.shared.fetchLoreEvents(near: coord)
-        loreItems = await wikipedia
-        loreEvents = await events
+        if showWikipedia { loreItems = await wikipedia } else { _ = await wikipedia }
+        if showLoreEvents { loreEvents = await events } else { _ = await events }
     }
 
     func load(near coordinate: CLLocationCoordinate2D, userId: String? = nil) async {
