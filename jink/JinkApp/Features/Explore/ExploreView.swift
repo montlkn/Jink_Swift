@@ -23,6 +23,7 @@ struct ExploreView: View {
     @State private var selectedPost: CommunityPost? = nil
     @State private var showCommunityPosts = true
     @State private var selectedLoreItem: LoreItem? = nil
+    @State private var selectedLoreEvent: LoreEvent? = nil
     @State private var searchDebounceTask: Task<Void, Never>? = nil
     @State private var clusterDebounceTask: Task<Void, Never>? = nil
     @State private var geminiWarmedUp = false
@@ -67,12 +68,21 @@ struct ExploreView: View {
                     }
                 }
 
-                // Lore pins (Wikipedia + Atlas Obscura)
+                // Lore pins (Wikipedia)
                 if vm.showLore && vm.searchResults.isEmpty {
                     ForEach(vm.loreItems) { item in
                         Annotation("", coordinate: item.coordinate) {
                             LorePin(item: item)
                                 .onTapGesture { selectedLoreItem = item }
+                        }
+                        .annotationTitles(.hidden)
+                    }
+
+                    // Curated lore event pins (crime, pop culture, history, weird, disaster)
+                    ForEach(vm.loreEvents) { event in
+                        Annotation("", coordinate: event.coordinate) {
+                            LoreEventPin(event: event)
+                                .onTapGesture { selectedLoreEvent = event }
                         }
                         .annotationTitles(.hidden)
                     }
@@ -162,6 +172,7 @@ struct ExploreView: View {
                                     Task { await vm.loadLoreItems(near: region.center) }
                                 } else {
                                     vm.loreItems = []
+                                    vm.loreEvents = []
                                 }
                             } label: {
                                 Image(systemName: "books.vertical.fill")
@@ -315,6 +326,11 @@ struct ExploreView: View {
         }
         .sheet(item: $selectedLoreItem) { item in
             LoreDetailSheet(item: item)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $selectedLoreEvent) { event in
+            LoreEventSheet(event: event)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }

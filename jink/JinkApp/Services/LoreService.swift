@@ -1,5 +1,6 @@
 import Foundation
 import CoreLocation
+import Supabase
 
 @MainActor
 final class LoreService {
@@ -11,57 +12,84 @@ final class LoreService {
     // Grid-snap cache: 2 decimal places ≈ 1.1 km cells
     private var loreCache: [String: [LoreItem]] = [:]
     private var redditCache: [String: [RedditPost]] = [:]
+    private var eventCache: [String: [LoreEvent]] = [:]
 
-    // MARK: - Lore Items (Wikipedia + Atlas Obscura)
+    // MARK: - Lore Items (Wikipedia)
 
     func fetchLoreItems(near coord: CLLocationCoordinate2D) async -> [LoreItem] {
         let key = cacheKey(for: coord)
         if let cached = loreCache[key] { return cached }
-
-        // Wikipedia via Cloudflare Worker proxy
         let items = await fetchWikipedia(near: coord)
         loreCache[key] = items
         return items
     }
 
-    // MARK: - Reddit Posts (per building, called directly — Cloudflare IPs are blocked by Reddit)
+    // MARK: - Lore Events (Supabase curated table)
 
-    private let redditSubs = ["nyc", "AskNYC", "urbanplanning", "ArchitecturalRevival",
-                               "historicpreservation", "lost_architecture", "nychistory"]
+    func fetchLoreEvents(near coord: CLLocationCoordinate2D, radiusKm: Double = 5.0) async -> [LoreEvent] {
+        let key = cacheKey(for: coord)
+        if let cached = eventCache[key] { return cached }
+
+        // Simple bounding box query — fast, no PostGIS needed
+        let latDelta = radiusKm / 111.0
+        let lngDelta = radiusKm / (111.0 * cos(coord.latitude * .pi / 180))
+        let minLat = coord.latitude - latDelta
+        let maxLat = coord.latitude + latDelta
+        let minLng = coord.longitude - lngDelta
+        let maxLng = coord.longitude + lngDelta
+
+        do {
+            let events: [LoreEvent] = try await SupabaseService.shared.client
+                .from("lore_events")
+                .select("id,title,summary,category,lat,lng,address,year,source_url,image_url")
+                .gte("lat", value: minLat)
+                .lte("lat", value: maxLat)
+                .gte("lng", value: minLng)
+                .lte("lng", value: maxLng)
+                .execute()
+                .value
+            eventCache[key] = events
+            return events
+        } catch {
+            print("[LoreService] Lore events fetch failed: \(error)")
+            return []
+        }
+    }
+
+    // MARK: - Reddit Posts (cross-Reddit search, called directly — Cloudflare IPs are blocked by Reddit)
 
     func fetchRedditPosts(for building: Building) async -> [RedditPost] {
         let binKey = building.bin
         if let cached = redditCache[binKey] { return cached }
 
-        let query = building.displayName
-        guard !query.isEmpty, query != "Building" else { return [] }
-        let encodedQ = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        // Try exact building name first; fall back to address if name is generic
+        let primaryQ = building.name.flatMap { n in
+            (n.isEmpty || n == "0" || n == "Building") ? nil : n
+        } ?? building.address ?? ""
+        guard !primaryQ.isEmpty else { return [] }
 
-        // Fetch top 3 most relevant subs in parallel (limit to avoid rate limiting)
-        let targetSubs = Array(redditSubs.prefix(4))
-        let results = await withTaskGroup(of: [RedditPost].self) { group in
-            for sub in targetSubs {
-                group.addTask {
-                    await self.fetchRedditSubSearch(sub: sub, query: encodedQ)
-                }
-            }
-            var all: [RedditPost] = []
-            for await posts in group { all += posts }
-            return all
+        var posts = await fetchRedditSearch(query: "\(primaryQ) NYC", limit: 10)
+
+        // If thin results and we have an address different from name, try address
+        if posts.count < 3, let addr = building.address, addr != primaryQ {
+            let extra = await fetchRedditSearch(query: "\(addr) New York", limit: 8)
+            let existing = Set(posts.map(\.id))
+            posts += extra.filter { !existing.contains($0.id) }
         }
 
-        let deduped = Array(Dictionary(grouping: results, by: \.id).values.compactMap(\.first))
-        let sorted = deduped.filter { !$0.title.isEmpty }.sorted { $0.score > $1.score }
+        let sorted = posts.sorted { $0.score > $1.score }
         let top = Array(sorted.prefix(8))
         redditCache[binKey] = top
         return top
     }
 
-    private func fetchRedditSubSearch(sub: String, query: String) async -> [RedditPost] {
-        let urlStr = "https://www.reddit.com/r/\(sub)/search.json?q=\(query)&restrict_sr=1&sort=top&t=all&limit=5"
+    private func fetchRedditSearch(query: String, limit: Int) async -> [RedditPost] {
+        guard let encodedQ = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return [] }
+        // Cross-Reddit search (no restrict_sr), sort by top all-time
+        let urlStr = "https://www.reddit.com/search.json?q=\(encodedQ)&sort=top&t=all&limit=\(limit)&type=link"
         guard let url = URL(string: urlStr) else { return [] }
         var request = URLRequest(url: url)
-        request.setValue("JinkApp/1.0 (architecture exploration; contact@jinkapp.co)", forHTTPHeaderField: "User-Agent")
+        request.setValue("JinkApp/1.0 (architecture; contact@jinkapp.co)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         do {
             let (data, _) = try await URLSession.shared.data(for: request)
@@ -76,6 +104,7 @@ final class LoreService {
                             let subreddit: String
                             let permalink: String
                             let stickied: Bool?
+                            let over_18: Bool?
                         }
                         let data: ChildData
                     }
@@ -86,7 +115,7 @@ final class LoreService {
             let listing = try JSONDecoder().decode(Listing.self, from: data)
             return listing.data.children.compactMap { child in
                 let d = child.data
-                guard !(d.stickied ?? false), d.score >= 2 else { return nil }
+                guard !(d.stickied ?? false), !(d.over_18 ?? false), d.score >= 5 else { return nil }
                 guard let url = URL(string: "https://www.reddit.com\(d.permalink)") else { return nil }
                 return RedditPost(
                     id: d.id,
@@ -98,7 +127,7 @@ final class LoreService {
                 )
             }
         } catch {
-            print("[LoreService] Reddit sub \(sub) failed: \(error)")
+            print("[LoreService] Reddit search failed (\(query)): \(error)")
             return []
         }
     }

@@ -88,6 +88,9 @@
 		BB003002AA003002AA003002 /* ExploreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB003002BB003002BB003002 /* ExploreView.swift */; };
 		BB990012BB990012BB990012 /* CommunityPost.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB990011BB990011BB990011 /* CommunityPost.swift */; };
 		LL001001AA001001AA001001 /* LoreItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001001BB001001BB001001 /* LoreItem.swift */; };
+		LL001006AA001006AA001006 /* LoreEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001006BB001006BB001006 /* LoreEvent.swift */; };
+		LL001007AA001007AA001007 /* LoreEventPin.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001007BB001007BB001007 /* LoreEventPin.swift */; };
+		LL001008AA001008AA001008 /* LoreEventSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001008BB001008BB001008 /* LoreEventSheet.swift */; };
 		LL001002AA001002AA001002 /* RedditPost.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001002BB001002BB001002 /* RedditPost.swift */; };
 		LL001003AA001003AA001003 /* LoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001003BB001003BB001003 /* LoreService.swift */; };
 		LL001004AA001004AA001004 /* LorePin.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001004BB001004BB001004 /* LorePin.swift */; };
@@ -267,6 +270,9 @@
 		BB003002BB003002BB003002 /* ExploreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExploreView.swift; sourceTree = "<group>"; };
 		BB990011BB990011BB990011 /* CommunityPost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityPost.swift; sourceTree = "<group>"; };
 		LL001001BB001001BB001001 /* LoreItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreItem.swift; sourceTree = "<group>"; };
+		LL001006BB001006BB001006 /* LoreEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEvent.swift; sourceTree = "<group>"; };
+		LL001007BB001007BB001007 /* LoreEventPin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEventPin.swift; sourceTree = "<group>"; };
+		LL001008BB001008BB001008 /* LoreEventSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEventSheet.swift; sourceTree = "<group>"; };
 		LL001002BB001002BB001002 /* RedditPost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedditPost.swift; sourceTree = "<group>"; };
 		LL001003BB001003BB001003 /* LoreService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreService.swift; sourceTree = "<group>"; };
 		LL001004BB001004BB001004 /* LorePin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LorePin.swift; sourceTree = "<group>"; };
@@ -507,6 +513,7 @@
 				BB990011BB990011BB990011 /* CommunityPost.swift */,
 				LL001001BB001001BB001001 /* LoreItem.swift */,
 				LL001002BB001002BB001002 /* RedditPost.swift */,
+				LL001006BB001006BB001006 /* LoreEvent.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -674,6 +681,8 @@
 				50EAD2805FAAC1E77677FE7D /* ArchivalPhotoSection.swift */,
 				LL001004BB001004BB001004 /* LorePin.swift */,
 				LL001005BB001005BB001005 /* LoreDetailSheet.swift */,
+				LL001007BB001007BB001007 /* LoreEventPin.swift */,
+				LL001008BB001008BB001008 /* LoreEventSheet.swift */,
 			);
 			path = Explore;
 			sourceTree = "<group>";
@@ -889,6 +898,9 @@
 				LL001003AA001003AA001003 /* LoreService.swift in Sources */,
 				LL001004AA001004AA001004 /* LorePin.swift in Sources */,
 				LL001005AA001005AA001005 /* LoreDetailSheet.swift in Sources */,
+				LL001006AA001006AA001006 /* LoreEvent.swift in Sources */,
+				LL001007AA001007AA001007 /* LoreEventPin.swift in Sources */,
+				LL001008AA001008AA001008 /* LoreEventSheet.swift in Sources */,
 				D2992D19FCBDB07588CC3EDB /* FlowLayout.swift in Sources */,
 				0E920807927094FD8D096A3C /* ArchetypeCards.swift in Sources */,
 				3A5001234C2EC19624891D71 /* ArcTimeSlider.swift in Sources */,

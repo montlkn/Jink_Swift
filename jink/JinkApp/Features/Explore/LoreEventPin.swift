@@ -1,0 +1,45 @@
+import SwiftUI
+
+// MARK: - LoreEventPin
+
+struct LoreEventPin: View {
+    let event: LoreEvent
+
+    private var pinColor: Color {
+        switch event.category {
+        case .crime:     return Color(hex: "#8B0000")   // deep crimson
+        case .popcult:   return Color(hex: "#6B21A8")   // purple
+        case .history:   return Color(hex: "#1E3A5F")   // navy
+        case .weird:     return Color(hex: "#065F46")   // dark teal
+        case .disaster:  return Color(hex: "#7C2D12")   // burnt orange-brown
+        }
+    }
+
+    private var icon: String {
+        switch event.category {
+        case .crime:    return "🔪"
+        case .popcult:  return "🎬"
+        case .history:  return "📜"
+        case .weird:    return "👁"
+        case .disaster: return "🔥"
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Circle()
+                    .fill(pinColor)
+                    .frame(width: 32, height: 32)
+                    .overlay(Circle().stroke(.white.opacity(0.25), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.5), radius: 4, x: 0, y: 2)
+
+                Text(icon)
+                    .font(.system(size: 14))
+            }
+            Triangle()
+                .fill(pinColor)
+                .frame(width: 8, height: 6)
+        }
+    }
+}
