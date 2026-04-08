@@ -56,23 +56,28 @@ final class LoreService {
         }
     }
 
-    // MARK: - Reddit Posts (cross-Reddit search, called directly — Cloudflare IPs are blocked by Reddit)
+    // MARK: - Reddit Posts
+    // Uses multireddit + restrict_sr — searches curated subs simultaneously
+    // Called directly from app (Cloudflare Worker IPs are blocked by Reddit)
+
+    // Curated subs for NYC architecture/history lore — single multireddit string
+    private let redditMulti = "nychistory+lost_architecture+ArchitecturalRevival+historicpreservation+AbandonedPorn+OldPhotosInRealLife+AskHistorians+nyc+nycpics+urbanplanning+AbandonedAmerica+HistoryPorn"
 
     func fetchRedditPosts(for building: Building) async -> [RedditPost] {
         let binKey = building.bin
         if let cached = redditCache[binKey] { return cached }
 
-        // Try exact building name first; fall back to address if name is generic
+        // Prefer named buildings; fall back to address
         let primaryQ = building.name.flatMap { n in
             (n.isEmpty || n == "0" || n == "Building") ? nil : n
         } ?? building.address ?? ""
         guard !primaryQ.isEmpty else { return [] }
 
-        var posts = await fetchRedditSearch(query: "\(primaryQ) NYC", limit: 10)
+        var posts = await fetchMultiReddit(query: primaryQ, limit: 10)
 
-        // If thin results and we have an address different from name, try address
+        // Thin results? Try address as a secondary query
         if posts.count < 3, let addr = building.address, addr != primaryQ {
-            let extra = await fetchRedditSearch(query: "\(addr) New York", limit: 8)
+            let extra = await fetchMultiReddit(query: addr, limit: 8)
             let existing = Set(posts.map(\.id))
             posts += extra.filter { !existing.contains($0.id) }
         }
@@ -83,10 +88,9 @@ final class LoreService {
         return top
     }
 
-    private func fetchRedditSearch(query: String, limit: Int) async -> [RedditPost] {
+    private func fetchMultiReddit(query: String, limit: Int) async -> [RedditPost] {
         guard let encodedQ = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return [] }
-        // Cross-Reddit search (no restrict_sr), sort by top all-time
-        let urlStr = "https://www.reddit.com/search.json?q=\(encodedQ)&sort=top&t=all&limit=\(limit)&type=link"
+        let urlStr = "https://www.reddit.com/r/\(redditMulti)/search.json?q=\(encodedQ)&restrict_sr=1&sort=top&t=all&limit=\(limit)"
         guard let url = URL(string: urlStr) else { return [] }
         var request = URLRequest(url: url)
         request.setValue("JinkApp/1.0 (architecture; contact@jinkapp.co)", forHTTPHeaderField: "User-Agent")
@@ -104,7 +108,6 @@ final class LoreService {
                             let subreddit: String
                             let permalink: String
                             let stickied: Bool?
-                            let over_18: Bool?
                         }
                         let data: ChildData
                     }
@@ -115,7 +118,7 @@ final class LoreService {
             let listing = try JSONDecoder().decode(Listing.self, from: data)
             return listing.data.children.compactMap { child in
                 let d = child.data
-                guard !(d.stickied ?? false), !(d.over_18 ?? false), d.score >= 5 else { return nil }
+                guard !(d.stickied ?? false), d.score >= 5 else { return nil }
                 guard let url = URL(string: "https://www.reddit.com\(d.permalink)") else { return nil }
                 return RedditPost(
                     id: d.id,
@@ -127,7 +130,7 @@ final class LoreService {
                 )
             }
         } catch {
-            print("[LoreService] Reddit search failed (\(query)): \(error)")
+            print("[LoreService] Reddit multireddit search failed (\(query)): \(error)")
             return []
         }
     }
