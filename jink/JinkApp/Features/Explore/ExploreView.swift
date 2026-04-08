@@ -22,6 +22,7 @@ struct ExploreView: View {
     @State private var communityPosts: [CommunityPost] = []
     @State private var selectedPost: CommunityPost? = nil
     @State private var showCommunityPosts = true
+    @State private var selectedLoreItem: LoreItem? = nil
     @State private var searchDebounceTask: Task<Void, Never>? = nil
     @State private var clusterDebounceTask: Task<Void, Never>? = nil
     @State private var geminiWarmedUp = false
@@ -65,6 +66,17 @@ struct ExploreView: View {
                         }
                     }
                 }
+
+                // Lore pins (Wikipedia + Atlas Obscura)
+                if vm.showLore && vm.searchResults.isEmpty {
+                    ForEach(vm.loreItems) { item in
+                        Annotation("", coordinate: item.coordinate) {
+                            LorePin(item: item)
+                                .onTapGesture { selectedLoreItem = item }
+                        }
+                        .annotationTitles(.hidden)
+                    }
+                }
             }
             .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
             .ignoresSafeArea(.all, edges: .top)
@@ -74,6 +86,7 @@ struct ExploreView: View {
             }
             .onMapCameraChange(frequency: .onEnd) { context in
                 Task { await loadCommunityPosts() }
+                Task { await vm.loadLoreItems(near: context.region.center) }
             }
             .onChange(of: region.span.latitudeDelta) { _, _ in recomputeMapItems() }
             .onChange(of: vm.buildings.count) { _, _ in recomputeMapItems() }
@@ -141,6 +154,26 @@ struct ExploreView: View {
                                     .foregroundStyle(showCommunityPosts ? .yellow : .secondary)
                                     .frame(width: 44, height: 44)
                                     .background(.regularMaterial, in: Circle())
+                                    .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                            }
+                            Button {
+                                vm.showLore.toggle()
+                                if vm.showLore {
+                                    Task { await vm.loadLoreItems(near: region.center) }
+                                } else {
+                                    vm.loreItems = []
+                                }
+                            } label: {
+                                Image(systemName: "books.vertical.fill")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(vm.showLore ? .white : .secondary)
+                                    .frame(width: 44, height: 44)
+                                    .background(
+                                        vm.showLore
+                                            ? AnyShapeStyle(Color(hex: "#C00000"))
+                                            : AnyShapeStyle(.regularMaterial),
+                                        in: Circle()
+                                    )
                                     .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
                             }
                             DismissButton()
@@ -280,6 +313,11 @@ struct ExploreView: View {
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(item: $selectedLoreItem) { item in
+            LoreDetailSheet(item: item)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         .navigationBarHidden(true)
         .task {
             // Pre-warm Gemini connection so first search is fast
@@ -381,11 +419,7 @@ private struct BuildingCallout: View {
     }
 }
 
-private struct Triangle: Shape {
-    func path(in rect: CGRect) -> Path {
-        Path { p in p.move(to: CGPoint(x: rect.midX, y: rect.maxY)); p.addLine(to: CGPoint(x: rect.minX, y: rect.minY)); p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY)); p.closeSubpath() }
-    }
-}
+// Triangle is defined in ExploreHelpers.swift as internal
 
 // MARK: - Archetype Legend
 

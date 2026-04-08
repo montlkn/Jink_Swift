@@ -13,6 +13,8 @@ struct BuildingDetailSheet: View {
     @State private var loadingOneLiner = false
     @State private var showAddToList = false
     @State private var userPhotoUrl: String? = nil
+    @State private var redditPosts: [RedditPost] = []
+    @State private var loadingReddit = false
 
     private var score: Double { vm.matchScore(for: building) }
     private var accentColor: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
@@ -179,6 +181,68 @@ struct BuildingDetailSheet: View {
                     ArchivalPhotoSection(bbl: bbl)
                 }
 
+                // ── Reddit Discussion ─────────────────────────────────
+                if loadingReddit {
+                    HStack(spacing: 8) {
+                        ProgressView().scaleEffect(0.75)
+                        Text("Loading discussions…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if !redditPosts.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "bubble.left.and.bubble.right")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Color(hex: "#FF4500"))
+                            Text("DISCUSSED ON REDDIT")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundStyle(Color(hex: "#FF4500"))
+                        }
+                        VStack(spacing: 0) {
+                            ForEach(redditPosts.prefix(5)) { post in
+                                Link(destination: post.url) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 6) {
+                                            Text("r/\(post.subreddit)")
+                                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(Color(hex: "#FF4500"))
+                                            Spacer()
+                                            HStack(spacing: 3) {
+                                                Image(systemName: "arrow.up")
+                                                    .font(.system(size: 10))
+                                                Text("\(post.score)")
+                                                    .font(.system(size: 10, weight: .medium))
+                                            }
+                                            .foregroundStyle(.secondary)
+                                        }
+                                        Text(post.title)
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                        if !post.body.isEmpty {
+                                            Text(post.body)
+                                                .font(.system(size: 11))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(2)
+                                                .multilineTextAlignment(.leading)
+                                        }
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                                }
+                                .buttonStyle(.plain)
+
+                                if post.id != redditPosts.prefix(5).last?.id {
+                                    Divider().opacity(0.2)
+                                }
+                            }
+                        }
+                        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                }
+
                 // ── Save to List ─────────────────────────────────────
                 Button {
                     showAddToList = true
@@ -223,13 +287,23 @@ struct BuildingDetailSheet: View {
             .padding(22)
         }
         .task(id: building.bin) {
-            if let userId = appState.currentUser?.id.uuidString {
-                await fetchUserPhotoUrl(userId: userId)
-            }
-            guard cleanDescription == nil else { return }
-            loadingOneLiner = true
-            aiOneLiner = await GeminiOneLiner.fetch(for: building)
-            loadingOneLiner = false
+            async let photoFetch: Void = {
+                if let userId = appState.currentUser?.id.uuidString {
+                    await fetchUserPhotoUrl(userId: userId)
+                }
+            }()
+            async let oneLinerFetch: Void = {
+                guard cleanDescription == nil else { return }
+                loadingOneLiner = true
+                aiOneLiner = await GeminiOneLiner.fetch(for: building)
+                loadingOneLiner = false
+            }()
+            async let redditFetch: Void = {
+                loadingReddit = true
+                redditPosts = await LoreService.shared.fetchRedditPosts(for: building)
+                loadingReddit = false
+            }()
+            _ = await (photoFetch, oneLinerFetch, redditFetch)
         }
     }
 

@@ -1,6 +1,19 @@
 import SwiftUI
 import MapKit
 
+// MARK: - Triangle shape (shared by map pins)
+
+struct Triangle: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { p in
+            p.move(to: CGPoint(x: rect.midX, y: rect.maxY))
+            p.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            p.closeSubpath()
+        }
+    }
+}
+
 // MARK: - Archetype color helper
 
 func archetypeColor(for name: String?) -> Color {

@@ -21,6 +21,15 @@ final class ExploreViewModel {
     var userAestheticVector: [String: Double] = [:]
     var loadCenter: CLLocationCoordinate2D?
 
+    // Lore layer
+    var loreItems: [LoreItem] = []
+    var showLore = false
+
+    func loadLoreItems(near coord: CLLocationCoordinate2D) async {
+        guard showLore, searchResults.isEmpty else { return }
+        loreItems = await LoreService.shared.fetchLoreItems(near: coord)
+    }
+
     func load(near coordinate: CLLocationCoordinate2D, userId: String? = nil) async {
         isLoading = true
         defer { isLoading = false }

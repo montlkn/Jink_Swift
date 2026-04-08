@@ -87,6 +87,11 @@
 		BB003001AA003001AA003001 /* ExploreViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB003001BB003001BB003001 /* ExploreViewModel.swift */; };
 		BB003002AA003002AA003002 /* ExploreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB003002BB003002BB003002 /* ExploreView.swift */; };
 		BB990012BB990012BB990012 /* CommunityPost.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB990011BB990011BB990011 /* CommunityPost.swift */; };
+		LL001001AA001001AA001001 /* LoreItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001001BB001001BB001001 /* LoreItem.swift */; };
+		LL001002AA001002AA001002 /* RedditPost.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001002BB001002BB001002 /* RedditPost.swift */; };
+		LL001003AA001003AA001003 /* LoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001003BB001003BB001003 /* LoreService.swift */; };
+		LL001004AA001004AA001004 /* LorePin.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001004BB001004BB001004 /* LorePin.swift */; };
+		LL001005AA001005AA001005 /* LoreDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001005BB001005BB001005 /* LoreDetailSheet.swift */; };
 		BD66930E4F9240649EF480C5 /* ProfileDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9B76CBEC29C4317A3B10BCB /* ProfileDetailView.swift */; };
 		BFCA011A7810349AC8C0438F /* ArchetypeDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0867BDC725EBB08BD2F0C0A /* ArchetypeDetailSheet.swift */; };
 		C03FB3D688A58AD893A9CB84 /* ImmersiveScanOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 882868F05CE15E3B69B045D7 /* ImmersiveScanOverlayView.swift */; };
@@ -261,6 +266,11 @@
 		BB003001BB003001BB003001 /* ExploreViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExploreViewModel.swift; sourceTree = "<group>"; };
 		BB003002BB003002BB003002 /* ExploreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExploreView.swift; sourceTree = "<group>"; };
 		BB990011BB990011BB990011 /* CommunityPost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityPost.swift; sourceTree = "<group>"; };
+		LL001001BB001001BB001001 /* LoreItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreItem.swift; sourceTree = "<group>"; };
+		LL001002BB001002BB001002 /* RedditPost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedditPost.swift; sourceTree = "<group>"; };
+		LL001003BB001003BB001003 /* LoreService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreService.swift; sourceTree = "<group>"; };
+		LL001004BB001004BB001004 /* LorePin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LorePin.swift; sourceTree = "<group>"; };
+		LL001005BB001005BB001005 /* LoreDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreDetailSheet.swift; sourceTree = "<group>"; };
 		BEF5837CF2887F9BC08E5F8F /* NotFoundViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundViewModel.swift; sourceTree = "<group>"; };
 		C1A2B3C4D5E6F7081920A1B2 /* GeminiService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeminiService.swift; sourceTree = "<group>"; };
 		C8D14EF492588D16492CFC69 /* WalkNavFooter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkNavFooter.swift; sourceTree = "<group>"; };
@@ -495,6 +505,8 @@
 				AA002011BB002011BB002011 /* Quiz.swift */,
 				E3C7BDE6E9D4F065FA60155C /* ArchetypeInfo.swift */,
 				BB990011BB990011BB990011 /* CommunityPost.swift */,
+				LL001001BB001001BB001001 /* LoreItem.swift */,
+				LL001002BB001002BB001002 /* RedditPost.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -539,6 +551,7 @@
 				53916BD6B5F5702263BD645C /* GPSGridCacheService.swift */,
 				D451A0F1FEBA4649B56ABF08 /* AppleMapsDirectionsService.swift */,
 				CC001002DD001002DD001002 /* FeedbackService.swift */,
+				LL001003BB001003BB001003 /* LoreService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -659,6 +672,8 @@
 				B40F597144848943C730AF87 /* ExploreSearchResultsView.swift */,
 				87036F65707A85575C3DD58E /* BuildingDetailSheet.swift */,
 				50EAD2805FAAC1E77677FE7D /* ArchivalPhotoSection.swift */,
+				LL001004BB001004BB001004 /* LorePin.swift */,
+				LL001005BB001005BB001005 /* LoreDetailSheet.swift */,
 			);
 			path = Explore;
 			sourceTree = "<group>";
@@ -869,6 +884,11 @@
 				BFCA011A7810349AC8C0438F /* ArchetypeDetailSheet.swift in Sources */,
 				2C00F5B39E029648765AEA27 /* ArchetypeInfo.swift in Sources */,
 				BB990012BB990012BB990012 /* CommunityPost.swift in Sources */,
+				LL001001AA001001AA001001 /* LoreItem.swift in Sources */,
+				LL001002AA001002AA001002 /* RedditPost.swift in Sources */,
+				LL001003AA001003AA001003 /* LoreService.swift in Sources */,
+				LL001004AA001004AA001004 /* LorePin.swift in Sources */,
+				LL001005AA001005AA001005 /* LoreDetailSheet.swift in Sources */,
 				D2992D19FCBDB07588CC3EDB /* FlowLayout.swift in Sources */,
 				0E920807927094FD8D096A3C /* ArchetypeCards.swift in Sources */,
 				3A5001234C2EC19624891D71 /* ArcTimeSlider.swift in Sources */,
