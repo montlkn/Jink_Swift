@@ -287,26 +287,20 @@ struct BuildingDetailSheet: View {
             .padding(22)
         }
         .task(id: building.bin) {
-            async let photoFetch: Void = {
-                if let userId = appState.currentUser?.id.uuidString {
-                    await fetchUserPhotoUrl(userId: userId)
-                }
-            }()
-            async let oneLinerFetch: Void = {
-                guard cleanDescription == nil else { return }
+            if let userId = appState.currentUser?.id.uuidString {
+                await fetchUserPhotoUrl(userId: userId)
+            }
+            if cleanDescription == nil {
                 loadingOneLiner = true
                 aiOneLiner = await GeminiOneLiner.fetch(for: building)
                 loadingOneLiner = false
-            }()
-            async let redditFetch: Void = {
-                // Only fetch Reddit for named buildings — generic addresses return irrelevant results
-                let hasRealName = building.name.map { !$0.isEmpty && $0 != "0" && $0 != "Building" } ?? false
-                guard hasRealName else { return }
+            }
+            let hasRealName = building.name.map { !$0.isEmpty && $0 != "0" && $0 != "Building" } ?? false
+            if hasRealName {
                 loadingReddit = true
                 redditPosts = await LoreService.shared.fetchRedditPosts(for: building)
                 loadingReddit = false
-            }()
-            _ = await (photoFetch, oneLinerFetch, redditFetch)
+            }
         }
     }
 

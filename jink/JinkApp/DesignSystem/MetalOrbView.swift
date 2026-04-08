@@ -278,7 +278,7 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     func draw(in view: MTKView) {
         // Real dt so the integration is frame-rate independent
         let now = Date().timeIntervalSince(OrbRenderer.sharedStartTime)
-        let dt = Float(lastDrawTime > 0 ? min(now - lastDrawTime, 0.05) : 1.0 / 60.0)
+        _ = Float(lastDrawTime > 0 ? min(now - lastDrawTime, 0.05) : 1.0 / 60.0)
         lastDrawTime = now
 
         if let m = motionManager.deviceMotion {
