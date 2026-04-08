@@ -41,7 +41,7 @@ struct ExploreView: View {
                         Annotation("", coordinate: item.coordinate) {
                             switch item {
                             case .single(let b):
-                                BuildingCallout(building: b, isSelected: vm.selectedBuilding?.bin == b.bin)
+                                BuildingCallout(building: b, isSelected: vm.selectedBuilding?.bin == b.bin, isScanned: appState.passportVM.scannedBuildings.contains { $0.bin == b.bin })
                                     .onTapGesture { vm.selectedBuilding = b }
                             case .cluster(let n, _, let d):
                                 ClusterPin(count: n, dominantAesthetic: d)
@@ -345,6 +345,7 @@ struct ExploreView: View {
 
         .sheet(item: $vm.selectedBuilding) { b in
             BuildingDetailSheet(building: b, vm: vm)
+                .environment(appState)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -454,13 +455,10 @@ private struct ClusterPin: View {
 private struct BuildingCallout: View {
     let building: Building
     let isSelected: Bool
-    @Environment(AppState.self) private var appState
-    
+    let isScanned: Bool
+
     private var color: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
     private var label: String { building.address ?? building.name ?? "Building" }
-    private var isScanned: Bool {
-        appState.passportVM.scannedBuildings.contains { $0.bin == building.bin }
-    }
     
     var body: some View {
         VStack(spacing: 0) {
