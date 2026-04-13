@@ -25,6 +25,7 @@ struct ExploreView: View {
     @State private var showCommunityPosts = true
     @State private var selectedLoreItem: LoreItem? = nil
     @State private var selectedLoreEvent: LoreEvent? = nil
+    @State private var selectedPlaque: PlaqueMark? = nil
     @State private var searchDebounceTask: Task<Void, Never>? = nil
     @State private var clusterDebounceTask: Task<Void, Never>? = nil
     @State private var geminiWarmedUp = false
@@ -92,6 +93,17 @@ struct ExploreView: View {
                         .annotationTitles(.hidden)
                     }
                 }
+
+                // Historic plaque pins
+                if vm.showPlaques && vm.searchResults.isEmpty {
+                    ForEach(vm.plaques) { plaque in
+                        Annotation("", coordinate: plaque.coordinate) {
+                            PlaquePin(plaque: plaque)
+                                .onTapGesture { selectedPlaque = plaque }
+                        }
+                        .annotationTitles(.hidden)
+                    }
+                }
             }
             .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
             .environment(\.colorScheme, .light)
@@ -102,7 +114,7 @@ struct ExploreView: View {
             }
             .onMapCameraChange(frequency: .onEnd) { context in
                 Task { await loadCommunityPosts() }
-                if vm.showWikipedia || vm.showLoreEvents {
+                if vm.showWikipedia || vm.showLoreEvents || vm.showPlaques {
                     Task { await vm.loadLoreItems(near: context.region.center) }
                 }
             }
@@ -154,7 +166,7 @@ struct ExploreView: View {
                                 return
                             }
                             searchDebounceTask = Task {
-                                try? await Task.sleep(nanoseconds: 300_000_000)
+                                try? await Task.sleep(nanoseconds: 500_000_000)
                                 guard !Task.isCancelled else { return }
                                 await vm.quickSearch(query: newValue)
                             }
@@ -188,23 +200,23 @@ struct ExploreView: View {
                                 } label: {
                                     HStack(spacing: 10) {
                                         Image(systemName: "building.2")
-                                            .font(.system(size: 12))
+                                            .font(.appCaption)
                                             .foregroundStyle(.secondary)
                                         VStack(alignment: .leading, spacing: 1) {
                                             Text(building.displayName)
-                                                .font(.system(size: 14, weight: .semibold))
+                                                .font(.appFootnoteBold)
                                                 .foregroundStyle(.primary)
                                                 .lineLimit(1)
                                             if let style = building.style ?? building.primaryAesthetic {
                                                 Text(style)
-                                                    .font(.system(size: 11))
+                                                    .font(.appCaption2)
                                                     .foregroundStyle(.secondary)
                                                     .lineLimit(1)
                                             }
                                         }
                                         Spacer()
                                         Image(systemName: "arrow.up.left")
-                                            .font(.system(size: 11))
+                                            .font(.appCaption2)
                                             .foregroundStyle(.tertiary)
                                     }
                                     .padding(.horizontal, 16)
@@ -240,10 +252,10 @@ struct ExploreView: View {
                         HStack(spacing: 6) {
                             if vm.isLoading {
                                 ProgressView().scaleEffect(0.7).tint(.primary)
-                                Text("Searching…").font(.system(size: 14, weight: .semibold)).foregroundStyle(.primary)
+                                Text("Searching…").font(.appFootnoteBold).foregroundStyle(.primary)
                             } else {
-                                Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold))
-                                Text("Search this area").font(.system(size: 14, weight: .semibold))
+                                Image(systemName: "magnifyingglass").font(.appCaptionSemi)
+                                Text("Search this area").font(.appFootnoteBold)
                             }
                         }
                         .foregroundStyle(showSearchHere ? .white : .primary)
@@ -258,7 +270,7 @@ struct ExploreView: View {
                 // GPS / location banner
                 if locationService.location == nil {
                     Label("Acquiring GPS…", systemImage: "location.slash")
-                        .font(.caption.weight(.medium))
+                        .font(.appCaption.weight(.medium))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(.black.opacity(0.7), in: Capsule())
@@ -287,7 +299,7 @@ struct ExploreView: View {
                         // Buildings
                         Button { showBuildings.toggle() } label: {
                             Image(systemName: "building.2.fill")
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.appFootnoteBold)
                                 .foregroundStyle(showBuildings ? .white : .secondary)
                                 .frame(width: 44, height: 44)
                                 .background(showBuildings ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Circle())
@@ -296,7 +308,7 @@ struct ExploreView: View {
                         // Community posts
                         Button { showCommunityPosts.toggle() } label: {
                             Image(systemName: "person.2.fill")
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.appFootnoteBold)
                                 .foregroundStyle(showCommunityPosts ? Color(hex: "#F5A623") : .secondary)
                                 .frame(width: 44, height: 44)
                                 .background(showCommunityPosts ? AnyShapeStyle(Color(hex: "#F5A623").opacity(0.18)) : AnyShapeStyle(.regularMaterial), in: Circle())
@@ -309,7 +321,7 @@ struct ExploreView: View {
                             else { vm.loreItems = [] }
                         } label: {
                             Image(systemName: "globe")
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.appSubheadlineSemi)
                                 .foregroundStyle(vm.showWikipedia ? .white : .secondary)
                                 .frame(width: 44, height: 44)
                                 .background(vm.showWikipedia ? AnyShapeStyle(Color(hex: "#1D6FA4")) : AnyShapeStyle(.regularMaterial), in: Circle())
@@ -322,10 +334,23 @@ struct ExploreView: View {
                             else { vm.loreEvents = [] }
                         } label: {
                             Image(systemName: "flame.fill")
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.appSubheadlineSemi)
                                 .foregroundStyle(vm.showLoreEvents ? .white : .secondary)
                                 .frame(width: 44, height: 44)
                                 .background(vm.showLoreEvents ? AnyShapeStyle(Color(hex: "#C00000")) : AnyShapeStyle(.regularMaterial), in: Circle())
+                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        }
+                        // Historic plaques
+                        Button {
+                            vm.showPlaques.toggle()
+                            if vm.showPlaques { Task { await vm.loadLoreItems(near: region.center) } }
+                            else { vm.plaques = [] }
+                        } label: {
+                            Text("🪧")
+                                .font(.system(size: 18))
+                                .frame(width: 44, height: 44)
+                                .background(vm.showPlaques ? AnyShapeStyle(Color(hex: "#7B5C2E").opacity(0.18)) : AnyShapeStyle(.regularMaterial), in: Circle())
+                                .overlay(Circle().strokeBorder(vm.showPlaques ? Color(hex: "#7B5C2E") : Color.clear, lineWidth: 1.5))
                                 .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
                         }
                         Spacer()
@@ -334,13 +359,14 @@ struct ExploreView: View {
                             let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
                             withAnimation { region.center = coord }
                         } label: {
-                            Image(systemName: "location.fill").font(.title3).foregroundStyle(.white).frame(width: 48, height: 48).background(AppColors.accent, in: Circle()).shadow(color: AppColors.accent.opacity(0.4), radius: 8, x: 0, y: 4)
+                            Image(systemName: "location.fill").font(.appTitle3).foregroundStyle(.white).frame(width: 48, height: 48).background(AppColors.accent, in: Circle()).shadow(color: AppColors.accent.opacity(0.4), radius: 8, x: 0, y: 4)
                         }
                     }
                     .padding(.horizontal, 16)
                 }
                 .padding(.bottom, 48)
             }
+            .zIndex(1)
         }
 
         .sheet(item: $vm.selectedBuilding) { b in
@@ -361,6 +387,11 @@ struct ExploreView: View {
         }
         .sheet(item: $selectedLoreEvent) { event in
             LoreEventSheet(event: event)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $selectedPlaque) { plaque in
+            PlaqueSheet(plaque: plaque)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -427,7 +458,7 @@ private struct DismissButton: View {
     var body: some View {
         Button { dismiss() } label: {
             Image(systemName: "xmark")
-                .font(.system(size: 16, weight: .bold))
+                .font(.appCalloutBold)
                 .foregroundStyle(.primary)
                 .frame(width: 44, height: 44)
                 .background(.regularMaterial, in: Circle())
@@ -445,7 +476,7 @@ private struct ClusterPin: View {
     var body: some View {
         ZStack {
             Circle().fill(color).frame(width: 32, height: 32).overlay(Circle().stroke(.white, lineWidth: 1.5)).shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
-            Text("\(count)").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+            Text("\(count)").font(.appFootnoteBold).foregroundStyle(.white)
         }
     }
 }
@@ -463,7 +494,7 @@ private struct BuildingCallout: View {
     var body: some View {
         VStack(spacing: 0) {
             Text(label)
-                .font(.system(size: 9, weight: .semibold))
+                .font(.appNano)
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .frame(maxWidth: 130)
@@ -524,7 +555,7 @@ private struct ArchetypeLegend: View {
                 ForEach(entries, id: \.0) { name, color in
                     HStack(spacing: 6) {
                         Circle().fill(color).frame(width: 8, height: 8)
-                        Text(name).font(.system(size: 10, weight: .semibold)).foregroundStyle(.primary)
+                        Text(name).font(.appMicroSemi).foregroundStyle(.primary)
                     }
                 }
             }.padding(.horizontal, 10).padding(.vertical, 8)
@@ -545,7 +576,7 @@ struct CommunityPostPin: View {
                     .overlay(Circle().stroke(.white, lineWidth: 1.5))
                     .shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
                 Image(systemName: "lightbulb.fill")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.appFootnoteBold)
                     .foregroundStyle(.white)
             }
             Triangle().fill(Color.yellow).frame(width: 8, height: 6)
@@ -563,7 +594,8 @@ struct CommunityPostDetailSheet: View {
     var body: some View {
         VStack(spacing: 16) {
             // Photo
-            AsyncImage(url: URL(string: post.imageUrl)) { phase in
+            let encodedUrl = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
+            AsyncImage(url: encodedUrl) { phase in
                 if let image = phase.image {
                     image.resizable().aspectRatio(contentMode: .fill)
                 } else if phase.error != nil {
@@ -580,7 +612,7 @@ struct CommunityPostDetailSheet: View {
 
             // Caption
             Text(post.caption)
-                .font(.body)
+                .font(.appBody)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal)
 
@@ -589,12 +621,12 @@ struct CommunityPostDetailSheet: View {
                 Image(systemName: "lightbulb.fill")
                     .foregroundStyle(.yellow)
                 Text("Community Find")
-                    .font(.caption.bold())
+                    .font(.appCaptionBold)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if let date = post.createdAt {
                     Text(date, style: .relative)
-                        .font(.caption)
+                        .font(.appCaption)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -603,7 +635,7 @@ struct CommunityPostDetailSheet: View {
             // Report button
             Button(action: { showReportConfirm = true }) {
                 Label(reported ? "Reported" : "Report", systemImage: reported ? "flag.fill" : "flag")
-                    .font(.caption)
+                    .font(.appCaption)
                     .foregroundStyle(reported ? Color.secondary : Color.red)
             }
             .disabled(reported)

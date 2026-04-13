@@ -55,13 +55,13 @@ struct GlassCompass: View {
             // Heading readout below dial
             if vm.bearingToCurrentStop != nil {
                 Text("\(Int(heading))° \(headingCardinal)")
-                    .font(.system(size: 20, weight: .light, design: .default))
+                    .font(.appCompassLabel)
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
                     .animation(.linear(duration: 0.1), value: heading)
             } else {
                 Text("Calibrating…")
-                    .font(.system(size: 16, weight: .light))
+                    .font(.appCompassSublabel)
                     .foregroundStyle(.secondary)
             }
         }
@@ -254,7 +254,7 @@ private struct TickRing: View {
                     let lx = c.x + labelR * CGFloat(sin(rad))
                     let ly = c.y - labelR * CGFloat(cos(rad))
                     ctx.draw(
-                        Text("\(degInt)").font(.system(size: 9, weight: .medium, design: .monospaced)).foregroundStyle(Color.white.opacity(0.5)),
+                        Text("\(degInt)").font(.appMonospacedCaption(size: 9, weight: .medium)).foregroundStyle(Color.white.opacity(0.5)),
                         at: CGPoint(x: lx, y: ly)
                     )
                 }
@@ -271,7 +271,7 @@ private struct TickRing: View {
                         let weight: Font.Weight = isNorth ? .bold : .semibold
                         let color: Color = isNorth ? Color(red: 1, green: 0.2, blue: 0.2) : Color.white.opacity(0.85)
                         ctx.draw(
-                            Text(letter).font(.system(size: fontSize, weight: weight, design: .rounded)).foregroundStyle(color),
+                            Text(letter).font(.workSans(size: fontSize, weight: weight)).foregroundStyle(color),
                             at: CGPoint(x: lx, y: ly)
                         )
                     }

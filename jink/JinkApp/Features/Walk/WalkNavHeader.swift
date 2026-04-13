@@ -12,9 +12,9 @@ struct WalkNavHeader: View {
             Button(action: onPause) {
                 HStack(spacing: 6) {
                     Image(systemName: "pause.fill")
-                        .font(.caption.bold())
+                        .font(.appCaptionBold)
                     Text("PAUSE")
-                        .font(.caption.bold())
+                        .font(.appCaptionBold)
                         .kerning(1)
                 }
                 .padding(.horizontal, 14)
@@ -28,7 +28,7 @@ struct WalkNavHeader: View {
             HStack(spacing: 8) {
                 if vm.walkXP > 0 {
                     Text("+\(vm.walkXP) XP")
-                        .font(.caption.bold())
+                        .font(.appCaptionBold)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -39,7 +39,7 @@ struct WalkNavHeader: View {
 
                 if !vm.buildings.isEmpty {
                     Text("\(vm.currentBuildingIndex + 1) of \(vm.buildings.count)")
-                        .font(.caption.bold())
+                        .font(.appCaptionBold)
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 6)

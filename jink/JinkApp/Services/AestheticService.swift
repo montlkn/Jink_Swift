@@ -77,7 +77,7 @@ final class AestheticService {
         switch subtype {
         case "like":
             type = "building_like"
-            weight = 1.5
+            weight = 0.75
         case "save":
             type = "building_save"
             weight = 2.0
@@ -86,21 +86,52 @@ final class AestheticService {
             weight = -1.0
         case "dwell":
             type = "dwell_time_15s"
-            weight = 1.0
-        case "walk_scan":
-            type = "building_scan"
-            weight = 1.0
+            weight = 0.5
+        case "share":
+            type = "building_share"
+            weight = 1.5
         default:
             type = "building_scan"
             weight = 2.0
         }
 
-        let cleanedBbl = buildingBbl.map { String($0.replacingOccurrences(of: ".0", with: "")) }
+        let cleanedBbl = buildingBbl.map { String($0.replacingOccurrences(of: ".0", with: "")) } ?? ""
+
+        // For like/unlike: delete the opposing event so they don't stack
+        if type == "building_like" || type == "building_unlike" {
+            let opposingType = type == "building_like" ? "building_unlike" : "building_like"
+            _ = try? await SupabaseService.shared.client
+                .from("user_aesthetic_events")
+                .delete()
+                .eq("user_id", value: userId)
+                .eq("building_bbl", value: cleanedBbl)
+                .eq("event_type", value: opposingType)
+                .execute()
+        }
+
+        // Idempotency guard: skip if an identical event already exists for this building
+        if type == "building_like" || type == "building_save" {
+            struct UUIDRow: Decodable { let event_uuid: String }
+            let existing: [UUIDRow]? = try? await SupabaseService.shared.client
+                .from("user_aesthetic_events")
+                .select("event_uuid")
+                .eq("user_id", value: userId)
+                .eq("building_bbl", value: cleanedBbl)
+                .eq("event_type", value: type)
+                .limit(1)
+                .execute()
+                .value
+            if existing?.isEmpty == false {
+                print("[AestheticService] ↩ Skipped duplicate event type=\(type) bbl=\(cleanedBbl)")
+                return
+            }
+        }
+
         let event = AestheticEventPayload(
             userId: userId,
             eventType: type,
             eventSubtype: subtype,
-            buildingBbl: cleanedBbl,
+            buildingBbl: cleanedBbl.isEmpty ? nil : cleanedBbl,
             payload: [:],
             aestheticVector: aestheticVector,
             baseWeight: weight,
@@ -113,7 +144,7 @@ final class AestheticService {
                 .from("user_aesthetic_events")
                 .insert(event)
                 .execute()
-            print("[AestheticService] ✓ Inserted event type=\(type) subtype=\(subtype ?? "nil") bbl=\(cleanedBbl ?? "nil") vector=\(aestheticVector?.keys.sorted().joined(separator: ",") ?? "nil")")
+            print("[AestheticService] ✓ Inserted event type=\(type) subtype=\(subtype ?? "nil") bbl=\(cleanedBbl) vector=\(aestheticVector?.keys.sorted().joined(separator: ",") ?? "nil")")
         } catch {
             print("[AestheticService] ✗ Insert failed: \(error)")
             throw error

@@ -32,12 +32,12 @@ struct ScanView: View {
                     // Camera permission denied overlay
                     VStack(spacing: 16) {
                         Image(systemName: "camera.fill")
-                            .font(.system(size: 48))
+                            .font(.appNumericMD)
                             .foregroundStyle(.secondary)
                         Text("Camera Access Required")
-                            .font(.headline)
+                            .font(.appHeadline)
                         Text("Jink needs camera access to scan buildings. Tap below to open Settings.")
-                            .font(.subheadline)
+                            .font(.appSubheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 40)
@@ -64,7 +64,7 @@ struct ScanView: View {
                         HStack {
                             Button(action: { dismiss() }) {
                                 Image(systemName: "xmark")
-                                    .font(.title3.bold())
+                                    .font(.appTitle3.bold())
                                     .foregroundStyle(.white)
                                     .padding(14)
                                     .background(.black.opacity(0.4), in: Circle())
@@ -73,25 +73,15 @@ struct ScanView: View {
                             .padding(.leading, 20)
                             .padding(.top, 10)
                             Spacer()
-                            communityToggleButton
-                                .padding(.trailing, 20)
-                                .padding(.top, 10)
-                        }
-                    } else {
-                        HStack {
-                            Spacer()
-                            communityToggleButton
-                                .padding(.trailing, 20)
-                                .padding(.top, 10)
                         }
                     }
-                    
+
                     Spacer()
 
                     // GPS acquiring indicator
                     if locationService.location == nil {
                         Label("Acquiring GPS…", systemImage: "location.slash")
-                            .font(.caption)
+                            .font(.appCaption)
                             .foregroundStyle(.white)
                             .padding(8)
                             .background(.ultraThinMaterial, in: Capsule())
@@ -99,15 +89,19 @@ struct ScanView: View {
 
                     // Lens toggle + scan button row
                     VStack(spacing: 12) {
-                        // 0.5x / 1x lens toggle
-                        Button(action: { useUltraWide.toggle() }) {
-                            Text(useUltraWide ? "0.5×" : "1×")
-                                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.white)
-                                .frame(width: 44, height: 44)
-                                .background(.black.opacity(0.5), in: Circle())
+                        // Community toggle + lens toggle side by side
+                        HStack(spacing: 12) {
+                            communityToggleButton
+                            // 0.5x / 1x lens toggle
+                            Button(action: { useUltraWide.toggle() }) {
+                                Text(useUltraWide ? "0.5×" : "1×")
+                                    .font(.appSubheadlineSemi)
+                                    .foregroundStyle(.white)
+                                    .frame(width: 44, height: 44)
+                                    .background(.black.opacity(0.5), in: Circle())
+                            }
+                            .accessibilityLabel(useUltraWide ? "Switch to standard lens" : "Switch to ultra-wide lens")
                         }
-                        .accessibilityLabel(useUltraWide ? "Switch to standard lens" : "Switch to ultra-wide lens")
 
                         // Scan button — ArchetypeOrb if profile loaded, else fallback camera circle
                         Group {
@@ -138,7 +132,7 @@ struct ScanView: View {
                                             .fill(.white)
                                             .frame(width: 72, height: 72)
                                         Image(systemName: "camera.viewfinder")
-                                            .font(.system(size: 28, weight: .semibold))
+                                            .font(.appBodyXL)
                                             .foregroundStyle(AppColors.accent)
                                     }
                                 }
@@ -174,7 +168,7 @@ struct ScanView: View {
                 if let err = vm.errorMessage, !vm.isScanning {
                     VStack {
                         Text(err)
-                            .font(.caption)
+                            .font(.appCaption)
                             .foregroundStyle(.white)
                             .padding(10)
                             .background(.red.opacity(0.85), in: Capsule())
@@ -248,7 +242,7 @@ struct ScanView: View {
             VStack {
                 Spacer()
                 Text("POINT AT BUILDING FACADE")
-                    .font(.caption.monospaced())
+                    .font(.appCaption.monospaced())
                     .foregroundStyle(.white.opacity(0.7))
                     .padding(.bottom, 160)
             }
@@ -292,12 +286,12 @@ struct ScanView: View {
             }
         }) {
             Image(systemName: communityMode ? "lightbulb.fill" : "lightbulb")
-                .font(.title3.bold())
+                .font(.appSubheadlineSemi)
                 .foregroundStyle(communityMode ? AppColors.accent : .white)
-                .padding(14)
-                .background(communityMode ? AppColors.accent.opacity(0.2) : .black.opacity(0.4), in: Circle())
+                .frame(width: 44, height: 44)
+                .background(communityMode ? AppColors.accent.opacity(0.2) : .black.opacity(0.5), in: Circle())
                 .overlay(Circle().stroke(communityMode ? AppColors.accent.opacity(0.6) : .white.opacity(0.3), lineWidth: 1))
-                .scaleEffect(communityMode ? 1.1 : 1.0)
+                .scaleEffect(communityMode ? 1.05 : 1.0)
         }
         .accessibilityLabel(communityMode ? "Exit community mode" : "Community mode")
         .accessibilityHint("Toggle between scanning buildings and posting community finds")
@@ -330,7 +324,7 @@ struct CommunityPostSheet: View {
                 // Caption field
                 VStack(alignment: .leading, spacing: 8) {
                     Text("What did you find?")
-                        .font(.headline)
+                        .font(.appHeadline)
                     TextField("An interesting detail, a memory, a hidden gem...", text: $caption, axis: .vertical)
                         .lineLimit(3...6)
                         .textFieldStyle(.roundedBorder)
@@ -340,17 +334,17 @@ struct CommunityPostSheet: View {
                 // Location indicator
                 HStack(spacing: 6) {
                     Image(systemName: "location.fill")
-                        .font(.caption)
+                        .font(.appCaption)
                         .foregroundStyle(AppColors.accent)
                     Text(String(format: "%.4f, %.4f", latitude, longitude))
-                        .font(.caption)
+                        .font(.appCaption)
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal)
 
                 if let err = errorMessage {
                     Text(err)
-                        .font(.caption)
+                        .font(.appCaption)
                         .foregroundStyle(.red)
                         .padding(.horizontal)
                 }

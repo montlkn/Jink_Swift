@@ -6,38 +6,44 @@
 	<string>$(BUILDINGS_SUPABASE_ANON_KEY)</string>
 	<key>BUILDINGS_SUPABASE_URL</key>
 	<string>$(BUILDINGS_SUPABASE_URL)</string>
-	<key>MBXAccessToken</key>
-	<string>$(MAPBOX_TOKEN)</string>
-	<key>NSCameraUsageDescription</key>
-	<string>Jink uses your camera to identify buildings.</string>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Jink uses your location to find nearby buildings and guide your walks.</string>
-	<key>NSMotionUsageDescription</key>
-	<string>Jink uses your device motion to improve building identification accuracy.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>Google SSO</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.164328681699-83thijt0khc7ve5kitloi2q4t653bejn</string>
+			</array>
+		</dict>
+		<dict/>
+	</array>
 	<key>GEMINI_API_KEY</key>
 	<string>$(GEMINI_API_KEY)</string>
 	<key>MAPS_API_KEY</key>
 	<string>$(MAPS_API_KEY)</string>
-	<key>SENTRY_DSN</key>
-	<string>$(SENTRY_DSN)</string>
+	<key>MBXAccessToken</key>
+	<string>$(MAPBOX_TOKEN)</string>
 	<key>POSTHOG_API_KEY</key>
 	<string>$(POSTHOG_API_KEY)</string>
 	<key>SCAN_API_URL</key>
 	<string>$(SCAN_API_URL)</string>
+	<key>SENTRY_DSN</key>
+	<string>$(SENTRY_DSN)</string>
 	<key>SUPABASE_ANON_KEY</key>
 	<string>$(SUPABASE_ANON_KEY)</string>
 	<key>SUPABASE_URL</key>
 	<string>$(SUPABASE_URL)</string>
-	<key>NSSupportsLiveActivities</key>
-	<true/>
-	<key>CFBundleURLTypes</key>
+	<key>UIAppFonts</key>
 	<array>
-		<dict>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>jink</string>
-			</array>
-		</dict>
+		<string>AtkinsonHyperlegible-Regular.ttf</string>
+		<string>AtkinsonHyperlegible-Bold.ttf</string>
+		<string>AtkinsonHyperlegible-Italic.ttf</string>
+		<string>AtkinsonHyperlegible-BoldItalic.ttf</string>
+		<string>WorkSans-Regular.ttf</string>
+		<string>WorkSans-Italic.ttf</string>
 	</array>
 </dict>
 </plist>

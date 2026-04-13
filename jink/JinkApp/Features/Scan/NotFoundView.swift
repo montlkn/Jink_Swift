@@ -33,12 +33,12 @@ struct NotFoundView: View {
     private var initialScreen: some View {
         VStack(spacing: 24) {
             Text("BUILDING NOT FOUND")
-                .font(.title2.bold().monospaced())
+                .font(.appTitle2.bold().monospaced())
                 .foregroundStyle(AppColors.error)
             
             VStack(alignment: .leading, spacing: 12) {
                 Text("Tips for a successful scan:")
-                    .font(.headline)
+                    .font(.appHeadline)
                 
                 Label("Capture the full facade", systemImage: "building.2.crop.circle")
                 Label("Avoid extreme angles", systemImage: "angle")
@@ -75,7 +75,7 @@ struct NotFoundView: View {
                 // Header
                 HStack {
                     Text("CAPTURE \(vm.currentAngle)")
-                        .font(.headline.monospaced())
+                        .font(.appHeadline.monospaced())
                         .foregroundStyle(.white)
                         .padding(8)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -99,7 +99,7 @@ struct NotFoundView: View {
                 }
 
                 Text("+\(vm.xpPreview) XP earned")
-                    .font(.caption)
+                    .font(.appCaption)
                     .foregroundStyle(.white)
                     .padding(.top, 4)
 
@@ -113,7 +113,7 @@ struct NotFoundView: View {
                             .fill(.white)
                             .frame(width: 72, height: 72)
                         Image(systemName: "camera.viewfinder")
-                            .font(.system(size: 28, weight: .semibold))
+                            .font(.appBodyXL)
                             .foregroundStyle(AppColors.accent)
                     }
                 }
@@ -127,7 +127,7 @@ struct NotFoundView: View {
             ProgressView()
                 .tint(AppColors.accent)
             Text("Submitting contribution...")
-                .font(.headline)
+                .font(.appHeadline)
                 .padding(.top)
         }
         .onAppear {
@@ -142,14 +142,14 @@ struct NotFoundView: View {
     private var doneScreen: some View {
         VStack(spacing: 16) {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 64))
+                .font(.appNumericXL)
                 .foregroundStyle(AppColors.success)
             
             Text("Contribution Saved!")
-                .font(.title2.bold())
+                .font(.appTitle2.bold())
             
             Text("+\(vm.xpEarned) XP")
-                .font(.headline)
+                .font(.appHeadline)
                 .foregroundStyle(AppColors.accent)
             
             Button("Done") {

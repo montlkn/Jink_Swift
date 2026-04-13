@@ -35,12 +35,12 @@ struct TourNavView: View {
                         Annotation(checkpoint.name, coordinate: CLLocationCoordinate2D(latitude: checkpoint.latitude, longitude: checkpoint.longitude)) {
                             VStack(spacing: 0) {
                                 Image(systemName: "mappin.circle.fill")
-                                    .font(.title)
+                                    .font(.appTitle)
                                     .foregroundStyle(AppColors.accent)
                                     .background(Circle().fill(.white))
                                 
                                 Text(checkpoint.name)
-                                    .font(.caption.bold())
+                                    .font(.appCaptionBold)
                                     .padding(4)
                                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 6))
                                     .offset(y: 4)
@@ -68,16 +68,16 @@ struct TourNavView: View {
                         // Stop counter
                         HStack {
                             Text("Stop \(vm.currentCheckpointIndex + 1) of \(vm.tour?.checkpoints.count ?? 0)")
-                                .font(.caption.bold())
+                                .font(.appCaptionBold)
                                 .foregroundStyle(.primary)
                             Spacer()
                             Text(vm.elapsedLabel)
-                                .font(.caption.monospaced())
+                                .font(.appCaption.monospaced())
                                 .foregroundStyle(.secondary)
                             Text("·")
                                 .foregroundStyle(.secondary)
                             Text(vm.distanceLabel)
-                                .font(.caption.monospaced())
+                                .font(.appCaption.monospaced())
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.horizontal)
@@ -97,7 +97,7 @@ struct TourNavView: View {
                                     Image(systemName: vm.isNearCurrentCheckpoint ? "checkmark.circle.fill" : "arrow.right.circle.fill")
                                     Text(vm.isNearCurrentCheckpoint ? "Check In Here" : "Walk to Checkpoint")
                                 }
-                                .font(.headline)
+                                .font(.appHeadline)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 16)
                                 .background(vm.isNearCurrentCheckpoint ? Color.green : AppColors.accent, in: RoundedRectangle(cornerRadius: 14))
@@ -108,7 +108,7 @@ struct TourNavView: View {
                             HStack {
                                 Button(action: { vm.advanceCheckpoint() }) {
                                     Text("Skip Stop")
-                                        .font(.caption.bold())
+                                        .font(.appCaptionBold)
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -116,7 +116,7 @@ struct TourNavView: View {
                                     vm.endTour()
                                 } label: {
                                     Text("End Tour Early")
-                                        .font(.caption.bold())
+                                        .font(.appCaptionBold)
                                         .foregroundStyle(.red.opacity(0.8))
                                 }
                             }

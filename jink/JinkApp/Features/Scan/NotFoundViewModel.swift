@@ -108,18 +108,12 @@ final class NotFoundViewModel {
             }
 
             xpEarned = xpPreview
-            if xpEarned > 0 {
-                try? await XPService.shared.awardXP(userId: userId, amount: xpEarned)
-            }
             isSubmitting = false
             step = .done
         } catch {
             print("[NotFoundViewModel] Submit error: \(error.localizedDescription)")
             // If the endpoint doesn't exist yet, still reward for the attempt
             xpEarned = xpPreview
-            if xpEarned > 0 {
-                try? await XPService.shared.awardXP(userId: userId, amount: xpEarned)
-            }
             isSubmitting = false
             step = .done
         }

@@ -7,21 +7,25 @@ struct LoreEventPin: View {
 
     private var pinColor: Color {
         switch event.category {
-        case .crime:     return Color(hex: "#8B0000")   // deep crimson
-        case .popcult:   return Color(hex: "#6B21A8")   // purple
-        case .history:   return Color(hex: "#1E3A5F")   // navy
-        case .weird:     return Color(hex: "#065F46")   // dark teal
-        case .disaster:  return Color(hex: "#7C2D12")   // burnt orange-brown
+        case .crime:        return Color(hex: "#8B0000")   // deep crimson
+        case .popcult:      return Color(hex: "#6B21A8")   // purple
+        case .history:      return Color(hex: "#1E3A5F")   // navy
+        case .weird:        return Color(hex: "#065F46")   // dark teal
+        case .disaster:     return Color(hex: "#7C2D12")   // burnt orange-brown
+        case .supernatural: return Color(hex: "#3B0764")   // deep violet
+        case .industrial:   return Color(hex: "#7F1D1D")   // rust
         }
     }
 
     private var icon: String {
         switch event.category {
-        case .crime:    return "🔪"
-        case .popcult:  return "🎬"
-        case .history:  return "📜"
-        case .weird:    return "👁"
-        case .disaster: return "🔥"
+        case .crime:        return "🔪"
+        case .popcult:      return "🎬"
+        case .history:      return "📜"
+        case .weird:        return "👁"
+        case .disaster:     return "🔥"
+        case .supernatural: return "👻"
+        case .industrial:   return "⚙️"
         }
     }
 
@@ -35,7 +39,7 @@ struct LoreEventPin: View {
                     .shadow(color: .black.opacity(0.5), radius: 4, x: 0, y: 2)
 
                 Text(icon)
-                    .font(.system(size: 14))
+                    .font(.appFootnote)
             }
             Triangle()
                 .fill(pinColor)

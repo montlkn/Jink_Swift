@@ -17,15 +17,15 @@ struct ListingDetailView: View {
                     // Price + specs
                     VStack(alignment: .leading, spacing: 6) {
                         Text(listing.priceLabel)
-                            .font(.largeTitle.bold())
+                            .font(.appLargeTitle.bold())
                         if !listing.specsLabel.isEmpty {
                             Text(listing.specsLabel)
-                                .font(.subheadline)
+                                .font(.appSubheadline)
                                 .foregroundStyle(.secondary)
                         }
                         if let status = listing.status {
                             Text(status.uppercased())
-                                .font(.caption2.bold())
+                                .font(.appCaption2Bold)
                                 .foregroundStyle(statusColor)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
@@ -39,9 +39,9 @@ struct ListingDetailView: View {
                     if let desc = listing.description {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("About")
-                                .font(.headline)
+                                .font(.appHeadline)
                             Text(desc)
-                                .font(.body)
+                                .font(.appBody)
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -50,7 +50,7 @@ struct ListingDetailView: View {
                     if listing.photos.count > 1 {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Photos")
-                                .font(.headline)
+                                .font(.appHeadline)
                             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
                                 ForEach(Array(listing.photos.dropFirst())) { photo in
                                     AsyncImage(url: URL(string: photo.url)) { phase in
@@ -82,7 +82,7 @@ struct ListingDetailView: View {
                             Image(systemName: "calendar.badge.plus")
                             Text("Request a Tour")
                         }
-                        .font(.headline)
+                        .font(.appHeadline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                         .background(AppColors.accent, in: RoundedRectangle(cornerRadius: 12))
@@ -137,7 +137,7 @@ struct ListingDetailView: View {
                 Rectangle()
                     .fill(Color(.systemGray5))
                     .frame(height: 200)
-                    .overlay(Image(systemName: "building.2").font(.largeTitle).foregroundStyle(.secondary))
+                    .overlay(Image(systemName: "building.2").font(.appLargeTitle).foregroundStyle(.secondary))
             }
         }
     }
@@ -151,7 +151,7 @@ struct AgentCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Listed by")
-                .font(.caption)
+                .font(.appCaption)
                 .foregroundStyle(.secondary)
 
             HStack(spacing: 12) {
@@ -177,11 +177,11 @@ struct AgentCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     if let name = agent.name {
                         Text(name)
-                            .font(.subheadline.bold())
+                            .font(.appSubheadlineBold)
                     }
                     if let company = agent.company {
                         Text(company)
-                            .font(.caption)
+                            .font(.appCaption)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -192,14 +192,14 @@ struct AgentCard: View {
                     if let phone = agent.phone, let url = URL(string: "tel://\(phone.filter { $0.isNumber })") {
                         Link(destination: url) {
                             Image(systemName: "phone.fill")
-                                .font(.title3)
+                                .font(.appTitle3)
                                 .foregroundStyle(AppColors.accent)
                         }
                     }
                     if let email = agent.email, let url = URL(string: "mailto:\(email)") {
                         Link(destination: url) {
                             Image(systemName: "envelope.fill")
-                                .font(.title3)
+                                .font(.appTitle3)
                                 .foregroundStyle(AppColors.accent)
                         }
                     }
@@ -231,10 +231,10 @@ struct TourRequestFormView: View {
             if didSubmit {
                 VStack(spacing: 16) {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 56))
+                        .font(.appNumericLG)
                         .foregroundStyle(.green)
                     Text("Request Sent!")
-                        .font(.title2.bold())
+                        .font(.appTitle2.bold())
                     Text("An agent will be in touch soon.")
                         .foregroundStyle(.secondary)
                     Button("Done") { dismiss() }
@@ -258,7 +258,7 @@ struct TourRequestFormView: View {
                     }
                     if let errorMessage {
                         Section {
-                            Text(errorMessage).foregroundStyle(.red).font(.caption)
+                            Text(errorMessage).foregroundStyle(.red).font(.appCaption)
                         }
                     }
                 }

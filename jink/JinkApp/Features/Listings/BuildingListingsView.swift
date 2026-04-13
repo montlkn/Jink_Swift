@@ -36,12 +36,12 @@ struct BuildingListingsView: View {
             } else if vm.listings.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "house.fill")
-                        .font(.largeTitle)
+                        .font(.appLargeTitle)
                         .foregroundStyle(.secondary)
                     Text("No listings available")
                         .foregroundStyle(.secondary)
                     if let error = vm.errorMessage {
-                        Text(error).font(.caption).foregroundStyle(.red)
+                        Text(error).font(.appCaption).foregroundStyle(.red)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -51,7 +51,7 @@ struct BuildingListingsView: View {
                         if !premiumListings.isEmpty {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text("Featured")
-                                    .font(.headline)
+                                    .font(.appHeadline)
                                     .padding(.horizontal)
                                 ForEach(premiumListings) { listing in
                                     PremiumListingCard(listing: listing)
@@ -64,7 +64,7 @@ struct BuildingListingsView: View {
                         if !freeListings.isEmpty {
                             VStack(alignment: .leading, spacing: 12) {
                                 Text("More Listings")
-                                    .font(.headline)
+                                    .font(.appHeadline)
                                     .padding(.horizontal)
                                 ForEach(freeListings) { listing in
                                     FreeListingCard(listing: listing)
@@ -114,16 +114,16 @@ struct PremiumListingCard: View {
             } else {
                 Rectangle().fill(Color(.systemGray5))
                     .frame(height: 160)
-                    .overlay(Image(systemName: "building.2").font(.largeTitle).foregroundStyle(.secondary))
+                    .overlay(Image(systemName: "building.2").font(.appLargeTitle).foregroundStyle(.secondary))
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(listing.priceLabel)
-                        .font(.title3.bold())
+                        .font(.appTitle3.bold())
                     Spacer()
                     Text("FEATURED")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.appNanoBold)
                         .foregroundStyle(AppColors.accent)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
@@ -132,13 +132,13 @@ struct PremiumListingCard: View {
 
                 if !listing.specsLabel.isEmpty {
                     Text(listing.specsLabel)
-                        .font(.subheadline)
+                        .font(.appSubheadline)
                         .foregroundStyle(.secondary)
                 }
 
                 if let desc = listing.description {
                     Text(desc)
-                        .font(.caption)
+                        .font(.appCaption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
@@ -148,11 +148,11 @@ struct PremiumListingCard: View {
                         Image(systemName: "person.circle.fill")
                             .foregroundStyle(.secondary)
                         Text(name)
-                            .font(.caption)
+                            .font(.appCaption)
                             .foregroundStyle(.secondary)
                         if let company = agent.company {
                             Text("· \(company)")
-                                .font(.caption)
+                                .font(.appCaption)
                                 .foregroundStyle(.tertiary)
                         }
                     }
@@ -182,15 +182,15 @@ struct FreeListingCard: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(listing.priceLabel)
-                    .font(.subheadline.bold())
+                    .font(.appSubheadlineBold)
                 if !listing.specsLabel.isEmpty {
                     Text(listing.specsLabel)
-                        .font(.caption)
+                        .font(.appCaption)
                         .foregroundStyle(.secondary)
                 }
                 if let status = listing.status {
                     Text(status.capitalized)
-                        .font(.system(size: 10))
+                        .font(.appMicro)
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -198,7 +198,7 @@ struct FreeListingCard: View {
             Spacer()
 
             Image(systemName: "chevron.right")
-                .font(.caption)
+                .font(.appCaption)
                 .foregroundStyle(.tertiary)
         }
         .padding(12)

@@ -31,12 +31,12 @@ struct ProfileDetailView: View {
                     // AI Summary (top 3)
                     VStack(alignment: .leading, spacing: 12) {
                         Text("AESTHETIC ESSENCE")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.appCaptionBold)
                             .foregroundStyle(.secondary)
                             .kerning(1.5)
                         
                         Text(summaryText)
-                            .font(.system(size: 18, weight: .medium, design: .serif))
+                            .font(.appBodySMItalic)
                             .lineSpacing(6)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -69,7 +69,7 @@ struct ProfileDetailView: View {
                     // Full list
                     VStack(spacing: 12) {
                         Text("All Archetypes")
-                            .font(.headline)
+                            .font(.appHeadline)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal)
 
@@ -100,8 +100,8 @@ struct ProfileDetailView: View {
                     Button {
                         showQuiz = true
                     } label: {
-                        Label("Retake Aesthetic Quiz", systemImage: "arrow.counterclockwise")
-                            .font(.subheadline.bold())
+                        Label("Ask more questions", systemImage: "plus.bubble")
+                            .font(.appSubheadlineBold)
                             .frame(maxWidth: .infinity)
                             .padding()
                             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))

@@ -56,11 +56,11 @@ struct LorePin: View {
         switch item.source {
         case .wikipedia:
             Text("W")
-                .font(.system(size: 16, weight: .black, design: .serif))
+                .font(.appHeadlineSM)
                 .foregroundStyle(Color(hex: "#C00000"))
         case .atlasobscura:
             Text("AO")
-                .font(.system(size: 10, weight: .black, design: .monospaced))
+                .font(.appMonospacedCaption(size: 10, weight: .black))
                 .foregroundStyle(Color(hex: "#C49A3C"))
         }
     }

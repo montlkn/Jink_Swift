@@ -12,16 +12,16 @@ struct WalkStopInsightsView: View {
                     // Header / Name
                     VStack(alignment: .leading, spacing: 4) {
                         Text("VERIFIED")
-                            .font(.caption.bold())
+                            .font(.appCaptionBold)
                             .foregroundStyle(AppColors.success)
                             .kerning(1)
                         
                         Text(detail.name ?? "Destination Reached")
-                            .font(.largeTitle.bold())
+                            .font(.appLargeTitle.bold())
                         
                         if let address = detail.address {
                             Text(address)
-                                .font(.subheadline)
+                                .font(.appSubheadline)
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -30,10 +30,10 @@ struct WalkStopInsightsView: View {
                     // XP Awarded
                     HStack {
                         Image(systemName: "star.circle.fill")
-                            .font(.title)
+                            .font(.appTitle)
                             .foregroundStyle(AppColors.accent)
                         Text("+25 XP Earned")
-                            .font(.headline)
+                            .font(.appHeadline)
                         Spacer()
                     }
                     .padding()
@@ -43,11 +43,11 @@ struct WalkStopInsightsView: View {
                     if let style = detail.style {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("STYLE")
-                                .font(.caption.bold())
+                                .font(.appCaptionBold)
                                 .foregroundStyle(.secondary)
                                 .kerning(1)
                             Text(style)
-                                .font(.headline)
+                                .font(.appHeadline)
                         }
                     }
                     
@@ -56,7 +56,7 @@ struct WalkStopInsightsView: View {
                     // Continue Button
                     Button(action: onContinue) {
                         Text("CONTINUE WALK")
-                            .font(.headline.bold())
+                            .font(.appHeadline.bold())
                             .kerning(1)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 16)

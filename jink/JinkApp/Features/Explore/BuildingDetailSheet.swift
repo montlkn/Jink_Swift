@@ -59,7 +59,7 @@ struct BuildingDetailSheet: View {
                     HStack(spacing: 6) {
                         Circle().fill(accentColor).frame(width: 8, height: 8)
                         Text(headerTitle.uppercased())
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
                             .foregroundStyle(accentColor)
                     }
                     Spacer()
@@ -69,13 +69,13 @@ struct BuildingDetailSheet: View {
                 HStack(alignment: .top, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(displayName)
-                            .font(.system(size: 24, weight: .bold))
+                            .font(.appTitle2)
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
 
                         if showAddressLine, let address = building.address {
                             Text(address)
-                                .font(.subheadline)
+                                .font(.appSubheadline)
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -132,19 +132,19 @@ struct BuildingDetailSheet: View {
                 // ── Description / AI one-liner ───────────────────────
                 if let line = aiOneLiner {
                     Text(line)
-                        .font(.body)
+                        .font(.appBody)
                         .foregroundStyle(.primary.opacity(0.8))
                         .fixedSize(horizontal: false, vertical: true)
                 } else if let desc = cleanDescription {
                     Text(desc)
-                        .font(.body)
+                        .font(.appBody)
                         .foregroundStyle(.primary.opacity(0.8))
                         .fixedSize(horizontal: false, vertical: true)
                 } else if loadingOneLiner {
                     HStack(spacing: 8) {
                         ProgressView().scaleEffect(0.75)
                         Text("Analysing the architecture…")
-                            .font(.subheadline)
+                            .font(.appSubheadline)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -154,11 +154,11 @@ struct BuildingDetailSheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
                             Text("MATCH SCORE")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .font(.appMonospacedCaption(size: 10, weight: .bold))
                                 .foregroundStyle(accentColor)
                             Spacer()
                             Text("\(Int(score * 100))%")
-                                .font(.system(size: 14, weight: .bold))
+                                .font(.appFootnoteBold)
                                 .foregroundStyle(accentColor)
                         }
                         GeometryReader { geo in
@@ -171,7 +171,7 @@ struct BuildingDetailSheet: View {
                         .frame(height: 5)
                         if !topArchetypeNames.isEmpty {
                             Text("Matches your \(topArchetypeNames) taste")
-                                .font(.caption)
+                                .font(.appCaption)
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -187,17 +187,17 @@ struct BuildingDetailSheet: View {
                     HStack(spacing: 8) {
                         ProgressView().scaleEffect(0.75)
                         Text("Loading discussions…")
-                            .font(.subheadline)
+                            .font(.appSubheadline)
                             .foregroundStyle(.secondary)
                     }
                 } else if !redditPosts.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 6) {
                             Image(systemName: "bubble.left.and.bubble.right")
-                                .font(.system(size: 10))
+                                .font(.appMicro)
                                 .foregroundStyle(Color(hex: "#FF4500"))
                             Text("DISCUSSED ON REDDIT")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .font(.appMonospacedCaption(size: 10, weight: .bold))
                                 .foregroundStyle(Color(hex: "#FF4500"))
                         }
                         VStack(spacing: 0) {
@@ -206,25 +206,25 @@ struct BuildingDetailSheet: View {
                                     VStack(alignment: .leading, spacing: 4) {
                                         HStack(spacing: 6) {
                                             Text("r/\(post.subreddit)")
-                                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                                .font(.appMonospacedCaption(size: 10, weight: .semibold))
                                                 .foregroundStyle(Color(hex: "#FF4500"))
                                             Spacer()
                                             HStack(spacing: 3) {
                                                 Image(systemName: "arrow.up")
-                                                    .font(.system(size: 10))
+                                                    .font(.appMicro)
                                                 Text("\(post.score)")
-                                                    .font(.system(size: 10, weight: .medium))
+                                                    .font(.appMicroMedium)
                                             }
                                             .foregroundStyle(.secondary)
                                         }
                                         Text(post.title)
-                                            .font(.system(size: 13, weight: .medium))
+                                            .font(.appFootnoteMedium)
                                             .foregroundStyle(.primary)
                                             .lineLimit(2)
                                             .multilineTextAlignment(.leading)
                                         if !post.body.isEmpty {
                                             Text(post.body)
-                                                .font(.system(size: 11))
+                                                .font(.appCaption2)
                                                 .foregroundStyle(.secondary)
                                                 .lineLimit(2)
                                                 .multilineTextAlignment(.leading)
@@ -249,7 +249,7 @@ struct BuildingDetailSheet: View {
                     showAddToList = true
                 } label: {
                     Label(isSavedToList ? "Saved to List" : "Save to List", systemImage: isSavedToList ? "bookmark.fill" : "bookmark")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.appSubheadlineSemi)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 15)
                         .background(Color(.systemGray5), in: RoundedRectangle(cornerRadius: 14))
@@ -277,7 +277,7 @@ struct BuildingDetailSheet: View {
                         }
                     } label: {
                         Label("Walking Directions", systemImage: "arrow.triangle.turn.up.right.circle.fill")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.appSubheadlineSemi)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 15)
                             .background(accentColor, in: RoundedRectangle(cornerRadius: 14))
@@ -344,8 +344,8 @@ struct MetaRow: View {
     let value: String
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Text(label).font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
-            Text(value).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+            Text(label).font(.appMonospacedCaption(size: 10, weight: .semibold)).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
+            Text(value).font(.appFootnoteMedium).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }.padding(.horizontal, 14).padding(.vertical, 10)
     }

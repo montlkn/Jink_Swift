@@ -27,13 +27,13 @@ struct AchievementsView: View {
                 } else if vm.achievements.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "medal")
-                            .font(.system(size: 48))
+                            .font(.appNumericMD)
                             .foregroundStyle(.secondary)
                         Text("No achievements yet")
-                            .font(.headline)
+                            .font(.appHeadline)
                             .foregroundStyle(.secondary)
                         Text("Scan buildings and complete walks to earn achievements.")
-                            .font(.caption)
+                            .font(.appCaption)
                             .foregroundStyle(.tertiary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 40)
@@ -125,10 +125,10 @@ struct AchievementShieldCard: View {
                 VStack(spacing: 5) {
                     Spacer()
                     Image(systemName: "lock.fill")
-                        .font(.system(size: 18))
+                        .font(.appBodySM)
                         .foregroundStyle(Color(red: 0.45, green: 0.35, blue: 0.28).opacity(0.5))
                     Text(achievement.definition.title)
-                        .font(.system(size: 8, weight: .semibold, design: .serif))
+                        .font(.appBadge)
                         .foregroundStyle(Color(red: 0.35, green: 0.28, blue: 0.22).opacity(0.45))
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
@@ -231,9 +231,9 @@ struct AchievementDetailSheet: View {
                         Spacer()
                         HStack(spacing: 8) {
                             Image(systemName: "hand.point.up.left.fill")
-                                .font(.system(size: 13))
+                                .font(.appFootnote)
                             Text("TAP TO FLIP")
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .font(.appFootnoteBold)
                                 .kerning(2)
                         }
                         .foregroundStyle(rarityColor.opacity(0.5))
@@ -270,7 +270,7 @@ struct AchievementBackFace: View {
             VStack(spacing: 24) {
                 // Status Header — engraved, subtle
                 Text(achievement.isUnlocked ? "ACHIEVEMENT UNLOCKED" : "LOCKED ACHIEVEMENT")
-                    .font(.system(size: 10, weight: .black, design: .rounded))
+                    .font(.appLabelXS)
                     .foregroundStyle(achievement.isUnlocked ? rarityColor.opacity(0.9) : .white.opacity(0.25))
                     .kerning(2)
                     .shadow(color: .black.opacity(0.9), radius: 0, x: 0, y: -1)
@@ -278,7 +278,7 @@ struct AchievementBackFace: View {
 
                 // Title — raised metal lettering
                 Text(achievement.definition.title)
-                    .font(.system(size: 28, weight: .heavy, design: .rounded))
+                    .font(.appTitle)
                     .foregroundStyle(
                         LinearGradient(
                             colors: [.white, Color(white: 0.6)],
@@ -305,7 +305,7 @@ struct AchievementBackFace: View {
 
                 // Requirement — recessed/engraved look
                 Text(achievement.definition.requirementText.replacingOccurrences(of: "1 unique buildings", with: "1 unique building"))
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .font(.appFootnoteBold)
                     .foregroundStyle(Color(white: 0.55))
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.7)
@@ -317,7 +317,7 @@ struct AchievementBackFace: View {
                     Image(systemName: "star.fill")
                     Text("\(achievement.definition.xpReward) XP")
                 }
-                .font(.system(size: 20, weight: .black, design: .rounded))
+                .font(.appTitle4)
                 .foregroundStyle(
                     LinearGradient(
                         colors: [rarityColor.opacity(1.0), rarityColor.opacity(0.7)],
@@ -333,7 +333,7 @@ struct AchievementBackFace: View {
                 // Date Stamped — deeply recessed
                 if let earnedAt = achievement.earnedAt {
                     Text("ACQUIRED\n\(earnedAt.formatted(date: .abbreviated, time: .omitted).uppercased())")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .font(.appCaption2Bold)
                         .foregroundStyle(Color(white: 0.35))
                         .multilineTextAlignment(.center)
                         .kerning(0.5)
@@ -341,7 +341,7 @@ struct AchievementBackFace: View {
                         .shadow(color: .white.opacity(0.1), radius: 0, x: 0, y: -1)
                 } else {
                     Image(systemName: "lock.fill")
-                        .font(.system(size: 20))
+                        .font(.appBodyMD)
                         .foregroundStyle(Color(white: 0.15))
                         .shadow(color: .black.opacity(0.9), radius: 2, y: 2)
                         .shadow(color: .white.opacity(0.1), radius: 0, y: -1)
@@ -366,11 +366,11 @@ struct LockedShieldFace: View {
                 .stroke(Color.white.opacity(0.1), style: StrokeStyle(lineWidth: 2, dash: [6, 6]))
             VStack(spacing: 16) {
                 Image(systemName: "lock.fill")
-                    .font(.system(size: 64))
+                    .font(.appNumericXL)
                     .foregroundStyle(.white.opacity(0.08))
                     .shadow(color: .black, radius: 10, y: 5)
                 Text(title.uppercased())
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .font(.appCaption2Bold)
                     .foregroundStyle(.white.opacity(0.15))
                     .multilineTextAlignment(.center)
                     .kerning(1)

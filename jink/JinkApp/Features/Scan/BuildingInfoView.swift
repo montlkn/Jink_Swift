@@ -21,6 +21,8 @@ struct BuildingInfoView: View {
     @State private var showAddToList = false
     @State private var showListings = false
     @State private var showSimilar = false
+    @State private var shareImage: UIImage? = nil
+    @State private var showShare = false
     @State private var scrollOffset: CGFloat = 0
 
     @State private var viewStartTime: Date? = nil
@@ -75,6 +77,11 @@ struct BuildingInfoView: View {
         .sheet(isPresented: $showSimilar) {
             if let aesthetic = vm.building?.primaryAesthetic {
                 SimilarBuildingsView(aesthetic: aesthetic)
+            }
+        }
+        .sheet(isPresented: $showShare) {
+            if let img = shareImage {
+                ShareSheet(items: [img, "Discover more on jink.app"])
             }
         }
         .navigationDestination(isPresented: $showListings) {
@@ -152,19 +159,19 @@ struct BuildingInfoView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if fromScan {
                         Text("+50 XP")
-                            .font(.caption.bold())
+                            .font(.appCaptionBold)
                             .foregroundStyle(.white)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(AppColors.accent, in: Capsule())
                     }
                     Text(building.displayName)
-                        .font(.title2.bold())
+                        .font(.appTitle2.bold())
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.5), radius: 4)
                     if let year = building.yearBuilt, !year.isEmpty {
                         Text("Est. \(year.replacingOccurrences(of: ".0", with: ""))")
-                            .font(.subheadline)
+                            .font(.appSubheadline)
                             .foregroundStyle(.white.opacity(0.85))
                     }
                 }
@@ -253,10 +260,10 @@ struct BuildingInfoView: View {
             .overlay {
                 VStack(spacing: 8) {
                     Image(systemName: "building.columns.fill")
-                        .font(.system(size: 40))
+                        .font(.appNumericSM)
                         .foregroundStyle(.secondary)
                     Text("No image available")
-                        .font(.caption)
+                        .font(.appCaption)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -267,7 +274,7 @@ struct BuildingInfoView: View {
             // Back button
             Button(action: { dismiss() }) {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.appBodyBold)
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .background(Color.black.opacity(0.35))
@@ -282,7 +289,7 @@ struct BuildingInfoView: View {
                 if let userId = appState.currentUser?.id.uuidString { vm.toggleLike(userId: userId, appState: appState) }
             }) {
                 Image(systemName: vm.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.appSubheadlineSemi)
                     .foregroundStyle(vm.isLiked ? AppColors.success : .white)
                     .frame(width: 40, height: 40)
                     .background(Color.black.opacity(0.35))
@@ -294,13 +301,24 @@ struct BuildingInfoView: View {
                 if let userId = appState.currentUser?.id.uuidString { vm.toggleDislike(userId: userId, appState: appState) }
             }) {
                 Image(systemName: vm.isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.appSubheadlineSemi)
                     .foregroundStyle(vm.isDisliked ? AppColors.error : .white)
                     .frame(width: 40, height: 40)
                     .background(Color.black.opacity(0.35))
                     .clipShape(Circle())
             }
             .accessibilityLabel(vm.isDisliked ? "Remove dislike" : "Dislike this building")
+
+            // Share button
+            Button(action: { Task { await shareBuilding() } }) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.appSubheadlineSemi)
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Color.black.opacity(0.35))
+                    .clipShape(Circle())
+            }
+            .accessibilityLabel("Share building")
 
             // More menu
             Menu {
@@ -312,7 +330,7 @@ struct BuildingInfoView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 17, weight: .bold))
+                    .font(.appBodyBold)
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .background(Color.black.opacity(0.35))
@@ -339,7 +357,7 @@ struct BuildingInfoView: View {
             // Aesthetic Arc
             VStack(alignment: .leading, spacing: 12) {
                 Text("Aesthetic Profile")
-                    .font(.caption.bold())
+                    .font(.appCaptionBold)
                     .foregroundStyle(AppColors.accent)
                     .textCase(.uppercase)
                     .padding(.horizontal)
@@ -350,7 +368,7 @@ struct BuildingInfoView: View {
                             .fill(AppColors.archetypeColor(for: primaryAesthetic))
                             .frame(width: 10, height: 10)
                         Text(primaryAesthetic.capitalized)
-                            .font(.subheadline.bold())
+                            .font(.appSubheadlineBold)
                             .foregroundStyle(.primary)
                     }
                     .padding(.horizontal)
@@ -362,7 +380,7 @@ struct BuildingInfoView: View {
                         .frame(height: 180)
                 } else {
                     Text("Aesthetic profile not available for this building.")
-                        .font(.subheadline)
+                        .font(.appSubheadline)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal)
                         .padding(.vertical, 20)
@@ -388,13 +406,13 @@ struct BuildingInfoView: View {
     private func nameBanner(_ building: Building) -> some View {
         HStack {
             Text(building.address ?? "")
-                .font(.subheadline)
+                .font(.appSubheadline)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Spacer()
             Button { showAddToList = true } label: {
                 Label("Save", systemImage: "list.bullet.below.rectangle")
-                    .font(.caption.bold())
+                    .font(.appCaptionBold)
                     .foregroundStyle(AppColors.accent)
             }
         }
@@ -424,17 +442,17 @@ struct BuildingInfoView: View {
             ForEach(Array(facts.enumerated()), id: \.offset) { i, fact in
                 HStack(spacing: 12) {
                     Image(systemName: fact.0)
-                        .font(.subheadline)
+                        .font(.appSubheadline)
                         .foregroundStyle(AppColors.accent)
                         .frame(width: 22)
 
                     Text(fact.1.uppercased())
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.appMicroBold)
                         .foregroundStyle(.secondary)
                         .frame(width: 72, alignment: .leading)
 
                     Text(fact.2)
-                        .font(.subheadline.weight(.medium))
+                        .font(.appSubheadline.weight(.medium))
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .multilineTextAlignment(.leading)
@@ -527,18 +545,18 @@ struct BuildingInfoView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             Text("The Story")
-                .font(.caption.bold())
+                .font(.appCaptionBold)
                 .foregroundStyle(AppColors.accent)
                 .textCase(.uppercase)
 
             Text(isValid ? (desc ?? "No historical records available for this building.") : "No historical records found for this building. This building may not be a designated NYC landmark.")
-                .font(.body)
+                .font(.appBody)
                 .lineSpacing(5)
                 .foregroundStyle(isValid ? .primary : .secondary)
 
             if isValid {
                 Text("Source: NYC Landmarks Preservation Commission")
-                    .font(.caption2)
+                    .font(.appCaption2)
                     .foregroundStyle(.tertiary)
                     .italic()
             }
@@ -556,18 +574,18 @@ struct BuildingInfoView: View {
                 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Real Estate Listings")
-                        .font(.caption.bold().monospaced())
+                        .font(.appCaption.bold().monospaced())
                         .foregroundStyle(.primary)
                         .textCase(.uppercase)
                     Text("View active apartments in this building")
-                        .font(.system(size: 12).monospaced())
+                        .font(.appMonoFootnote)
                         .foregroundStyle(.secondary)
                 }
                 
                 Spacer()
                 
                 Image(systemName: "chevron.right")
-                    .font(.caption)
+                    .font(.appCaption)
                     .foregroundStyle(.secondary)
             }
             .padding()
@@ -584,7 +602,7 @@ struct BuildingInfoView: View {
             
             if let error = vm.errorMessage {
                 Text(error)
-                    .font(.caption.monospaced())
+                    .font(.appCaption.monospaced())
                     .foregroundStyle(.secondary)
                     .padding(.horizontal)
             }
@@ -597,6 +615,39 @@ struct BuildingInfoView: View {
         let urlString = "https://maps.apple.com/?address=\(encodedAddress)"
         if let url = URL(string: urlString) {
             UIApplication.shared.open(url)
+        }
+    }
+
+    @MainActor
+    private func shareBuilding() async {
+        guard let building = vm.building else { return }
+
+        var heroImage: UIImage? = nil
+        if let urlStr = building.heroImageUrl, let url = URL(string: urlStr),
+           let (data, _) = try? await URLSession.shared.data(from: url) {
+            heroImage = UIImage(data: data)
+        }
+
+        let card = BuildingShareCard(building: building, heroImage: heroImage)
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = UIScreen.main.scale
+        guard let img = renderer.uiImage else { return }
+
+        shareImage = img
+        showShare = true
+
+        if let userId = appState.currentUser?.id.uuidString {
+            let vector: [String: Double]? = building.aestheticProfile.map { p in
+                Dictionary(uniqueKeysWithValues: p.all.map { ($0.name.lowercased(), $0.score) })
+            }
+            try? await AestheticService.shared.insertScanEvent(
+                userId: userId,
+                buildingBbl: building.bbl ?? building.bin,
+                aestheticVector: vector,
+                subtype: "share"
+            )
+            _ = await AestheticService.shared.processProfile(userId: userId)
+            await appState.refreshAestheticProfile()
         }
     }
 }

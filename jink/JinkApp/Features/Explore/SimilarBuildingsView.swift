@@ -54,10 +54,10 @@ struct SimilarBuildingsView: View {
                         )) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(building.name ?? "Building")
-                                    .font(.headline)
+                                    .font(.appHeadline)
                                 if let address = building.address {
                                     Text(address)
-                                        .font(.subheadline)
+                                        .font(.appSubheadline)
                                         .foregroundStyle(.secondary)
                                 }
                             }

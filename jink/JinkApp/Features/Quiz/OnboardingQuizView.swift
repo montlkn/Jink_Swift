@@ -75,56 +75,90 @@ struct OnboardingQuizView: View {
     @Binding var isPresented: Bool
     @State private var vm = QuizViewModel()
     @State private var showResults = false
+    @State private var showPreScreen = false
+
+    @ViewBuilder private var quizContent: some View {
+        if vm.isLoading {
+            ProgressView("Loading quiz…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if vm.isAllDone {
+            VStack(spacing: 24) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 64))
+                    .foregroundStyle(AppColors.accent)
+                Text("All Done!")
+                    .font(.appDisplaySM)
+                Text("You've answered all available questions for now. Check back later for more.")
+                    .font(.appBody)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 32)
+                Button("Done") { isPresented = false }
+                    .font(.appHeadline)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity)
+                    .background(AppColors.accent, in: Capsule())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 40)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if vm.questions.isEmpty && !vm.isLoading {
+            VStack(spacing: 16) {
+                Text("Could not load quiz.")
+                    .foregroundStyle(.secondary)
+                if let err = vm.errorMessage {
+                    Text(err).font(.appCaption).foregroundStyle(.red)
+                }
+                Button("Retry") {
+                    Task {
+                        if let userId = appState.currentUser?.id.uuidString {
+                            await vm.fetchQuestions(userId: userId)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if showPreScreen {
+            QuizPreScreenView(onStart: {
+                withAnimation { showPreScreen = false }
+            })
+        } else if let question = vm.currentQuestion {
+            QuizQuestionView(
+                vm: vm,
+                question: question,
+                onNext: {
+                    if vm.isLastQuestion {
+                        Task {
+                            if let userId = appState.currentUser?.id.uuidString {
+                                await vm.submit(userId: userId)
+                                if vm.isDone { showResults = true }
+                            }
+                        }
+                    } else {
+                        vm.advance()
+                    }
+                }
+            )
+        }
+    }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if vm.isLoading {
-                    ProgressView("Loading quiz…")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if vm.questions.isEmpty {
-                    VStack(spacing: 16) {
-                        Text("Could not load quiz.")
-                            .foregroundStyle(.secondary)
-                        if let err = vm.errorMessage {
-                            Text(err).font(.caption).foregroundStyle(.red)
-                        }
-                        Button("Retry") {
-                            Task {
-                                if let userId = appState.currentUser?.id.uuidString {
-                                    await vm.fetchQuestions(userId: userId)
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let question = vm.currentQuestion {
-                    QuizQuestionView(
-                        vm: vm,
-                        question: question,
-                        onNext: {
-                            if vm.isLastQuestion {
-                                Task {
-                                    if let userId = appState.currentUser?.id.uuidString {
-                                        await vm.submit(userId: userId)
-                                        if vm.isDone { showResults = true }
-                                    }
-                                }
-                            } else {
-                                vm.advance()
-                            }
-                        }
-                    )
-                }
-            }
+            quizContent
             .navigationDestination(isPresented: $showResults) {
                 QuizResultsView(isFirstTime: vm.isFirstQuizSubmission, onComplete: { isPresented = false })
             }
-            .navigationBarHidden(true)
+            .navigationBarHidden(false)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Close") { isPresented = false }
+                }
+            }
         }
         .task {
             if let userId = appState.currentUser?.id.uuidString {
                 await vm.fetchQuestions(userId: userId)
+                if vm.isFirstTimeUser { showPreScreen = true }
                 // Prefetch all option images in background so they hit cache when rendered
                 Task {
                     let urls = vm.questions.flatMap { $0.options }.compactMap { $0.imageUrl }.compactMap { URL(string: $0) }
@@ -135,6 +169,48 @@ struct OnboardingQuizView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+// MARK: - QuizPreScreenView
+
+private struct QuizPreScreenView: View {
+    let onStart: () -> Void
+
+    var body: some View {
+        VStack(spacing: 32) {
+            Spacer()
+            
+            Image(systemName: "sparkles")
+                .font(.system(size: 60))
+                .foregroundStyle(AppColors.accent)
+            
+            VStack(spacing: 16) {
+                Text("Finding Your Vibe")
+                    .font(.appDisplaySM)
+                
+                Text("Don't worry about whether you \"like\" the specific example shown—just focus on whether the aesthetic or vibe feels like you.")
+                    .font(.appBody)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(6)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 32)
+            }
+            
+            Spacer()
+            
+            Button(action: onStart) {
+                Text("GOT IT")
+                    .font(.appHeadline.bold())
+                    .kerning(1)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .foregroundStyle(.white)
+                    .background(AppColors.accent, in: Capsule())
+            }
+            .padding(.horizontal, 40)
+            .padding(.bottom, 40)
         }
     }
 }
@@ -167,7 +243,7 @@ private struct QuizQuestionView: View {
                     if vm.canGoBack {
                         Button { vm.goBack() } label: {
                             Image(systemName: "chevron.left")
-                                .font(.body.bold())
+                                .font(.appBodyBold)
                                 .foregroundStyle(.primary)
                         }
                     } else {
@@ -177,10 +253,10 @@ private struct QuizQuestionView: View {
                     // XP counter
                     HStack(spacing: 4) {
                         Image(systemName: "star.fill")
-                            .font(.caption2.bold())
+                            .font(.appCaption2Bold)
                             .foregroundStyle(AppColors.accent)
                         Text("+\(displayedXP) XP")
-                            .font(.caption.bold())
+                            .font(.appCaptionBold)
                             .foregroundStyle(AppColors.accent)
                             .contentTransition(.numericText())
                     }
@@ -198,9 +274,18 @@ private struct QuizQuestionView: View {
                         }
                     }
                     Spacer()
-                    Text("\(vm.currentIndex + 1) / \(vm.questions.count)")
-                        .font(.caption.bold())
-                        .foregroundStyle(.secondary)
+                    
+                    // Skip button
+                    Button("Skip") {
+                        if vm.isLastQuestion {
+                            onNext()
+                        } else {
+                            vm.skip()
+                        }
+                    }
+                    .font(.appCaptionBold)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44)
                 }
 
                 GeometryReader { geo in
@@ -223,7 +308,7 @@ private struct QuizQuestionView: View {
                 VStack(spacing: 24) {
                     // Question text
                     Text(question.questionText)
-                        .font(.system(size: 32, weight: .bold))
+                        .font(.appDisplaySM)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 20)
@@ -257,7 +342,7 @@ private struct QuizQuestionView: View {
                             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16)
                         } else {
                             Text("SUBMIT")
-                                .font(.headline.bold())
+                                .font(.appHeadline.bold())
                                 .kerning(1)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 16)
@@ -277,7 +362,7 @@ private struct QuizQuestionView: View {
                             Image(systemName: "chevron.left")
                             Text("Back")
                         }
-                        .font(.subheadline.bold())
+                        .font(.appSubheadlineBold)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
@@ -310,7 +395,7 @@ private struct OptionCard: View {
 
                 if let text = option.optionText, !text.isEmpty {
                     Text(text)
-                        .font(.system(size: hasImages ? 16 : 20, weight: .semibold))
+                        .font(.workSans(size: hasImages ? 16 : 20, weight: .semibold))
                         .multilineTextAlignment(.center)
                         .foregroundStyle(isSelected ? AppColors.accent : .primary)
                         .fixedSize(horizontal: false, vertical: true)

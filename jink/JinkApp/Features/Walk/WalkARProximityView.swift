@@ -53,7 +53,7 @@ struct WalkARProximityView: View {
                 // Top label
                 VStack(spacing: 6) {
                     Text(vm.currentStop?.name ?? "Building")
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .font(.appBodyBold)
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .shadow(color: .black.opacity(0.5), radius: 4)
@@ -61,9 +61,9 @@ struct WalkARProximityView: View {
                     if let _ = vm.currentStop, let dist = vm.distanceToCurrentStop {
                         HStack(spacing: 6) {
                             Image(systemName: "location.fill")
-                                .font(.caption2)
+                                .font(.appCaption2)
                             Text(WalkViewModel.formatDistance(dist))
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                .font(.appFootnoteBold)
                         }
                         .foregroundStyle(isAligned ? Color(red: 0.4, green: 1.0, blue: 0.5) : .white.opacity(0.8))
                         .padding(.horizontal, 14)
@@ -85,7 +85,7 @@ struct WalkARProximityView: View {
 
                 // Instruction text
                 Text(instructionText)
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .font(.appFootnoteBold)
                     .foregroundStyle(.white.opacity(0.9))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 40)
@@ -104,7 +104,7 @@ struct WalkARProximityView: View {
                         dismiss()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.appFootnoteBold)
                             .foregroundStyle(.white)
                             .frame(width: 40, height: 40)
                             .background(.ultraThinMaterial, in: Circle())
@@ -303,7 +303,7 @@ private struct DirectionArrow: View {
     let angleDiff: Double
     var body: some View {
         Image(systemName: "arrowtriangle.up.fill")
-            .font(.system(size: 16, weight: .bold))
+            .font(.appCalloutBold)
     }
 }
 

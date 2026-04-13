@@ -291,14 +291,38 @@ final class ProgressService {
                 if check?.isEmpty ?? true {
                     await callRPC("award_xp", params: [
                         "p_user_id": AnyJSON.string(userId),
-                        "p_amount": AnyJSON.integer(50),
+                        "p_amount": AnyJSON.integer(75),
                         "p_reason": AnyJSON.string("daily_featured_bonus")
                     ])
-                    print("[ProgressService] ✅ Awarded Daily Featured Bonus! (+50 XP)")
+                    print("[ProgressService] ✅ Awarded Daily Featured Bonus! (+75 XP)")
                 }
             }
         } catch {
             print("[ProgressService] checkAndAwardDailyFeaturedBonus error: \(error)")
+        }
+    }
+
+    func logScanTelemetry(userId: String, method: String, result: ScanAPIResponse, gpsAccuracy: Double) async {
+        let top = result.topMatch
+        var row: [String: AnyJSON] = [
+            "user_id": .string(userId),
+            "method": .string(method),
+            "matched": .bool(result.verified),
+            "gps_accuracy": .double(gpsAccuracy)
+        ]
+        if let confidence = top?.confidence { row["confidence"] = .double(confidence) }
+        if let style = top?.style { row["top_archetype"] = .string(style) }
+        if let totalMs = result.performance?.totalMs { row["total_ms"] = .integer(totalMs) }
+        if let clipMs = result.performance?.clipMs { row["clip_ms"] = .integer(clipMs) }
+        if let candidates = result.performance?.numCandidates { row["num_candidates"] = .integer(candidates) }
+        do {
+            try await SupabaseService.shared.client
+                .from("scan_telemetry")
+                .insert(row)
+                .execute()
+            print("[Telemetry] Logged scan: method=\(method) matched=\(result.verified) confidence=\(top?.confidence.map { String(format: "%.2f", $0) } ?? "nil")")
+        } catch {
+            print("[Telemetry] Failed to log scan: \(error)")
         }
     }
 

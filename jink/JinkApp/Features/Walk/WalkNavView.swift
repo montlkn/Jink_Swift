@@ -21,6 +21,7 @@ struct WalkNavView: View {
 
     // Camera states
     @State private var showAdHocScan = false
+    @State private var showVerifyCamera = false
 
     private let arProximityThreshold: Double = 150 // metres
 
@@ -56,6 +57,7 @@ struct WalkNavView: View {
                     vm: vm,
                     completeAction: { Task { await completeWalk() } },
                     adHocScanAction: { showAdHocScan = true },
+                    verifyAction: { showVerifyCamera = true },
                     routeInstruction: vm.currentRouteInstruction
                 )
                 .padding(.horizontal, 20)
@@ -84,6 +86,10 @@ struct WalkNavView: View {
         }
         .fullScreenCover(isPresented: $showAdHocScan) {
             ScanView(showDismissButton: true)
+        }
+        .fullScreenCover(isPresented: $showVerifyCamera) {
+            WalkVerificationCameraView(vm: vm)
+                .environment(appState)
         }
         .sheet(isPresented: $vm.showInsights) {
             if let detail = vm.verifiedBuildingDetail {
@@ -158,7 +164,7 @@ struct WalkNavView: View {
 
                 // "MAP" label
                 Text("MAP")
-                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                    .font(.appMonospacedCaption(size: 9, weight: .bold))
                     .foregroundStyle(.white.opacity(0.7))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
@@ -173,7 +179,7 @@ struct WalkNavView: View {
                     HStack(spacing: 8) {
                         ProgressView().tint(AppColors.accent)
                         Text("Loading map…")
-                            .font(.caption.monospaced())
+                            .font(.appCaption.monospaced())
                             .foregroundStyle(.secondary)
                     }
                     .frame(height: 44)
@@ -186,15 +192,15 @@ struct WalkNavView: View {
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "map.fill")
-                                .font(.system(size: 14))
+                                .font(.appFootnote)
                             Text("Reveal Map")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.appFootnoteBold)
                             Spacer()
                             HStack(spacing: 3) {
                                 Image(systemName: "bolt.fill")
-                                    .font(.system(size: 11))
+                                    .font(.appCaption2)
                                 Text("25 XP")
-                                    .font(.system(size: 12, weight: .bold))
+                                    .font(.appCaptionBold)
                             }
                         }
                         .foregroundStyle(AppColors.accent)
@@ -206,7 +212,7 @@ struct WalkNavView: View {
 
                     if let err = vm.mapRevealError {
                         Text(err)
-                            .font(.caption)
+                            .font(.appCaption)
                             .foregroundStyle(.secondary)
                     }
                 }

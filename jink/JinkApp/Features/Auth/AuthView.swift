@@ -13,10 +13,10 @@ struct AuthView: View {
             // Logo / wordmark
             VStack(spacing: 8) {
                 Text("jink")
-                    .font(.system(size: 48, weight: .black, design: .rounded))
+                    .font(.appDisplayLG)
                     .foregroundStyle(AppColors.accent)
                 Text("Architecture, rediscovered.")
-                    .font(.subheadline)
+                    .font(.appSubheadline)
                     .foregroundStyle(.secondary)
             }
             .padding(.top, 60)
@@ -47,7 +47,7 @@ struct AuthView: View {
             if let err = vm.errorMessage {
                 Text(err)
                     .foregroundStyle(.red)
-                    .font(.caption)
+                    .font(.appCaption)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
             }
@@ -56,23 +56,54 @@ struct AuthView: View {
             if vm.showMagicLinkSent {
                 Label("Check your email for a sign-in link", systemImage: "envelope.badge")
                     .foregroundStyle(AppColors.success)
-                    .font(.callout)
+                    .font(.appCallout)
+            }
+
+            // Sign up confirmation
+            if vm.showSignUpSuccess {
+                VStack(spacing: 8) {
+                    Label("Account created! Check your email.", systemImage: "envelope.circle.fill")
+                        .foregroundStyle(AppColors.success)
+                        .font(.appCallout.bold())
+                    Text("We've sent a verification link to \(vm.email).")
+                        .font(.appCaption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.horizontal)
             }
 
             // CTA
-            Button(action: handleAction) {
-                if vm.isLoading {
-                    ProgressView()
+            VStack(spacing: 12) {
+                Button(action: handleAction) {
+                    if vm.isLoading {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        Text(ctaLabel)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(AppColors.accent)
+                .disabled(vm.isLoading || vm.email.isEmpty || (mode == .signUp && vm.showSignUpSuccess))
+
+                if mode != .magicLink {
+                    Button(action: {
+                        Task { await vm.signInWithGoogle() }
+                    }) {
+                        HStack {
+                            Image(systemName: "g.circle.fill") // Placeholder for Google icon
+                            Text("Sign in with Google")
+                        }
                         .frame(maxWidth: .infinity)
-                } else {
-                    Text(ctaLabel)
-                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.primary)
+                    .disabled(vm.isLoading)
                 }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(AppColors.accent)
             .padding(.horizontal)
-            .disabled(vm.isLoading || vm.email.isEmpty)
 
             // Magic link as secondary option
             if mode == .signIn {
@@ -81,7 +112,7 @@ struct AuthView: View {
                     Task { await vm.sendMagicLink() }
                 }) {
                     Text("Trouble signing in? Send a magic link")
-                        .font(.caption)
+                        .font(.appCaption)
                         .foregroundStyle(AppColors.accent)
                 }
                 .disabled(vm.email.isEmpty || vm.isLoading)

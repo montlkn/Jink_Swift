@@ -12,11 +12,6 @@ final class XPService {
     static let shared = XPService()
     private init() {}
 
-    func awardXP(userId: String, amount: Int) async throws {
-        // XP is tracked via user_achievements.total_xp, updated by ProgressService.incrementScanCount
-        // This is a no-op to avoid double-counting
-    }
-
     func fetchXPSummary(userId: String) async throws -> XPSummary {
         struct AchRow: Decodable {
             let total_xp: Int?

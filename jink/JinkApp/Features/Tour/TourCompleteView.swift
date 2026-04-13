@@ -10,7 +10,7 @@ struct TourCompleteView: View {
                 // Celebration header
                 VStack(spacing: 12) {
                     let starImage = Image(systemName: "star.circle.fill")
-                        .font(.system(size: 72))
+                        .font(.appNumericXXL)
                         .foregroundStyle(Color(hex: "#FFD700"))
                     
                     if #available(iOS 18.0, *) {
@@ -23,14 +23,14 @@ struct TourCompleteView: View {
                     }
 
                     Text("Tour Complete!")
-                        .font(.largeTitle.bold())
+                        .font(.appLargeTitle.bold())
 
                     if let badgeName = vm.tour?.badgeName {
                         HStack(spacing: 6) {
                             Image(systemName: "rosette")
                                 .foregroundStyle(AppColors.accent)
                             Text("Badge Earned: \(badgeName)")
-                                .font(.subheadline.bold())
+                                .font(.appSubheadlineBold)
                                 .foregroundStyle(AppColors.accent)
                         }
                         .padding(.horizontal, 16)
@@ -42,10 +42,10 @@ struct TourCompleteView: View {
                 // XP earned
                 VStack(spacing: 4) {
                     Text("+\(vm.xpEarned)")
-                        .font(.system(size: 48, weight: .black, design: .rounded))
+                        .font(.appDisplayLG)
                         .foregroundStyle(AppColors.accent)
                     Text("XP EARNED")
-                        .font(.caption.bold())
+                        .font(.appCaptionBold)
                         .foregroundStyle(.secondary)
                         .kerning(2)
                 }
@@ -67,9 +67,9 @@ struct TourCompleteView: View {
                 if let tour = vm.tour {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Summary")
-                            .font(.headline)
+                            .font(.appHeadline)
                         Text(tour.summaryText)
-                            .font(.subheadline)
+                            .font(.appSubheadline)
                             .foregroundStyle(.secondary)
                     }
                     .padding()
@@ -79,7 +79,7 @@ struct TourCompleteView: View {
 
                 Button(action: onDone) {
                     Text("Back to Passport")
-                        .font(.headline)
+                        .font(.appHeadline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                         .background(AppColors.accent, in: RoundedRectangle(cornerRadius: 12))
@@ -103,12 +103,12 @@ struct TourStatCard: View {
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: icon)
-                .font(.title3)
+                .font(.appTitle3)
                 .foregroundStyle(AppColors.accent)
             Text(value)
-                .font(.headline.bold().monospacedDigit())
+                .font(.appHeadline.bold().monospacedDigit())
             Text(label)
-                .font(.caption2)
+                .font(.appCaption2)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)

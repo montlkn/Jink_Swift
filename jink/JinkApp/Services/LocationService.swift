@@ -3,8 +3,6 @@ import CoreLocation
 import CoreMotion
 import Combine
 import UIKit
-import CoreMotion
-import Combine
 
 @Observable
 final class LocationService: NSObject {

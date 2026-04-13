@@ -1,11 +1,16 @@
 import SwiftUI
 import MapKit
+import Supabase
 
 struct FeaturedLandmarkView: View {
     let building: Building
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppState.self) private var appState
+    @Environment(LocationService.self) private var locationService
     @State private var archivalImages: [ArchiveImage] = []
     @State private var loadingArchival = true
+    @State private var showScanVerify = false
+    @State private var xpAwarded = false
     
     private var accentColor: Color {
         AppColors.archetypeColor(for: building.primaryAesthetic ?? building.style ?? "")
@@ -23,7 +28,7 @@ struct FeaturedLandmarkView: View {
         let borough = building.borough.flatMap { $0.isEmpty ? nil : $0 }
         let landmarkStatus = building.landmark.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }
         let district = building.historicDistrict.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }
-        let bldgType = building.type.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }
+        let bldgType = building.use.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }
 
         // Sentence 1: who built what, when, where
         var s1Parts: [String] = []
@@ -78,10 +83,10 @@ struct FeaturedLandmarkView: View {
 
                         HStack(spacing: 8) {
                             Image(systemName: "star.fill")
-                                .font(.caption2)
+                                .font(.appCaption2)
                                 .foregroundStyle(AppColors.accent)
                             Text("DAILY FEATURED")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .font(.appMonospacedCaption(size: 10, weight: .bold))
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 12)
@@ -92,7 +97,7 @@ struct FeaturedLandmarkView: View {
                         // Dismiss button — top-right overlay
                         Button { dismiss() } label: {
                             Image(systemName: "xmark")
-                                .font(.system(size: 14, weight: .bold))
+                                .font(.appFootnoteBold)
                                 .foregroundStyle(.primary)
                                 .frame(width: 36, height: 36)
                                 .background(.regularMaterial, in: Circle())
@@ -105,14 +110,14 @@ struct FeaturedLandmarkView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         // Building name
                         Text(building.displayName)
-                            .font(.system(size: 28, weight: .bold))
+                            .font(.appTitle)
                             .foregroundStyle(.primary)
 
                         // Address + BIN
                         HStack(spacing: 12) {
                             if let addr = building.address {
                                 Label(addr, systemImage: "mappin")
-                                    .font(.subheadline)
+                                    .font(.appSubheadline)
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -121,7 +126,7 @@ struct FeaturedLandmarkView: View {
                         let chips: [String] = [
                             building.style,
                             building.primaryAesthetic,
-                            building.type
+                            building.use
                         ].compactMap { $0?.isEmpty == false ? $0 : nil }
                         if !chips.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {
@@ -129,7 +134,7 @@ struct FeaturedLandmarkView: View {
                                     ForEach(chips, id: \.self) { chip in
                                         let color = AppColors.archetypeColor(for: chip)
                                         Text(chip.uppercased())
-                                            .font(.system(size: 10, weight: .bold))
+                                            .font(.appMicroBold)
                                             .foregroundStyle(color)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 5)
@@ -139,37 +144,63 @@ struct FeaturedLandmarkView: View {
                             }
                         }
 
-                        // Navigate CTA
-                        if let lat = building.latitude, let lng = building.longitude {
-                            Button {
-                                let coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-                                let placemark = MKPlacemark(coordinate: coordinate)
-                                let mapItem = MKMapItem(placemark: placemark)
-                                mapItem.name = building.displayName
-                                mapItem.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
-                            } label: {
-                                HStack {
-                                    Text("Navigate Here")
-                                        .font(.system(size: 16, weight: .bold))
-                                    Spacer()
-                                    Image(systemName: "arrow.triangle.turn.up.right.circle.fill")
-                                        .font(.title3)
+                        // CTA row: Navigate + Verify
+                        HStack(spacing: 10) {
+                            if let lat = building.latitude, let lng = building.longitude {
+                                Button {
+                                    let coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                                    let placemark = MKPlacemark(coordinate: coordinate)
+                                    let mapItem = MKMapItem(placemark: placemark)
+                                    mapItem.name = building.displayName
+                                    mapItem.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "arrow.triangle.turn.up.right.circle.fill")
+                                            .font(.appTitle3)
+                                        Text("Navigate")
+                                            .font(.appCalloutBold)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 14)
+                                    .background(AppColors.accent, in: RoundedRectangle(cornerRadius: 12))
+                                    .foregroundStyle(.white)
                                 }
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 14)
-                                .background(AppColors.accent, in: RoundedRectangle(cornerRadius: 12))
-                                .foregroundStyle(.white)
                             }
+
+                            Button {
+                                showScanVerify = true
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: xpAwarded ? "checkmark.circle.fill" : "bolt.fill")
+                                        .font(.appCalloutBold)
+                                    Text(xpAwarded ? "Verified" : "Verify +75 XP")
+                                        .font(.appCalloutBold)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(
+                                    xpAwarded
+                                        ? Color(.systemGray5)
+                                        : AppColors.accent.opacity(0.12),
+                                    in: RoundedRectangle(cornerRadius: 12)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .stroke(xpAwarded ? Color.clear : AppColors.accent.opacity(0.4), lineWidth: 1)
+                                )
+                                .foregroundStyle(xpAwarded ? .secondary : AppColors.accent)
+                            }
+                            .disabled(xpAwarded)
                         }
 
                         // Story
                         if let story = building.description, !story.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("ABOUT")
-                                    .font(.caption.bold())
+                                    .font(.appCaptionBold)
                                     .foregroundStyle(.secondary)
                                 Text(story)
-                                    .font(.system(size: 16))
+                                    .font(.appCallout)
                                     .lineSpacing(6)
                                     .foregroundStyle(.primary)
                             }
@@ -179,7 +210,7 @@ struct FeaturedLandmarkView: View {
                         let context = architecturalContext
                         if !context.isEmpty {
                             Text(context)
-                                .font(.subheadline)
+                                .font(.appSubheadline)
                                 .lineSpacing(4)
                                 .foregroundStyle(.secondary)
                         }
@@ -214,6 +245,29 @@ struct FeaturedLandmarkView: View {
         }
         .task {
             await loadArchivalData()
+        }
+        .sheet(isPresented: $showScanVerify) {
+            ScanView(showDismissButton: true)
+                .environment(appState)
+                .environment(locationService)
+                .onDisappear {
+                    // Check if the featured building was scanned and bonus awarded today
+                    Task {
+                        guard let userId = appState.currentUser?.id.uuidString else { return }
+                        let today = ISO8601DateFormatter().string(from: Calendar.current.startOfDay(for: Date()))
+                        let check: [AnyJSON]? = try? await SupabaseService.shared.client
+                            .from("xp_transactions")
+                            .select("id")
+                            .eq("user_id", value: userId)
+                            .eq("reason", value: "daily_featured_bonus")
+                            .gte("created_at", value: today)
+                            .execute()
+                            .value
+                        if check?.isEmpty == false {
+                            xpAwarded = true
+                        }
+                    }
+                }
         }
     }
     
@@ -264,12 +318,12 @@ private struct FeaturedDetailRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Text(label.uppercased())
-                .font(.system(size: 10, weight: .bold))
+                .font(.appMicroBold)
                 .foregroundStyle(.secondary)
                 .frame(width: 100, alignment: .leading)
 
             Text(cleanValue(value))
-                .font(.system(size: 14, weight: .semibold))
+                .font(.appFootnoteBold)
                 .foregroundStyle(.primary)
 
             Spacer()
@@ -298,7 +352,7 @@ private struct DefaultHero: View {
                         image2.resizable().scaledToFill().clipped()
                     } else {
                         Color(.systemGray6)
-                            .overlay(Image(systemName: "building.columns").font(.largeTitle).foregroundStyle(.tertiary))
+                            .overlay(Image(systemName: "building.columns").font(.appLargeTitle).foregroundStyle(.tertiary))
                     }
                 }
             } else {

@@ -22,7 +22,7 @@ struct ArchetypeLegend: View {
                     ForEach(entries, id: \.name) { entry in
                         HStack(spacing: 6) {
                             RoundedRectangle(cornerRadius: 2).fill(entry.color).frame(width: 12, height: 12)
-                            Text(entry.name).font(.system(size: 10, weight: .medium)).foregroundStyle(.primary)
+                            Text(entry.name).font(.appMicroMedium).foregroundStyle(.primary)
                         }
                     }
                 }
@@ -34,8 +34,8 @@ struct ArchetypeLegend: View {
                 withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "square.grid.2x2.fill").font(.caption2)
-                    Text(expanded ? "Hide Legend" : "Legend").font(.caption.bold())
+                    Image(systemName: "square.grid.2x2.fill").font(.appCaption2)
+                    Text(expanded ? "Hide Legend" : "Legend").font(.appCaptionBold)
                 }
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 10)

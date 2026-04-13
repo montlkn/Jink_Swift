@@ -22,7 +22,7 @@ struct ShimmerInstructionText: View {
             let hi = sweep + 0.28
 
             Text(text)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.appSubheadlineSemi)
                 .kerning(2.5)
                 .textCase(.uppercase)
                 .frame(width: 280, alignment: .center)

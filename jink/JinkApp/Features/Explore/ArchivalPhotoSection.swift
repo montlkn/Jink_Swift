@@ -48,14 +48,14 @@ struct ArchivalPhotoSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("1940s TAX PHOTOS")
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .font(.appMonospacedCaption(size: 12, weight: .bold))
                 .foregroundStyle(.secondary)
 
             if isLoading {
                 HStack {
                     ProgressView()
                     Text("Fetching from NYC Archives...")
-                        .font(.caption)
+                        .font(.appCaption)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -63,7 +63,7 @@ struct ArchivalPhotoSection: View {
 
             } else if hasError || images.isEmpty {
                 Text("No archival photos found for this building.")
-                    .font(.caption.monospaced())
+                    .font(.appCaption.monospaced())
                     .foregroundStyle(.secondary)
 
             } else {
@@ -97,20 +97,20 @@ struct ArchivalPhotoSection: View {
                 }
 
                 Text("Source: NYC Municipal Archives, 1939–1941")
-                    .font(.system(size: 10).monospaced())
+                    .font(.appMonoCaption)
                     .foregroundStyle(.tertiary)
                     .textCase(.uppercase)
 
                 if includesOtherLotsOnBlock {
                     Text("The 1940 survey often uses a different lot number than today’s BBL; these frames may include other parcels on the same block.")
-                        .font(.system(size: 10))
+                        .font(.appMicro)
                         .foregroundStyle(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if let extra = moreFramesAvailable, extra > 0 {
                     Text("Showing a sample of \(images.count) frames; \(extra) more exist for this lot or block in the archives.")
-                        .font(.system(size: 10))
+                        .font(.appMicro)
                         .foregroundStyle(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -227,7 +227,7 @@ struct ArchivalPhotoViewer: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Close") { dismiss() }
                         .foregroundStyle(.white)
-                        .font(.headline)
+                        .font(.appHeadline)
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)

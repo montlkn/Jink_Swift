@@ -18,11 +18,11 @@ struct WalkSummaryView: View {
                     // XP Card
                     VStack(spacing: 8) {
                         Text("+\(stats.xpEarned) XP")
-                            .font(.system(size: 48, weight: .black, design: .rounded))
+                            .font(.appDisplayLG)
                             .foregroundStyle(AppColors.accent)
 
                         Text("JINK COMPLETE")
-                            .font(.caption.bold())
+                            .font(.appCaptionBold)
                             .foregroundStyle(.secondary)
                             .kerning(2)
                     }
@@ -62,7 +62,7 @@ struct WalkSummaryView: View {
                     // Walk Name Input
                     VStack(alignment: .leading, spacing: 8) {
                         Text("NAME THIS WALK")
-                            .font(.caption.bold())
+                            .font(.appCaptionBold)
                             .foregroundStyle(.secondary)
                             .kerning(1)
                         TextField("Optional walk name…", text: $walkLabel)
@@ -76,7 +76,7 @@ struct WalkSummaryView: View {
                     // Buildings List
                     VStack(alignment: .leading, spacing: 8) {
                         Text("STOPS")
-                            .font(.caption.bold())
+                            .font(.appCaptionBold)
                             .foregroundStyle(.secondary)
                             .kerning(1)
                             .padding(.horizontal)
@@ -90,14 +90,14 @@ struct WalkSummaryView: View {
                                         .frame(width: 20)
 
                                     Text(stop.name)
-                                        .font(.subheadline)
+                                        .font(.appSubheadline)
                                         .foregroundStyle(visited ? .primary : .secondary)
 
                                     Spacer()
 
                                     if visited {
                                         Text("+25 XP")
-                                            .font(.caption.bold())
+                                            .font(.appCaptionBold)
                                             .foregroundStyle(AppColors.accent)
                                     }
                                 }
@@ -125,7 +125,7 @@ struct WalkSummaryView: View {
                                 .padding(.vertical, 16)
                         } else {
                             Text("DONE")
-                                .font(.headline.bold())
+                                .font(.appHeadline.bold())
                                 .kerning(1)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 16)
@@ -170,12 +170,12 @@ private struct SummaryStatCell: View {
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: icon)
-                .font(.title3)
+                .font(.appTitle3)
                 .foregroundStyle(color)
             Text(value)
-                .font(.headline.bold().monospacedDigit())
+                .font(.appHeadline.bold().monospacedDigit())
             Text(label)
-                .font(.system(size: 9, weight: .bold))
+                .font(.appNanoBold)
                 .foregroundStyle(.secondary)
                 .kerning(0.5)
         }

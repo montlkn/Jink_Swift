@@ -1,0 +1,48 @@
+"""Shared config loader for Jink seed scripts."""
+
+import os
+import re
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).parent.parent
+
+
+def load_xcconfig(path: str | Path) -> dict:
+    cfg = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                line = line.strip()
+                if "=" in line and not line.startswith("//") and not line.startswith("#"):
+                    k, v = line.split("=", 1)
+                    val = v.strip()
+                    # Strip Xcode variable interpolation artifacts like $() or $(VAR)
+                    val = re.sub(r'\$\([^)]*\)', '', val)
+                    # Normalize URLs: https:/ -> https://
+                    val = re.sub(r'(https?:)/{1,3}', r'\1//', val)
+                    cfg[k.strip()] = val
+    except FileNotFoundError:
+        pass
+    return cfg
+
+
+def load_secrets() -> dict:
+    return load_xcconfig(REPO_ROOT / "jink" / "JinkApp" / "Secrets.xcconfig")
+
+
+def get_supabase_creds() -> tuple[str, str]:
+    """Returns (url, key) using service key if available, else anon key."""
+    secrets = load_secrets()
+    url = os.environ.get("SUPABASE_URL") or secrets.get("SUPABASE_URL", "")
+    key = (
+        os.environ.get("SUPABASE_SERVICE_KEY")
+        or secrets.get("SUPABASE_SERVICE_KEY")
+        or os.environ.get("SUPABASE_ANON_KEY")
+        or secrets.get("SUPABASE_ANON_KEY", "")
+    )
+    return url, key
+
+
+def get_gemini_key() -> str:
+    secrets = load_secrets()
+    return os.environ.get("GEMINI_API_KEY") or secrets.get("GEMINI_API_KEY", "")

@@ -277,7 +277,7 @@ struct VintageStampCard: View {
                 let deg = startAngle + step * Double(i)
                 let rad = deg * .pi / 180
                 Text(String(char))
-                    .font(.system(size: fontSize, weight: .black, design: .serif)) // Black weight for better legibility
+                    .font(.syne(size: fontSize)) // Black weight for better legibility
                     .foregroundStyle(inkColor)
                     .rotationEffect(.degrees(deg + 90))
                     .position(x: center.x + radius * cos(rad),

@@ -45,15 +45,15 @@ struct TourCard: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(tour.name)
-                        .font(.headline)
+                        .font(.appHeadline)
                         .lineLimit(2)
                     Text(tour.subtitle)
-                        .font(.caption)
+                        .font(.appCaption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 Text(tour.difficulty)
-                    .font(.caption.bold())
+                    .font(.appCaptionBold)
                     .foregroundStyle(difficultyColor)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -70,7 +70,7 @@ struct TourCard: View {
             HStack {
                 Spacer()
                 Label("Start Tour", systemImage: "play.fill")
-                    .font(.subheadline.bold())
+                    .font(.appSubheadlineBold)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
@@ -90,10 +90,10 @@ struct TourStatPill: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: icon)
-                .font(.system(size: 10))
+                .font(.appMicro)
                 .foregroundStyle(AppColors.accent)
             Text(value)
-                .font(.system(size: 11, weight: .medium))
+                .font(.appCaption2Semi)
                 .foregroundStyle(.secondary)
         }
     }

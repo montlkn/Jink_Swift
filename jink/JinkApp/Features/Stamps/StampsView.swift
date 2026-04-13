@@ -17,7 +17,7 @@ struct StampsView: View {
             } else if vm.stamps.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "mappin.circle")
-                        .font(.largeTitle)
+                        .font(.appLargeTitle)
                         .foregroundStyle(.secondary)
                     Text("No stamps yet")
                         .foregroundStyle(.secondary)
@@ -33,7 +33,7 @@ struct StampsView: View {
                         if !legendary.isEmpty {
                             VStack(spacing: 10) {
                                 Text("LEGENDARY")
-                                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                                    .font(.appMonospacedCaption(size: 10, weight: .black))
                                     .foregroundStyle(Color(red: 0.54, green: 0.47, blue: 0.22).opacity(0.8))
                                     .tracking(1.5)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -133,10 +133,10 @@ struct LockedStampCard: View {
             VStack(spacing: 5) {
                 Spacer()
                 Image(systemName: "lock.fill")
-                    .font(.system(size: 18))
+                    .font(.appBodySM)
                     .foregroundStyle(Color(red: 0.45, green: 0.35, blue: 0.28).opacity(0.5))
                 Text(stamp.title)
-                    .font(.system(size: 8, weight: .semibold, design: .serif))
+                    .font(.appBadge)
                     .foregroundStyle(Color(red: 0.35, green: 0.28, blue: 0.22).opacity(0.45))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
@@ -197,7 +197,7 @@ struct StampDetailSheet: View {
                             .frame(width: 240, height: 300)
                             .overlay(
                                 Image(systemName: "lock.fill")
-                                    .font(.system(size: 64))
+                                    .font(.appNumericXL)
                                     .foregroundStyle(.tertiary)
                             )
                             .padding(.top, 40)
@@ -208,14 +208,14 @@ struct StampDetailSheet: View {
                     VStack(spacing: 8) {
                         // Series type chip
                         Label(seriesLabel, systemImage: seriesIcon)
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .font(.appMonospacedCaption(size: 10, weight: .bold))
                             .foregroundStyle(rarityFrameColor.opacity(0.9))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .background(rarityFrameColor.opacity(0.12), in: Capsule())
 
                         Text(stamp.title)
-                            .font(.system(size: 32, weight: .black, design: .serif))
+                            .font(.appDisplaySM)
                             .foregroundStyle(Color(red: 0.18, green: 0.15, blue: 0.12))
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 24)
@@ -228,7 +228,7 @@ struct StampDetailSheet: View {
                             // Flavor lore + description for earned stamps
                             VStack(spacing: 12) {
                                 Text(rarityLore)
-                                    .font(.system(size: 14, weight: .medium))
+                                    .font(.appFootnote)
                                     .foregroundStyle(Color(red: 0.35, green: 0.30, blue: 0.25))
                                     .italic()
                                     .multilineTextAlignment(.center)
@@ -236,7 +236,7 @@ struct StampDetailSheet: View {
                                 Divider().opacity(0.5)
 
                                 Text(stamp.description)
-                                    .font(.system(size: 16, weight: .regular, design: .serif))
+                                    .font(.appHeadlineSM)
                                     .foregroundStyle(Color(red: 0.18, green: 0.15, blue: 0.12))
                                     .multilineTextAlignment(.leading)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -271,11 +271,11 @@ struct StampDetailSheet: View {
                             // HOW TO EARN for locked stamps
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("HOW TO EARN")
-                                    .font(.system(size: 10, weight: .black, design: .monospaced))
+                                    .font(.appMonospacedCaption(size: 10, weight: .black))
                                     .foregroundStyle(Color.orange.opacity(0.8))
                                     .tracking(1)
                                 Text(StampsViewModel.requirementText(for: stamp.stampSlug, description: stamp.description))
-                                    .font(.system(size: 15, weight: .medium, design: .serif))
+                                    .font(.appHeadlineSM)
                                     .foregroundStyle(Color(red: 0.35, green: 0.30, blue: 0.25))
                                     .lineSpacing(4)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -308,15 +308,15 @@ struct StampDetailSheet: View {
                                 .frame(width: stampSize.width, height: stampSize.height)
 
                                 Text(stamp.title)
-                                    .font(.system(size: 16, weight: .black, design: .serif))
+                                    .font(.appHeadlineSM)
                                     .foregroundStyle(Color(red: 0.18, green: 0.15, blue: 0.12))
 
                                 Text(stamp.rarity.displayName.uppercased())
-                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .font(.appMonospacedCaption(size: 10, weight: .bold))
                                     .foregroundStyle(rarityFrameColor)
 
                                 Text("jink.app")
-                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                    .font(.appMonospacedCaption(size: 9, weight: .semibold))
                                     .foregroundStyle(Color(red: 0.4, green: 0.35, blue: 0.30))
                             }
                             .padding(30)
@@ -356,16 +356,6 @@ struct StampDetailSheet: View {
     }
 }
 
-// MARK: - Share Sheet
-
-private struct ShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
-}
-
 // MARK: - Stat Pill
 
 private struct StatPill: View {
@@ -377,11 +367,11 @@ private struct StatPill: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Label(label, systemImage: icon)
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                .font(.appMonospacedCaption(size: 9, weight: .bold))
                 .foregroundStyle(accentColor.opacity(0.6))
 
             Text(value)
-                .font(.system(size: 13, weight: .semibold, design: .serif))
+                .font(.appLabelSM)
                 .foregroundStyle(Color(red: 0.18, green: 0.15, blue: 0.12))
                 .lineLimit(1)
         }

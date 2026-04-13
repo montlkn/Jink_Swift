@@ -220,7 +220,7 @@ final class BuildingInfoViewModel {
     }
 
     func recordDwellTime(userId: String, timeSpentSeconds: TimeInterval, appState: AppState) {
-        guard timeSpentSeconds > 10, let building = building else { return }
+        guard timeSpentSeconds >= 15, let building = building else { return }
         sendAestheticEvent(userId: userId, building: building, subtype: "dwell", appState: appState)
     }
 

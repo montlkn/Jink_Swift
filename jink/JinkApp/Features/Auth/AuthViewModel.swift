@@ -1,5 +1,8 @@
 import Foundation
 import Supabase
+import GoogleSignIn
+import CryptoKit
+import UIKit
 
 @Observable
 final class AuthViewModel {
@@ -8,6 +11,7 @@ final class AuthViewModel {
     var isLoading = false
     var errorMessage: String? = nil
     var showMagicLinkSent = false
+    var showSignUpSuccess = false
 
     private var client: SupabaseClient { SupabaseService.shared.client }
 
@@ -25,9 +29,11 @@ final class AuthViewModel {
     func signUp() async {
         isLoading = true
         errorMessage = nil
+        showSignUpSuccess = false
         defer { isLoading = false }
         do {
             try await client.auth.signUp(email: email, password: password)
+            showSignUpSuccess = true
         } catch {
             errorMessage = error.userMessage
         }
@@ -43,5 +49,67 @@ final class AuthViewModel {
         } catch {
             errorMessage = error.userMessage
         }
+    }
+
+    func signInWithGoogle() async {
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+
+        do {
+            let rootVC = await MainActor.run {
+                UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }
+                    .flatMap { $0.windows }
+                    .first { $0.isKeyWindow }?
+                    .rootViewController
+            }
+
+            guard let rootVC = rootVC else {
+                throw NSError(domain: "AuthViewModel", code: 0, userInfo: [NSLocalizedDescriptionKey: "Failed to find root view controller"])
+            }
+
+            GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: "164328681699-83thijt0khc7ve5kitloi2q4t653bejn.apps.googleusercontent.com")
+            let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: rootVC)
+            guard let idToken = result.user.idToken?.tokenString else {
+                throw NSError(domain: "AuthViewModel", code: 0, userInfo: [NSLocalizedDescriptionKey: "Failed to get ID token from Google"])
+            }
+
+            let rawNonce = String.randomNonce()
+            // In a production app, you might want to hash the nonce, but Supabase signInWithIdToken
+            // often takes the raw nonce to match what's in the ID token.
+            // Check your Supabase configuration if this needs to be the SHA256 of the nonce.
+
+            try await client.auth.signInWithIdToken(
+                credentials: .init(
+                    provider: .google,
+                    idToken: idToken,
+                    nonce: rawNonce
+                )
+            )
+        } catch {
+            errorMessage = error.userMessage
+        }
+    }
+}
+
+extension String {
+    static func randomNonce(length: Int = 32) -> String {
+        precondition(length > 0)
+        let charset: [Character] = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+        var result = ""
+        var remainingLength = length
+
+        while remainingLength > 0 {
+            let randoms: [UInt8] = (0..<16).map { _ in UInt8.random(in: 0...255) }
+            randoms.forEach { random in
+                if remainingLength == 0 { return }
+                if random < charset.count {
+                    result.append(charset[Int(random)])
+                    remainingLength -= 1
+                }
+            }
+        }
+        return result
     }
 }

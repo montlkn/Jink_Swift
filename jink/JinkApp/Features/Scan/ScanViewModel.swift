@@ -42,7 +42,7 @@ final class ScanViewModel {
         errorMessage = nil
         notFound = false
         showRetryButton = false
-        loadingMessage = "Checking nearby buildings..."
+        loadingMessage = "Calibrating environmental sensors..."
 
         let bearing = locationService.compassBearing
         let pitch = locationService.devicePitch
@@ -61,6 +61,7 @@ final class ScanViewModel {
              )
              let result = ScanAPIResponse(matches: [match], verificationMethod: "cache_hit")
              await handleVerifiedScan(result: result, userId: userId, subtype: "cache_hit", appState: appState)
+             await ProgressService.shared.logScanTelemetry(userId: userId, method: "cache_hit", result: result, gpsAccuracy: gpsAccuracy)
              PostHogService.shared.capture("scan_completed", properties: ["method": "cache", "building_bin": cached.bin, "confidence": 1.0])
              self.scanResult = result
              self.showResult = true
@@ -104,11 +105,18 @@ final class ScanViewModel {
                 print("[ScanViewModel] ⏱ \(perf.summary)")
             }
 
+            await ProgressService.shared.logScanTelemetry(userId: userId, method: "api", result: result, gpsAccuracy: gpsAccuracy)
+
             if result.verified {
                 await handleVerifiedScan(result: result, userId: userId, subtype: "api_scan", appState: appState)
                 let bin = result.topMatch?.bin ?? ""
                 let confidence = result.topMatch?.confidence ?? 0
-                PostHogService.shared.capture("scan_completed", properties: ["method": "api", "building_bin": bin, "confidence": confidence])
+                let perf = result.performance
+                PostHogService.shared.capture("scan_completed", properties: [
+                    "method": "api", "building_bin": bin, "confidence": confidence,
+                    "total_ms": perf?.totalMs as Any, "clip_ms": perf?.clipMs as Any,
+                    "num_candidates": perf?.numCandidates as Any
+                ])
                 self.scanResult = result
                 
                 if let match = result.topMatch {

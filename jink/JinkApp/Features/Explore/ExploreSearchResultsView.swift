@@ -73,20 +73,20 @@ struct SearchResultCard: View {
                 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(building.name ?? building.address ?? "Building")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.appFootnoteBold)
                         .lineLimit(1)
                         .foregroundStyle(.primary)
 
                     if let poi = building.poiName {
                         Text(poi)
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.appCaption2Semi)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
 
                     HStack(spacing: 4) {
                         Text("\(Int(score * 100))% MATCH")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .font(.appMonospacedCaption(size: 10, weight: .bold))
                             .foregroundStyle(color)
                         
                         if let center = vm.loadCenter {
@@ -94,10 +94,10 @@ struct SearchResultCard: View {
                             let cLoc = CLLocation(latitude: center.latitude, longitude: center.longitude)
                             let dist = bLoc.distance(from: cLoc) / 1000.0
                             Text("•")
-                                .font(.caption2)
+                                .font(.appCaption2)
                                 .foregroundStyle(.tertiary)
                             Text(String(format: "%.1fkm", dist))
-                                .font(.system(size: 10, design: .monospaced))
+                                .font(.appMonospacedCaption(size: 10))
                                 .foregroundStyle(.secondary)
                         }
                     }

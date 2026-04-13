@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreLocation
 
 // MARK: - LoreDetailSheet
 
@@ -54,17 +55,16 @@ struct LoreDetailSheet: View {
                     // ── Source badge ─────────────────────────────────
                     HStack(spacing: 6) {
                         Text(sourceIcon)
-                            .font(.system(size: 13, weight: .black,
-                                          design: item.source == .wikipedia ? .serif : .monospaced))
+                            .font(.appLabelSM)
                             .foregroundStyle(sourceBadgeColor)
                         Text(sourceLabel)
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
                             .foregroundStyle(.secondary)
                     }
 
                     // ── Title ────────────────────────────────────────
                     Text(item.title)
-                        .font(.system(size: 22, weight: .bold))
+                        .font(.appTitle2)
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -90,23 +90,44 @@ struct LoreDetailSheet: View {
                     // ── Summary ──────────────────────────────────────
                     if !item.summary.isEmpty {
                         Text(item.summary)
-                            .font(.body)
+                            .font(.appBody)
                             .foregroundStyle(.primary.opacity(0.85))
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    // ── Read more button ─────────────────────────────
-                    Link(destination: item.pageURL) {
-                        HStack(spacing: 8) {
-                            Text("Read more")
-                                .font(.system(size: 15, weight: .semibold))
-                            Image(systemName: "arrow.up.right.square")
-                                .font(.system(size: 14))
+                    // ── Directions + Read more buttons ───────────────
+                    HStack(spacing: 10) {
+                        Button {
+                            let lat = item.coordinate.latitude
+                            let lng = item.coordinate.longitude
+                            if let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.triangle.turn.up.right.circle")
+                                    .font(.appFootnote)
+                                Text("Directions")
+                                    .font(.appSubheadlineSemi)
+                            }
+                            .foregroundStyle(sourceBadgeColor)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(sourceBadgeColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
                         }
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(sourceBadgeColor, in: RoundedRectangle(cornerRadius: 13))
+
+                        Link(destination: item.pageURL) {
+                            HStack(spacing: 6) {
+                                Text("Read more")
+                                    .font(.appSubheadlineSemi)
+                                Image(systemName: "arrow.up.right.square")
+                                    .font(.appFootnote)
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(sourceBadgeColor, in: RoundedRectangle(cornerRadius: 13))
+                        }
                     }
 
                     Spacer(minLength: 32)
@@ -114,7 +135,8 @@ struct LoreDetailSheet: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 16)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollContentBackground(.hidden)
     }
 }

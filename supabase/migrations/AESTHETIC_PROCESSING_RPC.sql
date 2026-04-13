@@ -26,6 +26,9 @@ DECLARE
   v_building_profile JSONB;
   v_style_archetype TEXT;
   v_style_score DOUBLE PRECISION;
+  v_prior_strength DOUBLE PRECISION := 0.1;  -- vectors are 0-1 scale; prior fades after ~2 events
+  v_prior_total DOUBLE PRECISION;
+  v_scored_events INT := 0;
 BEGIN
   -- Get or create profile
   SELECT * INTO v_profile
@@ -77,19 +80,23 @@ BEGIN
     v_events_processed := v_events_processed + 1;
     v_event_uuids := array_append(v_event_uuids, v_events.event_uuid);
 
-    -- Extract building aesthetic profile if available
-    v_building_profile := v_events.building_aesthetic_profile;
+    -- Extract building aesthetic profile — prefer building_aesthetic_profile, fall back to aesthetic_vector
+    v_building_profile := COALESCE(v_events.building_aesthetic_profile, v_events.aesthetic_vector);
 
     IF v_building_profile IS NOT NULL THEN
+      v_scored_events := v_scored_events + 1;
       -- Process each archetype from building profile
       FOR v_archetype IN SELECT unnest(v_core_archetypes) LOOP
         v_style_archetype := v_archetype;
 
         -- SUBTYPE MAPPING: infrastructuralist → industrialist, naturalist → vernacularist
+        -- Also handle 'pop culturalist' (space) as alias for 'pop_culturalist' (underscore)
         IF v_building_profile ? 'infrastructuralist' AND v_archetype = 'industrialist' THEN
           v_style_score := COALESCE((v_building_profile->>'infrastructuralist')::DOUBLE PRECISION, 0);
         ELSIF v_building_profile ? 'naturalist' AND v_archetype = 'vernacularist' THEN
           v_style_score := COALESCE((v_building_profile->>'naturalist')::DOUBLE PRECISION, 0);
+        ELSIF v_archetype = 'pop_culturalist' AND v_building_profile ? 'pop culturalist' THEN
+          v_style_score := COALESCE((v_building_profile->>'pop culturalist')::DOUBLE PRECISION, 0);
         ELSE
           v_style_score := COALESCE((v_building_profile->>v_archetype)::DOUBLE PRECISION, 0);
         END IF;
@@ -116,15 +123,18 @@ BEGIN
     v_total_weight := v_total_weight + COALESCE((v_raw_scores->>v_archetype)::DOUBLE PRECISION, 0);
   END LOOP;
 
-  -- Normalize scores (0-100 scale)
+  -- Bayesian prior: 9 points per archetype (81 total) prevents early spikes from dominating
+  v_prior_total := array_length(v_core_archetypes, 1) * v_prior_strength;
+
+  -- Normalize scores (0-100 scale) with smoothing prior
   v_normalized_scores := '{}'::jsonb;
   IF v_total_weight > 0 THEN
     FOR v_archetype IN SELECT unnest(v_core_archetypes) LOOP
-      v_score := COALESCE((v_raw_scores->>v_archetype)::DOUBLE PRECISION, 0);
+      v_score := COALESCE((v_raw_scores->>v_archetype)::DOUBLE PRECISION, 0) + v_prior_strength;
       v_normalized_scores := jsonb_set(
         v_normalized_scores,
         ARRAY[v_archetype],
-        to_jsonb(ROUND((v_score / v_total_weight * 100)::numeric, 2))
+        to_jsonb(ROUND(((v_score / (v_total_weight + v_prior_total)) * 100)::numeric, 2))
       );
     END LOOP;
   ELSE
@@ -134,8 +144,8 @@ BEGIN
     END LOOP;
   END IF;
 
-  -- Calculate confidence (simple version: min(95, 10 + events_count * 1.5))
-  v_confidence := LEAST(95, 10 + (COALESCE(v_profile.total_events_processed, 0) + v_events_processed) * 1.5);
+  -- Confidence based only on events that had vector data (ghost events excluded)
+  v_confidence := LEAST(95, 10 + (COALESCE(v_profile.total_events_processed, 0) + v_scored_events) * 1.5);
 
   -- Update profile
   UPDATE user_aesthetic_profiles

@@ -90,14 +90,14 @@ struct OnboardingCarouselView: View {
             // Icon + title row
             HStack(spacing: 12) {
                 Image(systemName: mark.icon)
-                    .font(.title2.bold())
+                    .font(.appTitle2.bold())
                     .foregroundStyle(AppColors.accent)
                     .frame(width: 44, height: 44)
                     .background(AppColors.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(mark.title)
-                        .font(.headline.bold())
+                        .font(.appHeadline.bold())
                     // Step dots
                     HStack(spacing: 5) {
                         ForEach(0..<coachMarks.count, id: \.self) { i in
@@ -112,7 +112,7 @@ struct OnboardingCarouselView: View {
             }
 
             Text(mark.body)
-                .font(.subheadline)
+                .font(.appSubheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -122,9 +122,9 @@ struct OnboardingCarouselView: View {
                     Button(action: { showQuiz = true }) {
                         HStack(spacing: 6) {
                             Image(systemName: "star.fill")
-                                .font(.caption.bold())
+                                .font(.appCaptionBold)
                             Text("Find My Aesthetic  +150 XP")
-                                .font(.subheadline.bold())
+                                .font(.appSubheadlineBold)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
@@ -134,7 +134,7 @@ struct OnboardingCarouselView: View {
 
                     Button(action: dismiss) {
                         Text("Skip for now")
-                            .font(.subheadline)
+                            .font(.appSubheadline)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
@@ -144,7 +144,7 @@ struct OnboardingCarouselView: View {
                 HStack(spacing: 12) {
                     Button(action: dismiss) {
                         Text("Skip")
-                            .font(.subheadline)
+                            .font(.appSubheadline)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
@@ -152,7 +152,7 @@ struct OnboardingCarouselView: View {
                     }
                     Button(action: advance) {
                         Text("Next")
-                            .font(.subheadline.bold())
+                            .font(.appSubheadlineBold)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                             .background(AppColors.accent, in: Capsule())

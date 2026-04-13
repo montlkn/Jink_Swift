@@ -71,7 +71,7 @@ struct ListDetailView: View {
                 HStack(spacing: 16) {
                     Button(action: { showAddBuilding = true }) {
                         Image(systemName: "plus.circle")
-                            .font(.system(size: 20))
+                            .font(.appBodyMD)
                             .foregroundStyle(AppColors.accent)
                     }
                 }
@@ -96,7 +96,7 @@ struct ListDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("SUBJECT")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.appCaptionBold)
                     .foregroundStyle(AppColors.accent)
                     .tracking(1)
                 
@@ -104,7 +104,7 @@ struct ListDetailView: View {
                 
                 Button(action: toggleEditing) {
                     Text(isEditing ? "DONE" : "EDIT")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.appCaptionBold)
                         .foregroundStyle(isEditing ? AppColors.accent : .primary)
                         .tracking(1)
                         .padding(.horizontal, 8)
@@ -119,19 +119,19 @@ struct ListDetailView: View {
 
             if isEditing {
                 TextField("List name", text: $editName)
-                    .font(.system(size: 24, weight: .bold, design: .monospaced))
+                    .font(.appMonospacedCaption(size: 24, weight: .bold))
                 
                 TextField("Tagline", text: $editTagline)
-                    .font(.system(size: 16, design: .monospaced))
+                    .font(.appMonospacedCaption(size: 16))
                     .foregroundStyle(.secondary)
                     .italic()
             } else {
                 Text(list?.name ?? "")
-                    .font(.system(size: 24, weight: .bold, design: .monospaced))
+                    .font(.appMonospacedCaption(size: 24, weight: .bold))
 
                 if !(list?.tagline.isEmpty ?? true) {
                     Text("\"\(list?.tagline ?? "")\"")
-                        .font(.system(size: 16, design: .monospaced))
+                        .font(.appMonospacedCaption(size: 16))
                         .foregroundStyle(.secondary)
                         .italic()
                 }
@@ -140,7 +140,7 @@ struct ListDetailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Text("\(list?.buildings.count ?? 0) Buildings")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.appFootnoteBold)
                         .tracking(1)
                 }
                 .padding(.top, 8)
@@ -148,12 +148,12 @@ struct ListDetailView: View {
 
                 if isEditing {
                     TextField("Description", text: $editMood, axis: .vertical)
-                        .font(.system(size: 14, design: .monospaced))
+                        .font(.appMonospacedCaption(size: 14))
                         .foregroundStyle(.secondary)
                         .lineLimit(3...6)
                 } else if !(list?.mood.isEmpty ?? true) {
                     Text(list?.mood ?? "")
-                        .font(.system(size: 14, design: .monospaced))
+                        .font(.appMonospacedCaption(size: 14))
                         .foregroundStyle(.secondary)
                         .lineSpacing(4)
                 }
@@ -171,23 +171,23 @@ struct ListDetailView: View {
     private var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "building.2")
-                .font(.system(size: 48))
+                .font(.appNumericMD)
                 .foregroundStyle(.secondary)
             
             Text("NO BUILDINGS YET")
-                .font(.system(size: 16, weight: .bold))
+                .font(.appCalloutBold)
                 .tracking(1)
             
             Text("Tap + to add buildings to this list")
-                .font(.subheadline)
+                .font(.appSubheadline)
                 .foregroundStyle(.secondary)
 
             Button(action: { showAddBuilding = true }) {
                     HStack(spacing: 8) {
                         Image(systemName: "plus")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.appFootnoteBold)
                         Text("ADD BUILDING")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.appFootnoteBold)
                             .tracking(1)
                     }
                     .foregroundStyle(.white)
@@ -284,11 +284,11 @@ struct ListBuildingCard: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(building.name)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.appSubheadlineBold)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(building.address)
-                    .font(.system(size: 12))
+                    .font(.appCaption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -361,7 +361,7 @@ struct AddBuildingSheet: View {
                     Spacer()
                     VStack(spacing: 8) {
                         Image(systemName: "building.2")
-                            .font(.largeTitle)
+                            .font(.appLargeTitle)
                             .foregroundStyle(.secondary)
                         Text("No results for \"\(query)\"")
                             .foregroundStyle(.secondary)
@@ -376,7 +376,7 @@ struct AddBuildingSheet: View {
                             if !suggestions.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text("SUGGESTED FOR THIS LIST")
-                                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                        .font(.appMonospacedCaption(size: 11, weight: .bold))
                                         .foregroundStyle(.secondary)
                                         .padding(.horizontal)
                                         .padding(.top, 16)
@@ -389,12 +389,12 @@ struct AddBuildingSheet: View {
                                             HStack(spacing: 12) {
                                                 VStack(alignment: .leading, spacing: 3) {
                                                     Text(building.name)
-                                                        .font(.subheadline.bold())
+                                                        .font(.appSubheadlineBold)
                                                         .foregroundStyle(.primary)
                                                         .lineLimit(1)
                                                     if !building.address.isEmpty {
                                                         Text(building.address)
-                                                            .font(.caption)
+                                                            .font(.appCaption)
                                                             .foregroundStyle(.secondary)
                                                             .lineLimit(1)
                                                     }
@@ -458,12 +458,12 @@ struct AddBuildingSheet: View {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(building.name)
-                                    .font(.subheadline.bold())
+                                    .font(.appSubheadlineBold)
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                                 if !building.address.isEmpty {
                                     Text(building.address)
-                                        .font(.caption)
+                                        .font(.appCaption)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                 }

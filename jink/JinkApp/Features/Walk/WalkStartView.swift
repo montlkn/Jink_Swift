@@ -62,32 +62,31 @@ struct WalkStartView: View {
                 VStack(spacing: 0) {
 
                     // ── Header: XP level orb (tappable) + map placeholder ──
+                    let prog = getProgressToNextLevel(xp)
+                    let tierCol = getTierColor(prog.currentTier)
+
                     HStack(alignment: .center) {
-                        // XP Orb — clean circle with colored ring, tap opens detail
-                        let prog = getProgressToNextLevel(xp)
-                        let tierCol = getTierColor(prog.currentTier)
-                        Button { showXPDetail = true } label: {
+                        // XP Orb — tap to expand inline banner
+                        Button {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
+                                showXPDetail.toggle()
+                            }
+                        } label: {
                             ZStack {
-                                // Base circle (neutral)
                                 Circle()
                                     .fill(Color(.systemGray6))
                                     .frame(width: 56, height: 56)
-                                // Progress ring
                                 Circle()
                                     .trim(from: 0, to: CGFloat(prog.progressPercent / 100))
                                     .stroke(tierCol.opacity(0.3 + 0.7 * (prog.progressPercent / 100)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
                                     .frame(width: 54, height: 54)
                                     .rotationEffect(.degrees(-90))
-                                // Background ring track
                                 Circle()
                                     .stroke(tierCol.opacity(0.15), lineWidth: 3)
                                     .frame(width: 54, height: 54)
-                                // Level number
-                                VStack(spacing: 0) {
-                                    Text("\(prog.currentLevel)")
-                                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                                        .foregroundStyle(Color(.label))
-                                }
+                                Text("\(prog.currentLevel)")
+                                    .font(.appTitle4)
+                                    .foregroundStyle(Color(.label))
                             }
                             .frame(width: 56, height: 56)
                         }
@@ -96,7 +95,7 @@ struct WalkStartView: View {
                         Spacer()
 
                         Text(xpMultiplierString)
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .font(.appFootnoteBold)
                             .foregroundStyle(.white)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
@@ -113,7 +112,7 @@ struct WalkStartView: View {
                                     .fill(Color(.systemGray5))
                                     .frame(width: 56, height: 56)
                                 Image(systemName: "map.fill")
-                                    .font(.system(size: 20))
+                                    .font(.appBodyMD)
                                     .foregroundStyle(AppColors.accent)
                             }
                         }
@@ -122,13 +121,21 @@ struct WalkStartView: View {
                     .padding(.horizontal, 24)
                     .padding(.top, 16)
 
+                    // XP detail banner — expands below header on tap
+                    if showXPDetail {
+                        XPBanner(xp: xp, streakCount: streakCount)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 10)
+                            .transition(.scale(scale: 0.95, anchor: .topLeading).combined(with: .opacity))
+                    }
+
                     Spacer()
 
                     // ── Time row: − number + ──
                     HStack(alignment: .center, spacing: 0) {
                         Button { adjustTime(-1) } label: {
                             Text("−")
-                                .font(.system(size: 44, weight: .ultraLight))
+                                .font(.appNumericXS)
                                 .foregroundStyle(.primary)
                                 .opacity(0.5)
                                 .frame(width: 52, height: 64)
@@ -136,7 +143,7 @@ struct WalkStartView: View {
                         .buttonStyle(.plain)
 
                         Text("\(Int(time))")
-                            .font(.system(size: 88, weight: .heavy))
+                            .font(.appHero)
                             .foregroundStyle(xpBonusColor)
                             .monospacedDigit()
                             .contentTransition(.numericText())
@@ -146,7 +153,7 @@ struct WalkStartView: View {
 
                         Button { adjustTime(1) } label: {
                             Text("+")
-                                .font(.system(size: 44, weight: .ultraLight))
+                                .font(.appNumericXS)
                                 .foregroundStyle(.primary)
                                 .opacity(0.5)
                                 .frame(width: 52, height: 64)
@@ -155,7 +162,7 @@ struct WalkStartView: View {
                     }
 
                     Text("MIN")
-                        .font(.caption.bold())
+                        .font(.appCaptionBold)
                         .foregroundStyle(.secondary)
                         .kerning(4)
                         .padding(.bottom, 12)
@@ -210,11 +217,6 @@ struct WalkStartView: View {
                 }
                 loadXP()
                 loadProfile()
-            }
-            .sheet(isPresented: $showXPDetail) {
-                XPDetailSheet(xp: xp, level: level, streakCount: streakCount)
-                    .presentationDetents([.height(190)])
-                    .presentationDragIndicator(.hidden)
             }
             .sheet(isPresented: $showExplore) {
                 ExploreView()
@@ -299,66 +301,41 @@ struct WalkStartView: View {
     }
 }
 
-// MARK: - XP Detail Sheet
+// MARK: - XP Banner (inline pop-out)
 
-struct XPDetailSheet: View {
+struct XPBanner: View {
     let xp: Int
-    let level: Int
     let streakCount: Int
 
     private var progress: XPProgress { getProgressToNextLevel(xp) }
     private var tierColor: Color { getTierColor(progress.currentTier) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Handle
-            Capsule()
-                .fill(Color(.systemGray4))
-                .frame(width: 36, height: 4)
-                .padding(.top, 10)
-                .padding(.bottom, 14)
-
-            // Row: level orb | title + tier | XP count
-            HStack(spacing: 16) {
-                // Mini level ring
-                ZStack {
-                    Circle().fill(Color(.systemGray6)).frame(width: 44, height: 44)
-                    Circle()
-                        .trim(from: 0, to: CGFloat(progress.progressPercent / 100))
-                        .stroke(tierColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .frame(width: 42, height: 42)
-                        .rotationEffect(.degrees(-90))
-                    Circle().stroke(tierColor.opacity(0.15), lineWidth: 3).frame(width: 42, height: 42)
-                    Text("\(progress.currentLevel)")
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundStyle(.primary)
-                }
-
-                // Title + tier
+        VStack(spacing: 10) {
+            // Title + tier | XP count
+            HStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(progress.currentTitle.uppercased())
-                        .font(.system(size: 16, weight: .black))
+                        .font(.appHeadlineSM)
                         .foregroundStyle(tierColor)
                         .kerning(0.5)
                     Text(progress.currentTier.uppercased())
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.appMicroBold)
                         .foregroundStyle(.secondary)
                         .kerning(1.5)
                 }
 
                 Spacer()
 
-                // XP
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("\(progress.xpInLevel)")
-                        .font(.system(size: 20, weight: .bold).monospacedDigit())
+                        .font(.appTitle4)
                         .foregroundStyle(tierColor)
                     Text("/ \(progress.xpNeeded) XP")
-                        .font(.system(size: 10))
+                        .font(.appMicro)
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 20)
 
             // Progress bar
             GeometryReader { geo in
@@ -370,35 +347,29 @@ struct XPDetailSheet: View {
                 }
             }
             .frame(height: 4)
-            .padding(.horizontal, 20)
-            .padding(.top, 14)
 
-            // Hint & Streak
+            // Streak + XP to next rank
             HStack {
                 HStack(spacing: 4) {
-                    Image(systemName: "flame.fill")
-                        .foregroundStyle(AppColors.daily)
-                    let multiplier = min(1.0 + (Double(streakCount) * 0.1), 2.5)
+                    Image(systemName: "flame.fill").foregroundStyle(AppColors.daily)
+                    let multiplier = min(1.0 + Double(streakCount) * 0.1, 2.5)
                     Text("\(streakCount) DAY STREAK  |  \(String(format: "%.1f", multiplier))X XP")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.appMicroBold)
                         .foregroundStyle(AppColors.daily)
                         .kerning(0.5)
                 }
                 .opacity(streakCount > 0 ? 1 : 0.4)
-
                 Spacer()
-                
                 Text("\(progress.xpNeeded - progress.xpInLevel) XP TO NEXT RANK")
-                    .font(.system(size: 9))
+                    .font(.appNano)
                     .foregroundStyle(.secondary)
                     .kerning(0.5)
                     .italic()
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 6)
-            .padding(.bottom, 20)
         }
-        .frame(maxWidth: .infinity)
+        .padding(16)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+        .shadow(color: tierColor.opacity(0.12), radius: 8, y: 4)
     }
 }
 
@@ -428,7 +399,7 @@ struct NewAllToggle: View {
                         .opacity(includeVisited ? 0.9 : 0.32)
                         .fontWeight(includeVisited ? .bold : .regular)
                 }
-                .font(.system(size: 13, weight: .semibold))
+                .font(.appFootnoteBold)
                 .kerning(2.5)
                 .foregroundStyle(.primary)
 

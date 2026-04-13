@@ -30,6 +30,8 @@ final class QuizViewModel {
     var isLoading = false
     var isSubmitting = false
     var isDone = false
+    var isAllDone = false
+    var isFirstTimeUser = false
     var errorMessage: String? = nil
     var isFirstQuizSubmission = false
 
@@ -53,8 +55,42 @@ final class QuizViewModel {
                 .order("question_order", ascending: true)
                 .execute()
                 .value
-            questions = fetched
-            restoreSavedProgress()
+
+            struct ResponseRow: Decodable {
+                let questionId: String
+                enum CodingKeys: String, CodingKey { case questionId = "question_id" }
+            }
+            let pastResponses: [ResponseRow] = try await SupabaseService.shared.client
+                .from("quiz_responses")
+                .select("question_id")
+                .eq("user_id", value: userId)
+                .execute()
+                .value
+
+            let answeredIds = Set(pastResponses.map(\.questionId))
+            isFirstTimeUser = answeredIds.isEmpty
+
+            let unanswered = fetched.filter { !answeredIds.contains($0.id) }
+
+            if unanswered.isEmpty {
+                isAllDone = true
+                questions = []
+            } else {
+                isAllDone = false
+                var textQuestions = unanswered.filter { q in !q.options.contains(where: { $0.imageUrl != nil }) }.shuffled()
+                var imageQuestions = unanswered.filter { q in q.options.contains(where: { $0.imageUrl != nil }) }.shuffled()
+                
+                var selected: [QuizQuestion] = []
+                if let textQ = textQuestions.popLast() { selected.append(textQ) }
+                while selected.count < 6, let imgQ = imageQuestions.popLast() { selected.append(imgQ) }
+                while selected.count < 6, let textQ = textQuestions.popLast() { selected.append(textQ) }
+                
+                questions = selected.shuffled()
+                currentIndex = 0
+                responses = []
+                selectedOptionId = nil
+                clearSavedProgress()
+            }
             questionStartTime = Date()
         } catch {
             errorMessage = error.userMessage
@@ -75,6 +111,15 @@ final class QuizViewModel {
         } else {
             responses.append((questionId: question.id, optionId: optionId, timeMs: timeMs))
         }
+        if currentIndex < questions.count - 1 {
+            currentIndex += 1
+            selectedOptionId = nil
+            questionStartTime = Date()
+        }
+        saveProgress()
+    }
+
+    func skip() {
         if currentIndex < questions.count - 1 {
             currentIndex += 1
             selectedOptionId = nil

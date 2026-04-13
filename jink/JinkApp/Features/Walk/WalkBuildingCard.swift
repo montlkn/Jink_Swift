@@ -8,20 +8,20 @@ struct WalkBuildingCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Next Stop")
-                .font(.caption.bold())
+                .font(.appCaptionBold)
                 .foregroundStyle(.secondary)
                 .kerning(1)
                 .textCase(.uppercase)
 
             Text(vm.currentStop?.displayName ?? "Generating your route…")
-                .font(.title3.bold())
+                .font(.appTitle3.bold())
                 .lineLimit(2)
 
             // Style tag — wraps to second line instead of truncating
             if let style = vm.currentStop?.style {
                 HStack(spacing: 8) {
                     Text(style.uppercased())
-                        .font(.caption2.bold())
+                        .font(.appCaption2Bold)
                         .foregroundStyle(AppColors.accent)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -30,7 +30,7 @@ struct WalkBuildingCard: View {
 
                     if let matched = vm.currentStop?.matchedAesthetic {
                         Text("\(matched.uppercased()) MATCH")
-                            .font(.caption2.bold())
+                            .font(.appCaption2Bold)
                             .foregroundStyle(.white)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
@@ -39,7 +39,7 @@ struct WalkBuildingCard: View {
                 }
             } else if let matched = vm.currentStop?.matchedAesthetic {
                 Text("\(matched.uppercased()) MATCH")
-                    .font(.caption2.bold())
+                    .font(.appCaption2Bold)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -49,13 +49,13 @@ struct WalkBuildingCard: View {
             // Gemini Insight Block (One sentence)
             if vm.isFetchingInsight {
                 Text("Analyzing architecture...")
-                    .font(.caption)
+                    .font(.appCaption)
                     .foregroundStyle(.secondary)
                     .italic()
                     .padding(.vertical, 2)
             } else if let insight = vm.currentStopInsight {
                 Text("\(insight)")
-                    .font(.caption.italic())
+                    .font(.appCaption.italic())
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .padding(.vertical, 2)
@@ -66,9 +66,9 @@ struct WalkBuildingCard: View {
                 let isTooFar = dist > 80_467 // > ~50 miles
                 HStack(spacing: 4) {
                     Image(systemName: isTooFar ? "exclamationmark.triangle.fill" : "location.fill")
-                        .font(.caption2)
+                        .font(.appCaption2)
                     Text(isTooFar ? "Not near route — use for testing" : "\(vm.distanceString) · \(vm.etaString)")
-                        .font(.caption.bold())
+                        .font(.appCaptionBold)
                 }
                 .foregroundStyle(isTooFar ? .orange : AppColors.accent)
                 .padding(.horizontal, 10)

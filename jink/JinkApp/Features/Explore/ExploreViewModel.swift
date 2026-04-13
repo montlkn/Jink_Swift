@@ -24,15 +24,19 @@ final class ExploreViewModel {
     // Lore layer
     var loreItems: [LoreItem] = []
     var loreEvents: [LoreEvent] = []
+    var plaques: [PlaqueMark] = []
     var showWikipedia = false
     var showLoreEvents = false
+    var showPlaques = false
 
     func loadLoreItems(near coord: CLLocationCoordinate2D) async {
-        guard (showWikipedia || showLoreEvents), searchResults.isEmpty else { return }
+        guard showWikipedia || showLoreEvents || showPlaques else { return }
         async let wikipedia = LoreService.shared.fetchLoreItems(near: coord)
-        async let events = LoreService.shared.fetchLoreEvents(near: coord)
-        if showWikipedia { loreItems = await wikipedia } else { _ = await wikipedia }
-        if showLoreEvents { loreEvents = await events } else { _ = await events }
+        async let events   = LoreService.shared.fetchLoreEvents(near: coord)
+        async let plaquesFetch = LoreService.shared.fetchPlaques(near: coord)
+        if showWikipedia   { loreItems = await wikipedia }     else { _ = await wikipedia }
+        if showLoreEvents  { loreEvents = await events }       else { _ = await events }
+        if showPlaques     { plaques = await plaquesFetch }    else { _ = await plaquesFetch }
     }
 
     func load(near coordinate: CLLocationCoordinate2D, userId: String? = nil) async {
@@ -40,6 +44,12 @@ final class ExploreViewModel {
         defer { isLoading = false }
         loadCenter = coordinate
         searchResults = [] // Clear search results when just browsing
+
+        // Pre-populate from in-memory cache for instant map render
+        let cached = GPSGridCacheService.shared.allBuildings
+        if !cached.isEmpty {
+            buildings = cached
+        }
 
         // Run profile fetch and building fetch in parallel
         async let profileFetch: Void = {
@@ -51,7 +61,7 @@ final class ExploreViewModel {
                 "lat": .double(coordinate.latitude),
                 "lng": .double(coordinate.longitude),
                 "radius_km": .double(2.0),
-                "max_results": .integer(250)
+                "max_results": .integer(150)
             ]
             
             struct BuildingRow: Decodable {
@@ -185,11 +195,11 @@ final class ExploreViewModel {
     // MARK: - Quick Search (suggestions dropdown, name-only, no Gemini)
 
     func quickSearch(query: String) async {
-        guard query.count >= 2 else { searchSuggestions = []; return }
+        guard query.count >= 3 else { searchSuggestions = []; return }
         let pattern = "%\(query)%"
         guard let results: [Building] = try? await SupabaseService.shared.buildingsClient!
             .from("buildings_full_merge_scanning")
-            .select("bin, building_name, address, geocoded_lat, geocoded_lng, primary_aesthetic, style, normalized_profile, architect")
+            .select("bin, building_name, address, geocoded_lat, geocoded_lng, primary_aesthetic, style")
             .or("building_name.ilike.\(pattern),address.ilike.\(pattern),architect.ilike.\(pattern),style.ilike.\(pattern)")
             .not("geocoded_lat", operator: .is, value: AnyJSON.null)
             .limit(6)
@@ -348,7 +358,7 @@ final class ExploreViewModel {
                     }
                     // Building type filter
                     if !buildingTypes.isEmpty {
-                        let bType = (bld.type ?? "").lowercased()
+                        let bType = (bld.use ?? "").lowercased()
                         if !buildingTypes.contains(where: { bType.contains($0) || $0.contains(bType) }) { return false }
                     }
                     return true

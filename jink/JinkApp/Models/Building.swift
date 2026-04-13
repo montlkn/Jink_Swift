@@ -16,7 +16,6 @@ struct Building: Identifiable, Codable {
     // Additional fields from schema
     let materials: String?
     let use: String?
-    let type: String?
     let landmark: String?
     let historicDistrict: String?
     let borough: String?
@@ -119,10 +118,7 @@ struct Building: Identifiable, Codable {
         
         self.materials = try? container.decodeIfPresent(String.self, forKey: .materials)
         
-        // Both use and type map to building_type
-        let bType = try? container.decodeIfPresent(String.self, forKey: .buildingType)
-        self.use = bType
-        self.type = bType
+        self.use = try? container.decodeIfPresent(String.self, forKey: .buildingType)
         
         self.landmark = try? container.decodeIfPresent(String.self, forKey: .landmark)
         self.historicDistrict = try? container.decodeIfPresent(String.self, forKey: .historicDistrict)
@@ -180,13 +176,13 @@ struct Building: Identifiable, Codable {
             bin: cleanBin, bbl: cleanBbl, name: name, address: address,
             architect: architect, yearBuilt: yearBuilt, style: style, description: storytelling,
             aestheticProfile: aestheticProfile, latitude: latitude, longitude: longitude,
-            materials: materials, use: nil, type: nil, landmark: nil,
+            materials: materials, use: nil, landmark: nil,
             historicDistrict: nil, borough: nil, primaryAesthetic: primaryAesthetic, secondaryAesthetic: secondaryAesthetic,
             heroImageUrl: nil
         )
     }
 
-    nonisolated private init(bin: String, bbl: String?, name: String?, address: String?, architect: String?, yearBuilt: String?, style: String?, description: String?, aestheticProfile: AestheticProfile?, latitude: Double?, longitude: Double?, materials: String?, use: String?, type: String?, landmark: String?, historicDistrict: String?, borough: String?, primaryAesthetic: String?, secondaryAesthetic: String?, heroImageUrl: String?) {
+    nonisolated private init(bin: String, bbl: String?, name: String?, address: String?, architect: String?, yearBuilt: String?, style: String?, description: String?, aestheticProfile: AestheticProfile?, latitude: Double?, longitude: Double?, materials: String?, use: String?, landmark: String?, historicDistrict: String?, borough: String?, primaryAesthetic: String?, secondaryAesthetic: String?, heroImageUrl: String?) {
         self.bin = bin
         self.bbl = bbl
         self.name = name
@@ -200,7 +196,6 @@ struct Building: Identifiable, Codable {
         self.longitude = longitude
         self.materials = materials
         self.use = use
-        self.type = type
         self.landmark = landmark
         self.historicDistrict = historicDistrict
         self.borough = borough

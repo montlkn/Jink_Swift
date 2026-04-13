@@ -15,7 +15,7 @@ struct ListsView: View {
             VStack(spacing: 0) {
                 if editMode {
                     Text("SELECT TO DELETE")
-                        .font(.caption.bold())
+                        .font(.appCaptionBold)
                         .foregroundStyle(AppColors.accent)
                         .tracking(1)
                         .padding(.vertical, 8)
@@ -54,7 +54,7 @@ struct ListsView: View {
                         Spacer()
                         Button(action: { vm.showCreateSheet = true }) {
                             Image(systemName: "plus")
-                                .font(.system(size: 24, weight: .bold))
+                                .font(.appTitle2)
                                 .foregroundStyle(.white)
                                 .frame(width: 56, height: 56)
                                 .background(AppColors.accent)
@@ -92,22 +92,22 @@ struct ListsView: View {
     private var emptyState: some View {
         VStack(spacing: 16) {
             Image(systemName: "albums")
-                .font(.system(size: 48))
+                .font(.appNumericMD)
                 .foregroundStyle(.secondary)
             
             Text("NO LISTS YET")
-                .font(.headline)
+                .font(.appHeadline)
             
             Text("Create your first list")
-                .font(.subheadline)
+                .font(.appSubheadline)
                 .foregroundStyle(.secondary)
             
             Button(action: { vm.showCreateSheet = true }) {
                 HStack(spacing: 8) {
                     Image(systemName: "plus")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.appFootnoteBold)
                     Text("CREATE LIST")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.appFootnoteBold)
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 24)
@@ -153,12 +153,12 @@ struct ListCardView: View {
             ZStack(alignment: .topTrailing) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(list.name)
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.appCalloutBold)
                         .foregroundStyle(.primary)
                         .lineLimit(2)
 
                     Text(list.tagline.isEmpty ? "No description" : list.tagline)
-                        .font(.system(size: 13))
+                        .font(.appFootnote)
                         .italic()
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -167,11 +167,11 @@ struct ListCardView: View {
 
                     HStack {
                         Text("\(list.buildings.count) ENTRIES")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .font(.appMonospacedCaption(size: 10, weight: .bold))
                             .foregroundStyle(.tertiary)
                         Spacer()
                         Image(systemName: "arrow.right")
-                            .font(.caption2.bold())
+                            .font(.appCaption2Bold)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -222,7 +222,7 @@ struct CreateListSheet: View {
                 VStack(spacing: 24) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("LIST DETAILS")
-                            .font(.caption.bold())
+                            .font(.appCaptionBold)
                             .foregroundStyle(AppColors.accent)
                             .padding(.horizontal, 20)
                         
@@ -247,7 +247,7 @@ struct CreateListSheet: View {
                         dismiss()
                     }) {
                         Text("CREATE LIST")
-                            .font(.headline)
+                            .font(.appHeadline)
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 16)
@@ -278,19 +278,19 @@ struct TacticalField: View {
     var body: some View {
         HStack(alignment: isMultiline ? .top : .center, spacing: 16) {
             Text(label)
-                .font(.system(size: 10, weight: .bold))
+                .font(.appMicroBold)
                 .foregroundStyle(.secondary)
                 .frame(width: 80, alignment: .leading)
                 .padding(.top, isMultiline ? 12 : 0)
             
             if isMultiline {
                 TextField(placeholder, text: $text, axis: .vertical)
-                    .font(.system(size: 14, design: .monospaced))
+                    .font(.appMonospacedCaption(size: 14))
                     .lineLimit(3...5)
                     .padding(.vertical, 12)
             } else {
                 TextField(placeholder, text: $text)
-                    .font(.system(size: 14, design: .monospaced))
+                    .font(.appMonospacedCaption(size: 14))
                     .frame(height: 44)
             }
         }

@@ -30,7 +30,7 @@ struct PassportView: View {
                                     showSignOutConfirm = true
                                 } label: {
                                     Image(systemName: "rectangle.portrait.and.arrow.right")
-                                        .font(.system(size: 16, weight: .semibold))
+                                        .font(.appCalloutSemi)
                                         .foregroundStyle(.secondary)
                                         .frame(width: 36, height: 36)
                                         .background(Color(.systemGray5), in: Circle())
@@ -56,17 +56,17 @@ struct PassportView: View {
                             if vm.scanCount == 0 && vm.walkSummaries.isEmpty {
                                 VStack(spacing: 16) {
                                     Text("Your passport is empty.")
-                                        .font(.system(size: 18, weight: .bold, design: .serif))
+                                        .font(.appTitle5)
                                         .multilineTextAlignment(.center)
                                     Text("Scan your first building to claim it.")
-                                        .font(.subheadline)
+                                        .font(.appSubheadline)
                                         .foregroundStyle(.secondary)
                                         .multilineTextAlignment(.center)
                                     Button {
                                         appState.requestedTab = "scan"
                                     } label: {
                                         Label("Open Scanner", systemImage: "camera.viewfinder")
-                                            .font(.system(size: 15, weight: .semibold))
+                                            .font(.appSubheadlineSemi)
                                             .foregroundStyle(.white)
                                             .padding(.horizontal, 24)
                                             .padding(.vertical, 12)
@@ -99,12 +99,12 @@ struct PassportView: View {
                                         StatStripItem(icon: "trophy.fill", text: "\(vm.achievementCount) Achievements", color: AppColors.passport.achievement)
                                     }
                                     .buttonStyle(.plain)
-                                    NavigationLink(destination: TourSelectView()) {
-                                        StatStripItem(icon: "map.fill", text: "Tours", color: AppColors.accent)
-                                    }
-                                    .buttonStyle(.plain)
                                     NavigationLink(destination: ListsView()) {
                                         StatStripItem(icon: "list.bullet", text: "Lists", color: AppColors.accent)
+                                    }
+                                    .buttonStyle(.plain)
+                                    NavigationLink(destination: TourSelectView()) {
+                                        StatStripItem(icon: "map.fill", text: "Tours", color: AppColors.accent)
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -115,7 +115,7 @@ struct PassportView: View {
                             if !vm.walkSummaries.isEmpty {
                                 VStack(spacing: 10) {
                                     Text("PAST JINKS")
-                                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                                        .font(.appMonospacedCaption(size: 10, weight: .black))
                                         .foregroundStyle(.tertiary)
                                         .tracking(1.5)
                                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -131,7 +131,7 @@ struct PassportView: View {
                                                 // show all — expand state could be added later
                                             } label: {
                                                 Text("See all \(vm.walkSummaries.count) jinks ›")
-                                                    .font(.system(size: 13, weight: .semibold))
+                                                    .font(.appFootnoteBold)
                                                     .foregroundStyle(AppColors.accent)
                                                     .frame(maxWidth: .infinity, alignment: .leading)
                                             }
@@ -150,7 +150,7 @@ struct PassportView: View {
                             if !vm.contributions.isEmpty {
                                 VStack(spacing: 10) {
                                     Text("CONTRIBUTIONS")
-                                        .font(.system(size: 10, weight: .black, design: .monospaced))
+                                        .font(.appMonospacedCaption(size: 10, weight: .black))
                                         .foregroundStyle(.tertiary)
                                         .tracking(1.5)
                                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -184,10 +184,10 @@ struct PassportView: View {
                 } else {
                     VStack(spacing: 12) {
                         Text("No Passport Data")
-                            .font(.headline)
+                            .font(.appHeadline)
                         if let error = vm.errorMessage {
                             Text(error)
-                                .font(.caption)
+                                .font(.appCaption)
                                 .foregroundStyle(.red)
                         }
                         Button("Retry") {
@@ -209,6 +209,7 @@ struct PassportView: View {
             }
             .fullScreenCover(item: $selectedFeaturedBuilding) { building in
                 FeaturedLandmarkView(building: building)
+                    .environment(appState)
             }
             .refreshable {
                 if let userId = appState.currentUser?.id.uuidString {
@@ -237,8 +238,15 @@ struct PassportHeaderView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if let profile = vm.profile {
+                let passportNumber = "JNK-" + profile.id.replacingOccurrences(of: "-", with: "").prefix(6).uppercased()
+                Text(passportNumber)
+                    .font(.appMonospacedCaption(size: 11, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                    .kerning(1.5)
+            }
             Text("Passport")
-                .font(.system(size: 34, weight: .bold))
+                .font(.appLargeTitle)
 
             HStack(spacing: 16) {
                 Button(action: onScanTap) {
@@ -247,9 +255,9 @@ struct PassportHeaderView: View {
                             .fontWeight(.semibold)
                         Text("Scanned")
                         Image(systemName: "chevron.right")
-                            .font(.caption)
+                            .font(.appCaption)
                     }
-                    .font(.system(size: 16))
+                    .font(.appCallout)
                     .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
@@ -257,12 +265,12 @@ struct PassportHeaderView: View {
 if let profile = vm.profile, profile.streakCount > 0 {
                     HStack(spacing: 4) {
                         Image(systemName: "flame.fill")
-                            .font(.caption)
+                            .font(.appCaption)
                             .foregroundStyle(.orange)
                         Text("\(profile.streakCount)")
                             .fontWeight(.semibold)
                     }
-                    .font(.system(size: 16))
+                    .font(.appCallout)
                     .foregroundStyle(.secondary)
                 }
             }
@@ -274,7 +282,7 @@ if let profile = vm.profile, profile.streakCount > 0 {
                 VStack(alignment: .leading, spacing: 6) {
                     let title = levelConfig.title.isEmpty ? (profile.levelTitle ?? "") : levelConfig.title
                     Text("LVL \(progress.currentLevel)\(title.isEmpty ? "" : " · \(title.uppercased())")")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(.appMonospacedCaption(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
 
                     GeometryReader { geo in
@@ -291,7 +299,7 @@ if let profile = vm.profile, profile.streakCount > 0 {
                     .frame(maxWidth: 200)
 
                     Text("\(progress.xpNeeded - progress.xpInLevel) XP to Level \(progress.nextLevel)")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.appMonospacedCaption(size: 10))
                         .foregroundStyle(.tertiary)
                 }
                 .padding(.top, 2)
@@ -304,9 +312,35 @@ if let profile = vm.profile, profile.streakCount > 0 {
 }
 
 // MARK: - Scanned Buildings Sheet
+private let archetypeFilterNames = [
+    "Classicist", "Romantic", "Stylist", "Modernist", "Industrialist",
+    "Visionary", "Pop Culturalist", "Vernacularist", "Austerist"
+]
+
+/// Maps a raw style string (e.g. "Romanesque Revival") to an archetype name,
+/// mirroring the keyword logic in ExploreHelpers.archetypeColor(for:).
+private func styleToArchetype(_ style: String?) -> String? {
+    let s = style?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    guard !s.isEmpty else { return nil }
+    if s.contains("vernacular") || s.contains("local") || s.contains("rooted") || s.contains("colonial") || s.contains("revival") || s.contains("neighborhood") || s.contains("garden") { return "Vernacularist" }
+    if s.contains("classic") || s.contains("renaissance") || s.contains("beaux") || s.contains("greek") { return "Classicist" }
+    if s.contains("modern") || s.contains("international") { return "Modernist" }
+    if s.contains("brutalist") || s.contains("minimal") { return "Austerist" }
+    if s.contains("gothic") || s.contains("tudor") || s.contains("romantic") || s.contains("queen anne") { return "Romantic" }
+    if s.contains("deco") || s.contains("nouveau") { return "Stylist" }
+    if s.contains("industrial") || s.contains("factory") || s.contains("warehouse") { return "Industrialist" }
+    return nil
+}
+
 struct ScannedBuildingsSheet: View {
     let buildings: [ScannedBuilding]
     @State private var selectedBuilding: ScannedBuilding? = nil
+    @State private var selectedArchetype: String? = nil
+
+    private var filtered: [ScannedBuilding] {
+        guard let arch = selectedArchetype else { return buildings }
+        return buildings.filter { styleToArchetype($0.style) == arch }
+    }
 
     var body: some View {
         NavigationStack {
@@ -314,7 +348,7 @@ struct ScannedBuildingsSheet: View {
                 if buildings.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "building.2")
-                            .font(.largeTitle)
+                            .font(.appLargeTitle)
                             .foregroundStyle(.secondary)
                         Text("No scanned buildings yet")
                             .foregroundStyle(.secondary)
@@ -322,8 +356,28 @@ struct ScannedBuildingsSheet: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
+                        // Archetype filter pills
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                FilterPill(label: "All", isSelected: selectedArchetype == nil, color: .secondary) {
+                                    selectedArchetype = nil
+                                }
+                                ForEach(archetypeFilterNames, id: \.self) { arch in
+                                    FilterPill(
+                                        label: arch,
+                                        isSelected: selectedArchetype == arch,
+                                        color: AppColors.archetypeColor(for: arch)
+                                    ) {
+                                        selectedArchetype = selectedArchetype == arch ? nil : arch
+                                    }
+                                }
+                            }
+                            .padding(.horizontal)
+                            .padding(.vertical, 8)
+                        }
+
                         LazyVStack(spacing: 12) {
-                            ForEach(buildings) { building in
+                            ForEach(filtered) { building in
                                 Button {
                                     selectedBuilding = building
                                 } label: {
@@ -333,7 +387,7 @@ struct ScannedBuildingsSheet: View {
                             }
                         }
                         .padding(.horizontal)
-                        .padding(.top, 8)
+                        .padding(.top, 4)
                     }
                 }
             }
@@ -361,7 +415,7 @@ struct ScannedBuildingCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 // Line 1: Name or address
                 Text(building.displayName)
-                    .font(.subheadline.bold())
+                    .font(.appSubheadlineBold)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
@@ -369,13 +423,13 @@ struct ScannedBuildingCard: View {
                 let detail = [building.style, building.yearBuilt].compactMap { $0 }.joined(separator: " · ")
                 if !detail.isEmpty {
                     Text(detail)
-                        .font(.caption)
+                        .font(.appCaption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 } else if building.name != nil, let addr = building.address {
                     // If we have a name, show address as secondary info
                     Text(addr)
-                        .font(.caption)
+                        .font(.appCaption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -383,7 +437,7 @@ struct ScannedBuildingCard: View {
                 // Line 3: Date scanned
                 if let date = building.scannedAt {
                     Text("Scanned \(date.formatted(date: .abbreviated, time: .omitted))")
-                        .font(.caption2)
+                        .font(.appCaption2)
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -391,7 +445,7 @@ struct ScannedBuildingCard: View {
             Spacer()
 
             Image(systemName: "chevron.right")
-                .font(.caption)
+                .font(.appCaption)
                 .foregroundStyle(.tertiary)
         }
         .padding(12)
@@ -400,17 +454,22 @@ struct ScannedBuildingCard: View {
 
     @ViewBuilder
     private var thumbnailImage: some View {
-        let r2Url = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(building.bin)/0deg_40pitch.jpg")
-        let userUrl = building.photoUrl.flatMap(URL.init)
+        let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
+        let r2Pitch = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_40pitch.jpg")
+        let r2Flat  = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_0pitch.jpg")
+        
+        let userUrl: URL? = {
+            guard let urlStr = building.photoUrl else { return nil }
+            return URL(string: urlStr) ?? URL(string: urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
+        }()
+
+        // Priority: user scan photo → R2 40pitch → R2 0pitch → placeholder
         if let userUrl {
             AsyncImage(url: userUrl) { phase in
                 if let img = phase.image {
                     img.resizable().aspectRatio(contentMode: .fill)
                 } else if phase.error != nil {
-                    AsyncImage(url: r2Url) { p in
-                        if let img = p.image { img.resizable().aspectRatio(contentMode: .fill) }
-                        else { Rectangle().fill(Color(.systemGray5)).overlay(Image(systemName: "building.2").foregroundStyle(.secondary)) }
-                    }
+                    r2FallbackView(pitch: r2Pitch, flat: r2Flat)
                 } else {
                     Rectangle().fill(Color(.systemGray5)).overlay(ProgressView().scaleEffect(0.7))
                 }
@@ -418,17 +477,30 @@ struct ScannedBuildingCard: View {
             .frame(width: 64, height: 64)
             .clipShape(RoundedRectangle(cornerRadius: 10))
         } else {
-            AsyncImage(url: r2Url) { phase in
-                if let img = phase.image {
-                    img.resizable().aspectRatio(contentMode: .fill)
-                } else if phase.error != nil {
-                    Rectangle().fill(Color(.systemGray5)).overlay(Image(systemName: "building.2").foregroundStyle(.secondary))
-                } else {
-                    Rectangle().fill(Color(.systemGray5)).overlay(ProgressView().scaleEffect(0.7))
+            r2FallbackView(pitch: r2Pitch, flat: r2Flat)
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
+    @ViewBuilder
+    private func r2FallbackView(pitch: URL?, flat: URL?) -> some View {
+        AsyncImage(url: pitch) { phase in
+            if let img = phase.image {
+                img.resizable().aspectRatio(contentMode: .fill)
+            } else if phase.error != nil {
+                AsyncImage(url: flat) { p in
+                    if let img = p.image {
+                        img.resizable().aspectRatio(contentMode: .fill)
+                    } else if p.error != nil {
+                        Rectangle().fill(Color(.systemGray5)).overlay(Image(systemName: "building.2").foregroundStyle(.secondary))
+                    } else {
+                        Rectangle().fill(Color(.systemGray5)).overlay(ProgressView().scaleEffect(0.7))
+                    }
                 }
+            } else {
+                Rectangle().fill(Color(.systemGray5)).overlay(ProgressView().scaleEffect(0.7))
             }
-            .frame(width: 64, height: 64)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
         }
     }
 }
@@ -481,7 +553,7 @@ struct DailyFeaturedCard: View {
                                 image2.resizable().scaledToFill()
                             } else {
                                 Color(hex: "#0A0A0C")
-                                    .overlay(Image(systemName: "building.columns").font(.system(size: 40)).foregroundStyle(.white.opacity(0.15)))
+                                    .overlay(Image(systemName: "building.columns").font(.appNumericSM).foregroundStyle(.white.opacity(0.15)))
                             }
                         }
                     } else {
@@ -504,16 +576,28 @@ struct DailyFeaturedCard: View {
                     VStack(alignment: .leading, spacing: 4) {
                         if let style = building.style {
                             Text(style.uppercased())
-                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .font(.appMonospacedCaption(size: 9, weight: .bold))
                                 .foregroundStyle(.white.opacity(0.6))
                                 .kerning(0.8)
                         }
                         Text(building.name ?? building.address ?? "Featured Landmark")
-                            .font(.system(size: 18, weight: .black, design: .serif))
+                            .font(.appTitle5)
                             .foregroundStyle(.white)
                             .lineLimit(2)
                     }
                     Spacer()
+                    // XP bonus badge
+                    HStack(spacing: 4) {
+                        Image(systemName: "bolt.fill")
+                            .font(.appCaption2)
+                        Text("+75 XP")
+                            .font(.appCaptionBold)
+                    }
+                    .foregroundStyle(AppColors.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.black.opacity(0.5), in: Capsule())
+                    .overlay(Capsule().stroke(AppColors.accent.opacity(0.5), lineWidth: 1))
                 }
                 .padding(16)
             }
@@ -534,18 +618,44 @@ struct StatStripItem: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: icon)
-                .font(.system(size: 13))
+                .font(.appFootnote)
                 .foregroundStyle(color)
             Text(text)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.appFootnoteBold)
                 .foregroundStyle(.primary)
             Image(systemName: "chevron.right")
-                .font(.system(size: 9))
+                .font(.appNano)
                 .foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .background(Capsule().stroke(Color(.systemGray4), lineWidth: 0.5))
+    }
+}
+
+// MARK: - Filter Pill
+struct FilterPill: View {
+    let label: String
+    let isSelected: Bool
+    let color: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .font(.appCaption)
+                .foregroundStyle(isSelected ? color : .secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(
+                    Capsule()
+                        .fill(isSelected ? color.opacity(0.15) : Color(.systemGray6))
+                )
+                .overlay(
+                    Capsule().stroke(isSelected ? color.opacity(0.5) : Color.clear, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -570,12 +680,12 @@ struct WalkRichCard: View {
                 // Header row
                 HStack {
                     Text(walkDateStr)
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
                         .foregroundStyle(.secondary)
                     Spacer()
                     if let borough = walk.borough, !borough.isEmpty {
                         Text(borough.uppercased())
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .font(.appMonospacedCaption(size: 10, weight: .semibold))
                             .foregroundStyle(.tertiary)
                     }
                 }
@@ -591,12 +701,12 @@ struct WalkRichCard: View {
                     }
                     if let xp = walk.xpEarned, xp > 0 {
                         Text("+\(xp) XP")
-                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
                             .foregroundStyle(AppColors.accent)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.caption2)
+                        .font(.appCaption2)
                         .foregroundStyle(.tertiary)
                 }
         }
@@ -611,8 +721,8 @@ private struct StatChip: View {
     let value: String
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: icon).font(.system(size: 10))
-            Text(value).font(.system(size: 11, weight: .semibold))
+            Image(systemName: icon).font(.appMicro)
+            Text(value).font(.appCaption2Semi)
         }
         .foregroundStyle(.secondary)
     }
@@ -667,11 +777,11 @@ struct WalkSummaryDetailSheet: View {
                         VStack(alignment: .leading, spacing: 4) {
                             if let date = walk.endedAt {
                                 Text(date.formatted(date: .complete, time: .omitted))
-                                    .font(.system(size: 22, weight: .black))
+                                    .font(.appTitle3)
                             }
                             if let borough = walk.borough, !borough.isEmpty {
                                 Text(borough.uppercased())
-                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .font(.appMonospacedCaption(size: 11, weight: .bold))
                                     .foregroundStyle(AppColors.accent)
                             }
                         }
@@ -693,7 +803,7 @@ struct WalkSummaryDetailSheet: View {
                                 Image(systemName: "bolt.fill")
                                     .foregroundStyle(AppColors.accent)
                                 Text("+\(xp) XP EARNED")
-                                    .font(.system(size: 13, weight: .black, design: .monospaced))
+                                    .font(.appMonospacedCaption(size: 13, weight: .black))
                                     .foregroundStyle(AppColors.accent)
                             }
                             .padding(.horizontal, 14)
@@ -704,7 +814,7 @@ struct WalkSummaryDetailSheet: View {
                         // AI walk summary
                         if let summary = aiSummary {
                             Text(summary)
-                                .font(.system(size: 15))
+                                .font(.appSubheadline)
                                 .lineSpacing(5)
                                 .foregroundStyle(.primary.opacity(0.85))
                                 .fixedSize(horizontal: false, vertical: true)
@@ -712,14 +822,14 @@ struct WalkSummaryDetailSheet: View {
                             HStack(spacing: 8) {
                                 ProgressView().scaleEffect(0.75)
                                 Text("Analysing your walk…")
-                                    .font(.subheadline)
+                                    .font(.appSubheadline)
                                     .foregroundStyle(.secondary)
                             }
                         }
 
                         // Footer ID
                         Text("JINK \u{00B7} \(walk.id.prefix(8).uppercased())")
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(.appMonospacedCaption(size: 10))
                             .foregroundStyle(.tertiary)
                     }
                     .padding(20)
@@ -748,12 +858,12 @@ private struct WalkStatCell: View {
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: icon)
-                .font(.title3)
+                .font(.appTitle3)
                 .foregroundStyle(AppColors.accent)
             Text(value)
-                .font(.title3.bold())
+                .font(.appTitle3.bold())
             Text(label)
-                .font(.caption2)
+                .font(.appCaption2)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -777,12 +887,16 @@ struct ContributionCard: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: URL(string: post.imageUrl)) { phase in
+            let encodedUrl = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
+            AsyncImage(url: encodedUrl) { phase in
                 if let image = phase.image {
                     image.resizable().aspectRatio(contentMode: .fill)
-                } else {
+                } else if phase.error != nil {
                     Rectangle().fill(Color(.systemGray5))
                         .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
+                } else {
+                    Rectangle().fill(Color(.systemGray5))
+                        .overlay(ProgressView().scaleEffect(0.7))
                 }
             }
             .frame(width: 64, height: 64)
@@ -790,11 +904,11 @@ struct ContributionCard: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(displayName)
-                    .font(.subheadline.bold())
+                    .font(.appSubheadlineBold)
                     .lineLimit(2)
                 if !dateStr.isEmpty {
                     Text(dateStr)
-                        .font(.caption2)
+                        .font(.appCaption2)
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -802,7 +916,7 @@ struct ContributionCard: View {
             Spacer()
 
             Image(systemName: "chevron.right")
-                .font(.caption)
+                .font(.appCaption)
                 .foregroundStyle(.tertiary)
         }
         .padding(12)

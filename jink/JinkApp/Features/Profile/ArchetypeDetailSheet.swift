@@ -24,14 +24,14 @@ struct ArchetypeDetailSheet: View {
 
                         VStack(alignment: .leading, spacing: 6) {
                             Text(info.tagline.uppercased())
-                                .font(.caption.bold())
+                                .font(.appCaptionBold)
                                 .foregroundStyle(.white.opacity(0.75))
                                 .tracking(2)
                             Text(info.name)
-                                .font(.largeTitle.bold())
+                                .font(.appLargeTitle.bold())
                                 .foregroundStyle(.white)
                             Text(String(format: "%.0f%% affinity", info.score * 100))
-                                .font(.subheadline)
+                                .font(.appSubheadline)
                                 .foregroundStyle(.white.opacity(0.85))
                         }
                         .padding(20)
@@ -43,7 +43,7 @@ struct ArchetypeDetailSheet: View {
                             HStack(spacing: 8) {
                                 ForEach(info.vibes, id: \.self) { vibe in
                                     Text(vibe)
-                                        .font(.caption.bold())
+                                        .font(.appCaptionBold)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
                                         .background(info.color.opacity(0.15), in: Capsule())
@@ -57,9 +57,9 @@ struct ArchetypeDetailSheet: View {
                         // Core concept
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Core Concept")
-                                .font(.headline)
+                                .font(.appHeadline)
                             Text(info.coreConcept)
-                                .font(.body)
+                                .font(.appBody)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -69,17 +69,17 @@ struct ArchetypeDetailSheet: View {
                         // Personal bio (Gemini-generated)
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Your Profile")
-                                .font(.headline)
+                                .font(.appHeadline)
                             if let bio = personalBio {
                                 Text(bio)
-                                    .font(.body)
+                                    .font(.appBody)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             } else if loadingBio {
                                 HStack(spacing: 8) {
                                     ProgressView().scaleEffect(0.75)
                                     Text("Generating your profile…")
-                                        .font(.subheadline)
+                                        .font(.appSubheadline)
                                         .foregroundStyle(.secondary)
                                 }
                             }
@@ -90,7 +90,7 @@ struct ArchetypeDetailSheet: View {
                         // Score bar
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Your Affinity")
-                                .font(.caption.bold())
+                                .font(.appCaptionBold)
                                 .foregroundStyle(.secondary)
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
@@ -107,7 +107,7 @@ struct ArchetypeDetailSheet: View {
                         // Core qualities
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Core Qualities")
-                                .font(.headline)
+                                .font(.appHeadline)
                                 .padding(.horizontal)
                             ForEach(info.coreQualities.indices, id: \.self) { i in
                                 let q = info.coreQualities[i]
@@ -117,8 +117,8 @@ struct ArchetypeDetailSheet: View {
                                         .frame(width: 6, height: 6)
                                         .padding(.top, 5)
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(q.title).font(.subheadline.bold())
-                                        Text(q.description).font(.caption).foregroundStyle(.secondary)
+                                        Text(q.title).font(.appSubheadlineBold)
+                                        Text(q.description).font(.appCaption).foregroundStyle(.secondary)
                                     }
                                 }
                                 .padding(.horizontal)
@@ -128,12 +128,12 @@ struct ArchetypeDetailSheet: View {
                         // Related movements
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Related Movements")
-                                .font(.headline)
+                                .font(.appHeadline)
                                 .padding(.horizontal)
                             FlowLayout(spacing: 8) {
                                 ForEach(info.movements, id: \.self) { m in
                                     Text(m)
-                                        .font(.caption)
+                                        .font(.appCaption)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
                                         .background(Color(.secondarySystemBackground), in: Capsule())
@@ -146,9 +146,9 @@ struct ArchetypeDetailSheet: View {
                         // Urban expression
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Urban Expression")
-                                .font(.headline)
+                                .font(.appHeadline)
                             Text(info.urbanExpression)
-                                .font(.body)
+                                .font(.appBody)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }

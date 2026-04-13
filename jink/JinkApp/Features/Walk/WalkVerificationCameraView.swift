@@ -23,7 +23,7 @@ struct WalkVerificationCameraView: View {
                 HStack {
                     Button(action: { dismiss() }) {
                         Image(systemName: "xmark")
-                            .font(.title2)
+                            .font(.appTitle2)
                             .foregroundStyle(.white)
                             .padding()
                             .background(.ultraThinMaterial, in: Circle())
@@ -44,7 +44,7 @@ struct WalkVerificationCameraView: View {
                                 .tint(AppColors.accent)
                         } else {
                             Image(systemName: "camera.viewfinder")
-                                .font(.system(size: 28, weight: .semibold))
+                                .font(.appBodyXL)
                                 .foregroundStyle(AppColors.accent)
                         }
                     }
@@ -91,7 +91,7 @@ struct WalkVerificationCameraView: View {
             VStack {
                 Spacer()
                 Text("POINT AT THE DESTINATION")
-                    .font(.caption.monospaced())
+                    .font(.appCaption.monospaced())
                     .foregroundStyle(.white)
                     .padding(.bottom, 140)
             }
@@ -121,7 +121,7 @@ struct WalkVerificationCameraView: View {
                     .tint(AppColors.accent)
                 
                 Text(vm.verificationLoadingMessage)
-                    .font(.headline.monospaced())
+                    .font(.appHeadline.monospaced())
                     .foregroundStyle(.primary)
             }
         }

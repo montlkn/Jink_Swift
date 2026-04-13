@@ -21,16 +21,16 @@ struct BetaFeedbackView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("BETA FEEDBACK")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(.appMonospacedCaption(size: 11, weight: .semibold))
                         .foregroundStyle(AppColors.accent)
                     Text("Help shape Jink")
-                        .font(.system(size: 22, weight: .bold))
+                        .font(.appTitle2)
                         .foregroundStyle(.primary)
                 }
                 Spacer()
                 Button(action: { dismiss() }) {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 24))
+                        .font(.appBodyLG)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -42,12 +42,12 @@ struct BetaFeedbackView: View {
                 Spacer()
                 VStack(spacing: 12) {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 48))
+                        .font(.appNumericMD)
                         .foregroundStyle(AppColors.accent)
                     Text("Thanks for the feedback.")
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.appBodySMSemi)
                     Text("We read every response.")
-                        .font(.system(size: 14))
+                        .font(.appFootnote)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -77,7 +77,7 @@ struct BetaFeedbackView: View {
                                 .tint(.black)
                         } else {
                             Text("Submit")
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.appCalloutSemi)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -98,7 +98,7 @@ struct BetaFeedbackView: View {
     private func feedbackField(label: String, placeholder: String, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(label)
-                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .font(.appMonospacedCaption(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
             TextEditor(text: text)
                 .frame(minHeight: 100)
@@ -108,7 +108,7 @@ struct BetaFeedbackView: View {
                 .overlay(alignment: .topLeading) {
                     if text.wrappedValue.isEmpty {
                         Text(placeholder)
-                            .font(.system(size: 14))
+                            .font(.appFootnote)
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 20)

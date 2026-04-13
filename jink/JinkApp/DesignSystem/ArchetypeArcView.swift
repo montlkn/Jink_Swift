@@ -48,10 +48,10 @@ struct ArchetypeArcView: View {
             if let d = dominant {
                 VStack(spacing: 4) {
                     Text(d.name)
-                        .font(.headline)
+                        .font(.appHeadline)
                         .foregroundStyle(d.color)
                     Text("Dominant Archetype")
-                        .font(.caption)
+                        .font(.appCaption)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -65,7 +65,7 @@ struct ArchetypeArcView: View {
                                 .fill(item.color)
                                 .frame(width: 8, height: 8)
                             Text(item.name)
-                                .font(.caption2)
+                                .font(.appCaption2)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)

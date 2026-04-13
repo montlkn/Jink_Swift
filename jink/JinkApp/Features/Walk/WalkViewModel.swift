@@ -258,12 +258,8 @@ final class WalkViewModel {
 
             if let match = result.topMatch, let stop = currentStop, matchesStop(match: match, stop: stop) {
                 // Success: Verified the correct building
-                try? await AestheticService.shared.insertScanEvent(
-                    userId: userId,
-                    buildingBbl: match.bbl,
-                    aestheticVector: nil,
-                    subtype: "walk_scan"
-                )
+                // Note: no aesthetic event here — walk scans are passive (curated route, not user preference).
+                // Aesthetic signal comes only if user subsequently likes/saves the building.
                 // Record scan in walk_seen_points so complete_walk_session counts it for XP
                 if let wId = walkId {
                     let seenPayload: [String: AnyJSON] = [
@@ -279,9 +275,6 @@ final class WalkViewModel {
                         .insert(seenPayload)
                         .execute()
                 }
-                // Award XP and visit
-                try? await XPService.shared.awardXP(userId: userId, amount: 25)
-                
                 self.verifiedBuildingDetail = match
                 self.showInsights = true
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -290,6 +283,8 @@ final class WalkViewModel {
             } else {
                 errorMessage = "Building not recognized. Try getting closer or a clearer angle."
             }
+        } catch is CancellationError {
+            // Task was cancelled (e.g. view dismissed mid-scan) — not a user-visible error
         } catch {
             errorMessage = error.userMessage
         }

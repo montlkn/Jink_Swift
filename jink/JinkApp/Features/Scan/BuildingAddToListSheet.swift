@@ -49,10 +49,10 @@ struct AddToListSheet: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(list.name)
-                                        .font(.subheadline.bold())
+                                        .font(.appSubheadlineBold)
                                         .foregroundStyle(inList ? .secondary : .primary)
                                     Text(inList ? "Already added" : "\(list.buildings.count) buildings")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(.appCaption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Image(systemName: inList ? "checkmark.circle.fill" : "plus.circle")
@@ -68,7 +68,7 @@ struct AddToListSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Cancel") { dismiss() }
+                    Button("Done") { dismiss() }
                 }
             }
             .onAppear { vm.load() }
@@ -94,7 +94,6 @@ struct AddToListSheet: View {
         let building = StoredBuilding(bin: bin, name: buildingName, address: address)
         vm.addBuilding(building, to: list.id)
         fireAestheticEvent()
-        dismiss()
     }
 
     private func fireAestheticEvent() {

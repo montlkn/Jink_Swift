@@ -13,6 +13,7 @@ final class LoreService {
     private var loreCache: [String: [LoreItem]] = [:]
     private var redditCache: [String: [RedditPost]] = [:]
     private var eventCache: [String: [LoreEvent]] = [:]
+    private var plaqueCache: [String: [PlaqueMark]] = [:]
 
     // MARK: - Lore Items (Wikipedia)
 
@@ -56,12 +57,40 @@ final class LoreService {
         }
     }
 
+    // MARK: - Plaques
+
+    func fetchPlaques(near coord: CLLocationCoordinate2D, radiusKm: Double = 2.0) async -> [PlaqueMark] {
+        let key = cacheKey(for: coord)
+        if let cached = plaqueCache[key] { return cached }
+
+        let latDelta = radiusKm / 111.0
+        let lngDelta = radiusKm / (111.0 * cos(coord.latitude * .pi / 180))
+
+        do {
+            let plaques: [PlaqueMark] = try await SupabaseService.shared.client
+                .from("plaques")
+                .select("id,title,inscription,lat,lng,address,subject,year,series,source_url,image_url")
+                .gte("lat", value: coord.latitude - latDelta)
+                .lte("lat", value: coord.latitude + latDelta)
+                .gte("lng", value: coord.longitude - lngDelta)
+                .lte("lng", value: coord.longitude + lngDelta)
+                .execute()
+                .value
+            plaqueCache[key] = plaques
+            return plaques
+        } catch {
+            print("[LoreService] Plaques fetch failed: \(error)")
+            return []
+        }
+    }
+
     // MARK: - Reddit Posts
     // Uses multireddit + restrict_sr — searches curated subs simultaneously
     // Called directly from app (Cloudflare Worker IPs are blocked by Reddit)
 
-    // Curated subs for NYC architecture/history lore — single multireddit string
-    private let redditMulti = "nychistory+lost_architecture+ArchitecturalRevival+historicpreservation+AbandonedPorn+OldPhotosInRealLife+AskHistorians+nyc+nycpics+urbanplanning+AbandonedAmerica+HistoryPorn"
+    // Focused subs for NYC architecture/history — broad subs (nyc, nycpics, urbanplanning) removed
+    // to avoid off-topic top posts matching addresses loosely
+    private let redditMulti = "nychistory+lost_architecture+ArchitecturalRevival+historicpreservation+OldPhotosInRealLife+AbandonedPorn+HistoryPorn+AskHistorians"
 
     func fetchRedditPosts(for building: Building) async -> [RedditPost] {
         let binKey = building.bin
@@ -73,17 +102,32 @@ final class LoreService {
         } ?? building.address ?? ""
         guard !primaryQ.isEmpty else { return [] }
 
-        var posts = await fetchMultiReddit(query: primaryQ, limit: 10)
+        // Use title: operator to match post titles only (not body text)
+        var posts = await fetchMultiReddit(query: "title:\"\(primaryQ)\"", limit: 10)
 
-        // Thin results? Try address as a secondary query
-        if posts.count < 3, let addr = building.address, addr != primaryQ {
-            let extra = await fetchMultiReddit(query: addr, limit: 8)
+        // Fallback: unquoted title: search
+        if posts.count < 2 {
+            posts = await fetchMultiReddit(query: "title:\(primaryQ)", limit: 10)
+        }
+
+        // Thin results? Try address as a secondary title: query
+        if posts.count < 2, let addr = building.address, addr != primaryQ {
+            let extra = await fetchMultiReddit(query: "title:\"\(addr)\"", limit: 8)
             let existing = Set(posts.map(\.id))
             posts += extra.filter { !existing.contains($0.id) }
         }
 
+        // Post-filter: title must contain at least one meaningful token from the query
+        let queryTokens = primaryQ.lowercased().components(separatedBy: .whitespaces).filter { $0.count >= 4 }
+        if !queryTokens.isEmpty {
+            posts = posts.filter { post in
+                let titleLower = post.title.lowercased()
+                return queryTokens.contains(where: { titleLower.contains($0) })
+            }
+        }
+
         let sorted = posts.sorted { $0.score > $1.score }
-        let top = Array(sorted.prefix(8))
+        let top = Array(sorted.prefix(3))
         redditCache[binKey] = top
         return top
     }
@@ -118,7 +162,7 @@ final class LoreService {
             let listing = try JSONDecoder().decode(Listing.self, from: data)
             return listing.data.children.compactMap { child in
                 let d = child.data
-                guard !(d.stickied ?? false), d.score >= 5 else { return nil }
+                guard !(d.stickied ?? false), d.score >= 50 else { return nil }
                 guard let url = URL(string: "https://www.reddit.com\(d.permalink)") else { return nil }
                 return RedditPost(
                     id: d.id,
@@ -137,6 +181,16 @@ final class LoreService {
 
     // MARK: - Private
 
+    // Summary phrases that indicate a generic operational/infrastructure stub with no lore value.
+    // Abandoned/historic stations pass because their summaries mention closure, history, architecture.
+    private let genericSummaryPhrases = [
+        "is a bus stop", "is a bus station", "is a bus terminal",
+        "is a street in", "is an avenue in", "is a road in", "is a boulevard in",
+        "is a parking", "is a fire hydrant",
+        "serves the following", "stop on the", "station on the",
+        "trains stop here", "local and express"
+    ]
+
     private func fetchWikipedia(near coord: CLLocationCoordinate2D) async -> [LoreItem] {
         var comps = URLComponents(string: "\(workerBase)")!
         comps.queryItems = [
@@ -146,7 +200,13 @@ final class LoreService {
             URLQueryItem(name: "radius", value: "600")
         ]
         guard let url = comps.url else { return [] }
-        return await fetchLoreItems(from: url)
+        let items = await fetchLoreItems(from: url)
+        return items.filter { item in
+            // Drop items with no summary — nothing to show
+            guard !item.summary.isEmpty else { return false }
+            let summaryLower = item.summary.lowercased()
+            return !genericSummaryPhrases.contains(where: { summaryLower.contains($0) })
+        }
     }
 
     private func fetchLoreItems(from url: URL) async -> [LoreItem] {

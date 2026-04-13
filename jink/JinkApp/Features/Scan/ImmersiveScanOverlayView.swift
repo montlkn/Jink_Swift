@@ -75,8 +75,8 @@ struct ConeOfVisionView: View {
                 }
             }
             
-            Text("Analyzing Surroundings...")
-                .font(.headline.monospaced())
+            Text("Parsing spatial geometry...")
+                .font(.appHeadline.monospaced())
                 .foregroundStyle(.white)
                 .padding(.top, 40)
             Spacer()
@@ -141,8 +141,8 @@ struct ProcessingImageView: View {
                     }
             }
             
-            Text("Extracting Features...")
-                .font(.headline.monospaced())
+            Text("Isolating architectural taxonomy...")
+                .font(.appHeadline.monospaced())
                 .foregroundStyle(AppColors.accent)
                 .padding(.top, 40)
             Spacer()
@@ -152,20 +152,20 @@ struct ProcessingImageView: View {
 
 struct DatabaseSearchView: View {
     @State private var phase = 0.0
-    let lines = (0..<50).map { _ in randomString(length: 16) }
+    let lines = (0..<50).map { _ in DatabaseSearchView.generateTelemetry() }
     
     var body: some View {
         VStack {
-            Text("Querying Database...")
-                .font(.headline.monospaced())
+            Text("Syncing local lore layer...")
+                .font(.appHeadline.monospaced())
                 .foregroundStyle(.white)
                 .padding(.top, 80)
             
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(0..<lines.count, id: \.self) { i in
-                        Text("VECTOR_MATCH: \(lines[i])")
-                            .font(.system(size: 14, design: .monospaced))
+                        Text(lines[i])
+                            .font(.appMonospacedCaption(size: 14))
                             .foregroundStyle(.green.opacity(0.6))
                     }
                 }
@@ -184,9 +184,22 @@ struct DatabaseSearchView: View {
         }
     }
     
-    static func randomString(length: Int) -> String {
-        let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-        return String((0..<length).map{ _ in letters.randomElement()! })
+    static func generateTelemetry() -> String {
+        let lat = Double.random(in: 40.70...40.85)
+        let lng = Double.random(in: -74.05...(-73.90))
+        let conf = Double.random(in: 85.0...99.9)
+        let dens = Double.random(in: 0.1...0.9)
+        
+        let metrics = [
+            String(format: "AESTHETIC_NODE: [%.4f, %.4f]", lat, lng),
+            String(format: "MATCH_CONFIDENCE: %.1f%%", conf),
+            "PARSING_MATERIAL: \(["Masonry", "Steel", "Glass", "Concrete", "Limestone", "Terracotta"].randomElement()!)",
+            "ARCHETYPE_PROB: \(["Industrialist", "Modernist", "Classicist", "Romantic", "Stylist", "Visionary"].randomElement()!)",
+            "SIGNAL_STRENGTH: \(Int.random(in: 70...99))dBm",
+            "LOCATING_RECORD: NYC_ARCHIVE_\(Int.random(in: 1000...9999))",
+            String(format: "STRUCTURAL_DENSITY: %.2f", dens)
+        ]
+        return metrics.randomElement()!
     }
 }
 
@@ -198,18 +211,18 @@ struct MatchFoundView: View {
     var body: some View {
         VStack(spacing: 20) {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 64))
+                .font(.appNumericXL)
                 .foregroundStyle(.green)
             
             VStack(spacing: 8) {
-                Text(match.name ?? "Building Found")
-                    .font(.title2.bold())
+                Text(match.name ?? "Structure Locked")
+                    .font(.appTitle2.bold())
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
                 
                 if let address = match.address {
                     Text(address)
-                        .font(.subheadline)
+                        .font(.appSubheadline)
                         .foregroundStyle(.white.opacity(0.7))
                 }
             }
@@ -236,11 +249,11 @@ struct ErrorStateView: View {
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 48))
+                .font(.appNumericMD)
                 .foregroundStyle(.red)
             
             Text("Scan Failed")
-                .font(.headline)
+                .font(.appHeadline)
                 .foregroundStyle(.white)
         }
     }

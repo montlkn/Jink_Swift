@@ -16,39 +16,18 @@ Override with env vars: SUPABASE_URL, SUPABASE_SERVICE_KEY, GEMINI_API_KEY.
 """
 
 import asyncio
-import os
 import json
 import httpx
-import time
-from pathlib import Path
+
+from config import get_supabase_creds, get_gemini_key
 
 # ── Config ─────────────────────────────────────────────────────────────────────
 
-def load_xcconfig(path: str) -> dict:
-    cfg = {}
-    try:
-        with open(path) as f:
-            for line in f:
-                line = line.strip()
-                if "=" in line and not line.startswith("//") and not line.startswith("#"):
-                    k, v = line.split("=", 1)
-                    import re
-                    val = re.sub(r'\$\([^)]*\)', '', v.strip())
-                    val = re.sub(r'(https?:)/+', r'\1//', val)
-                    cfg[k.strip()] = val
-    except FileNotFoundError:
-        pass
-    return cfg
-
-REPO_ROOT = Path(__file__).parent.parent
-secrets = load_xcconfig(str(REPO_ROOT / "jink" / "JinkApp" / "Secrets.xcconfig"))
-
-SUPABASE_URL  = os.environ.get("SUPABASE_URL")  or secrets.get("SUPABASE_URL", "")
-SUPABASE_KEY  = os.environ.get("SUPABASE_SERVICE_KEY") or os.environ.get("SUPABASE_ANON_KEY") or secrets.get("SUPABASE_ANON_KEY", "")
-GEMINI_KEY    = os.environ.get("GEMINI_API_KEY") or secrets.get("GEMINI_API_KEY", "")
+SUPABASE_URL, SUPABASE_KEY = get_supabase_creds()
+GEMINI_KEY = get_gemini_key()
 
 if not SUPABASE_URL or not SUPABASE_KEY:
-    raise SystemExit("ERROR: Missing SUPABASE_URL or SUPABASE_ANON_KEY in Secrets.xcconfig")
+    raise SystemExit("ERROR: Missing SUPABASE_URL or SUPABASE_KEY in Secrets.xcconfig")
 if not GEMINI_KEY:
     raise SystemExit("ERROR: Missing GEMINI_API_KEY in Secrets.xcconfig")
 
@@ -59,30 +38,62 @@ UA = "JinkLoreSeed/1.0 (contact@jinkapp.co)"
 # ── Wikipedia category → lore category mapping ─────────────────────────────────
 
 CATEGORY_MAP = {
-    "Category:Crimes in New York City":                         "crime",
-    "Category:Murders in New York City":                        "crime",
-    "Category:Robberies in the United States":                  "crime",
-    "Category:Organized crime in New York City":                "crime",
-    "Category:Terrorist incidents in New York City":            "crime",
-    "Category:Film locations in New York City":                 "popcult",
-    "Category:Music venues in New York City":                   "popcult",
-    "Category:Nightclubs in New York City":                     "popcult",
-    "Category:History of New York City":                        "history",
-    "Category:Riots in New York City":                          "history",
-    "Category:Fires in New York City":                          "disaster",
-    "Category:Industrial disasters in New York":                "disaster",
-    "Category:Maritime disasters in New York":                  "disaster",
-    "Category:Underground infrastructure in New York City":     "weird",
-    "Category:Former buildings and structures in New York City":"history",
+    # ── Crime ────────────────────────────────────────────────────────────────
+    "Category:Crimes in New York City":                          "crime",
+    "Category:Murders in New York City":                         "crime",
+    "Category:Robberies in the United States":                   "crime",
+    "Category:Organized crime in New York City":                 "crime",
+    "Category:Terrorist incidents in New York City":             "crime",
+    "Category:Assassinations in New York (state)":               "crime",
+    "Category:Gangsters from New York City":                     "crime",
+    "Category:New York City police incidents":                   "crime",
+    "Category:Deaths in New York City":                          "crime",
+    # ── Pop culture ──────────────────────────────────────────────────────────
+    "Category:Film locations in New York City":                  "popcult",
+    "Category:Music venues in New York City":                    "popcult",
+    "Category:Nightclubs in New York City":                      "popcult",
+    "Category:New York City in fiction":                         "popcult",
+    "Category:Burlesque venues in New York City":                "popcult",
+    "Category:People from Ridgewood, Queens":                    "popcult",
+    "Category:People from Greenwich Village":                    "popcult",
+    "Category:People from Hell's Kitchen, Manhattan":            "history",
+    "Category:People from Harlem":                               "history",
+    "Category:People from the Lower East Side, Manhattan":       "history",
+    "Category:People from the Bronx":                            "history",
+    "Category:People from Brooklyn":                             "history",
+    # ── History ──────────────────────────────────────────────────────────────
+    "Category:History of New York City":                         "history",
+    "Category:Riots in New York City":                           "history",
+    "Category:Former buildings and structures in New York City": "history",
     "Category:Demolished buildings and structures in New York City": "history",
-    "Category:Bridges in New York City":                        "history",
+    "Category:Bridges in New York City":                         "history",
+    "Category:Hospitals in New York City":                       "history",
+    "Category:New York City in the American Civil War":          "history",
+    "Category:LGBT culture in New York City":                    "history",
+    "Category:Social clubs in New York City":                    "weird",
+    "Category:Former speakeasies in New York City":              "history",
+    # ── Disaster ─────────────────────────────────────────────────────────────
+    "Category:Fires in New York City":                           "disaster",
+    "Category:Industrial disasters in New York":                 "disaster",
+    "Category:Maritime disasters in New York":                   "disaster",
+    "Category:Shipwrecks in New York":                           "weird",
+    # ── Weird ────────────────────────────────────────────────────────────────
+    "Category:Underground infrastructure in New York City":      "weird",
     "Category:Abandoned buildings and structures in New York City": "weird",
-    "Category:Tunnels in New York City":                        "weird",
-    "Category:Power stations in New York City":                 "weird",
-    "Category:Prisons in New York City":                        "weird",
-    "Category:Cemeteries in New York City":                     "weird",
-    "Category:New York City in fiction":                        "popcult",
-    "Category:Hospitals in New York City":                      "history",
+    "Category:Tunnels in New York City":                         "weird",
+    "Category:Power stations in New York City":                  "weird",
+    "Category:Former prisons in New York City":                  "weird",
+    "Category:Prisons in New York City":                         "weird",
+    # ── Supernatural ─────────────────────────────────────────────────────────
+    "Category:Haunted places in New York (state)":               "supernatural",
+    "Category:Cemeteries in New York City":                      "supernatural",
+    "Category:Burials at Green-Wood Cemetery":                   "supernatural",
+    "Category:Burials at Woodlawn Cemetery (Bronx)":             "supernatural",
+    "Category:Occultists from New York City":                    "supernatural",
+    "Category:Cults in the United States":                       "supernatural",
+    # ── Industrial ───────────────────────────────────────────────────────────
+    "Category:Radioactive contamination in New York":            "industrial",
+    "Category:Contaminated sites in New York City":              "industrial",
 }
 
 # ── Wikipedia helpers ───────────────────────────────────────────────────────────
@@ -121,17 +132,26 @@ async def get_page_data(client: httpx.AsyncClient, titles: list[str]) -> list[di
             r = await client.get(WIKI_API, params=params, timeout=30)
             for page in r.json().get("query", {}).get("pages", {}).values():
                 coords = page.get("coordinates", [])
-                if not coords:
+                extract = (page.get("extract") or "").strip()
+                if len(extract) < 80:
                     continue
-                lat, lng = coords[0].get("lat"), coords[0].get("lon")
+
+                lat, lng = None, None
+                if coords:
+                    lat, lng = coords[0].get("lat"), coords[0].get("lon")
+
+                # For people/untagged articles: attempt address extraction via Gemini+Nominatim
+                if lat is None or lng is None:
+                    geocoded = await geocode_from_extract(client, page.get("title", ""), extract)
+                    if geocoded:
+                        lat, lng = geocoded
+
                 if lat is None or lng is None:
                     continue
                 # NYC bounding box
                 if not (40.4 < lat < 40.95 and -74.3 < lng < -73.6):
                     continue
-                extract = (page.get("extract") or "").strip()
-                if len(extract) < 80:
-                    continue
+
                 results.append({
                     "title": page.get("title", ""),
                     "raw_extract": extract[:3000],
@@ -144,6 +164,64 @@ async def get_page_data(client: httpx.AsyncClient, titles: list[str]) -> list[di
         await asyncio.sleep(0.1)
     return results
 
+
+# ── Nominatim geocoding for untagged articles ───────────────────────────────────
+
+ADDRESS_EXTRACT_PROMPT = """Given this Wikipedia article about a person or place, extract the most specific NYC address or location where this person lived, worked, or where the key event occurred.
+
+Reply ONLY with a JSON object:
+{{"address": "<street address or intersection or landmark name, NYC>", "found": true}}
+OR if no specific NYC address can be found:
+{{"address": null, "found": false}}
+
+Title: {title}
+Text: {extract}"""
+
+async def geocode_from_extract(client: httpx.AsyncClient, title: str, extract: str) -> tuple[float, float] | None:
+    """Ask Gemini to extract an address, then geocode via Nominatim. Returns (lat, lng) or None."""
+    prompt = ADDRESS_EXTRACT_PROMPT.format(title=title, extract=extract[:1500])
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 80},
+    }
+    try:
+        r = await client.post(GEMINI_URL, json=payload, timeout=15)
+        text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+        data = json.loads(text)
+        if not data.get("found") or not data.get("address"):
+            return None
+        address = data["address"]
+        # Append NYC if not present to bias Nominatim
+        if "new york" not in address.lower() and "nyc" not in address.lower():
+            address += ", New York City"
+        return await nominatim_geocode(client, address)
+    except Exception:
+        return None
+
+
+async def nominatim_geocode(client: httpx.AsyncClient, address: str) -> tuple[float, float] | None:
+    """Geocode an address string via Nominatim. Returns (lat, lng) or None."""
+    await asyncio.sleep(1.1)  # Nominatim rate limit: 1 req/sec
+    try:
+        r = await client.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": address, "format": "json", "limit": "1", "countrycodes": "us"},
+            headers={"User-Agent": UA},
+            timeout=10,
+        )
+        results = r.json()
+        if not results:
+            return None
+        lat = float(results[0]["lat"])
+        lng = float(results[0]["lon"])
+        # Verify NYC bounding box
+        if 40.4 < lat < 40.95 and -74.3 < lng < -73.6:
+            return lat, lng
+        return None
+    except Exception:
+        return None
+
 # ── Gemini enrichment ───────────────────────────────────────────────────────────
 
 GEMINI_PROMPT = """You are a writer for Jink — a New York City architecture and urban lore app.
@@ -152,17 +230,19 @@ Given a Wikipedia article title and its intro text, produce a JSON object:
 {{
   "summary": "2-4 sentence punchy lore writeup in present/historical tense. Dramatic, vivid, authoritative. NOT dry Wikipedia prose. MAX 400 chars.",
   "year": <integer year the event/opening occurred, or null>,
-  "category": "<one of: crime | popcult | history | weird | disaster | skip>",
+  "category": "<one of: crime | popcult | history | weird | disaster | supernatural | industrial | skip>",
   "skip": <true if this article is NOT specifically about NYC or has no clear lat/lng location in NYC>
 }}
 
 Rules:
 - "skip": true if the article title/text is not specifically tied to a NYC location
-- category "crime" = murders, heists, mob, terrorism
-- category "popcult" = film/TV/music locations, famous venues, nightlife
-- category "history" = political events, social movements, notable buildings
-- category "weird" = strange infrastructure, oddities, urban legends
-- category "disaster" = fires, crashes, floods, industrial accidents
+- category "crime" = murders, heists, mob, terrorism, arrests
+- category "popcult" = film/TV/music locations, famous venues, nightlife, celebrities
+- category "history" = political events, social movements, notable buildings, civil rights
+- category "weird" = strange infrastructure, oddities, urban legends, abandoned places
+- category "disaster" = fires, crashes, floods, industrial accidents, explosions
+- category "supernatural" = hauntings, occult, cursed places, cemeteries, ghost stories
+- category "industrial" = factories, contamination, chemical plants, labor disasters
 - Output ONLY valid JSON, no markdown fences
 
 Title: {title}
@@ -184,7 +264,7 @@ async def gemini_enrich(client: httpx.AsyncClient, title: str, extract: str, fal
         if data.get("skip"):
             return None
         cat = data.get("category", fallback_cat)
-        if cat not in ("crime", "popcult", "history", "weird", "disaster"):
+        if cat not in ("crime", "popcult", "history", "weird", "disaster", "supernatural", "industrial"):
             cat = fallback_cat
         return {
             "summary": data.get("summary", "")[:1000],
@@ -200,107 +280,60 @@ async def gemini_enrich(client: httpx.AsyncClient, title: str, extract: str, fal
             "category": fallback_cat,
         }
 
-# ── Supabase helpers ───────────────────────────────────────────────────────────
-
-async def get_existing_titles(client: httpx.AsyncClient) -> set[str]:
-    r = await client.get(
-        f"{SUPABASE_URL}/rest/v1/lore_events",
-        params={"select": "title", "limit": "5000"},
-        headers={"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"},
-    )
-    if r.status_code == 200:
-        return {row["title"] for row in r.json()}
-    print(f"  Warning: could not fetch existing titles ({r.status_code})")
-    return set()
-
-async def insert_events(client: httpx.AsyncClient, events: list[dict]) -> int:
-    if not events:
-        return 0
-    r = await client.post(
-        f"{SUPABASE_URL}/rest/v1/lore_events",
-        json=events,
-        headers={
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
-            "Content-Type": "application/json",
-            "Prefer": "resolution=ignore-duplicates,return=minimal",
-        },
-        timeout=30,
-    )
-    if r.status_code in (200, 201, 204):
-        return len(events)
-    print(f"  Insert error {r.status_code}: {r.text[:300]}")
-    return 0
-
 # ── Main ───────────────────────────────────────────────────────────────────────
 
 async def main():
-    total_inserted = 0
+    from lore_insert import LoreInserter
+
     gemini_calls = 0
 
     async with httpx.AsyncClient(headers={"User-Agent": UA}, timeout=60) as client:
-        existing = await get_existing_titles(client)
-        print(f"Existing lore_events: {len(existing)}\n")
+        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GEMINI_KEY, source="wikipedia_seed") as inserter:
+            print(f"Starting Wikipedia category walk ({len(CATEGORY_MAP)} categories)\n")
 
-        for category, lore_cat in CATEGORY_MAP.items():
-            print(f"── {category}")
-            titles = await get_category_members(client, category)
-            new_titles = [t for t in titles if t not in existing]
-            print(f"   {len(titles)} members, {len(new_titles)} new")
-            if not new_titles:
-                continue
-
-            pages = await get_page_data(client, new_titles)
-            print(f"   {len(pages)} with NYC coordinates")
-            if not pages:
-                continue
-
-            batch = []
-            for p in pages:
-                if p["title"] in existing:
+            for category, lore_cat in CATEGORY_MAP.items():
+                print(f"── {category}")
+                titles = await get_category_members(client, category)
+                print(f"   {len(titles)} members")
+                if not titles:
                     continue
 
-                # Gemini rate limit: ~60 RPM on free tier, 1000 RPM on paid
-                if gemini_calls > 0 and gemini_calls % 55 == 0:
-                    print("  [rate limit pause 65s]")
-                    await asyncio.sleep(65)
-
-                enriched = await gemini_enrich(client, p["title"], p["raw_extract"], lore_cat)
-                gemini_calls += 1
-
-                if enriched is None:
-                    print(f"  skip: {p['title']}")
-                    existing.add(p["title"])  # Don't retry
+                pages = await get_page_data(client, titles)
+                print(f"   {len(pages)} with NYC coordinates (or geocoded)")
+                if not pages:
                     continue
 
-                batch.append({
-                    "title": p["title"],
-                    "summary": enriched["summary"],
-                    "category": enriched["category"],
-                    "lat": p["lat"],
-                    "lng": p["lng"],
-                    "year": enriched["year"],
-                    "source_url": p["page_url"],
-                    "image_url": p["thumbnail"],
-                    "address": None,
-                })
-                existing.add(p["title"])
+                batch = []
+                for p in pages:
+                    # Gemini rate limit
+                    if gemini_calls > 0 and gemini_calls % 55 == 0:
+                        print("  [rate limit pause 65s]")
+                        await asyncio.sleep(65)
 
-                # Insert in batches of 25
-                if len(batch) >= 25:
-                    n = await insert_events(client, batch)
-                    total_inserted += n
-                    print(f"  ✓ batch inserted {n} (total: {total_inserted})")
-                    batch = []
+                    enriched = await gemini_enrich(client, p["title"], p["raw_extract"], lore_cat)
+                    gemini_calls += 1
 
-            # Insert remainder
-            if batch:
-                n = await insert_events(client, batch)
-                total_inserted += n
-                print(f"  ✓ final batch {n} (total: {total_inserted})")
+                    if enriched is None:
+                        print(f"  skip: {p['title']}")
+                        continue
 
-    print(f"\n✓ Done. Total new events inserted: {total_inserted}")
-    print(f"  Gemini calls made: {gemini_calls}")
+                    batch.append({
+                        "title":     p["title"],
+                        "summary":   enriched["summary"],
+                        "category":  enriched["category"],
+                        "lat":       p["lat"],
+                        "lng":       p["lng"],
+                        "year":      enriched["year"],
+                        "source_url": p["page_url"],
+                        "image_url": p["thumbnail"],
+                        "address":   None,
+                        "media":     [],
+                    })
+
+                result = await inserter.insert(batch)
+                print(f"  ✓ {result}")
+
+    print(f"\n✓ Done. Gemini calls made: {gemini_calls}")
 
 if __name__ == "__main__":
     asyncio.run(main())

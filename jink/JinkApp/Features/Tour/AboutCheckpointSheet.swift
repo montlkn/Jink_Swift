@@ -11,16 +11,16 @@ struct AboutCheckpointSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Text(checkpoint.name)
-                        .font(.title2.bold())
+                        .font(.appTitle2.bold())
                         .padding(.horizontal)
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Narrative")
-                            .font(.caption.bold())
+                            .font(.appCaptionBold)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal)
                         Text(checkpoint.narrative)
-                            .font(.body)
+                            .font(.appBody)
                             .padding(.horizontal)
                     }
 
@@ -28,11 +28,11 @@ struct AboutCheckpointSheet: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         Label("Fun Fact", systemImage: "lightbulb.fill")
-                            .font(.caption.bold())
+                            .font(.appCaptionBold)
                             .foregroundStyle(.orange)
                             .padding(.horizontal)
                         Text(checkpoint.funFact)
-                            .font(.body)
+                            .font(.appBody)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal)
                     }

@@ -27,7 +27,7 @@ struct CheckpointCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label(checkpoint.type.rawValue.capitalized, systemImage: typeIcon)
-                    .font(.caption.bold())
+                    .font(.appCaptionBold)
                     .foregroundStyle(typeColor)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -37,7 +37,7 @@ struct CheckpointCard: View {
 
                 if isNear {
                     Label("YOU'RE HERE", systemImage: "location.fill")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.appMicroBold)
                         .foregroundStyle(.green)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -46,16 +46,16 @@ struct CheckpointCard: View {
             }
 
             Text(checkpoint.name)
-                .font(.title3.bold())
+                .font(.appTitle3.bold())
 
             if let address = checkpoint.address {
                 Text(address)
-                    .font(.caption)
+                    .font(.appCaption)
                     .foregroundStyle(.secondary)
             }
 
             Text(checkpoint.narrative)
-                .font(.subheadline)
+                .font(.appSubheadline)
                 .foregroundStyle(.secondary)
                 .lineLimit(4)
 
@@ -64,7 +64,7 @@ struct CheckpointCard: View {
                     Image(systemName: "info.circle")
                         .foregroundStyle(AppColors.accent)
                     Text("About This Stop")
-                        .font(.caption.bold())
+                        .font(.appCaptionBold)
                         .foregroundStyle(AppColors.accent)
                 }
             }

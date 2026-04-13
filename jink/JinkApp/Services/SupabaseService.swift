@@ -6,6 +6,7 @@ final class SupabaseService {
 
     private(set) var client: SupabaseClient!
     private(set) var buildingsClient: SupabaseClient!
+    private(set) var configurationError: String?
 
     private init() {}
 
@@ -24,7 +25,9 @@ final class SupabaseService {
             let buildingsKey = resolved("BUILDINGS_SUPABASE_ANON_KEY"),
             let buildingsURL = URL(string: buildingsURLString)
         else {
-            fatalError("[SupabaseService] Missing Supabase config in Info.plist. Ensure Secrets.xcconfig has URLs escaped with /$()/  instead of //")
+            configurationError = "App configuration is missing. Please reinstall the app."
+            print("[SupabaseService] Missing Supabase config in Info.plist.")
+            return
         }
 
         client = SupabaseClient(

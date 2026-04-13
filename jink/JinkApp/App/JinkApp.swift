@@ -1,5 +1,6 @@
 import SwiftUI
 import Supabase
+import GoogleSignIn
 
 @main
 struct JinkApp: App {
@@ -20,19 +21,33 @@ struct JinkApp: App {
         WalkViewModel.cleanUpOrphanedWalk()
         _appState = State(initialValue: AppState())
         // Warm up the buildings DB connection so first search isn't cold-started
-        Task.detached(priority: .background) {
-            _ = try? await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("bin")
-                .limit(1)
-                .execute()
+        if SupabaseService.shared.configurationError == nil {
+            Task.detached(priority: .background) {
+                _ = try? await SupabaseService.shared.buildingsClient
+                    .from("buildings_full_merge_scanning")
+                    .select("bin")
+                    .limit(1)
+                    .execute()
+            }
         }
     }
 
     var body: some Scene {
         WindowGroup {
             Group {
-                if !appState.isReady {
+                if let configError = SupabaseService.shared.configurationError {
+                    VStack(spacing: 16) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 48))
+                            .foregroundStyle(.secondary)
+                        Text(configError)
+                            .font(.appBody)
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 40)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if !appState.isReady {
                     Color.clear
                 } else if appState.isLoggedIn {
                     RootView()
@@ -42,6 +57,9 @@ struct JinkApp: App {
             }
             .environment(appState)
             .onOpenURL { url in
+                if GIDSignIn.sharedInstance.handle(url) {
+                    return
+                }
                 Task {
                     do {
                         try await SupabaseService.shared.client.auth.session(from: url)

@@ -36,14 +36,14 @@ struct QuizResultsView: View {
                 VStack(spacing: 16) {
                     ProgressView()
                     Text("Calculating your aesthetic…")
-                        .font(.caption)
+                        .font(.appCaption)
                         .foregroundStyle(.secondary)
                 }
             } else {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
                         Text("YOUR AESTHETIC PROFILE")
-                            .font(.system(.caption, design: .monospaced, weight: .bold))
+                            .font(.appMonospacedCaption(size: 12, weight: .bold))
                             .foregroundStyle(.secondary)
                             .kerning(2)
                             .opacity(headerVisible ? 1 : 0)
@@ -77,7 +77,7 @@ struct QuizResultsView: View {
                         if showCTA {
                             Button(action: handleEnter) {
                                 Text("ENTER JINK")
-                                    .font(.headline.bold())
+                                    .font(.appHeadline.bold())
                                     .kerning(1.5)
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 16)
@@ -99,13 +99,6 @@ struct QuizResultsView: View {
         .task {
             guard let userId = appState.currentUser?.id.uuidString else { return }
             await loadProfile(userId: userId)
-            if isFirstTime {
-                do {
-                    try await XPService.shared.awardXP(userId: userId, amount: 100)
-                } catch {
-                    print("[QuizResultsView] Failed to award XP: \(error)")
-                }
-            }
             guard !revealStarted else { return }
             revealStarted = true
             await runReveal()
@@ -199,25 +192,21 @@ struct QuizResultsView: View {
             let normalizedScores: AestheticProfile?
             enum CodingKeys: String, CodingKey { case normalizedScores = "normalized_scores" }
         }
-        func fetch() async throws -> AestheticProfile? {
-            let row: AestheticRow = try await SupabaseService.shared.client
+        func fetch() async -> AestheticProfile? {
+            let row: AestheticRow? = try? await SupabaseService.shared.client
                 .from("user_aesthetic_profiles")
                 .select("normalized_scores")
                 .eq("user_id", value: userId)
                 .single()
                 .execute()
                 .value
-            return row.normalizedScores
+            return row?.normalizedScores
         }
-        do {
-            aestheticProfile = try await fetch()
-            // RPC may commit just after navigate; retry once after a short delay if missing
-            if aestheticProfile == nil {
-                try await Task.sleep(for: .seconds(0.6))
-                aestheticProfile = try? await fetch()
-            }
-        } catch {
-            print("[QuizResultsView] Failed to load aesthetic profile: \(error)")
+        aestheticProfile = await fetch()
+        // RPC may commit just after navigate; retry once after a short delay if missing
+        if aestheticProfile == nil {
+            try? await Task.sleep(for: .seconds(0.6))
+            aestheticProfile = await fetch()
         }
     }
 }
@@ -231,13 +220,13 @@ private struct ArchetypeRevealRow: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 Text(archetype.name.uppercased())
-                    .font(.system(size: 16, weight: .black))
+                    .font(.appHeadlineSM)
                     .kerning(1)
                 
                 Spacer()
                 
                 Text("\(Int(archetype.score * 100))%")
-                    .font(.system(.subheadline, design: .monospaced, weight: .bold))
+                    .font(.appMonospacedCaption(size: 15, weight: .bold))
                     .foregroundStyle(archetype.color)
             }
             
@@ -252,7 +241,7 @@ private struct ArchetypeRevealRow: View {
             .frame(height: 4)
             
             Text(archetype.bio)
-                .font(.system(size: 15, weight: .medium))
+                .font(.appSubheadline)
                 .lineSpacing(4)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -272,7 +261,7 @@ private struct XPFlashView: View {
         ZStack {
             Color.white.opacity(flashOpacity).ignoresSafeArea()
             Text("+100 XP")
-                .font(.system(size: 52, weight: .black, design: .rounded))
+                .font(.appDisplayXL)
                 .foregroundStyle(AppColors.accent)
                 .scaleEffect(textScale)
                 .opacity(textOpacity)

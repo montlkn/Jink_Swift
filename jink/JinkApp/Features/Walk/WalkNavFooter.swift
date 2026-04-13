@@ -6,6 +6,7 @@ struct WalkNavFooter: View {
     let vm: WalkViewModel
     let completeAction: () -> Void
     let adHocScanAction: () -> Void
+    let verifyAction: () -> Void
     /// Current Apple Maps route instruction, shown above Skip
     var routeInstruction: String? = nil
 
@@ -16,15 +17,15 @@ struct WalkNavFooter: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
                         Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
-                            .font(.system(size: 20))
+                            .font(.appBodyMD)
                             .foregroundStyle(AppColors.accent)
                         Text("NEXT ROUTE")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .font(.appFootnoteBold)
                             .foregroundStyle(AppColors.accent)
                     }
                     
                     Text(instruction)
-                        .font(.system(size: 42, weight: .bold, design: .rounded))
+                        .font(.appDisplayMD)
                         .foregroundStyle(.primary)
                         .lineLimit(2)
                         .minimumScaleFactor(0.5)
@@ -39,20 +40,35 @@ struct WalkNavFooter: View {
 
             // Unified Action Row (Bottom Left Layout)
             HStack(spacing: 16) {
+                // Verify Jink (walk verification camera)
+                Button(action: verifyAction) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "camera.viewfinder")
+                            .font(.appFootnoteBold)
+                        Text("JINK IT")
+                            .font(.appFootnoteBold)
+                    }
+                    .foregroundStyle(AppColors.accent)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(AppColors.accent.opacity(0.12), in: Capsule())
+                    .overlay(Capsule().stroke(AppColors.accent, lineWidth: 1.5))
+                }
+
                 // Ad-hoc Scan
                 Button(action: adHocScanAction) {
-                    Image(systemName: "camera.viewfinder")
-                        .font(.title2)
-                        .foregroundStyle(AppColors.accent)
-                        .frame(width: 56, height: 56)
+                    Image(systemName: "viewfinder")
+                        .font(.appTitle2)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 48, height: 48)
                         .background(Color(.systemBackground), in: Circle())
-                        .overlay(Circle().stroke(AppColors.accent, lineWidth: 2))
+                        .overlay(Circle().stroke(Color.secondary.opacity(0.3), lineWidth: 1))
                 }
 
                 // Skip Current Stop
                 Button(action: { vm.skipBuilding() }) {
                     Image(systemName: "forward.end.fill")
-                        .font(.title2)
+                        .font(.appTitle2)
                         .foregroundStyle(.primary)
                         .frame(width: 50, height: 50)
                         .background(Color(.systemBackground).opacity(0.9), in: Circle())
@@ -63,7 +79,7 @@ struct WalkNavFooter: View {
                 // Undo Skip (Back to previous)
                 Button(action: { vm.undoSkipBuilding() }) {
                     Image(systemName: "arrow.uturn.backward")
-                        .font(.title2)
+                        .font(.appTitle2)
                         .foregroundStyle(vm.currentBuildingIndex > 0 ? .primary : Color.primary.opacity(0.3))
                         .frame(width: 50, height: 50)
                         .background(Color(.systemBackground).opacity(0.9), in: Circle())
@@ -81,7 +97,7 @@ struct WalkNavFooter: View {
                         ProgressView().tint(Color(red: 1, green: 0.27, blue: 0.27))
                     } else {
                         Text("End Walk Early")
-                            .font(.subheadline.bold())
+                            .font(.appSubheadlineBold)
                             .foregroundStyle(Color(red: 1, green: 0.27, blue: 0.27))
                     }
                 }
@@ -102,15 +118,15 @@ struct XPSummarySheet: View {
     var body: some View {
         VStack(spacing: 24) {
             Image(systemName: "star.circle.fill")
-                .font(.system(size: 64))
+                .font(.appNumericXL)
                 .foregroundStyle(AppColors.accent)
                 .symbolRenderingMode(.multicolor)
 
             Text("Walk Complete!")
-                .font(.largeTitle.bold())
+                .font(.appLargeTitle.bold())
 
             Text("+\(xpEarned) XP")
-                .font(.title.bold())
+                .font(.appTitle.bold())
                 .foregroundStyle(AppColors.accent)
 
             Button("Done") { dismiss() }
