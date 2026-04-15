@@ -427,6 +427,18 @@ struct BuildingInfoView: View {
             if let bbl = building.bbl, !bbl.isEmpty {
                 archivalPhotosSection(bbl: bbl)
             }
+
+            // Ask More
+            AskMoreButton(context: .building(
+                name: building.displayName,
+                address: building.address ?? address,
+                year: building.yearBuilt?.replacingOccurrences(of: ".0", with: ""),
+                architect: building.architect,
+                style: building.style,
+                description: building.description
+            ))
+            .padding(.horizontal)
+            .padding(.bottom, 24)
         }
     }
 

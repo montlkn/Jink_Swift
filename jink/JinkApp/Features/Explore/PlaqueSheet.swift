@@ -90,6 +90,14 @@ struct PlaqueSheet: View {
                             .padding(.top, 4)
                     }
 
+                    // ── Ask More ──────────────────────────────────────────
+                    AskMoreButton(context: .plaque(
+                        title: plaque.title,
+                        inscription: plaque.inscription,
+                        subject: plaque.subject,
+                        year: plaque.year.map { String($0) }
+                    ))
+
                     // ── Directions + Source ────────────────────────────────
                     HStack(spacing: 10) {
                         Button {

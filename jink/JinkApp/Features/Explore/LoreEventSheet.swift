@@ -115,6 +115,14 @@ struct LoreEventSheet: View {
                         }
                     }
 
+                    // ── Ask More ─────────────────────────────────────
+                    AskMoreButton(context: .loreEvent(
+                        title: event.title,
+                        summary: event.summary,
+                        year: event.year.map { String($0) },
+                        address: event.address
+                    ))
+
                     // ── Directions + Source buttons ──────────────────
                     HStack(spacing: 10) {
                         Button {

@@ -65,6 +65,8 @@
 		8BC62AE20C164941B340D78E /* PlaquePin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B489FD96BC042F1840456F0 /* PlaquePin.swift */; };
 		907CB0093BCD4F18B8879259 /* ScanMatchPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300B993FF5C144C78771909F /* ScanMatchPickerView.swift */; };
 		96DDCE7ACAE2497FBE9B5FB0 /* GyroParallaxHeroView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE32846B67614A8FB3975816 /* GyroParallaxHeroView.swift */; };
+		AA11BB22CC33DD44EE55FF66 /* AskMoreSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11BB22CC33DD44EE55FF67 /* AskMoreSheet.swift */; };
+		BB22CC33DD44EE55FF66AA77 /* GrokService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB22CC33DD44EE55FF66AA78 /* GrokService.swift */; };
 		96FAC4A22B88415EA1D5154A /* VintageStampCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D520B2B31EE242C6A7F8D16B /* VintageStampCard.swift */; };
 		982149DBD05544B348433220 /* SimilarBuildingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93F5CF53DDAE765A86EEEAC7 /* SimilarBuildingsView.swift */; };
 		FB001001FB001001FB001001 /* FilteredBuildingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB001002FB001002FB001002 /* FilteredBuildingsView.swift */; };
@@ -306,6 +308,8 @@
 		BB003002BB003002BB003002 /* ExploreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExploreView.swift; sourceTree = "<group>"; };
 		BB990011BB990011BB990011 /* CommunityPost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityPost.swift; sourceTree = "<group>"; };
 		BE32846B67614A8FB3975816 /* GyroParallaxHeroView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GyroParallaxHeroView.swift; sourceTree = "<group>"; };
+		AA11BB22CC33DD44EE55FF67 /* AskMoreSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskMoreSheet.swift; sourceTree = "<group>"; };
+		BB22CC33DD44EE55FF66AA78 /* GrokService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GrokService.swift; sourceTree = "<group>"; };
 		BEF5837CF2887F9BC08E5F8F /* NotFoundViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundViewModel.swift; sourceTree = "<group>"; };
 		C1A2B3C4D5E6F7081920A1B2 /* GeminiService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeminiService.swift; sourceTree = "<group>"; };
 		C2AC7B214B16AD9FDBC3201D /* WorkSans-Regular.ttf */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; path = "WorkSans-Regular.ttf"; sourceTree = "<group>"; };
@@ -457,6 +461,7 @@
 				B2C3D4E5F6A1B2C3D4E5F6A1 /* ShareSheet.swift */,
 				D4E5F6A1B2C3D4E5F6A1B2C3 /* BuildingShareCard.swift */,
 				A31079B51DA2B47BEAB65E9C /* TerminalHeader.swift */,
+				AA11BB22CC33DD44EE55FF67 /* AskMoreSheet.swift */,
 			);
 			path = DesignSystem;
 			sourceTree = "<group>";
@@ -600,6 +605,7 @@
 				EB001002EB001002EB001002 /* ProgressService.swift */,
 				5592A8252F4D4ADF006AD44E /* ScanAPIService.swift */,
 				C1A2B3C4D5E6F7081920A1B2 /* GeminiService.swift */,
+				BB22CC33DD44EE55FF66AA78 /* GrokService.swift */,
 				5592A8262F4D4ADF006AD44E /* SupabaseService.swift */,
 				5592A8272F4D4ADF006AD44E /* XPService.swift */,
 				PH001002PH001002PH001002 /* PostHogService.swift */,
@@ -1010,6 +1016,8 @@
 				8BC62AE20C164941B340D78E /* PlaquePin.swift in Sources */,
 				65644DC2228148499A37188F /* PlaqueSheet.swift in Sources */,
 				E5B8D0526E328E4CB8156A47 /* TerminalHeader.swift in Sources */,
+				AA11BB22CC33DD44EE55FF66 /* AskMoreSheet.swift in Sources */,
+				BB22CC33DD44EE55FF66AA77 /* GrokService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

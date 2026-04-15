@@ -80,6 +80,14 @@ struct LoreDetailSheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
+                    // ── Ask More ─────────────────────────────────────
+                    AskMoreButton(context: .lore(
+                        title: item.title,
+                        summary: item.summary,
+                        source: sourceLabel,
+                        coordinate: item.coordinate
+                    ))
+
                     // ── Directions + Read more buttons ───────────────
                     HStack(spacing: 10) {
                         Button {

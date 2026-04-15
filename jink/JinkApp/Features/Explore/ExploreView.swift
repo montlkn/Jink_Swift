@@ -31,9 +31,13 @@ struct ExploreView: View {
     @State private var searchDebounceTask: Task<Void, Never>? = nil
     @State private var clusterDebounceTask: Task<Void, Never>? = nil
     @State private var geminiWarmedUp = false
+    @State private var droppedPin: CLLocationCoordinate2D? = nil
+    @State private var showPinAskMore = false
+    @State private var droppedPinNearby: String? = nil
 
     var body: some View {
         ZStack(alignment: .top) {
+            MapReader { mapProxy in
             Map(position: Binding(
                 get: { .region(region) },
                 set: { if let r = $0.region { region = r } }
@@ -120,6 +124,15 @@ struct ExploreView: View {
                         .annotationTitles(.hidden)
                     }
                 }
+
+                // Dropped Ask-More pin
+                if let pin = droppedPin {
+                    Annotation("", coordinate: pin) {
+                        DroppedPinView()
+                            .onTapGesture { showPinAskMore = true }
+                    }
+                    .annotationTitles(.hidden)
+                }
             }
             .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
             .environment(\.colorScheme, .light)
@@ -139,6 +152,30 @@ struct ExploreView: View {
             .onChange(of: vm.searchResults.count) { _, _ in recomputeMapItems() }
             .onChange(of: vm.loreEvents.count) { _, _ in recomputeLoreMapItems() }
             .mapControls { }
+            .overlay(
+                LongPressLocationOverlay { screenPoint in
+                    if let coord = mapProxy.convert(screenPoint, from: .global) {
+                        let nearby = vm.buildings
+                            .min(by: { a, b in
+                                guard let aLat = a.latitude, let aLng = a.longitude,
+                                      let bLat = b.latitude, let bLng = b.longitude else { return false }
+                                let aDist = abs(aLat - coord.latitude) + abs(aLng - coord.longitude)
+                                let bDist = abs(bLat - coord.latitude) + abs(bLng - coord.longitude)
+                                return aDist < bDist
+                            })
+                        var nearbyInfo: String? = nil
+                        if let n = nearby,
+                           let nLat = n.latitude, let nLng = n.longitude,
+                           abs(nLat - coord.latitude) + abs(nLng - coord.longitude) < 0.002 {
+                            nearbyInfo = "Nearby: \(n.displayName), \(n.address ?? "")."
+                        }
+                        droppedPin = coord
+                        droppedPinNearby = nearbyInfo
+                        showPinAskMore = true
+                    }
+                }
+            )
+            } // end MapReader
 
             // Top gradient banner (de-emphasizes Apple attribution at bottom via visual weight at top)
             VStack(spacing: 0) {
@@ -412,6 +449,11 @@ struct ExploreView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showPinAskMore, onDismiss: { droppedPin = nil; droppedPinNearby = nil }) {
+            if let pin = droppedPin {
+                AskMoreSheet(context: .mapPin(coordinate: pin, nearbyInfo: droppedPinNearby))
+            }
+        }
         .navigationBarHidden(true)
         .task {
             // Pre-warm Gemini connection so first search is fast
@@ -674,3 +716,65 @@ struct CommunityPostDetailSheet: View {
     }
 }
 
+
+// MARK: - Dropped Pin
+
+private struct DroppedPinView: View {
+    @State private var pulse = false
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(AppColors.accent.opacity(0.2))
+                .frame(width: 44, height: 44)
+                .scaleEffect(pulse ? 1.4 : 1.0)
+                .opacity(pulse ? 0 : 1)
+                .animation(.easeOut(duration: 1.0).repeatForever(autoreverses: false), value: pulse)
+            Circle()
+                .fill(AppColors.accent)
+                .frame(width: 20, height: 20)
+                .overlay(Circle().stroke(.white, lineWidth: 2))
+                .shadow(color: AppColors.accent.opacity(0.5), radius: 4, x: 0, y: 2)
+            Image(systemName: "sparkles")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.white)
+        }
+        .onAppear { pulse = true }
+    }
+}
+
+// MARK: - Long Press Location Overlay
+
+private struct LongPressLocationOverlay: UIViewRepresentable {
+    let onLongPress: (CGPoint) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        let recognizer = UILongPressGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handle(_:))
+        )
+        recognizer.minimumPressDuration = 0.5
+        view.addGestureRecognizer(recognizer)
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.onLongPress = onLongPress
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onLongPress: onLongPress) }
+
+    class Coordinator: NSObject {
+        var onLongPress: (CGPoint) -> Void
+        init(onLongPress: @escaping (CGPoint) -> Void) { self.onLongPress = onLongPress }
+
+        @objc func handle(_ recognizer: UILongPressGestureRecognizer) {
+            guard recognizer.state == .began else { return }
+            // Use window coordinate space so MapProxy.convert(_:from: .global) works correctly
+            let window = recognizer.view?.window
+            let point = recognizer.location(in: window)
+            DispatchQueue.main.async { self.onLongPress(point) }
+        }
+    }
+}

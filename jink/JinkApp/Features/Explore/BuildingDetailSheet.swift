@@ -230,6 +230,16 @@ struct BuildingDetailSheet: View {
                     }
                 }
 
+                // ── Ask More ─────────────────────────────────────────
+                AskMoreButton(context: .building(
+                    name: building.displayName,
+                    address: building.address ?? "",
+                    year: building.yearBuilt,
+                    architect: building.architect,
+                    style: building.style,
+                    description: building.description
+                ))
+
                 // ── Save to List ─────────────────────────────────────
                 Button {
                     showAddToList = true
