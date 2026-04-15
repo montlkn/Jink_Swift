@@ -89,8 +89,7 @@ struct TourCompleteView: View {
                 .padding(.bottom, 32)
             }
         }
-        .navigationTitle("Tour Complete")
-        .navigationBarTitleDisplayMode(.inline)
+        .terminalHeaderScreenChrome()
         .navigationBarBackButtonHidden(true)
     }
 }

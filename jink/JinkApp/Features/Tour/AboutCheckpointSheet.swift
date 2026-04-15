@@ -39,13 +39,7 @@ struct AboutCheckpointSheet: View {
                 }
                 .padding(.vertical)
             }
-            .navigationTitle("About This Stop")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
+            .terminalHeaderScreenChrome()
         }
     }
 }

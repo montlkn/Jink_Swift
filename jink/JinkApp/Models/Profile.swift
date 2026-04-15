@@ -44,8 +44,8 @@ struct Profile: Codable, Identifiable {
     }
 }
 
-struct ScannedBuilding: Identifiable {
-    let id = UUID()
+struct ScannedBuilding: Identifiable, Codable {
+    let id: UUID
     let bin: String
     let name: String?
     let address: String?
@@ -55,9 +55,23 @@ struct ScannedBuilding: Identifiable {
     let yearBuilt: String?
     let architect: String?
 
+    init(bin: String, name: String?, address: String?, photoUrl: String?,
+         scannedAt: Date?, style: String?, yearBuilt: String?, architect: String?) {
+        self.id = UUID()
+        self.bin = bin
+        self.name = name
+        self.address = address
+        self.photoUrl = photoUrl
+        self.scannedAt = scannedAt
+        self.style = style
+        self.yearBuilt = yearBuilt
+        self.architect = architect
+    }
+
     var displayName: String {
         if let n = name, !n.isEmpty, n != "0" { return n }
         if let a = address, !a.isEmpty { return a }
         return "Unknown Building"
     }
 }
+

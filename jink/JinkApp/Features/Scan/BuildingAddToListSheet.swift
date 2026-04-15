@@ -17,60 +17,63 @@ struct AddToListSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                // New List row
-                Section {
-                    if isCreatingNew {
-                        HStack {
-                            TextField("List name", text: $newListName)
-                                .focused($newListFieldFocused)
-                                .onSubmit { createAndAdd() }
-                            Button("Add") { createAndAdd() }
-                                .disabled(newListName.trimmingCharacters(in: .whitespaces).isEmpty)
-                        }
-                    } else {
-                        Button(action: {
-                            isCreatingNew = true
-                            newListFieldFocused = true
-                        }) {
-                            Label("New List", systemImage: "plus.circle.fill")
-                                .foregroundStyle(AppColors.accent)
-                        }
-                    }
-                }
-
-                // Existing lists
-                if vm.isLoading {
-                    ProgressView()
-                } else {
-                    ForEach(vm.lists) { list in
-                        let inList = alreadyInList(list)
-                        Button(action: { addToList(list) }) {
+            VStack(spacing: 0) {
+                TerminalHeader(
+                    title: "ADD_TO_LIST",
+                    status: "SYNCED",
+                    backAction: { dismiss() },
+                    rightView: { AnyView(Button("Done") { dismiss() }) }
+                )
+                
+                List {
+                    // New List row
+                    Section {
+                        if isCreatingNew {
                             HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(list.name)
-                                        .font(.appSubheadlineBold)
-                                        .foregroundStyle(inList ? .secondary : .primary)
-                                    Text(inList ? "Already added" : "\(list.buildings.count) buildings")
-                                        .font(.appCaption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: inList ? "checkmark.circle.fill" : "plus.circle")
-                                    .foregroundStyle(inList ? .secondary : AppColors.accent)
+                                TextField("List name", text: $newListName)
+                                    .focused($newListFieldFocused)
+                                    .onSubmit { createAndAdd() }
+                                Button("Add") { createAndAdd() }
+                                    .disabled(newListName.trimmingCharacters(in: .whitespaces).isEmpty)
+                            }
+                        } else {
+                            Button(action: {
+                                isCreatingNew = true
+                                newListFieldFocused = true
+                            }) {
+                                Label("New List", systemImage: "plus.circle.fill")
+                                    .foregroundStyle(AppColors.accent)
                             }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(inList)
+                    }
+
+                    // Existing lists
+                    if vm.isLoading {
+                        ProgressView()
+                    } else {
+                        ForEach(vm.lists) { list in
+                            let inList = alreadyInList(list)
+                            Button(action: { addToList(list) }) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(list.name)
+                                            .font(.appSubheadlineBold)
+                                            .foregroundStyle(inList ? .secondary : .primary)
+                                        Text(inList ? "Already added" : "\(list.buildings.count) buildings")
+                                            .font(.appCaption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: inList ? "checkmark.circle.fill" : "plus.circle")
+                                        .foregroundStyle(inList ? .secondary : AppColors.accent)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(inList)
+                        }
                     }
                 }
             }
-            .navigationTitle("Add to List")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
+            .terminalHeaderScreenChrome()
             .onAppear { vm.load() }
         }
     }

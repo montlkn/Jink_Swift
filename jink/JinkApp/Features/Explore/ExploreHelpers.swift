@@ -153,3 +153,66 @@ nonisolated private func clusterThreshold(for span: MKCoordinateSpan) -> Double 
     default:       return 0.008
     }
 }
+
+// MARK: - LoreMapItem
+
+enum LoreMapItem: Identifiable {
+    case single(LoreEvent)
+    case cluster(count: Int, coordinate: CLLocationCoordinate2D, dominantCategory: LoreEvent.Category?)
+
+    var id: String {
+        switch self {
+        case .single(let e):
+            return "ls_\(e.id)"
+        case .cluster(let n, let c, _):
+            return "lc_\(n)_\(String(format: "%.4f", c.latitude))_\(String(format: "%.4f", c.longitude))"
+        }
+    }
+
+    var coordinate: CLLocationCoordinate2D {
+        switch self {
+        case .single(let e): return CLLocationCoordinate2D(latitude: e.lat, longitude: e.lng)
+        case .cluster(_, let c, _): return c
+        }
+    }
+}
+
+nonisolated func computeLoreMapItems(events: [LoreEvent], span: MKCoordinateSpan) -> [LoreMapItem] {
+    let threshold = clusterThreshold(for: span)
+    guard threshold > 0 else { return events.map { .single($0) } }
+
+    var assigned = [Bool](repeating: false, count: events.count)
+    var items: [LoreMapItem] = []
+
+    for i in 0..<events.count {
+        guard !assigned[i] else { continue }
+        var group = [events[i]]
+        assigned[i] = true
+        let iLat = events[i].lat
+        let iLng = events[i].lng
+
+        for j in (i + 1)..<events.count {
+            guard !assigned[j] else { continue }
+            let jLat = events[j].lat
+            let jLng = events[j].lng
+            if sqrt(pow(iLat - jLat, 2) + pow(iLng - jLng, 2)) <= threshold {
+                group.append(events[j])
+                assigned[j] = true
+            }
+        }
+
+        if group.count == 1 {
+            items.append(.single(group[0]))
+        } else {
+            let lat = group.map { $0.lat }.reduce(0, +) / Double(group.count)
+            let lng = group.map { $0.lng }.reduce(0, +) / Double(group.count)
+            let cats = group.map { $0.category }
+            let counts = cats.reduce(into: [LoreEvent.Category: Int]()) { $0[$1, default: 0] += 1 }
+            let dominant = counts.max(by: { $0.value < $1.value })?.key
+            items.append(.cluster(count: group.count,
+                                  coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                                  dominantCategory: dominant))
+        }
+    }
+    return items
+}

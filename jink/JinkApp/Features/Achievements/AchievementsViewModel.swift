@@ -18,7 +18,6 @@ final class AchievementsViewModel {
 
     func load(userId: String, force: Bool = false) async {
         guard !isLoaded || force else { return }
-        isLoaded = true
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
@@ -104,7 +103,9 @@ final class AchievementsViewModel {
             }
 
             print("[AchievementsViewModel] Loaded \(defs.count) defs, \(awarded.count) awarded")
+            isLoaded = true
         } catch {
+            isLoaded = false
             errorMessage = error.localizedDescription
             print("[AchievementsViewModel] Error: \(error)")
         }

@@ -13,6 +13,25 @@ struct ListsView: View {
             Color(uiColor: .systemBackground).ignoresSafeArea()
             
             VStack(spacing: 0) {
+                TerminalHeader(
+                    title: "SAVED_LISTS",
+                    count: vm.lists.count,
+                    status: "SYNCED",
+                    backAction: { dismiss() },
+                    rightView: {
+                        AnyView(
+                            Button(action: {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                                    editMode.toggle()
+                                }
+                            }) {
+                                Text(editMode ? "Done" : "Edit")
+                                    .fontWeight(.medium)
+                            }
+                        )
+                    }
+                )
+
                 if editMode {
                     Text("SELECT TO DELETE")
                         .font(.appCaptionBold)
@@ -66,20 +85,7 @@ struct ListsView: View {
                 }
             }
         }
-        .navigationTitle("Lists")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(action: { 
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                        editMode.toggle()
-                    }
-                }) {
-                    Text(editMode ? "Done" : "Edit")
-                        .fontWeight(.medium)
-                }
-            }
-        }
+        .terminalHeaderScreenChrome()
         .sheet(isPresented: $vm.showCreateSheet) {
             CreateListSheet(vm: vm)
         }

@@ -230,11 +230,17 @@ struct WalkARProximityView: View {
         guard let userId = appState.currentUser?.id.uuidString,
               let image = scanImage else {
             // Fallback: complete without scan verification
-            await MainActor.run { dismiss() }
+            await MainActor.run {
+                vm.showARProximity = false
+                dismiss()
+            }
             return
         }
         await vm.verifyWithImage(image, userId: userId)
-        await MainActor.run { dismiss() }
+        await MainActor.run {
+            vm.showARProximity = false
+            dismiss()
+        }
     }
 }
 

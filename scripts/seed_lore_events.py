@@ -94,6 +94,36 @@ CATEGORY_MAP = {
     # ── Industrial ───────────────────────────────────────────────────────────
     "Category:Radioactive contamination in New York":            "industrial",
     "Category:Contaminated sites in New York City":              "industrial",
+    "Category:Superfund sites in New York (state)":              "industrial",
+    "Category:Power stations in New York":                       "industrial",
+    "Category:Bridges in New York City":                         "industrial",
+    # ── More crime ───────────────────────────────────────────────────────────
+    "Category:Unsolved murders in New York City":                "crime",
+    "Category:Serial killers from New York (state)":             "crime",
+    "Category:Jewish-American gangsters":                        "crime",
+    "Category:American Mafia":                                   "crime",
+    # ── More history ─────────────────────────────────────────────────────────
+    "Category:People from Staten Island":                        "history",
+    "Category:People from Queens":                               "history",
+    "Category:People from Manhattan":                            "history",
+    "Category:African-American history in New York City":        "history",
+    "Category:Immigration to New York City":                     "history",
+    "Category:New York City in the 19th century":                "history",
+    "Category:New York City in the 20th century":                "history",
+    # ── More supernatural ────────────────────────────────────────────────────
+    "Category:Burials at Trinity Church Cemetery":               "supernatural",
+    "Category:Burials at St. Patrick's Old Cathedral":           "supernatural",
+    "Category:Hart Island, New York":                            "supernatural",
+    # ── More weird ───────────────────────────────────────────────────────────
+    "Category:Urban legends":                                    "weird",
+    "Category:Secret societies in New York City":                "weird",
+    "Category:Underground railroad in New York (state)":         "weird",
+    # ── More pop culture ─────────────────────────────────────────────────────
+    "Category:Punk venues in New York City":                     "popcult",
+    "Category:Jazz clubs in New York City":                      "popcult",
+    "Category:Comedy clubs in New York City":                    "popcult",
+    "Category:People from the East Village, Manhattan":          "popcult",
+    "Category:People from SoHo, Manhattan":                      "popcult",
 }
 
 # ── Wikipedia helpers ───────────────────────────────────────────────────────────

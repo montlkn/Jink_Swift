@@ -11,21 +11,13 @@ struct PlaqueSheet: View {
 
                 // ── Hero image ───────────────────────────────────────────
                 if let imgURL = plaque.imageUrl.flatMap({ URL(string: $0) }) {
-                    AsyncImage(url: imgURL) { phase in
-                        if let img = phase.image {
-                            img.resizable().scaledToFill()
-                        } else if phase.error != nil {
-                            Color(.systemGray5)
-                        } else {
-                            Color(.systemGray6).overlay(ProgressView())
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 180)
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .padding(.horizontal, 20)
-                    .padding(.top, 20)
+                    CachedAsyncImage(url: imgURL, contentMode: .fill)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 180)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .padding(.horizontal, 20)
+                        .padding(.top, 20)
                 }
 
                 VStack(alignment: .leading, spacing: 14) {

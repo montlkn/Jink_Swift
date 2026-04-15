@@ -3,24 +3,33 @@ import SwiftUI
 struct TourSelectView: View {
     @State private var selectedTour: TourDefinition? = nil
     @State private var vm = TourViewModel()
+    @Environment(\.dismiss) private var dismiss
 
     var tours: [TourDefinition] { PassportContent.allTours }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                ForEach(tours) { tour in
-                    TourCard(tour: tour)
-                        .onTapGesture {
-                            vm.startTour(tour)
-                            selectedTour = tour
-                        }
+        VStack(spacing: 0) {
+            TerminalHeader(
+                title: "TOURS",
+                count: tours.count,
+                status: "SYNCED",
+                backAction: { dismiss() }
+            )
+
+            ScrollView {
+                VStack(spacing: 16) {
+                    ForEach(tours) { tour in
+                        TourCard(tour: tour)
+                            .onTapGesture {
+                                vm.startTour(tour)
+                                selectedTour = tour
+                            }
+                    }
                 }
+                .padding()
             }
-            .padding()
         }
-        .navigationTitle("Tours")
-        .navigationBarTitleDisplayMode(.inline)
+        .terminalHeaderScreenChrome()
         .navigationDestination(item: $selectedTour) { _ in
             TourNavView(vm: vm)
         }

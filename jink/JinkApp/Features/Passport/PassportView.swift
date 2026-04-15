@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Auth
 import MapKit
 
@@ -12,16 +13,18 @@ struct PassportView: View {
     @State private var selectedContribution: CommunityPost? = nil
     @State private var showSignOutConfirm = false
     @State private var lastSeenTrigger = -1
+    @State private var contributionToDelete: CommunityPost? = nil
 
     var body: some View {
         NavigationStack {
-            Group {
-                if vm.isLoading && vm.profile == nil {
-                    ProgressView("Loading passport…")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let profile = vm.profile {
-                    ScrollView {
-                        VStack(spacing: 24) {
+            VStack(spacing: 0) {
+                Group {
+                    if vm.isLoading && vm.profile == nil {
+                        ProgressView("Loading passport…")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if let profile = vm.profile {
+                        ScrollView {
+                            VStack(spacing: 24) {
                             // Passport Header
                             HStack(alignment: .top) {
                                 PassportHeaderView(vm: vm, onScanTap: { showScannedBuildings = true })
@@ -156,22 +159,43 @@ struct PassportView: View {
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .padding(.horizontal)
 
-                                    VStack(spacing: 8) {
+                                    List {
                                         ForEach(vm.contributions) { post in
                                             Button { selectedContribution = post } label: {
                                                 ContributionCard(post: post)
                                             }
                                             .buttonStyle(.plain)
-                                            .contextMenu {
+                                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
+                                            .listRowSeparator(.hidden)
+                                            .listRowBackground(Color.clear)
+                                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                                 Button(role: .destructive) {
-                                                    Task { await vm.deleteContribution(id: post.id) }
+                                                    contributionToDelete = post
                                                 } label: {
                                                     Label("Delete", systemImage: "trash")
                                                 }
                                             }
                                         }
                                     }
-                                    .padding(.horizontal)
+                                    .listStyle(.plain)
+                                    .frame(height: CGFloat(vm.contributions.count) * 96)
+                                    .scrollDisabled(true)
+                                    .confirmationDialog(
+                                        "Delete this contribution?",
+                                        isPresented: Binding(
+                                            get: { contributionToDelete != nil },
+                                            set: { if !$0 { contributionToDelete = nil } }
+                                        ),
+                                        titleVisibility: .visible
+                                    ) {
+                                        Button("Delete", role: .destructive) {
+                                            if let p = contributionToDelete {
+                                                Task { await vm.deleteContribution(id: p.id) }
+                                            }
+                                            contributionToDelete = nil
+                                        }
+                                        Button("Cancel", role: .cancel) { contributionToDelete = nil }
+                                    }
                                 }
                             }
                         }
@@ -180,6 +204,7 @@ struct PassportView: View {
                     }
                     .sheet(item: $selectedContribution) { post in
                         CommunityPostDetailSheet(post: post)
+                            .presentationDragIndicator(.visible)
                     }
                 } else {
                     VStack(spacing: 12) {
@@ -216,16 +241,17 @@ struct PassportView: View {
                     await vm.load(userId: userId, force: true)
                 }
             }
-            .navigationTitle("Passport")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .navigationBar)
+            .terminalHeaderScreenChrome()
+            }
         }
         .task(id: "\(appState.passportRefreshTrigger)-\(appState.currentUser?.id.uuidString ?? "")") {
             if let userId = appState.currentUser?.id.uuidString {
                 let trigger = appState.passportRefreshTrigger
-                let isNewTrigger = trigger != lastSeenTrigger && lastSeenTrigger != -1
+                // Force a fresh fetch any time a scan/action incremented the trigger.
+                // First load (trigger == 0) uses force: false so cached data shows instantly.
+                let isForce = trigger > 0 && trigger != lastSeenTrigger
                 lastSeenTrigger = trigger
-                await vm.load(userId: userId, force: isNewTrigger)
+                await vm.load(userId: userId, force: isForce)
             }
         }
     }
@@ -343,56 +369,60 @@ struct ScannedBuildingsSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if buildings.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "building.2")
-                            .font(.appLargeTitle)
-                            .foregroundStyle(.secondary)
-                        Text("No scanned buildings yet")
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        // Archetype filter pills
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                FilterPill(label: "All", isSelected: selectedArchetype == nil, color: .secondary) {
-                                    selectedArchetype = nil
-                                }
-                                ForEach(archetypeFilterNames, id: \.self) { arch in
-                                    FilterPill(
-                                        label: arch,
-                                        isSelected: selectedArchetype == arch,
-                                        color: AppColors.archetypeColor(for: arch)
-                                    ) {
-                                        selectedArchetype = selectedArchetype == arch ? nil : arch
-                                    }
-                                }
-                            }
-                            .padding(.horizontal)
-                            .padding(.vertical, 8)
-                        }
+        VStack(spacing: 0) {
+            TerminalHeader(
+                title: "SCANNED_STRUCTURES",
+                count: buildings.count,
+                status: "SYNCED",
+                context: .sheet
+            )
 
-                        LazyVStack(spacing: 12) {
-                            ForEach(filtered) { building in
-                                Button {
-                                    selectedBuilding = building
-                                } label: {
-                                    ScannedBuildingCard(building: building)
+            if buildings.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "building.2")
+                        .font(.appLargeTitle)
+                        .foregroundStyle(.secondary)
+                    Text("No scanned buildings yet")
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    // Archetype filter pills
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            FilterPill(label: "All", isSelected: selectedArchetype == nil, color: .secondary) {
+                                selectedArchetype = nil
+                            }
+                            ForEach(archetypeFilterNames, id: \.self) { arch in
+                                FilterPill(
+                                    label: arch,
+                                    isSelected: selectedArchetype == arch,
+                                    color: AppColors.archetypeColor(for: arch)
+                                ) {
+                                    selectedArchetype = selectedArchetype == arch ? nil : arch
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                         .padding(.horizontal)
-                        .padding(.top, 4)
+                        .padding(.vertical, 8)
                     }
+
+                    LazyVStack(spacing: 12) {
+                        ForEach(filtered) { building in
+                            Button {
+                                selectedBuilding = building
+                            } label: {
+                                ScannedBuildingCard(building: building)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.top, 4)
+                    .padding(.bottom, 12)
                 }
             }
-            .navigationTitle("Scanned Buildings")
-            .navigationBarTitleDisplayMode(.inline)
         }
         .sheet(item: $selectedBuilding) { building in
             BuildingInfoView(bin: building.bin, name: building.displayName, address: building.address ?? "")
@@ -452,62 +482,28 @@ struct ScannedBuildingCard: View {
         .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
     }
 
-    @ViewBuilder
     private var thumbnailImage: some View {
         let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
         let r2Pitch = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_40pitch.jpg")
-        let r2Flat  = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_0pitch.jpg")
-        
+        let r2Flat = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_0pitch.jpg")
         let userUrl: URL? = {
             guard let urlStr = building.photoUrl else { return nil }
             return URL(string: urlStr) ?? URL(string: urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
         }()
+        let urls = [userUrl, r2Pitch, r2Flat].compactMap { $0 }
 
-        // Priority: user scan photo → R2 40pitch → R2 0pitch → placeholder
-        if let userUrl {
-            AsyncImage(url: userUrl) { phase in
-                if let img = phase.image {
-                    img.resizable().aspectRatio(contentMode: .fill)
-                } else if phase.error != nil {
-                    r2FallbackView(pitch: r2Pitch, flat: r2Flat)
-                } else {
-                    Rectangle().fill(Color(.systemGray5)).overlay(ProgressView().scaleEffect(0.7))
-                }
-            }
-            .frame(width: 64, height: 64)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-        } else {
-            r2FallbackView(pitch: r2Pitch, flat: r2Flat)
-                .frame(width: 64, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+        return CachedFirstAvailableImage(urls: urls, contentMode: .fill) {
+            Color(.systemGray5)
+                .overlay { ProgressView().scaleEffect(0.7) }
         }
-    }
-
-    @ViewBuilder
-    private func r2FallbackView(pitch: URL?, flat: URL?) -> some View {
-        AsyncImage(url: pitch) { phase in
-            if let img = phase.image {
-                img.resizable().aspectRatio(contentMode: .fill)
-            } else if phase.error != nil {
-                AsyncImage(url: flat) { p in
-                    if let img = p.image {
-                        img.resizable().aspectRatio(contentMode: .fill)
-                    } else if p.error != nil {
-                        Rectangle().fill(Color(.systemGray5)).overlay(Image(systemName: "building.2").foregroundStyle(.secondary))
-                    } else {
-                        Rectangle().fill(Color(.systemGray5)).overlay(ProgressView().scaleEffect(0.7))
-                    }
-                }
-            } else {
-                Rectangle().fill(Color(.systemGray5)).overlay(ProgressView().scaleEffect(0.7))
-            }
-        }
+        .frame(width: 64, height: 64)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 
 // MARK: - Shimmer
 
-private struct ShimmerView: View {
+struct ShimmerView: View {
     @State private var phase: CGFloat = -1
 
     var body: some View {
@@ -538,30 +534,12 @@ struct DailyFeaturedCard: View {
     let building: Building
     let action: () -> Void
 
-    private var cleanBin: String { building.bin.replacingOccurrences(of: ".0", with: "") }
-
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .bottom) {
-                // Hero image with pitch fallback
-                AsyncImage(url: URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_40pitch.jpg")) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else if phase.error != nil {
-                        AsyncImage(url: URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_0pitch.jpg")) { phase2 in
-                            if let image2 = phase2.image {
-                                image2.resizable().scaledToFill()
-                            } else {
-                                Color(hex: "#0A0A0C")
-                                    .overlay(Image(systemName: "building.columns").font(.appNumericSM).foregroundStyle(.white.opacity(0.15)))
-                            }
-                        }
-                    } else {
-                        ShimmerView()
-                    }
-                }
-                .frame(height: 240)
-                .clipped()
+                // Parallax hero — handles R2 → GSV Static → empty automatically
+                GyroParallaxHeroView(building: building)
+                    .frame(height: 240)
 
                 // Gradient overlay
                 LinearGradient(
@@ -757,8 +735,16 @@ struct WalkSummaryDetailSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                TerminalHeader(
+                    title: "JINK_DEBRIEF",
+                    status: loadingSummary ? "ANALYZING" : "SYNCED",
+                    backAction: { dismiss() },
+                    rightView: { AnyView(Button("Done") { dismiss() }.fontWeight(.semibold)) }
+                )
+                
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
                     // Full-width map
                     if let coord = walkCoordinate {
                         Map(initialPosition: .region(MKCoordinateRegion(
@@ -835,17 +821,11 @@ struct WalkSummaryDetailSheet: View {
                     .padding(20)
                 }
             }
-            .navigationTitle("Jink Debrief")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .fontWeight(.semibold)
-                }
-            }
+            .terminalHeaderScreenChrome()
             .task(id: walk.id) {
                 await generateSummary()
             }
+        }
         }
     }
 }
@@ -888,19 +868,9 @@ struct ContributionCard: View {
     var body: some View {
         HStack(spacing: 12) {
             let encodedUrl = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
-            AsyncImage(url: encodedUrl) { phase in
-                if let image = phase.image {
-                    image.resizable().aspectRatio(contentMode: .fill)
-                } else if phase.error != nil {
-                    Rectangle().fill(Color(.systemGray5))
-                        .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
-                } else {
-                    Rectangle().fill(Color(.systemGray5))
-                        .overlay(ProgressView().scaleEffect(0.7))
-                }
-            }
-            .frame(width: 64, height: 64)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            CachedAsyncImage(url: encodedUrl, contentMode: .fill)
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(displayName)

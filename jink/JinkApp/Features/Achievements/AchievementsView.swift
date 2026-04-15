@@ -5,6 +5,8 @@ struct AchievementsView: View {
     @Environment(AppState.self) private var appState
     private var vm: AchievementsViewModel { appState.achievementsVM }
 
+    @Environment(\.dismiss) private var dismiss
+
     let columns = [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())]
 
     static func crestType(for slug: String) -> Int {
@@ -20,42 +22,50 @@ struct AchievementsView: View {
 
     var body: some View {
         ZStack {
-            Group {
-                if vm.isLoading {
-                    ProgressView("Loading achievements…")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if vm.achievements.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "medal")
-                            .font(.appNumericMD)
-                            .foregroundStyle(.secondary)
-                        Text("No achievements yet")
-                            .font(.appHeadline)
-                            .foregroundStyle(.secondary)
-                        Text("Scan buildings and complete walks to earn achievements.")
-                            .font(.appCaption)
-                            .foregroundStyle(.tertiary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 40)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: columns, spacing: 12) {
-                            ForEach(vm.achievements) { achievement in
-                                AchievementShieldCard(
-                                    achievement: achievement,
-                                    crestType: AchievementsView.crestType(for: achievement.definition.id)
-                                )
-                            }
+            VStack(spacing: 0) {
+                TerminalHeader(
+                    title: "ACHIEVEMENTS",
+                    count: vm.achievements.count,
+                    status: "SYNCED",
+                    backAction: { dismiss() }
+                )
+                
+                Group {
+                    if vm.isLoading && vm.achievements.isEmpty {
+                        ProgressView("Loading achievements…")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if vm.achievements.isEmpty {
+                        VStack(spacing: 12) {
+                            Image(systemName: "medal")
+                                .font(.appNumericMD)
+                                .foregroundStyle(.secondary)
+                            Text("No achievements yet")
+                                .font(.appHeadline)
+                                .foregroundStyle(.secondary)
+                            Text("Scan buildings and complete walks to earn achievements.")
+                                .font(.appCaption)
+                                .foregroundStyle(.tertiary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 40)
                         }
-                        .padding()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ScrollView {
+                            LazyVGrid(columns: columns, spacing: 12) {
+                                ForEach(vm.achievements) { achievement in
+                                    AchievementShieldCard(
+                                        achievement: achievement,
+                                        crestType: AchievementsView.crestType(for: achievement.definition.id)
+                                    )
+                                }
+                            }
+                            .padding()
+                        }
                     }
                 }
             }
         }
-        .navigationTitle("Achievements")
-        .navigationBarTitleDisplayMode(.inline)
+        .terminalHeaderScreenChrome()
         .task {
             if let userId = appState.currentUser?.id.uuidString {
                 await vm.load(userId: userId)

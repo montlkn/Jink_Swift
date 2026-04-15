@@ -22,105 +22,111 @@ struct ProfileDetailView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 24) {
-                    // Orb
-                    ArchetypeOrb(aesthetic: aestheticProfile)
-                        .padding(.top, 8)
+            VStack(spacing: 0) {
+                TerminalHeader(
+                    title: "AESTHETIC_PROFILE",
+                    status: "CALIBRATED",
+                    backAction: { dismiss() },
+                    context: .sheet
+                )
 
-                    // AI Summary (top 3)
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("AESTHETIC ESSENCE")
-                            .font(.appCaptionBold)
-                            .foregroundStyle(.secondary)
-                            .kerning(1.5)
-                        
-                        Text(summaryText)
-                            .font(.appBodySMItalic)
-                            .lineSpacing(6)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, 24)
+                ScrollView {
+                    VStack(spacing: 24) {
+                        // Orb
+                        ArchetypeOrb(aesthetic: aestheticProfile)
+                            .padding(.top, 8)
 
-                    // Top 3 archetype cards
-                    ForEach(sortedArchetypes.prefix(3).indices, id: \.self) { idx in
-                        let arch = sortedArchetypes[idx]
-                        let info = ArchetypeInfo.all[arch.name]
-                        ArchetypeCardView(
-                            name: arch.name,
-                            tagline: info?.tagline ?? "",
-                            vibes: info?.vibes ?? [],
-                            color: arch.color,
-                            score: arch.score,
-                            bio: arch.bio
-                        )
-                        .onTapGesture {
-                            if let info = info {
-                                selectedArchetype = ArchetypeInfo(
-                                    name: arch.name, color: arch.color, score: arch.score,
-                                    tagline: info.tagline, vibes: info.vibes,
-                                    coreConcept: info.coreConcept, coreQualities: info.coreQualities,
-                                    movements: info.movements, urbanExpression: info.urbanExpression
-                                )
-                            }
+                        // AI Summary (top 3)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("AESTHETIC ESSENCE")
+                                .font(.appCaptionBold)
+                                .foregroundStyle(.secondary)
+                                .kerning(1.5)
+                            
+                            Text(summaryText)
+                                .font(.appBodySM)
+                                .lineSpacing(6)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                    }
+                        .padding(.horizontal, 24)
 
-                    // Full list
-                    VStack(spacing: 12) {
-                        Text("All Archetypes")
-                            .font(.appHeadline)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal)
-
-                        VStack(spacing: 8) {
-                            ForEach(sortedArchetypes.indices, id: \.self) { idx in
-                                let arch = sortedArchetypes[idx]
-                                Button {
-                                    if let info = ArchetypeInfo.all[arch.name] {
-                                        selectedArchetype = ArchetypeInfo(
-                                            name: arch.name, color: arch.color, score: arch.score,
-                                            tagline: info.tagline, vibes: info.vibes,
-                                            coreConcept: info.coreConcept, coreQualities: info.coreQualities,
-                                            movements: info.movements, urbanExpression: info.urbanExpression
-                                        )
-                                    }
-                                } label: {
-                                    ArchetypeRowView(name: arch.name, score: arch.score, color: arch.color)
+                        // Top 3 archetype cards
+                        ForEach(sortedArchetypes.prefix(3).indices, id: \.self) { idx in
+                            let arch = sortedArchetypes[idx]
+                            let info = ArchetypeInfo.all[arch.name]
+                            ArchetypeCardView(
+                                name: arch.name,
+                                tagline: info?.tagline ?? "",
+                                vibes: info?.vibes ?? [],
+                                color: arch.color,
+                                score: arch.score,
+                                bio: arch.bio
+                            )
+                            .onTapGesture {
+                                if let info = info {
+                                    selectedArchetype = ArchetypeInfo(
+                                        name: arch.name, color: arch.color, score: arch.score,
+                                        tagline: info.tagline, vibes: info.vibes,
+                                        coreConcept: info.coreConcept, coreQualities: info.coreQualities,
+                                        movements: info.movements, urbanExpression: info.urbanExpression
+                                    )
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
+
+                        // Full list
+                        VStack(spacing: 12) {
+                            Text("All Archetypes")
+                                .font(.appHeadline)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal)
+
+                            VStack(spacing: 8) {
+                                ForEach(sortedArchetypes.indices, id: \.self) { idx in
+                                    let arch = sortedArchetypes[idx]
+                                    Button {
+                                        if let info = ArchetypeInfo.all[arch.name] {
+                                            selectedArchetype = ArchetypeInfo(
+                                                name: arch.name, color: arch.color, score: arch.score,
+                                                tagline: info.tagline, vibes: info.vibes,
+                                                coreConcept: info.coreConcept, coreQualities: info.coreQualities,
+                                                movements: info.movements, urbanExpression: info.urbanExpression
+                                            )
+                                        }
+                                    } label: {
+                                        ArchetypeRowView(name: arch.name, score: arch.score, color: arch.color)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal)
+                        }
+
+                        Divider().padding(.horizontal)
+
+                        // Retake quiz
+                        Button {
+                            showQuiz = true
+                        } label: {
+                            Label("Ask more questions", systemImage: "plus.bubble")
+                                .font(.appSubheadlineBold)
+                                .frame(maxWidth: .infinity)
+                                .padding()
+                                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
                         .padding(.horizontal)
+                        .padding(.bottom, 32)
                     }
-
-                    Divider().padding(.horizontal)
-
-                    // Retake quiz
-                    Button {
-                        showQuiz = true
-                    } label: {
-                        Label("Ask more questions", systemImage: "plus.bubble")
-                            .font(.appSubheadlineBold)
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal)
-                    .padding(.bottom, 32)
-                }
-                .padding(.vertical, 16)
-            }
-            .navigationTitle("Profile")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Close") { dismiss() }
+                    .padding(.vertical, 16)
                 }
             }
+            .background(Color.clear)
+            .terminalHeaderScreenChrome()
             .sheet(item: $selectedArchetype) { info in
                 ArchetypeDetailSheet(info: info)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $showQuiz) {
                 OnboardingQuizView(isPresented: $showQuiz)
@@ -128,5 +134,4 @@ struct ProfileDetailView: View {
         }
     }
 }
-
 

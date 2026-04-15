@@ -73,22 +73,10 @@ struct ArchivalPhotoSection: View {
                             Button {
                                 selectedImage = img
                             } label: {
-                                AsyncImage(url: img.url) { phase in
-                                    switch phase {
-                                    case .success(let image):
-                                        image
-                                            .resizable()
-                                            .scaledToFill()
-                                    case .failure:
-                                        Color.clear  // hide failed images silently
-                                    default:
-                                        Color(.systemGray5)
-                                            .overlay(ProgressView())
-                                    }
-                                }
-                                .frame(width: 160, height: 160)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                                .contentShape(Rectangle())
+                                CachedAsyncImage(url: img.url, contentMode: .fill)
+                                    .frame(width: 160, height: 160)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }

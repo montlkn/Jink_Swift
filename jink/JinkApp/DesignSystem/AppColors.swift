@@ -2,7 +2,7 @@ import SwiftUI
 
 enum AppColors {
     // MARK: - Brand
-    static let accent = Color(hex: "#00AEEF")
+    static let accent = Color(hex: "#FF6600")
     static let daily = Color(hex: "#FF4400")
     static let success = Color(hex: "#76B900")
     static let warning = Color(hex: "#FF4400")

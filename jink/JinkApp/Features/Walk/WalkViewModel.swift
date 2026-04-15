@@ -292,6 +292,34 @@ final class WalkViewModel {
         isVerifying = false
     }
 
+    /// Called when ScanView (used as walk verify screen) returns a match.
+    /// Checks if the match corresponds to the current stop and triggers the insights flow.
+    func handleWalkVerification(match: ScanMatch) async {
+        guard let stop = currentStop else { return }
+        if matchesStop(match: match, stop: stop) {
+            if let wId = walkId,
+               let location = locationService.location {
+                let seenPayload: [String: AnyJSON] = [
+                    "walk_id": .string(wId),
+                    "building_id": .string(stop.bbl ?? stop.bin ?? stop.id),
+                    "lat": .double(location.coordinate.latitude),
+                    "lng": .double(location.coordinate.longitude),
+                    "scanned": .bool(true),
+                    "timestamp": .string(ISO8601DateFormatter().string(from: Date()))
+                ]
+                _ = try? await SupabaseService.shared.client
+                    .from("walk_seen_points")
+                    .insert(seenPayload)
+                    .execute()
+            }
+            verifiedBuildingDetail = match
+            showInsights = true
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        } else {
+            errorMessage = "Found \(match.name ?? "a different building"). Keep looking for \(stop.displayName)!"
+        }
+    }
+
     func visitBuilding() {
         guard let stop = currentStop else { return }
         visitedBuildingIds.insert(stop.id)
@@ -401,7 +429,7 @@ final class WalkViewModel {
         // Snapshot options
         let options = MKMapSnapshotter.Options()
         options.size = CGSize(width: 380, height: 280)
-        options.mapType = .standard
+        options.mapType = .mutedStandard
         options.pointOfInterestFilter = .excludingAll
 
         // Calculate region to fit both user and building
@@ -866,7 +894,7 @@ final class WalkViewModel {
                     id: bin ?? bbl ?? "\(bLat),\(bLng)",
                     bin: bin,
                     bbl: bbl,
-                    name: row.building_name ?? "Unknown Building",
+                    name: row.building_name ?? "",
                     address: row.address,
                     style: row.style,
                     description: row.storytelling,

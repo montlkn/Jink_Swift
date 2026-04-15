@@ -19,6 +19,22 @@ struct ListDetailView: View {
     var body: some View {
         if let list {
         VStack(spacing: 0) {
+            TerminalHeader(
+                title: list.name,
+                count: list.buildings.count,
+                status: "SYNCED",
+                backAction: { dismiss() },
+                rightView: {
+                    AnyView(
+                        Button(action: { showAddBuilding = true }) {
+                            Image(systemName: "plus.circle")
+                                .font(.appTitle3)
+                                .foregroundStyle(AppColors.accent)
+                        }
+                    )
+                }
+            )
+
             List {
                 Section {
                     heroCard
@@ -65,18 +81,7 @@ struct ListDetailView: View {
             .background(Color(uiColor: .systemBackground))
             .environment(\.editMode, .constant(.inactive)) // Keep interactive links
         }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 16) {
-                    Button(action: { showAddBuilding = true }) {
-                        Image(systemName: "plus.circle")
-                            .font(.appBodyMD)
-                            .foregroundStyle(AppColors.accent)
-                    }
-                }
-            }
-        }
+        .terminalHeaderScreenChrome()
         .fullScreenCover(isPresented: $showAddBuilding) {
             AddBuildingSheet(list: list, vm: vm) { building in
                 vm.addBuilding(building, to: list.id)
@@ -93,36 +98,29 @@ struct ListDetailView: View {
     // MARK: - Subviews
 
     private var heroCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("SUBJECT")
                     .font(.appCaptionBold)
-                    .foregroundStyle(AppColors.accent)
-                    .tracking(1)
-                
+                    .foregroundStyle(.secondary)
+                    .tracking(1.5)
+
                 Spacer()
-                
+
                 Button(action: toggleEditing) {
                     Text(isEditing ? "DONE" : "EDIT")
                         .font(.appCaptionBold)
-                        .foregroundStyle(isEditing ? AppColors.accent : .primary)
+                        .foregroundStyle(isEditing ? AppColors.accent : .secondary)
                         .tracking(1)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(isEditing ? AppColors.accent : .primary, lineWidth: 1)
-                        )
                 }
             }
-            .padding(.bottom, 4)
 
             if isEditing {
                 TextField("List name", text: $editName)
                     .font(.appMonospacedCaption(size: 24, weight: .bold))
-                
+
                 TextField("Tagline", text: $editTagline)
-                    .font(.appMonospacedCaption(size: 16))
+                    .font(.appMonospacedCaption(size: 15))
                     .foregroundStyle(.secondary)
                     .italic()
             } else {
@@ -131,41 +129,33 @@ struct ListDetailView: View {
 
                 if !(list?.tagline.isEmpty ?? true) {
                     Text("\"\(list?.tagline ?? "")\"")
-                        .font(.appMonospacedCaption(size: 16))
+                        .font(.appMonospacedCaption(size: 15))
                         .foregroundStyle(.secondary)
                         .italic()
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Text("\(list?.buildings.count ?? 0) Buildings")
-                        .font(.appFootnoteBold)
-                        .tracking(1)
-                }
-                .padding(.top, 8)
-                .overlay(Rectangle().frame(height: 1).padding(.top, -8).foregroundStyle(Color(uiColor: .separator)), alignment: .top)
+            Divider()
 
-                if isEditing {
-                    TextField("Description", text: $editMood, axis: .vertical)
-                        .font(.appMonospacedCaption(size: 14))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3...6)
-                } else if !(list?.mood.isEmpty ?? true) {
-                    Text(list?.mood ?? "")
-                        .font(.appMonospacedCaption(size: 14))
-                        .foregroundStyle(.secondary)
-                        .lineSpacing(4)
-                }
+            Text("\(list?.buildings.count ?? 0) Buildings")
+                .font(.appMonospacedCaption(size: 12, weight: .bold))
+                .foregroundStyle(.secondary)
+                .tracking(1)
+
+            if isEditing {
+                TextField("Description", text: $editMood, axis: .vertical)
+                    .font(.appMonospacedCaption(size: 13))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3...6)
+            } else if !(list?.mood.isEmpty ?? true) {
+                Text(list?.mood ?? "")
+                    .font(.appMonospacedCaption(size: 13))
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(4)
             }
         }
-        .padding(20)
-        .background(Color(uiColor: .secondarySystemBackground))
-        .cornerRadius(12)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(AppColors.accent, lineWidth: 2)
-        )
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
     }
 
     private var emptyState: some View {
@@ -241,30 +231,18 @@ struct ListBuildingCard: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // Building thumbnail
-            AsyncImage(url: imageURL) { phase in
-                switch phase {
-                case .success(let img):
-                    img.resizable().scaledToFill()
-                case .failure:
-                    if let urlStr = userPhotoUrl, let url = URL(string: urlStr) {
-                        AsyncImage(url: url) { p in
-                            if let img = p.image { img.resizable().scaledToFill() }
-                            else { Color(.systemGray5).overlay(Image(systemName: "building.2").foregroundStyle(.tertiary)) }
-                        }
-                    } else {
-                        Color(.systemGray5)
-                            .overlay(Image(systemName: "building.2").foregroundStyle(.tertiary))
-                    }
-                default:
-                    Color(.systemGray5).overlay(ProgressView().scaleEffect(0.5))
-                }
+            // Building thumbnail — cached to prevent blanking on list scroll
+            let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
+            let r2Url    = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_40pitch.jpg")
+            let userUrl  = userPhotoUrl.flatMap { URL(string: $0) }
+            CachedFirstAvailableImage(urls: [r2Url, userUrl].compactMap { $0 }, contentMode: .fill) {
+                Color(.systemGray5).overlay(Image(systemName: "building.2").foregroundStyle(.tertiary))
             }
             .frame(width: 56, height: 56)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .task(id: building.bin) {
                 guard let userId = appState.currentUser?.id.uuidString else { return }
-                let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
+                let cleanBinTask = building.bin.replacingOccurrences(of: ".0", with: "")
                 struct ScanRow: Decodable {
                     let userPhotoUrl: String?
                     enum CodingKeys: String, CodingKey { case userPhotoUrl = "user_photo_url" }
@@ -273,7 +251,7 @@ struct ListBuildingCard: View {
                     .from("scans")
                     .select("user_photo_url")
                     .eq("user_id", value: userId)
-                    .eq("confirmed_bin", value: cleanBin)
+                    .eq("confirmed_bin", value: cleanBinTask)
                     .not("user_photo_url", operator: .is, value: "null")
                     .order("created_at", ascending: false)
                     .limit(1)

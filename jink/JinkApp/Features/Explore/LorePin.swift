@@ -29,16 +29,10 @@ struct LorePin: View {
                     .shadow(color: .black.opacity(0.35), radius: 4, x: 0, y: 2)
 
                 if let thumbURL = item.thumbnailURL {
-                    AsyncImage(url: thumbURL) { phase in
-                        if let img = phase.image {
-                            img.resizable().scaledToFill()
-                        } else {
-                            sourceFallback
-                        }
-                    }
-                    .frame(width: 32, height: 32)
-                    .clipShape(Circle())
-                    .transition(.opacity)
+                    CachedAsyncImage(url: thumbURL, contentMode: .fill)
+                        .frame(width: 32, height: 32)
+                        .clipShape(Circle())
+                        .transition(.opacity)
                 } else {
                     sourceFallback
                 }

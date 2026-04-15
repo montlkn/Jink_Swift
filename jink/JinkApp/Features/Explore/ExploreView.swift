@@ -26,6 +26,8 @@ struct ExploreView: View {
     @State private var selectedLoreItem: LoreItem? = nil
     @State private var selectedLoreEvent: LoreEvent? = nil
     @State private var selectedPlaque: PlaqueMark? = nil
+    @State private var loreMapItems: [LoreMapItem] = []
+    @State private var loreClusterDebounceTask: Task<Void, Never>? = nil
     @State private var searchDebounceTask: Task<Void, Never>? = nil
     @State private var clusterDebounceTask: Task<Void, Never>? = nil
     @State private var geminiWarmedUp = false
@@ -85,10 +87,24 @@ struct ExploreView: View {
 
                 // Curated lore event pins (crime, pop culture, history, weird, disaster)
                 if vm.showLoreEvents && vm.searchResults.isEmpty {
-                    ForEach(vm.loreEvents) { event in
-                        Annotation("", coordinate: event.coordinate) {
-                            LoreEventPin(event: event)
-                                .onTapGesture { selectedLoreEvent = event }
+                    ForEach(loreMapItems) { item in
+                        Annotation("", coordinate: item.coordinate) {
+                            switch item {
+                            case .single(let event):
+                                LoreEventPin(event: event)
+                                    .onTapGesture { selectedLoreEvent = event }
+                            case .cluster(let n, _, let dominant):
+                                LoreClusterPin(count: n, dominantCategory: dominant)
+                                    .onTapGesture {
+                                        withAnimation {
+                                            region.center = item.coordinate
+                                            region.span = MKCoordinateSpan(
+                                                latitudeDelta: region.span.latitudeDelta * 0.4,
+                                                longitudeDelta: region.span.longitudeDelta * 0.4
+                                            )
+                                        }
+                                    }
+                            }
                         }
                         .annotationTitles(.hidden)
                     }
@@ -105,7 +121,7 @@ struct ExploreView: View {
                     }
                 }
             }
-            .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+            .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
             .environment(\.colorScheme, .light)
             .ignoresSafeArea(.all, edges: .top)
             .onMapCameraChange { context in
@@ -118,9 +134,10 @@ struct ExploreView: View {
                     Task { await vm.loadLoreItems(near: context.region.center) }
                 }
             }
-            .onChange(of: region.span.latitudeDelta) { _, _ in recomputeMapItems() }
+            .onChange(of: region.span.latitudeDelta) { _, _ in recomputeMapItems(); recomputeLoreMapItems() }
             .onChange(of: vm.buildings.count) { _, _ in recomputeMapItems() }
             .onChange(of: vm.searchResults.count) { _, _ in recomputeMapItems() }
+            .onChange(of: vm.loreEvents.count) { _, _ in recomputeLoreMapItems() }
             .mapControls { }
 
             // Top gradient banner (de-emphasizes Apple attribution at bottom via visual weight at top)
@@ -426,6 +443,21 @@ struct ExploreView: View {
         }
     }
 
+    private func recomputeLoreMapItems() {
+        loreClusterDebounceTask?.cancel()
+        loreClusterDebounceTask = Task {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard !Task.isCancelled else { return }
+            let events = vm.loreEvents
+            let span = region.span
+            let items = await Task.detached(priority: .userInitiated) {
+                computeLoreMapItems(events: events, span: span)
+            }.value
+            guard !Task.isCancelled else { return }
+            loreMapItems = items
+        }
+    }
+
     private func updateSearchHereVisibility() {
         guard let last = lastLoadCenter else { return }
         let current = CLLocation(latitude: region.center.latitude, longitude: region.center.longitude)
@@ -592,29 +624,16 @@ struct CommunityPostDetailSheet: View {
     @State private var reported = false
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: 16) {
             // Photo
             let encodedUrl = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
-            AsyncImage(url: encodedUrl) { phase in
-                if let image = phase.image {
-                    image.resizable().aspectRatio(contentMode: .fill)
-                } else if phase.error != nil {
-                    Color.gray.opacity(0.2)
-                        .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
-                } else {
-                    ProgressView()
-                }
-            }
-            .frame(height: 220)
-            .clipped()
-            .cornerRadius(12)
-            .padding(.horizontal)
+            CachedAsyncImage(url: encodedUrl, contentMode: .fit)
+                .cornerRadius(12)
 
             // Caption
             Text(post.caption)
                 .font(.appBody)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal)
 
             // Metadata
             HStack(spacing: 12) {
@@ -630,7 +649,6 @@ struct CommunityPostDetailSheet: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal)
 
             // Report button
             Button(action: { showReportConfirm = true }) {
@@ -639,7 +657,6 @@ struct CommunityPostDetailSheet: View {
                     .foregroundStyle(reported ? Color.secondary : Color.red)
             }
             .disabled(reported)
-            .padding(.horizontal)
             .confirmationDialog("Report this post?", isPresented: $showReportConfirm, titleVisibility: .visible) {
                 Button("Report as inappropriate", role: .destructive) {
                     Task {
@@ -652,7 +669,8 @@ struct CommunityPostDetailSheet: View {
 
             Spacer()
         }
-        .padding(.top, 20)
+        .padding(.horizontal, 20)
+        .padding(.top, 24)
     }
 }
 

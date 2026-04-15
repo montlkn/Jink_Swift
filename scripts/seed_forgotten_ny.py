@@ -57,17 +57,17 @@ async def fetch_article_urls(client: httpx.AsyncClient, max_articles: int = 400)
 
     for sitemap_url in sitemap_urls:
         try:
-            r = await client.get(sitemap_url, timeout=20)
+            r = await client.get(sitemap_url, timeout=20, follow_redirects=True)
             if not r.is_success:
                 continue
             soup = BeautifulSoup(r.text, "xml")
             # sitemap index → fetch sub-sitemaps
             sitemaps = soup.find_all("sitemap")
             if sitemaps:
-                for sm in sitemaps[:5]:
+                for sm in sitemaps:  # fetch ALL sub-sitemaps
                     loc = sm.find("loc")
                     if loc:
-                        sub = await client.get(loc.text.strip(), timeout=20)
+                        sub = await client.get(loc.text.strip(), timeout=20, follow_redirects=True)
                         if sub.is_success:
                             sub_soup = BeautifulSoup(sub.text, "xml")
                             for url_tag in sub_soup.find_all("url"):
@@ -87,6 +87,9 @@ async def fetch_article_urls(client: httpx.AsyncClient, max_articles: int = 400)
         except Exception as e:
             print(f"  Sitemap error {sitemap_url}: {e}")
             continue
+
+    # Deduplicate
+    urls = list(dict.fromkeys(urls))
 
     # Fallback: scrape category/archive pages
     if not urls:
@@ -112,7 +115,7 @@ async def fetch_from_archive(client: httpx.AsyncClient) -> list[str]:
     seen = set()
     for page_url in pages_to_try:
         try:
-            r = await client.get(page_url, timeout=20)
+            r = await client.get(page_url, timeout=20, follow_redirects=True)
             if not r.is_success:
                 continue
             soup = BeautifulSoup(r.text, "html.parser")
@@ -232,7 +235,7 @@ async def geocode(client: httpx.AsyncClient, address: str, borough: str | None) 
 # ── Main ───────────────────────────────────────────────────────────────────────
 
 async def main():
-    async with httpx.AsyncClient(headers={"User-Agent": UA}, timeout=60) as client:
+    async with httpx.AsyncClient(headers={"User-Agent": UA}, timeout=60, follow_redirects=True) as client:
 
         print("Fetching Forgotten NY article URLs...")
         article_urls = await fetch_article_urls(client, max_articles=400)

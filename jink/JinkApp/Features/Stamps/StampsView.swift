@@ -4,6 +4,7 @@ import Auth
 struct StampsView: View {
     @Environment(AppState.self) private var appState
     @Environment(LocationService.self) private var locationService
+    @Environment(\.dismiss) private var dismiss
     private var vm: StampsViewModel { appState.stampsVM }
 
     let columns = [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())]
@@ -24,10 +25,29 @@ struct StampsView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    // Legendary stamps get a full-width featured row; others use 3-col grid
-                    let legendary = vm.stamps.filter { $0.rarity == .legendary && $0.isUnlocked }
-                    let rest = vm.stamps.filter { $0.rarity != .legendary || !$0.isUnlocked }
+                VStack(spacing: 0) {
+                    // Custom Terminal Header
+                    TerminalHeader(
+                        title: "STAMP_COLLECTION",
+                        count: vm.stamps.count,
+                        status: vm.isLoading ? "SYNCING" : "SYNCED",
+                        backAction: { dismiss() }
+                    )
+
+                    ScrollView {
+                        // Subtle refresh indicator — only visible while refreshing existing stamps
+                        if vm.isLoading {
+                            ProgressView()
+                                .progressViewStyle(.linear)
+                                .tint(Color(red: 0.54, green: 0.47, blue: 0.22))
+                                .padding(.horizontal)
+                                .padding(.top, 4)
+                                .transition(.opacity.animation(.easeInOut(duration: 0.2)))
+                        }
+
+                        // Legendary stamps get a full-width featured row; others use 3-col grid
+                        let legendary = vm.stamps.filter { $0.rarity == .legendary && $0.isUnlocked }
+                        let rest = vm.stamps.filter { $0.rarity != .legendary || !$0.isUnlocked }
 
                     LazyVStack(spacing: 16) {
                         if !legendary.isEmpty {
@@ -79,9 +99,9 @@ struct StampsView: View {
                 }
             }
             }
+            }
         }
-        .navigationTitle("Stamps")
-        .navigationBarTitleDisplayMode(.inline)
+        .terminalHeaderScreenChrome()
         .task {
             if let userId = appState.currentUser?.id.uuidString {
                 await vm.load(userId: userId)
@@ -156,6 +176,7 @@ struct StampDetailSheet: View {
     let stamp: StampWithDefinition
     @State private var shareItem: UIImage? = nil
     @State private var showShare = false
+    @Environment(\.dismiss) private var dismiss
 
     var rarityFrameColor: Color {
         switch stamp.rarity {
@@ -176,7 +197,59 @@ struct StampDetailSheet: View {
     }
 
     var body: some View {
-        ZStack {
+        VStack(spacing: 0) {
+            TerminalHeader(
+                title: "STAMP_DETAIL",
+                status: "SYNCED",
+                backAction: { dismiss() },
+                rightView: {
+                    AnyView(
+                        Group {
+                            if stamp.isUnlocked {
+                                Button {
+                                    Task { @MainActor in
+                                        let stampSize = CGSize(width: 240, height: 300)
+                                        let shareView = VStack(spacing: 16) {
+                                            VintageStampCard(
+                                                title: stamp.title,
+                                                rarity: stamp.rarity,
+                                                iconName: StampsViewModel.iconName(for: stamp.stampSlug),
+                                                size: stampSize
+                                            )
+                                            .frame(width: stampSize.width, height: stampSize.height)
+
+                                            Text(stamp.title)
+                                                .font(.appHeadlineSM)
+                                                .foregroundStyle(Color(red: 0.18, green: 0.15, blue: 0.12))
+
+                                            Text(stamp.rarity.displayName.uppercased())
+                                                .font(.appMonospacedCaption(size: 10, weight: .bold))
+                                                .foregroundStyle(rarityFrameColor)
+
+                                            Text("jink.app")
+                                                .font(.appMonospacedCaption(size: 9, weight: .semibold))
+                                                .foregroundStyle(Color(red: 0.4, green: 0.35, blue: 0.30))
+                                        }
+                                        .padding(30)
+                                        .background(Color(red: 0.94, green: 0.92, blue: 0.88))
+
+                                        let renderer = ImageRenderer(content: shareView)
+                                        renderer.scale = UIScreen.main.scale
+                                        if let img = renderer.uiImage {
+                                            shareItem = img
+                                            showShare = true
+                                        }
+                                    }
+                                } label: {
+                                    Image(systemName: "square.and.arrow.up")
+                                }
+                                .font(.appCalloutSemi)
+                            }
+                        }
+                    )
+                }
+            )
+
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 0) {
 
@@ -291,50 +364,7 @@ struct StampDetailSheet: View {
                 }
             }
         }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if stamp.isUnlocked {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Task { @MainActor in
-                            let stampSize = CGSize(width: 240, height: 300)
-                            let shareView = VStack(spacing: 16) {
-                                VintageStampCard(
-                                    title: stamp.title,
-                                    rarity: stamp.rarity,
-                                    iconName: StampsViewModel.iconName(for: stamp.stampSlug),
-                                    size: stampSize
-                                )
-                                .frame(width: stampSize.width, height: stampSize.height)
-
-                                Text(stamp.title)
-                                    .font(.appHeadlineSM)
-                                    .foregroundStyle(Color(red: 0.18, green: 0.15, blue: 0.12))
-
-                                Text(stamp.rarity.displayName.uppercased())
-                                    .font(.appMonospacedCaption(size: 10, weight: .bold))
-                                    .foregroundStyle(rarityFrameColor)
-
-                                Text("jink.app")
-                                    .font(.appMonospacedCaption(size: 9, weight: .semibold))
-                                    .foregroundStyle(Color(red: 0.4, green: 0.35, blue: 0.30))
-                            }
-                            .padding(30)
-                            .background(Color(red: 0.94, green: 0.92, blue: 0.88))
-
-                            let renderer = ImageRenderer(content: shareView)
-                            renderer.scale = UIScreen.main.scale
-                            if let img = renderer.uiImage {
-                                shareItem = img
-                                showShare = true
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                }
-            }
-        }
+        .terminalHeaderScreenChrome()
         .sheet(isPresented: $showShare) {
             if let img = shareItem {
                 ShareSheet(items: [img])

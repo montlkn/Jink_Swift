@@ -13,8 +13,18 @@ struct WalkSummaryView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 24) {
+            VStack(spacing: 0) {
+                TerminalHeader(
+                    title: "WALK_COMPLETE",
+                    status: "SYNCED",
+                    backAction: {
+                        onDone()
+                        dismiss()
+                    }
+                )
+
+                ScrollView {
+                    VStack(spacing: 24) {
                     // XP Card
                     VStack(spacing: 8) {
                         Text("+\(stats.xpEarned) XP")
@@ -137,9 +147,9 @@ struct WalkSummaryView: View {
                     .padding(.bottom, 24)
                 }
                 .padding(.top, 24)
+                }
             }
-            .navigationTitle("Walk Complete")
-            .navigationBarTitleDisplayMode(.inline)
+            .terminalHeaderScreenChrome()
         }
     }
 

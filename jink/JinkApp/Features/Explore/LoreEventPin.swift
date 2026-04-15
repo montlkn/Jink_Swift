@@ -47,3 +47,36 @@ struct LoreEventPin: View {
         }
     }
 }
+
+// MARK: - LoreClusterPin
+
+struct LoreClusterPin: View {
+    let count: Int
+    let dominantCategory: LoreEvent.Category?
+
+    private var clusterColor: Color {
+        switch dominantCategory {
+        case .crime:        return Color(hex: "#8B0000")
+        case .popcult:      return Color(hex: "#6B21A8")
+        case .history:      return Color(hex: "#1E3A5F")
+        case .weird:        return Color(hex: "#065F46")
+        case .disaster:     return Color(hex: "#7C2D12")
+        case .supernatural: return Color(hex: "#3B0764")
+        case .industrial:   return Color(hex: "#7F1D1D")
+        case nil:           return Color(hex: "#1E3A5F")
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(clusterColor)
+                .frame(width: 40, height: 40)
+                .overlay(Circle().stroke(.white.opacity(0.3), lineWidth: 1.5))
+                .shadow(color: .black.opacity(0.5), radius: 5, x: 0, y: 2)
+            Text("\(count)")
+                .font(.appMonospacedCaption(size: 12, weight: .bold))
+                .foregroundStyle(.white)
+        }
+    }
+}

@@ -25,11 +25,17 @@ struct BuildingListingsView: View {
     @State private var vm = BuildingListingsViewModel()
     @State private var selectedListing: PropertyListing? = nil
 
+    @Environment(\.dismiss) private var dismiss
+
     var premiumListings: [PropertyListing] { vm.listings.filter { $0.isPremium } }
     var freeListings: [PropertyListing] { vm.listings.filter { !$0.isPremium } }
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            BottomSheetHeader(title: "LISTINGS", subtitle: nil, showBackButton: false, backAction: nil, horizontalPadding: 16)
+            Divider()
+            
+            Group {
             if vm.isLoading {
                 ProgressView("Loading listings…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -77,9 +83,9 @@ struct BuildingListingsView: View {
                     .padding(.vertical)
                 }
             }
+            }
         }
-        .navigationTitle("Listings")
-        .navigationBarTitleDisplayMode(.inline)
+        .terminalHeaderScreenChrome()
         .navigationDestination(item: $selectedListing) { listing in
             ListingDetailView(listing: listing)
         }
@@ -100,17 +106,9 @@ struct PremiumListingCard: View {
         VStack(alignment: .leading, spacing: 0) {
             // Photo
             if let url = firstPhotoUrl {
-                AsyncImage(url: URL(string: url)) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().aspectRatio(contentMode: .fill)
-                    default:
-                        Rectangle().fill(Color(.systemGray5))
-                            .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
-                    }
-                }
-                .frame(height: 200)
-                .clipped()
+                CachedAsyncImage(url: URL(string: url), contentMode: .fill)
+                    .frame(height: 200)
+                    .clipped()
             } else {
                 Rectangle().fill(Color(.systemGray5))
                     .frame(height: 160)

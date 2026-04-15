@@ -235,9 +235,9 @@ final class ScanAPIService {
         let boundary = UUID().uuidString
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
-        // Compress aggressively — CLIP uses 224x224, backend resizes to 1024 anyway
-        guard let resizedImage = image.resized(toMaxDimension: 512),
-              let imageData = resizedImage.jpegData(compressionQuality: 0.75) else {
+        // Send higher-resolution image — backend runs object detection at 1024px
+        guard let resizedImage = image.resized(toMaxDimension: 1024),
+              let imageData = resizedImage.jpegData(compressionQuality: 0.85) else {
             throw URLError(.unknown)
         }
         if gpsAccuracy > 30 {

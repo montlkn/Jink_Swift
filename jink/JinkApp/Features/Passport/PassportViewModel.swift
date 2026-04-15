@@ -47,6 +47,8 @@ final class PassportViewModel {
     func load(userId: String, force: Bool = false) async {
         guard !hasLoadedOnce || force else { return }
         self.userId = userId
+        // Clear enrichment cache on force reload so stale BIN→name mappings don't persist
+        if force { buildingInfoCache = [:] }
         // Show cached data immediately, skip spinner if we have it
         loadFromCache(userId: userId)
         if !hasLoadedOnce { isLoading = true }
@@ -90,6 +92,11 @@ final class PassportViewModel {
         stampCount = d.integer(forKey: cacheKey("stamps", userId: userId))
         achievementCount = d.integer(forKey: cacheKey("achievements", userId: userId))
         scanCount = d.integer(forKey: cacheKey("scans", userId: userId))
+        // Restore the full scannedBuildings array so the sheet isn't empty on first open
+        if let data = d.data(forKey: cacheKey("scannedBuildings", userId: userId)),
+           let buildings = try? JSONDecoder().decode([ScannedBuilding].self, from: data) {
+            scannedBuildings = buildings
+        }
         if let data = d.data(forKey: cacheKey("walks", userId: userId)),
            let w = try? JSONDecoder().decode([WalkSummary].self, from: data) {
             walkSummaries = w.filter { ($0.durationSeconds ?? 0) >= 120 && ($0.scanCount ?? 0) >= 1 }
@@ -102,6 +109,8 @@ final class PassportViewModel {
         d.set(stampCount, forKey: cacheKey("stamps", userId: userId))
         d.set(achievementCount, forKey: cacheKey("achievements", userId: userId))
         d.set(scanCount, forKey: cacheKey("scans", userId: userId))
+        // Persist the full list so ScannedBuildingsSheet is populated on cold launch
+        if let data = try? JSONEncoder().encode(scannedBuildings) { d.set(data, forKey: cacheKey("scannedBuildings", userId: userId)) }
         if let data = try? JSONEncoder().encode(walkSummaries) { d.set(data, forKey: cacheKey("walks", userId: userId)) }
     }
 
@@ -303,16 +312,21 @@ final class PassportViewModel {
                 architect: info?.architect
             )
 
-            // If enrichment ran but found nothing useful, this is an unsuccessful scan
-            if info != nil {
-                let hasName = building.name != nil && !building.name!.isEmpty && building.name != "0"
-                let hasAddress = building.address != nil && !building.address!.isEmpty
-                // Must have at least a name or address to be a valid scan
-                if !hasName && !hasAddress { return nil }
-            } else if scan.address == nil || scan.address?.isEmpty == true {
-                // No enrichment yet AND no user-contributed address — skip
-                return nil
+            // Only filter if enrichment has actually run for this BIN (info != nil).
+            // If info == nil, the BIN is not in the cache yet (Phase 1) — keep it.
+            if let info {
+                let hasName    = !(building.name?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+                                 && building.name != "0"
+                let hasAddress = !(building.address?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+                // Drop only when enrichment returned a row but that row has no useful identity.
+                // If the user scanned it, we keep it unless both name AND address are definitively empty.
+                let enrichmentFoundNothing = info.name == nil && info.address == nil
+                                             && info.style == nil && info.yearBuilt == nil
+                if enrichmentFoundNothing && !hasName && !hasAddress {
+                    return nil
+                }
             }
+            // Phase 1 (info == nil): always keep — enrichment will refine the list momentarily.
 
             return building
         }

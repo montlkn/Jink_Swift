@@ -21,7 +21,7 @@ struct WalkNavView: View {
 
     // Camera states
     @State private var showAdHocScan = false
-    @State private var showVerifyCamera = false
+    @State private var showVerifyScan = false
 
     private let arProximityThreshold: Double = 150 // metres
 
@@ -57,7 +57,7 @@ struct WalkNavView: View {
                     vm: vm,
                     completeAction: { Task { await completeWalk() } },
                     adHocScanAction: { showAdHocScan = true },
-                    verifyAction: { showVerifyCamera = true },
+                    verifyAction: { showVerifyScan = true },
                     routeInstruction: vm.currentRouteInstruction
                 )
                 .padding(.horizontal, 20)
@@ -76,7 +76,14 @@ struct WalkNavView: View {
         .onChange(of: vm.distanceToCurrentStop) { _, dist in
             guard let dist, !vm.showARProximity, !vm.showInsights, !isVerifyCooldown else { return }
             if dist <= arProximityThreshold {
+                isVerifyCooldown = true  // Prevent re-trigger while AR is active
                 vm.showARProximity = true
+            }
+        }
+        .onChange(of: vm.showARProximity) { _, show in
+            // Clear cooldown if AR is dismissed without verifying (user tapped X)
+            if !show && !vm.showInsights {
+                isVerifyCooldown = false
             }
         }
         .fullScreenCover(isPresented: $vm.showARProximity) {
@@ -87,9 +94,15 @@ struct WalkNavView: View {
         .fullScreenCover(isPresented: $showAdHocScan) {
             ScanView(showDismissButton: true)
         }
-        .fullScreenCover(isPresented: $showVerifyCamera) {
-            WalkVerificationCameraView(vm: vm)
-                .environment(appState)
+        .fullScreenCover(isPresented: $showVerifyScan) {
+            ScanView(showDismissButton: true, onVerified: { match in
+                Task { await vm.handleWalkVerification(match: match) }
+            })
+            .environment(appState)
+            .environment(locationService)
+        }
+        .onChange(of: vm.showInsights) { _, show in
+            if show { showVerifyScan = false }
         }
         .sheet(isPresented: $vm.showInsights) {
             if let detail = vm.verifiedBuildingDetail {

@@ -156,7 +156,7 @@ struct DatabaseSearchView: View {
     
     var body: some View {
         VStack {
-            Text("Syncing local lore layer...")
+            Text("Querying the database...")
                 .font(.appHeadline.monospaced())
                 .foregroundStyle(.white)
                 .padding(.top, 80)

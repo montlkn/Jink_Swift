@@ -17,6 +17,7 @@ DerivedData/
 Secrets.xcconfig
 **/.env
 .env
+.mcp.json
 
 ## macOS
 .DS_Store

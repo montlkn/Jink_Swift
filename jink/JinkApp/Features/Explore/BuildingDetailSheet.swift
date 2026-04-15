@@ -81,28 +81,14 @@ struct BuildingDetailSheet: View {
                     }
                     Spacer()
                     
-                    // Thumbnail with Fallback
-                    AsyncImage(url: URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(building.bin)/0deg_40pitch.jpg")) { phase in
-                        if let img = phase.image {
-                            img.resizable().scaledToFill()
-                        } else if phase.error != nil {
-                            AsyncImage(url: URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(building.bin)/0deg_0pitch.jpg")) { phase2 in
-                                if let img2 = phase2.image {
-                                    img2.resizable().scaledToFill()
-                                } else if phase2.error != nil {
-                                    if let urlStr = userPhotoUrl, let url = URL(string: urlStr) {
-                                        AsyncImage(url: url) { phase3 in
-                                            if let img3 = phase3.image { img3.resizable().scaledToFill() }
-                                            else { Rectangle().fill(Color(.systemGray6)).overlay(Image(systemName: "photo").foregroundStyle(.secondary)) }
-                                        }
-                                    } else {
-                                        Rectangle().fill(Color(.systemGray6)).overlay(Image(systemName: "photo").foregroundStyle(.secondary))
-                                    }
-                                } else {
-                                    Rectangle().fill(Color(.systemGray6)).overlay(ProgressView().scaleEffect(0.5))
-                                }
-                            }
-                        } else { Rectangle().fill(Color(.systemGray6)).overlay(ProgressView().scaleEffect(0.5)) }
+                    // Thumbnail with Fallback — cached for instant revisit
+                    let r2Pitch40 = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(building.bin)/0deg_40pitch.jpg")
+                    let r2Flat   = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(building.bin)/0deg_0pitch.jpg")
+                    let userUrl  = userPhotoUrl.flatMap { URL(string: $0) }
+                    let fallbackUrls = [r2Pitch40, r2Flat, userUrl].compactMap { $0 }
+
+                    CachedFirstAvailableImage(urls: fallbackUrls, contentMode: .fill) {
+                        Rectangle().fill(Color(.systemGray6)).overlay(Image(systemName: "photo").foregroundStyle(.secondary))
                     }
                     .frame(width: 65, height: 65)
                     .clipShape(RoundedRectangle(cornerRadius: 12))

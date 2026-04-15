@@ -47,21 +47,13 @@ struct LoreEventSheet: View {
 
                 // ── Hero image (if available) ────────────────────────
                 if let imgURL = event.imageUrl.flatMap({ URL(string: $0) }) {
-                    AsyncImage(url: imgURL) { phase in
-                        if let img = phase.image {
-                            img.resizable().scaledToFill()
-                        } else if phase.error != nil {
-                            Color(.systemGray5)
-                        } else {
-                            Color(.systemGray6).overlay(ProgressView())
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 200)
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-                    .padding(.horizontal, 20)
-                    .padding(.top, 20)
+                    CachedAsyncImage(url: imgURL, contentMode: .fill)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 200)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .padding(.horizontal, 20)
+                        .padding(.top, 20)
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
@@ -180,13 +172,7 @@ private struct MediaItemView: View {
         switch item.type {
         case "image":
             if let url = URL(string: item.url) {
-                AsyncImage(url: url) { phase in
-                    if let img = phase.image {
-                        img.resizable().scaledToFill()
-                    } else {
-                        Color(.systemGray5).overlay(ProgressView())
-                    }
-                }
+                CachedAsyncImage(url: url, contentMode: .fill)
                 .frame(width: 160, height: 110)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 10))

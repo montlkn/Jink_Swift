@@ -14,16 +14,20 @@ struct BuildingInfoView: View {
     var fromScan: Bool = false
     var scanMatch: ScanMatch? = nil
     var scanPhoto: UIImage? = nil
+    var scanId: String? = nil
+    var confirmedBin: String? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
     @State private var vm = BuildingInfoViewModel()
     @State private var showAddToList = false
-    @State private var showListings = false
     @State private var showSimilar = false
+    @State private var showFilter: BuildingFilter? = nil
     @State private var shareImage: UIImage? = nil
     @State private var showShare = false
     @State private var scrollOffset: CGFloat = 0
+    @State private var showPhotoBanner = false
+    @State private var photoBannerDismissed = false
 
     @State private var viewStartTime: Date? = nil
     @State private var accumulatedDwellTime: TimeInterval = 0
@@ -39,7 +43,7 @@ struct BuildingInfoView: View {
                         .background(GeometryReader { geo in
                             Color.clear.preference(key: ScrollOffsetPreferenceKey.self, value: geo.frame(in: .global).minY)
                         })
-                    
+
                     if vm.isLoading {
                         ProgressView()
                             .padding(.top, 40)
@@ -55,13 +59,24 @@ struct BuildingInfoView: View {
             .onPreferenceChange(ScrollOffsetPreferenceKey.self) { value in
                 scrollOffset = value
             }
-            
+
             // Custom Header Overlay
             headerOverlay
                 .opacity(headerOpacity)
+
+            // Photo save banner — shown when scan has a scanId (photo was uploaded to backend)
+            if showPhotoBanner && !photoBannerDismissed {
+                VStack {
+                    Spacer()
+                    photoBannerView
+                        .padding(.bottom, 100)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                .animation(.easeInOut(duration: 0.3), value: showPhotoBanner)
+            }
         }
         .navigationBarHidden(true)
-        .toolbar(.hidden, for: .navigationBar)
+        .terminalHeaderScreenChrome()
         .sheet(isPresented: $showAddToList) {
             AddToListSheet(
                 bin: vm.building?.bin ?? bin,
@@ -84,8 +99,8 @@ struct BuildingInfoView: View {
                 ShareSheet(items: [img, "Discover more on jink.app"])
             }
         }
-        .navigationDestination(isPresented: $showListings) {
-            BuildingListingsView(buildingBin: vm.building?.bin ?? bin, buildingName: vm.building?.displayName ?? name)
+        .sheet(item: $showFilter) { filter in
+            FilteredBuildingsView(filter: filter)
         }
         .task {
             if let match = scanMatch { vm.loadFromMatch(match) }
@@ -104,6 +119,13 @@ struct BuildingInfoView: View {
                 }
             }()
             _ = await (loadTask, photoTask)
+            // Show photo banner if this is a scan with a backend scanId
+            if fromScan, scanId != nil {
+                withAnimation { showPhotoBanner = true }
+                // Auto-dismiss after 12s — defaults to Keep Private
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                withAnimation { photoBannerDismissed = true }
+            }
         }
         .onAppear {
             viewStartTime = Date()
@@ -199,27 +221,17 @@ struct BuildingInfoView: View {
         // Card 1b: user photo URL from DB (fromScan=false)
         if !fromScan, let urlStr = vm.userPhotoUrl, let url = URL(string: urlStr) {
             cards.append(AnyView(
-                AsyncImage(url: url) { phase in
-                    if let img = phase.image {
-                        img.resizable().aspectRatio(contentMode: .fill).frame(height: 380).clipped()
-                    } else {
-                        Color.clear.frame(height: 380)
-                    }
-                }
+                CachedAsyncImage(url: url, contentMode: .fill)
+                    .frame(height: 380)
+                    .clipped()
             ))
         }
         // Card 2: Google Street View static image
         if let svUrl = vm.streetViewUrl, let url = URL(string: svUrl) {
             cards.append(AnyView(
-                AsyncImage(url: url) { phase in
-                    if let img = phase.image {
-                        img.resizable().aspectRatio(contentMode: .fill).frame(height: 380).clipped()
-                    } else if phase.error != nil {
-                        Color.clear.frame(height: 380)
-                    } else {
-                        ProgressView().frame(height: 380)
-                    }
-                }
+                CachedAsyncImage(url: url, contentMode: .fill)
+                    .frame(height: 380)
+                    .clipped()
             ))
         }
         // Card 3: R2 CDN → heroImageUrl → placeholder (always present)
@@ -227,30 +239,11 @@ struct BuildingInfoView: View {
         let r2Url = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(currentBin)/0deg_40pitch.jpg")
         let heroUrl = vm.building?.heroImageUrl.flatMap(URL.init)
         cards.append(AnyView(
-            AsyncImage(url: r2Url) { phase in
-                switch phase {
-                case .success(let img):
-                    img.resizable().aspectRatio(contentMode: .fill).frame(height: 380).clipped()
-                case .failure:
-                    if let heroUrl {
-                        AsyncImage(url: heroUrl) { p in
-                            if let img = p.image {
-                                img.resizable().aspectRatio(contentMode: .fill).frame(height: 380).clipped()
-                            } else if p.error != nil {
-                                imagePlaceholder
-                            } else {
-                                ProgressView().frame(height: 380)
-                            }
-                        }
-                    } else {
-                        imagePlaceholder
-                    }
-                case .empty:
-                    ProgressView().frame(height: 380)
-                @unknown default:
-                    EmptyView()
-                }
+            CachedFirstAvailableImage(urls: [r2Url, heroUrl].compactMap { $0 }, contentMode: .fill) {
+                imagePlaceholder
             }
+            .frame(height: 380)
+            .clipped()
         ))
         return cards
     }
@@ -267,6 +260,47 @@ struct BuildingInfoView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+    }
+
+    private var photoBannerView: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "camera.fill")
+                .font(.appSubheadline)
+                .foregroundStyle(.white)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Save your photo to this scan?")
+                    .font(.appSubheadlineSemi)
+                    .foregroundStyle(.white)
+            }
+            Spacer()
+            Button("Keep Private") {
+                withAnimation { photoBannerDismissed = true }
+            }
+            .font(.appCaption)
+            .foregroundStyle(.white.opacity(0.75))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(.white.opacity(0.15), in: Capsule())
+
+            Button("Save") {
+                withAnimation { photoBannerDismissed = true }
+                if let sid = scanId, let cBin = confirmedBin,
+                   let userId = appState.currentUser?.id.uuidString {
+                    Task {
+                        await ScanAPIService.shared.confirmScan(scanId: sid, confirmedBin: cBin, userId: userId)
+                    }
+                }
+            }
+            .font(.appCaptionBold)
+            .foregroundStyle(.black)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.white, in: Capsule())
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .padding(.horizontal, 16)
     }
 
     private var headerOverlay: some View {
@@ -322,6 +356,9 @@ struct BuildingInfoView: View {
 
             // More menu
             Menu {
+                Button(action: { showAddToList = true }) {
+                    Label("Save to List", systemImage: "list.bullet.below.rectangle")
+                }
                 Button(action: { showSimilar = true }) {
                     Label("Find Similar Buildings", systemImage: "square.on.square")
                 }
@@ -345,10 +382,7 @@ struct BuildingInfoView: View {
 
     private func buildingContent(_ building: Building) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Name banner — add-to-list button
-            nameBanner(building)
-
-            // Facts chips
+            // Facts grid
             factsGrid(building)
 
             // Lore section
@@ -391,38 +425,11 @@ struct BuildingInfoView: View {
 
             // Archival Photos
             if let bbl = building.bbl, !bbl.isEmpty {
-                ArchivalPhotoSection(bbl: bbl)
-                    .padding(.horizontal)
-                    .padding(.bottom, 20)
-            }
-
-            // Listings Teaser
-            if !building.bin.isEmpty {
-                listingsTeaser(building)
+                archivalPhotosSection(bbl: bbl)
             }
         }
     }
 
-    private func nameBanner(_ building: Building) -> some View {
-        HStack {
-            Text(building.address ?? "")
-                .font(.appSubheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer()
-            Button { showAddToList = true } label: {
-                Label("Save", systemImage: "list.bullet.below.rectangle")
-                    .font(.appCaptionBold)
-                    .foregroundStyle(AppColors.accent)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal)
-        .padding(.vertical, 12)
-        .overlay(alignment: .bottom) {
-            Divider()
-        }
-    }
 
     private func factsGrid(_ building: Building) -> some View {
         let facts: [(String, String, String)] = [
@@ -440,34 +447,44 @@ struct BuildingInfoView: View {
 
         return VStack(spacing: 0) {
             ForEach(Array(facts.enumerated()), id: \.offset) { i, fact in
-                HStack(spacing: 12) {
-                    Image(systemName: fact.0)
-                        .font(.appSubheadline)
-                        .foregroundStyle(AppColors.accent)
-                        .frame(width: 22)
+                Button {
+                    showFilter = BuildingFilter(field: fact.1, value: fact.2)
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: fact.0)
+                            .font(.appSubheadline)
+                            .foregroundStyle(AppColors.accent)
+                            .frame(width: 22)
 
-                    Text(fact.1.uppercased())
-                        .font(.appMicroBold)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 72, alignment: .leading)
+                        Text(fact.1.uppercased())
+                            .font(.appMicroBold)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 72, alignment: .leading)
 
-                    Text(fact.2)
-                        .font(.appSubheadline.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .multilineTextAlignment(.leading)
+                        Text(fact.2)
+                            .font(.appSubheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .multilineTextAlignment(.leading)
+
+                        Image(systemName: "chevron.right")
+                            .font(.appCaption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 16)
+                    .contentShape(Rectangle())
                 }
-                .padding(.vertical, 10)
-                .padding(.horizontal, 16)
+                .buttonStyle(.plain)
 
                 if i < facts.count - 1 {
                     Divider().padding(.leading, 50)
                 }
             }
         }
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 4)
+        .overlay(alignment: .bottom) { Divider() }
+        .overlay(alignment: .top) { Divider() }
     }
 
     private func cleanStorytelling(_ raw: String) -> String {
@@ -544,10 +561,9 @@ struct BuildingInfoView: View {
         let isValid = desc != nil && (desc?.count ?? 0) > 10 && !isCorrupted
 
         return VStack(alignment: .leading, spacing: 12) {
-            Text("The Story")
-                .font(.appCaptionBold)
+            Text("LORE //")
+                .font(.appMonospacedCaption(size: 12, weight: .bold))
                 .foregroundStyle(AppColors.accent)
-                .textCase(.uppercase)
 
             Text(isValid ? (desc ?? "No historical records available for this building.") : "No historical records found for this building. This building may not be a designated NYC landmark.")
                 .font(.appBody)
@@ -566,45 +582,30 @@ struct BuildingInfoView: View {
         .overlay(alignment: .bottom) { Divider() }
     }
 
-    private func listingsTeaser(_ building: Building) -> some View {
-        Button(action: { showListings = true }) {
-            HStack(spacing: 12) {
-                Image(systemName: "house.fill")
-                    .foregroundStyle(AppColors.accent)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Real Estate Listings")
-                        .font(.appCaption.bold().monospaced())
-                        .foregroundStyle(.primary)
-                        .textCase(.uppercase)
-                    Text("View active apartments in this building")
-                        .font(.appMonoFootnote)
-                        .foregroundStyle(.secondary)
-                }
-                
-                Spacer()
-                
-                Image(systemName: "chevron.right")
-                    .font(.appCaption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding()
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .padding(.horizontal, 20)
-            .padding(.top, 10)
+    private func archivalPhotosSection(bbl: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("ARCHIVE // 1940 TAX SURVEY")
+                .font(.appMonospacedCaption(size: 12, weight: .bold))
+                .foregroundStyle(.secondary)
+
+            Text("Images are original 1939–1941 municipal survey photographs")
+                .font(.appMicro.monospaced())
+                .foregroundStyle(.tertiary)
+
+            ArchivalPhotoSection(bbl: bbl)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal)
+        .padding(.bottom, 20)
     }
 
     private var fallbackContent: some View {
         VStack(alignment: .leading, spacing: 16) {
-            nameBanner(Building.placeholder(bin: bin, name: name, address: address, latitude: latitude, longitude: longitude))
-            
             if let error = vm.errorMessage {
                 Text(error)
                     .font(.appCaption.monospaced())
                     .foregroundStyle(.secondary)
                     .padding(.horizontal)
+                    .padding(.top, 16)
             }
         }
     }

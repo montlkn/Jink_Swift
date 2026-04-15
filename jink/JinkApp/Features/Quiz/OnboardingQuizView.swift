@@ -1,72 +1,6 @@
 import SwiftUI
 import Auth
 
-// MARK: - Image cache
-
-/// Disk+memory cached image loader so quiz images don't re-download on every question.
-@Observable
-private final class CachedImageLoader {
-    var image: UIImage? = nil
-    private static let cache: URLCache = {
-        URLCache(memoryCapacity: 20 * 1024 * 1024,   // 20 MB memory
-                 diskCapacity: 100 * 1024 * 1024,     // 100 MB disk
-                 diskPath: "quiz_images")
-    }()
-
-    func load(url: URL) {
-        let req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 30)
-        if let cached = Self.cache.cachedResponse(for: req),
-           let img = UIImage(data: cached.data) {
-            image = img
-            return
-        }
-        Task {
-            do {
-                let (data, response) = try await URLSession.shared.data(for: req)
-                let cached = CachedURLResponse(response: response, data: data)
-                Self.cache.storeCachedResponse(cached, for: req)
-                if let img = UIImage(data: data) {
-                    await MainActor.run { image = img }
-                }
-            } catch {}
-        }
-    }
-    
-    static func prefetch(url: URL) async {
-        let req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 30)
-        if cache.cachedResponse(for: req) != nil { return }
-        do {
-            let (data, response) = try await URLSession.shared.data(for: req)
-            let cached = CachedURLResponse(response: response, data: data)
-            cache.storeCachedResponse(cached, for: req)
-        } catch {}
-    }
-}
-
-private struct CachedAsyncImage: View {
-    let url: URL
-    @State private var loader = CachedImageLoader()
-
-    var body: some View {
-        Group {
-            if let img = loader.image {
-                Image(uiImage: img)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                    .clipped()
-            } else {
-                Color(.systemGray6)
-                    .overlay(ProgressView().scaleEffect(0.7))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .aspectRatio(1.0, contentMode: .fit)
-        .clipped()
-        .task(id: url.absoluteString) { loader.load(url: url) }
-    }
-}
-
 // MARK: - OnboardingQuizView
 
 struct OnboardingQuizView: View {
@@ -164,7 +98,7 @@ struct OnboardingQuizView: View {
                     let urls = vm.questions.flatMap { $0.options }.compactMap { $0.imageUrl }.compactMap { URL(string: $0) }
                     await withTaskGroup(of: Void.self) { group in
                         for url in urls {
-                            group.addTask { await CachedImageLoader.prefetch(url: url) }
+                            group.addTask { await RemoteImageCache.prefetch(url: url) }
                         }
                     }
                 }
@@ -390,6 +324,7 @@ private struct OptionCard: View {
             VStack(spacing: 0) {
                 if let imageUrl = option.imageUrl, let url = URL(string: imageUrl) {
                     CachedAsyncImage(url: url)
+                        .aspectRatio(1, contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 11))
                 }
 

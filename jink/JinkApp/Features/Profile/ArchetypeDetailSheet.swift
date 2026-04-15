@@ -4,40 +4,39 @@ import SwiftUI
 
 struct ArchetypeDetailSheet: View {
     let info: ArchetypeInfo
-    @Environment(\.dismiss) var dismiss
 
     @State private var personalBio: String? = nil
     @State private var loadingBio = false
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 12) {
+            Divider()
+
             ScrollView {
                 VStack(spacing: 0) {
-                    // Hero header
-                    ZStack(alignment: .bottomLeading) {
-                        LinearGradient(
-                            colors: [info.color, info.color.opacity(0.4)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing
-                        )
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 200)
-
-                        VStack(alignment: .leading, spacing: 6) {
+                    VStack(spacing: 24) {
+                        // Hero summary card
+                        VStack(alignment: .leading, spacing: 8) {
                             Text(info.tagline.uppercased())
                                 .font(.appCaptionBold)
-                                .foregroundStyle(.white.opacity(0.75))
-                                .tracking(2)
+                                .foregroundStyle(info.color.opacity(0.8))
+                                .tracking(1.5)
                             Text(info.name)
                                 .font(.appLargeTitle.bold())
-                                .foregroundStyle(.white)
                             Text(String(format: "%.0f%% affinity", info.score * 100))
                                 .font(.appSubheadline)
-                                .foregroundStyle(.white.opacity(0.85))
+                                .foregroundStyle(.secondary)
                         }
-                        .padding(20)
-                    }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .background(info.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14)
+                                .stroke(info.color.opacity(0.25), lineWidth: 1)
+                        )
+                        .padding(.horizontal)
+                        .padding(.top, 16)
 
-                    VStack(spacing: 24) {
                         // Vibe tags
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
@@ -158,15 +157,8 @@ struct ArchetypeDetailSheet: View {
                     }
                 }
             }
-            .ignoresSafeArea(edges: .top)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Back") { dismiss() }
-                        .foregroundStyle(.white)
-                }
-            }
         }
+        .terminalHeaderScreenChrome()
         .task(id: info.name) {
             guard info.score > 0 else { return }
             loadingBio = true
@@ -180,3 +172,4 @@ struct ArchetypeDetailSheet: View {
         }
     }
 }
+

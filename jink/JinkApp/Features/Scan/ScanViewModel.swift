@@ -24,6 +24,8 @@ final class ScanViewModel {
     var notFound = false
     var scanPhoto: UIImage? = nil
     var showRetryButton = false
+    var showPicker = false
+    var pickerMatches: [ScanMatch] = []
 
     let locationService: LocationService
 
@@ -42,6 +44,8 @@ final class ScanViewModel {
         errorMessage = nil
         notFound = false
         showRetryButton = false
+        showPicker = false
+        pickerMatches = []
         loadingMessage = "Calibrating environmental sensors..."
 
         let bearing = locationService.compassBearing
@@ -50,24 +54,6 @@ final class ScanViewModel {
         let lng = location.coordinate.longitude
 
         let gpsAccuracy = location.horizontalAccuracy
-
-        // 2. Try GPSGridCacheService
-        if let cached = GPSGridCacheService.shared.findByGPS(lat: lat, lng: lng, radiusM: 30) {
-             let match = ScanMatch(
-                 bin: cached.bin, bbl: cached.bbl, name: cached.name, address: cached.address,
-                 architect: cached.architect, yearBuilt: cached.yearBuilt,
-                 style: cached.style, materials: cached.materials, use: cached.use,
-                 confidence: 1.0, latitude: cached.latitude, longitude: cached.longitude
-             )
-             let result = ScanAPIResponse(matches: [match], verificationMethod: "cache_hit")
-             await handleVerifiedScan(result: result, userId: userId, subtype: "cache_hit", appState: appState)
-             await ProgressService.shared.logScanTelemetry(userId: userId, method: "cache_hit", result: result, gpsAccuracy: gpsAccuracy)
-             PostHogService.shared.capture("scan_completed", properties: ["method": "cache", "building_bin": cached.bin, "confidence": 1.0])
-             self.scanResult = result
-             self.showResult = true
-             isScanning = false
-             return
-        }
 
         self.immersiveState = .coneOfVision(lat: lat, lng: lng, bearing: bearing)
 
@@ -108,24 +94,34 @@ final class ScanViewModel {
             await ProgressService.shared.logScanTelemetry(userId: userId, method: "api", result: result, gpsAccuracy: gpsAccuracy)
 
             if result.verified {
-                await handleVerifiedScan(result: result, userId: userId, subtype: "api_scan", appState: appState)
-                let bin = result.topMatch?.bin ?? ""
-                let confidence = result.topMatch?.confidence ?? 0
+                let topMatch = result.topMatch
+                let confidence = topMatch?.confidence ?? 1.0
+                let needsPicker = (result.showPicker == true || confidence < 0.70) && result.matches.count > 1
+
+                let bin = topMatch?.bin ?? ""
                 let perf = result.performance
                 PostHogService.shared.capture("scan_completed", properties: [
                     "method": "api", "building_bin": bin, "confidence": confidence,
                     "total_ms": perf?.totalMs as Any, "clip_ms": perf?.clipMs as Any,
-                    "num_candidates": perf?.numCandidates as Any
+                    "num_candidates": perf?.numCandidates as Any,
+                    "needs_picker": needsPicker
                 ])
                 self.scanResult = result
-                
-                if let match = result.topMatch {
-                    await MainActor.run { self.immersiveState = .matchFound(match: match) }
-                    try? await Task.sleep(nanoseconds: 800_000_000) // Show match for 0.8s
+
+                if needsPicker {
+                    // Show picker — user will confirm the right building
+                    self.pickerMatches = Array(result.matches.prefix(3))
+                    await MainActor.run { self.immersiveState = .idle }
+                    self.showPicker = true
+                } else {
+                    await handleVerifiedScan(result: result, userId: userId, subtype: "api_scan", appState: appState)
+                    if let match = topMatch {
+                        await MainActor.run { self.immersiveState = .matchFound(match: match) }
+                        try? await Task.sleep(nanoseconds: 800_000_000)
+                    }
+                    self.showResult = true
+                    await MainActor.run { self.immersiveState = .idle }
                 }
-                
-                self.showResult = true
-                await MainActor.run { self.immersiveState = .idle }
             } else {
                 print("[ScanViewModel] Scan successful but no buildings found in cone.")
                 PostHogService.shared.capture("scan_failed", properties: ["reason": "no_match_in_cone"])
@@ -147,17 +143,13 @@ final class ScanViewModel {
         isScanning = false
     }
 
-    private func handleVerifiedScan(result: ScanAPIResponse, userId: String, subtype: String, appState: AppState? = nil) async {
+    func handleVerifiedScan(result: ScanAPIResponse, userId: String, subtype: String, appState: AppState? = nil) async {
         let topMatch = result.topMatch
         // Note: pure scans do NOT insert aesthetic events — only verified triggers
         // (likes, dislikes, dwell, walk scans) should affect the archetype profile.
 
-        // Auto-confirm the top match so confirmed_bin is recorded in scans table
-        if let scanId = result.scanId, let bin = topMatch?.bin, !bin.isEmpty {
-            await ScanAPIService.shared.confirmScan(scanId: scanId, confirmedBin: bin, userId: userId)
-        }
-
         // Trigger real-time progress updates (Achievements, Stamps, Streaks)
+        // confirmScan is deferred — user opts in via photo banner in BuildingInfoView
         await ProgressService.shared.processScan(userId: userId, match: topMatch)
 
         // Trigger passport refresh

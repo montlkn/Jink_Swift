@@ -16,11 +16,16 @@ struct ScanView: View {
     @State private var communityMode = false
     @State private var showCommunityPost = false
     @State private var cameraPermission: AVAuthorizationStatus = .notDetermined
+    @State private var vmConfigured = false
 
     var showDismissButton: Bool = false
+    /// When set, a successful scan match calls this closure instead of navigating to BuildingInfoView.
+    /// Used by the walk verify flow to route the result back to WalkViewModel.
+    var onVerified: ((ScanMatch) -> Void)? = nil
 
-    init(showDismissButton: Bool = false) {
+    init(showDismissButton: Bool = false, onVerified: ((ScanMatch) -> Void)? = nil) {
         self.showDismissButton = showDismissButton
+        self.onVerified = onVerified
         // vm initialized in onAppear after environment is set
         _vm = State(initialValue: ScanViewModel(locationService: LocationService()))
     }
@@ -126,19 +131,10 @@ struct ScanView: View {
                                 .accessibilityLabel("Scan building")
                                 .accessibilityHint("Point camera at a building facade, then tap to scan")
                             } else {
-                                Button(action: triggerScan) {
-                                    ZStack {
-                                        Circle()
-                                            .fill(.white)
-                                            .frame(width: 72, height: 72)
-                                        Image(systemName: "camera.viewfinder")
-                                            .font(.appBodyXL)
-                                            .foregroundStyle(AppColors.accent)
-                                    }
-                                }
-                                .disabled(locationService.location == nil)
-                                .accessibilityLabel("Scan building")
-                                .accessibilityHint("Point camera at a building facade, then tap to scan")
+                                // Profile still loading — show transparent placeholder matching orb size
+                                Circle()
+                                    .fill(.clear)
+                                    .frame(width: 80, height: 80)
                             }
                         }
                     }
@@ -180,15 +176,35 @@ struct ScanView: View {
             }
             .navigationDestination(isPresented: $vm.showResult) {
                 if let match = vm.scanResult?.topMatch {
-                    BuildingInfoView(
-                        bin: match.bin,
-                        name: match.name ?? "Unknown Building",
-                        address: match.address ?? "",
-                        latitude: match.latitude,
-                        longitude: match.longitude,
-                        fromScan: true,
-                        scanMatch: match,
-                        scanPhoto: vm.scanPhoto
+                    if onVerified == nil {
+                        BuildingInfoView(
+                            bin: match.bin,
+                            name: match.name ?? "Unknown Building",
+                            address: match.address ?? "",
+                            latitude: match.latitude,
+                            longitude: match.longitude,
+                            fromScan: true,
+                            scanMatch: match,
+                            scanPhoto: vm.scanPhoto,
+                            scanId: vm.scanResult?.scanId,
+                            confirmedBin: match.bin
+                        )
+                    }
+                }
+            }
+            .onChange(of: vm.showResult) { _, show in
+                if show, let match = vm.scanResult?.topMatch, let handler = onVerified {
+                    // Don't dismiss here — let the walk parent observe showInsights and dismiss
+                    handler(match)
+                }
+            }
+            .sheet(isPresented: $vm.showPicker) {
+                if let result = vm.scanResult {
+                    ScanMatchPickerView(
+                        matches: vm.pickerMatches,
+                        scanResult: result,
+                        scanPhoto: vm.scanPhoto,
+                        vm: vm
                     )
                 }
             }
@@ -209,9 +225,10 @@ struct ScanView: View {
                 }
             }
             .onAppear {
-                // Only configure VM once with the environment's LocationService
-                if vm.locationService !== locationService {
+                // Configure VM once with the real environment LocationService
+                if !vmConfigured {
                     vm = ScanViewModel(locationService: locationService)
+                    vmConfigured = true
                 }
                 cameraPermission = AVCaptureDevice.authorizationStatus(for: .video)
                 if cameraPermission == .notDetermined {
@@ -311,9 +328,17 @@ struct CommunityPostSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 20) {
-                // Preview image
-                Image(uiImage: image)
+            VStack(spacing: 0) {
+                TerminalHeader(
+                    title: "COMMUNITY_POST",
+                    status: "SYNCED",
+                    backAction: { dismiss() }
+                )
+                
+                ScrollView {
+                    VStack(spacing: 20) {
+                        // Preview image
+                        Image(uiImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
                     .frame(height: 200)
@@ -325,8 +350,13 @@ struct CommunityPostSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("What did you find?")
                         .font(.appHeadline)
-                    TextField("An interesting detail, a memory, a hidden gem...", text: $caption, axis: .vertical)
-                        .lineLimit(3...6)
+                    TextField("An interesting detail, a memory, a hidden gem...", text: $caption)
+                        .submitLabel(.send)
+                        .onSubmit {
+                            if !caption.trimmingCharacters(in: .whitespaces).isEmpty && !isSubmitting {
+                                submitPost()
+                            }
+                        }
                         .textFieldStyle(.roundedBorder)
                 }
                 .padding(.horizontal)
@@ -369,14 +399,10 @@ struct CommunityPostSheet: View {
                 .disabled(caption.trimmingCharacters(in: .whitespaces).isEmpty || isSubmitting)
                 .padding(.horizontal)
                 .padding(.bottom, 20)
-            }
-            .navigationTitle("Community Post")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    }
                 }
             }
+            .terminalHeaderScreenChrome()
         }
     }
 

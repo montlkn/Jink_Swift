@@ -60,14 +60,21 @@ struct FeaturedLandmarkView: View {
     }
     
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            TerminalHeader(
+                title: "DAILY_FEATURED",
+                status: "LANDMARK",
+                backAction: { dismiss() },
+                context: .sheet
+            )
+
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
 
                     // Hero image
                     ZStack(alignment: .bottomLeading) {
-                        DefaultHero(bin: building.bin)
-                            .frame(height: 300)
+                        DefaultHero(building: building)
+                            .frame(height: 240)
                             .clipped()
                             .overlay(
                                 LinearGradient(
@@ -93,18 +100,6 @@ struct FeaturedLandmarkView: View {
                         .padding(.vertical, 6)
                         .background(.ultraThinMaterial, in: Capsule())
                         .padding(20)
-
-                        // Dismiss button — top-right overlay
-                        Button { dismiss() } label: {
-                            Image(systemName: "xmark")
-                                .font(.appFootnoteBold)
-                                .foregroundStyle(.primary)
-                                .frame(width: 36, height: 36)
-                                .background(.regularMaterial, in: Circle())
-                                .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .padding(16)
                     }
 
                     VStack(alignment: .leading, spacing: 20) {
@@ -240,8 +235,7 @@ struct FeaturedLandmarkView: View {
                     .padding(.horizontal, 20)
                 }
             }
-            .navigationTitle("Featured")
-            .navigationBarTitleDisplayMode(.inline)
+            .terminalHeaderScreenChrome()
         }
         .task {
             await loadArchivalData()
@@ -271,34 +265,46 @@ struct FeaturedLandmarkView: View {
         }
     }
     
+    /// Short-timeout session so a dead proxy fails in ~8s instead of hanging 60s.
+    private static let archivalSession: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest  = 8
+        cfg.timeoutIntervalForResource = 10
+        return URLSession(configuration: cfg)
+    }()
+
     private func loadArchivalData() async {
-        guard let bbl = building.bbl?.replacingOccurrences(of: ".0", with: ""), bbl.count >= 10 else {
-            loadingArchival = false; return
-        }
-        let proxy = "https://nyc-archive-proxy.archivalimages.workers.dev"
-        let lim = 16
+        guard let bbl = building.bbl?.replacingOccurrences(of: ".0", with: ""),
+              bbl.count >= 10 else { loadingArchival = false; return }
+
+        let proxy    = "https://nyc-archive-proxy.archivalimages.workers.dev"
+        let lim      = 16
         let strictUrl = URL(string: "\(proxy)/list?bbl=\(bbl)&extent=lot&strict=1&limit=\(lim)")
-        let wideUrl = URL(string: "\(proxy)/list?bbl=\(bbl)&extent=lot&limit=\(lim)")
+        let wideUrl   = URL(string: "\(proxy)/list?bbl=\(bbl)&extent=lot&limit=\(lim)")
         guard let strictUrl, let wideUrl else { loadingArchival = false; return }
 
+        // Try strict query first; fall back to wide — both with 8s timeout
         do {
-            let (data0, resp0) = try await URLSession.shared.data(from: strictUrl)
+            let (data0, resp0) = try await Self.archivalSession.data(from: strictUrl)
             if let http0 = resp0 as? HTTPURLResponse, http0.statusCode == 200,
                let parsed = try? JSONDecoder().decode(ArchiveListResponse.self, from: data0),
                let imgs = parsed.images, !imgs.isEmpty {
                 archivalImages = Self.mapArchiveItems(imgs)
-            } else {
-                let (data1, resp1) = try await URLSession.shared.data(from: wideUrl)
-                guard let http1 = resp1 as? HTTPURLResponse, http1.statusCode == 200,
-                      let parsed = try? JSONDecoder().decode(ArchiveListResponse.self, from: data1),
-                      let imgs = parsed.images, !imgs.isEmpty else {
-                    loadingArchival = false
-                    return
-                }
+                loadingArchival = false
+                return
+            }
+            // Fall back
+            let (data1, resp1) = try await Self.archivalSession.data(from: wideUrl)
+            if let http1 = resp1 as? HTTPURLResponse, http1.statusCode == 200,
+               let parsed = try? JSONDecoder().decode(ArchiveListResponse.self, from: data1),
+               let imgs = parsed.images, !imgs.isEmpty {
                 archivalImages = Self.mapArchiveItems(imgs)
             }
         } catch {
-            print("Failed to load hero archival: \(error)")
+            // Proxy timeout or unreachable — archival section stays hidden, not an error
+            #if DEBUG
+            print("[FeaturedLandmark] Archival fetch skipped: \(error.localizedDescription)")
+            #endif
         }
         loadingArchival = false
     }
@@ -340,26 +346,10 @@ private struct FeaturedDetailRow: View {
 }
 
 private struct DefaultHero: View {
-    let bin: String
+    let building: Building
     var body: some View {
-        let cleanBin = bin.replacingOccurrences(of: ".0", with: "")
-        AsyncImage(url: URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_40pitch.jpg")) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFill().clipped()
-            } else if phase.error != nil {
-                AsyncImage(url: URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_0pitch.jpg")) { phase2 in
-                    if let image2 = phase2.image {
-                        image2.resizable().scaledToFill().clipped()
-                    } else {
-                        Color(.systemGray6)
-                            .overlay(Image(systemName: "building.columns").font(.appLargeTitle).foregroundStyle(.tertiary))
-                    }
-                }
-            } else {
-                Color(.systemGray6)
-                    .overlay(ProgressView().scaleEffect(0.8))
-            }
-        }
+        GyroParallaxHeroView(building: building)
+            .clipped()
     }
 }
 

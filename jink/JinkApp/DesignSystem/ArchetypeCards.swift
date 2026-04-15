@@ -28,9 +28,9 @@ struct ArchetypeCardView: View {
             }
 
             Text(bio)
-                .font(.appSubheadlineItalic)
+                .font(.appFootnote)
                 .lineSpacing(4)
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(.white.opacity(0.75))
                 .fixedSize(horizontal: false, vertical: true)
 
             GeometryReader { geo in

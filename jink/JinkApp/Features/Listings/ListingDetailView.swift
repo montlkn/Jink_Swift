@@ -6,10 +6,18 @@ struct ListingDetailView: View {
     @Environment(AppState.self) private var appState
     @State private var showTourRequestForm = false
     @State private var currentPhotoIndex = 0
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
+            TerminalHeader(
+                title: "PROPERTY_LISTING",
+                status: "SYNCED",
+                backAction: { dismiss() }
+            )
+            
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
                 // Photo carousel
                 photoCarousel
 
@@ -53,17 +61,10 @@ struct ListingDetailView: View {
                                 .font(.appHeadline)
                             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
                                 ForEach(Array(listing.photos.dropFirst())) { photo in
-                                    AsyncImage(url: URL(string: photo.url)) { phase in
-                                        switch phase {
-                                        case .success(let image):
-                                            image.resizable().aspectRatio(contentMode: .fill)
-                                        default:
-                                            Rectangle().fill(Color(.systemGray5))
-                                        }
-                                    }
-                                    .frame(height: 80)
-                                    .clipped()
-                                    .cornerRadius(6)
+                                    CachedAsyncImage(url: URL(string: photo.url), contentMode: .fill)
+                                        .frame(height: 80)
+                                        .clipped()
+                                        .cornerRadius(6)
                                 }
                             }
                         }
@@ -93,8 +94,8 @@ struct ListingDetailView: View {
                 .padding()
             }
         }
-        .navigationTitle("Listing Detail")
-        .navigationBarTitleDisplayMode(.inline)
+        }
+        .terminalHeaderScreenChrome()
         .sheet(isPresented: $showTourRequestForm) {
             TourRequestFormView(listing: listing, userId: appState.currentUser?.id.uuidString ?? "")
         }
@@ -118,16 +119,8 @@ struct ListingDetailView: View {
             if !listing.photos.isEmpty {
                 TabView(selection: $currentPhotoIndex) {
                     ForEach(Array(listing.photos.enumerated()), id: \.offset) { idx, photo in
-                        AsyncImage(url: URL(string: photo.url)) { phase in
-                            switch phase {
-                            case .success(let image):
-                                image.resizable().aspectRatio(contentMode: .fill)
-                            default:
-                                Rectangle().fill(Color(.systemGray5))
-                                    .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
-                            }
-                        }
-                        .tag(idx)
+                        CachedAsyncImage(url: URL(string: photo.url), contentMode: .fill)
+                            .tag(idx)
                     }
                 }
                 .tabViewStyle(.page)
@@ -156,18 +149,9 @@ struct AgentCard: View {
 
             HStack(spacing: 12) {
                 if let photoUrl = agent.photoUrl, let url = URL(string: photoUrl) {
-                    AsyncImage(url: url) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image.resizable().aspectRatio(contentMode: .fill)
-                                .frame(width: 44, height: 44)
-                                .clipShape(Circle())
-                        default:
-                            Circle().fill(Color(.systemGray4))
-                                .frame(width: 44, height: 44)
-                                .overlay(Image(systemName: "person.fill").foregroundStyle(.secondary))
-                        }
-                    }
+                    CachedAsyncImage(url: url, contentMode: .fill)
+                        .frame(width: 44, height: 44)
+                        .clipShape(Circle())
                 } else {
                     Circle().fill(Color(.systemGray4))
                         .frame(width: 44, height: 44)
@@ -228,58 +212,69 @@ struct TourRequestFormView: View {
 
     var body: some View {
         NavigationStack {
-            if didSubmit {
-                VStack(spacing: 16) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.appNumericLG)
-                        .foregroundStyle(.green)
-                    Text("Request Sent!")
-                        .font(.appTitle2.bold())
-                    Text("An agent will be in touch soon.")
-                        .foregroundStyle(.secondary)
-                    Button("Done") { dismiss() }
-                        .buttonStyle(.borderedProminent)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                Form {
-                    Section("Your Info") {
-                        TextField("Name", text: $name)
-                        TextField("Email", text: $email)
-                            .keyboardType(.emailAddress)
-                            .autocorrectionDisabled()
-                        TextField("Phone", text: $phone)
-                            .keyboardType(.phonePad)
-                    }
-                    Section("Message") {
-                        TextField("Message (optional)", text: $message, axis: .vertical)
-                            .lineLimit(3...6)
-                        DatePicker("Preferred Date", selection: $preferredDate, displayedComponents: .date)
-                    }
-                    if let errorMessage {
-                        Section {
-                            Text(errorMessage).foregroundStyle(.red).font(.appCaption)
+            VStack(spacing: 0) {
+                if !didSubmit {
+                    TerminalHeader(
+                        title: "REQUEST_ACCESS",
+                        status: isSubmitting ? "TRANSMITTING" : "READY",
+                        backAction: { dismiss() },
+                        rightView: {
+                            AnyView(
+                                Group {
+                                    if isSubmitting {
+                                        ProgressView()
+                                    } else {
+                                        Button("Submit") {
+                                            Task { await submit() }
+                                        }
+                                        .disabled(name.isEmpty || email.isEmpty)
+                                        .fontWeight(.bold)
+                                    }
+                                }
+                            )
                         }
-                    }
+                    )
                 }
-                .navigationTitle("Request a Tour")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Cancel") { dismiss() }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        if isSubmitting {
-                            ProgressView()
-                        } else {
-                            Button("Submit") {
-                                Task { await submit() }
+
+                Group {
+                    if didSubmit {
+                        VStack(spacing: 16) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.appNumericLG)
+                                .foregroundStyle(.green)
+                            Text("Request Sent!")
+                                .font(.appTitle2.bold())
+                            Text("An agent will be in touch soon.")
+                                .foregroundStyle(.secondary)
+                            Button("Done") { dismiss() }
+                                .buttonStyle(.borderedProminent)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        Form {
+                            Section("Your Info") {
+                                TextField("Name", text: $name)
+                                TextField("Email", text: $email)
+                                    .keyboardType(.emailAddress)
+                                    .autocorrectionDisabled()
+                                TextField("Phone", text: $phone)
+                                    .keyboardType(.phonePad)
                             }
-                            .disabled(name.isEmpty || email.isEmpty)
+                            Section("Message") {
+                                TextField("Message (optional)", text: $message, axis: .vertical)
+                                    .lineLimit(3...6)
+                                DatePicker("Preferred Date", selection: $preferredDate, displayedComponents: .date)
+                            }
+                            if let errorMessage {
+                                Section {
+                                    Text(errorMessage).foregroundStyle(.red).font(.appCaption)
+                                }
+                            }
                         }
                     }
                 }
             }
+            .terminalHeaderScreenChrome()
         }
     }
 

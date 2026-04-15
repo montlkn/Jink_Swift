@@ -48,6 +48,7 @@ struct TourNavView: View {
                         }
                     }
                 }
+                .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
                 .mapControls {
                     MapUserLocationButton()
                     MapCompass()
