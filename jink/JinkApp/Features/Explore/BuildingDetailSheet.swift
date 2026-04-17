@@ -164,8 +164,8 @@ struct BuildingDetailSheet: View {
                 }
                 
                 // ── Archival Photos ──────────────────────────────────
-                if let bbl = building.bbl, !bbl.isEmpty {
-                    ArchivalPhotoSection(bbl: bbl)
+                if building.name != nil || (building.bbl != nil && !building.bbl!.isEmpty) {
+                    ArchivalPhotoSection(building: building)
                 }
 
                 // ── Reddit Discussion ─────────────────────────────────
@@ -319,7 +319,8 @@ struct BuildingDetailSheet: View {
             .limit(1)
             .execute()
             .value
-        userPhotoUrl = rows?.first?.userPhotoUrl
+        let url = rows?.first?.userPhotoUrl
+        userPhotoUrl = url?.contains("/scans/") == true ? nil : url
     }
 
     private func checkSavedState() {

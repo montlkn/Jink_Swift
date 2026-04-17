@@ -10,10 +10,9 @@ struct PassportView: View {
     @State private var showScannedBuildings = false
     @State private var selectedFeaturedBuilding: Building? = nil
     @State private var selectedWalk: WalkSummary? = nil
-    @State private var selectedContribution: CommunityPost? = nil
+    @State private var showContributions = false
     @State private var showSignOutConfirm = false
     @State private var lastSeenTrigger = -1
-    @State private var contributionToDelete: CommunityPost? = nil
 
     var body: some View {
         NavigationStack {
@@ -51,7 +50,7 @@ struct PassportView: View {
                             // Archetype Orb — use live profile from AppState, fall back to VM, then default
                             let orbAesthetic = appState.aestheticProfile ?? vm.aestheticProfile ?? AestheticProfile.default
                             ArchetypeOrb(aesthetic: orbAesthetic, tapAction: { showProfileDetail = true })
-                                .sheet(isPresented: $showProfileDetail) {
+                                .navigationDestination(isPresented: $showProfileDetail) {
                                     ProfileDetailView(profile: profile, aestheticProfile: orbAesthetic)
                                 }
 
@@ -84,13 +83,6 @@ struct PassportView: View {
                                 .padding(.horizontal)
                             }
 
-                            // Daily Featured Landmark
-                            if let featured = vm.featuredBuilding {
-                                DailyFeaturedCard(building: featured) {
-                                    selectedFeaturedBuilding = featured
-                                }
-                            }
-
                             // Stat strip
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
@@ -106,12 +98,27 @@ struct PassportView: View {
                                         StatStripItem(icon: "list.bullet", text: "Lists", color: AppColors.accent)
                                     }
                                     .buttonStyle(.plain)
+                                    NavigationLink(destination: SavedConversationsView()) {
+                                        StatStripItem(icon: "message.fill", text: "Conversations", color: AppColors.accent)
+                                    }
+                                    .buttonStyle(.plain)
+                                    Button { showContributions = true } label: {
+                                        StatStripItem(icon: "camera.badge.plus", text: "\(vm.contributions.count) Contributions", color: .orange)
+                                    }
+                                    .buttonStyle(.plain)
                                     NavigationLink(destination: TourSelectView()) {
                                         StatStripItem(icon: "map.fill", text: "Tours", color: AppColors.accent)
                                     }
                                     .buttonStyle(.plain)
                                 }
                                 .padding(.horizontal)
+                            }
+
+                            // Daily Featured Landmark
+                            if let featured = vm.featuredBuilding {
+                                DailyFeaturedCard(building: featured) {
+                                    selectedFeaturedBuilding = featured
+                                }
                             }
 
                             // Past Jinks
@@ -126,8 +133,10 @@ struct PassportView: View {
 
                                     VStack(spacing: 8) {
                                         ForEach(vm.walkSummaries.prefix(3)) { walk in
-                                            WalkRichCard(walk: walk)
-                                                .onTapGesture { selectedWalk = walk }
+                                            Button { selectedWalk = walk } label: {
+                                                WalkRichCard(walk: walk)
+                                            }
+                                            .buttonStyle(.plain)
                                         }
                                         if vm.walkSummaries.count > 3 {
                                             Button {
@@ -149,62 +158,13 @@ struct PassportView: View {
                                 }
                             }
 
-                            // Contributions
-                            if !vm.contributions.isEmpty {
-                                VStack(spacing: 10) {
-                                    Text("CONTRIBUTIONS")
-                                        .font(.appMonospacedCaption(size: 10, weight: .black))
-                                        .foregroundStyle(.tertiary)
-                                        .tracking(1.5)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal)
-
-                                    List {
-                                        ForEach(vm.contributions) { post in
-                                            Button { selectedContribution = post } label: {
-                                                ContributionCard(post: post)
-                                            }
-                                            .buttonStyle(.plain)
-                                            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 8, trailing: 16))
-                                            .listRowSeparator(.hidden)
-                                            .listRowBackground(Color.clear)
-                                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                                Button(role: .destructive) {
-                                                    contributionToDelete = post
-                                                } label: {
-                                                    Label("Delete", systemImage: "trash")
-                                                }
-                                            }
-                                        }
-                                    }
-                                    .listStyle(.plain)
-                                    .frame(height: CGFloat(vm.contributions.count) * 96)
-                                    .scrollDisabled(true)
-                                    .confirmationDialog(
-                                        "Delete this contribution?",
-                                        isPresented: Binding(
-                                            get: { contributionToDelete != nil },
-                                            set: { if !$0 { contributionToDelete = nil } }
-                                        ),
-                                        titleVisibility: .visible
-                                    ) {
-                                        Button("Delete", role: .destructive) {
-                                            if let p = contributionToDelete {
-                                                Task { await vm.deleteContribution(id: p.id) }
-                                            }
-                                            contributionToDelete = nil
-                                        }
-                                        Button("Cancel", role: .cancel) { contributionToDelete = nil }
-                                    }
-                                }
-                            }
                         }
                         .padding(.vertical, 16)
 
                     }
-                    .sheet(item: $selectedContribution) { post in
-                        CommunityPostDetailSheet(post: post)
-                            .presentationDragIndicator(.visible)
+                    .navigationDestination(isPresented: $showContributions) {
+                        ContributionsView()
+                            .environment(appState)
                     }
                 } else {
                     VStack(spacing: 12) {
@@ -487,7 +447,8 @@ struct ScannedBuildingCard: View {
         let r2Pitch = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_40pitch.jpg")
         let r2Flat = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_0pitch.jpg")
         let userUrl: URL? = {
-            guard let urlStr = building.photoUrl else { return nil }
+            guard let urlStr = building.photoUrl,
+                  !urlStr.contains("/scans/") else { return nil }  // old broken upload path
             return URL(string: urlStr) ?? URL(string: urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
         }()
         let urls = [userUrl, r2Pitch, r2Flat].compactMap { $0 }
@@ -579,10 +540,12 @@ struct DailyFeaturedCard: View {
                 }
                 .padding(16)
             }
+            .frame(height: 240)
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.08), lineWidth: 1))
         }
         .buttonStyle(.plain)
+        .contentShape(RoundedRectangle(cornerRadius: 16))
         .padding(.horizontal)
     }
 }

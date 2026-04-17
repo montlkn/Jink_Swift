@@ -115,6 +115,7 @@ struct SearchResultCard: View {
             .limit(1)
             .execute()
             .value
-        return rows?.first?.userPhotoUrl
+        let url = rows?.first?.userPhotoUrl
+        return url?.contains("/scans/") == true ? nil : url
     }
 }

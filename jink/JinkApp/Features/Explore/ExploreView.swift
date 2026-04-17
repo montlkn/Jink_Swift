@@ -26,6 +26,7 @@ struct ExploreView: View {
     @State private var selectedLoreItem: LoreItem? = nil
     @State private var selectedLoreEvent: LoreEvent? = nil
     @State private var selectedPlaque: PlaqueMark? = nil
+    @State private var selectedRAEvent: RAEvent? = nil
     @State private var loreMapItems: [LoreMapItem] = []
     @State private var loreClusterDebounceTask: Task<Void, Never>? = nil
     @State private var searchDebounceTask: Task<Void, Never>? = nil
@@ -33,151 +34,190 @@ struct ExploreView: View {
     @State private var geminiWarmedUp = false
     @State private var droppedPin: CLLocationCoordinate2D? = nil
     @State private var showPinAskMore = false
-    @State private var droppedPinNearby: String? = nil
+    @State private var droppedPinNearby: [String] = []
+    @State private var droppedPinAddress: String? = nil
+    @State private var showLayersPanel = false
 
-    var body: some View {
-        ZStack(alignment: .top) {
-            MapReader { mapProxy in
-            Map(position: Binding(
-                get: { .region(region) },
-                set: { if let r = $0.region { region = r } }
-            )) {
-                UserAnnotation()
-                if showBuildings {
-                    ForEach(mapItems) { item in
-                        Annotation("", coordinate: item.coordinate) {
-                            switch item {
-                            case .single(let b):
-                                BuildingCallout(building: b, isSelected: vm.selectedBuilding?.bin == b.bin, isScanned: appState.passportVM.scannedBuildings.contains { $0.bin == b.bin })
-                                    .onTapGesture { vm.selectedBuilding = b }
-                            case .cluster(let n, _, let d):
-                                ClusterPin(count: n, dominantAesthetic: d)
-                                    .onTapGesture {
-                                        withAnimation {
-                                            region.center = item.coordinate
-                                            region.span = MKCoordinateSpan(latitudeDelta: region.span.latitudeDelta * 0.4, longitudeDelta: region.span.longitudeDelta * 0.4)
-                                        }
-                                    }
-                            }
-                        }
-                        .annotationTitles(.hidden)
-                    }
-                }
+    @MapContentBuilder
+    private var mapAnnotations: some MapContent {
+        UserAnnotation()
+        buildingAnnotations
+        communityPostAnnotations
+        loreItemAnnotations
+        loreEventAnnotations
+        plaqueAnnotations
+        raEventAnnotations
+        droppedPinAnnotation
+    }
 
-                // Community post pins
-                if showCommunityPosts {
-                    ForEach(communityPosts) { post in
-                        if let lat = post.latitude, let lng = post.longitude {
-                            let coord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-                            Annotation("", coordinate: coord) {
-                                CommunityPostPin(post: post)
-                                    .onTapGesture { selectedPost = post }
-                            }
-                            .annotationTitles(.hidden)
-                        }
-                    }
-                }
-
-                // Wikipedia lore pins
-                if vm.showWikipedia && vm.searchResults.isEmpty {
-                    ForEach(vm.loreItems) { item in
-                        Annotation("", coordinate: item.coordinate) {
-                            LorePin(item: item)
-                                .onTapGesture { selectedLoreItem = item }
-                        }
-                        .annotationTitles(.hidden)
-                    }
-                }
-
-                // Curated lore event pins (crime, pop culture, history, weird, disaster)
-                if vm.showLoreEvents && vm.searchResults.isEmpty {
-                    ForEach(loreMapItems) { item in
-                        Annotation("", coordinate: item.coordinate) {
-                            switch item {
-                            case .single(let event):
-                                LoreEventPin(event: event)
-                                    .onTapGesture { selectedLoreEvent = event }
-                            case .cluster(let n, _, let dominant):
-                                LoreClusterPin(count: n, dominantCategory: dominant)
-                                    .onTapGesture {
-                                        withAnimation {
-                                            region.center = item.coordinate
-                                            region.span = MKCoordinateSpan(
-                                                latitudeDelta: region.span.latitudeDelta * 0.4,
-                                                longitudeDelta: region.span.longitudeDelta * 0.4
-                                            )
-                                        }
-                                    }
-                            }
-                        }
-                        .annotationTitles(.hidden)
-                    }
-                }
-
-                // Historic plaque pins
-                if vm.showPlaques && vm.searchResults.isEmpty {
-                    ForEach(vm.plaques) { plaque in
-                        Annotation("", coordinate: plaque.coordinate) {
-                            PlaquePin(plaque: plaque)
-                                .onTapGesture { selectedPlaque = plaque }
-                        }
-                        .annotationTitles(.hidden)
-                    }
-                }
-
-                // Dropped Ask-More pin
-                if let pin = droppedPin {
-                    Annotation("", coordinate: pin) {
-                        DroppedPinView()
-                            .onTapGesture { showPinAskMore = true }
+    @MapContentBuilder
+    private var raEventAnnotations: some MapContent {
+        if vm.showResidentAdvisor && vm.searchResults.isEmpty {
+            ForEach(vm.raEvents) { event in
+                if let coord = event.coordinate {
+                    Annotation("", coordinate: coord) {
+                        RAEventPin(event: event)
+                            .onTapGesture { selectedRAEvent = event }
                     }
                     .annotationTitles(.hidden)
                 }
             }
-            .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
-            .environment(\.colorScheme, .light)
-            .ignoresSafeArea(.all, edges: .top)
-            .onMapCameraChange { context in
-                region = context.region
-                updateSearchHereVisibility()
-            }
-            .onMapCameraChange(frequency: .onEnd) { context in
-                Task { await loadCommunityPosts() }
-                if vm.showWikipedia || vm.showLoreEvents || vm.showPlaques {
-                    Task { await vm.loadLoreItems(near: context.region.center) }
+        }
+    }
+
+    @MapContentBuilder
+    private var buildingAnnotations: some MapContent {
+        if showBuildings {
+            ForEach(mapItems) { item in
+                Annotation("", coordinate: item.coordinate) {
+                    buildingCalloutView(for: item)
                 }
+                .annotationTitles(.hidden)
             }
-            .onChange(of: region.span.latitudeDelta) { _, _ in recomputeMapItems(); recomputeLoreMapItems() }
-            .onChange(of: vm.buildings.count) { _, _ in recomputeMapItems() }
-            .onChange(of: vm.searchResults.count) { _, _ in recomputeMapItems() }
-            .onChange(of: vm.loreEvents.count) { _, _ in recomputeLoreMapItems() }
-            .mapControls { }
-            .overlay(
-                LongPressLocationOverlay { screenPoint in
-                    if let coord = mapProxy.convert(screenPoint, from: .global) {
-                        let nearby = vm.buildings
-                            .min(by: { a, b in
-                                guard let aLat = a.latitude, let aLng = a.longitude,
-                                      let bLat = b.latitude, let bLng = b.longitude else { return false }
-                                let aDist = abs(aLat - coord.latitude) + abs(aLng - coord.longitude)
-                                let bDist = abs(bLat - coord.latitude) + abs(bLng - coord.longitude)
-                                return aDist < bDist
-                            })
-                        var nearbyInfo: String? = nil
-                        if let n = nearby,
-                           let nLat = n.latitude, let nLng = n.longitude,
-                           abs(nLat - coord.latitude) + abs(nLng - coord.longitude) < 0.002 {
-                            nearbyInfo = "Nearby: \(n.displayName), \(n.address ?? "")."
-                        }
-                        droppedPin = coord
-                        droppedPinNearby = nearbyInfo
-                        showPinAskMore = true
+        }
+    }
+
+    @ViewBuilder
+    private func buildingCalloutView(for item: MapItem) -> some View {
+        switch item {
+        case .single(let b):
+            let isSelected = vm.selectedBuilding?.bin == b.bin
+            let isScanned = appState.passportVM.scannedBuildings.contains { $0.bin == b.bin }
+            BuildingCallout(building: b, isSelected: isSelected, isScanned: isScanned)
+                .onTapGesture { vm.selectedBuilding = b }
+        case .cluster(let n, _, let d):
+            ClusterPin(count: n, dominantAesthetic: d)
+                .onTapGesture {
+                    withAnimation {
+                        region.center = item.coordinate
+                        region.span = MKCoordinateSpan(
+                            latitudeDelta: region.span.latitudeDelta * 0.4,
+                            longitudeDelta: region.span.longitudeDelta * 0.4
+                        )
                     }
                 }
-            )
-            } // end MapReader
+        }
+    }
 
-            // Top gradient banner (de-emphasizes Apple attribution at bottom via visual weight at top)
+    @MapContentBuilder
+    private var communityPostAnnotations: some MapContent {
+        if showCommunityPosts {
+            ForEach(communityPosts) { post in
+                if let lat = post.latitude, let lng = post.longitude {
+                    let coord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                    Annotation("", coordinate: coord) {
+                        CommunityPostPin(post: post)
+                            .onTapGesture { selectedPost = post }
+                    }
+                    .annotationTitles(.hidden)
+                }
+            }
+        }
+    }
+
+    @MapContentBuilder
+    private var loreItemAnnotations: some MapContent {
+        if vm.showWikipedia && vm.searchResults.isEmpty {
+            ForEach(vm.loreItems) { item in
+                Annotation("", coordinate: item.coordinate) {
+                    LorePin(item: item)
+                        .onTapGesture { selectedLoreItem = item }
+                }
+                .annotationTitles(.hidden)
+            }
+        }
+    }
+
+    @MapContentBuilder
+    private var loreEventAnnotations: some MapContent {
+        if vm.showLoreEvents && vm.searchResults.isEmpty {
+            ForEach(loreMapItems) { item in
+                Annotation("", coordinate: item.coordinate) {
+                    loreEventCalloutView(for: item)
+                }
+                .annotationTitles(.hidden)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func loreEventCalloutView(for item: LoreMapItem) -> some View {
+        switch item {
+        case .single(let event):
+            LoreEventPin(event: event)
+                .onTapGesture { selectedLoreEvent = event }
+        case .cluster(let n, _, let dominant):
+            LoreClusterPin(count: n, dominantCategory: dominant)
+                .onTapGesture {
+                    withAnimation {
+                        region.center = item.coordinate
+                        region.span = MKCoordinateSpan(
+                            latitudeDelta: region.span.latitudeDelta * 0.4,
+                            longitudeDelta: region.span.longitudeDelta * 0.4
+                        )
+                    }
+                }
+        }
+    }
+
+    @MapContentBuilder
+    private var plaqueAnnotations: some MapContent {
+        if vm.showPlaques && vm.searchResults.isEmpty {
+            ForEach(vm.plaques) { plaque in
+                Annotation("", coordinate: plaque.coordinate) {
+                    PlaquePin(plaque: plaque)
+                        .onTapGesture { selectedPlaque = plaque }
+                }
+                .annotationTitles(.hidden)
+            }
+        }
+    }
+
+    @MapContentBuilder
+    private var droppedPinAnnotation: some MapContent {
+        if let pin = droppedPin {
+            Annotation("", coordinate: pin) {
+                DroppedPinView()
+                    .onTapGesture { showPinAskMore = true }
+            }
+            .annotationTitles(.hidden)
+        }
+    }
+
+    var body: some View {
+        mainContentView
+            .modifier(ExploreSheetsModifier(
+                vm: vm,
+                appState: appState,
+                selectedPost: $selectedPost,
+                selectedLoreItem: $selectedLoreItem,
+                selectedLoreEvent: $selectedLoreEvent,
+                selectedPlaque: $selectedPlaque,
+                selectedRAEvent: $selectedRAEvent,
+                showPinAskMore: $showPinAskMore,
+                droppedPin: $droppedPin,
+                droppedPinNearby: $droppedPinNearby,
+                droppedPinAddress: $droppedPinAddress
+            ))
+            .navigationBarHidden(true)
+            .task {
+                Task { await GeminiService.warmUp() }
+                let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
+                withAnimation { region.center = coord }
+                lastLoadCenter = coord
+                let userId = appState.currentUser?.id.uuidString
+                await vm.load(near: coord, userId: userId)
+                await loadCommunityPosts()
+                recomputeMapItems()
+            }
+    }
+
+    @ViewBuilder
+    private var mainContentView: some View {
+        ZStack(alignment: .top) {
+            mapLayerView
+
+            // Top gradient banner
             VStack(spacing: 0) {
                 LinearGradient(
                     colors: [Color(.systemBackground).opacity(0.72), .clear],
@@ -189,289 +229,422 @@ struct ExploreView: View {
             }
 
             VStack(spacing: 0) {
-                // TOP BAR
-                VStack(spacing: 0) {
-                    // Row 1: search bar + dismiss
-                    HStack(spacing: 10) {
-                        ExploreSearchBar(searchText: $searchText, onSearch: {
-                            guard !searchText.isEmpty else {
-                                vm.searchResults = []
-                                vm.searchSuggestions = []
-                                liveSearchText = ""
-                                return
-                            }
-                            liveSearchText = searchText
-                            Task {
-                                vm.searchSuggestions = []
-                                await vm.search(query: searchText, center: region.center)
-                                if let first = vm.searchResults.first, let lat = first.latitude, let lng = first.longitude {
-                                    withAnimation {
-                                        region.center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-                                        region.span = MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
-                                    }
-                                }
-                            }
-                        }, onTextChange: { newValue in
-                            liveSearchText = newValue
-                            searchDebounceTask?.cancel()
-                            if newValue.isEmpty {
-                                vm.searchSuggestions = []
-                                vm.searchResults = []
-                                return
-                            }
-                            searchDebounceTask = Task {
-                                try? await Task.sleep(nanoseconds: 500_000_000)
-                                guard !Task.isCancelled else { return }
-                                await vm.quickSearch(query: newValue)
-                            }
-                        }, onFocus: {
-                            guard !geminiWarmedUp else { return }
-                            geminiWarmedUp = true
-                            Task { await GeminiService.warmUp() }
-                        })
-                        DismissButton()
-                            .accessibilityLabel("Close map")
-                    }
-                    .padding(.horizontal, 16).padding(.top, 52)
-
-                    // Prediction dropdown
-                    if !vm.searchSuggestions.isEmpty && !liveSearchText.isEmpty {
-                        VStack(spacing: 0) {
-                            ForEach(vm.searchSuggestions.prefix(6)) { building in
-                                Button {
-                                    searchText = building.name ?? building.address ?? ""
-                                    vm.searchSuggestions = []
-                                    if let lat = building.latitude, let lng = building.longitude {
-                                        withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
-                                            region.center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-                                            region.span = MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
-                                        }
-                                        vm.selectedBuilding = building
-                                    }
-                                    Task {
-                                        await vm.search(query: searchText, center: region.center)
-                                    }
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: "building.2")
-                                            .font(.appCaption)
-                                            .foregroundStyle(.secondary)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(building.displayName)
-                                                .font(.appFootnoteBold)
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(1)
-                                            if let style = building.style ?? building.primaryAesthetic {
-                                                Text(style)
-                                                    .font(.appCaption2)
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(1)
-                                            }
-                                        }
-                                        Spacer()
-                                        Image(systemName: "arrow.up.left")
-                                            .font(.appCaption2)
-                                            .foregroundStyle(.tertiary)
-                                    }
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 10)
-                                }
-                                .buttonStyle(.plain)
-
-                                if building.id != vm.searchSuggestions.prefix(6).last?.id {
-                                    Divider().padding(.leading, 42)
-                                }
-                            }
-                        }
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                        .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 4)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-                }
-
-                // Search Here button floating below strip
-                if showBuildings && (showSearchHere || vm.isLoading) {
-                    Button {
-                        guard !vm.isLoading else { return }
-                        Task {
-                            showSearchHere = false
-                            let coord = region.center
-                            lastLoadCenter = coord
-                            let userId = appState.currentUser?.id.uuidString
-                            await vm.load(near: coord, userId: userId)
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            if vm.isLoading {
-                                ProgressView().scaleEffect(0.7).tint(.primary)
-                                Text("Searching…").font(.appFootnoteBold).foregroundStyle(.primary)
-                            } else {
-                                Image(systemName: "magnifyingglass").font(.appCaptionSemi)
-                                Text("Search this area").font(.appFootnoteBold)
-                            }
-                        }
-                        .foregroundStyle(showSearchHere ? .white : .primary)
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(showSearchHere ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
-                        .shadow(color: .black.opacity(0.15), radius: 6, x: 0, y: 2)
-                    }
-                    .padding(.top, 12)
-                    .transition(.scale.combined(with: .opacity).animation(.spring(response: 0.3, dampingFraction: 0.7)))
-                }
-
-                // GPS / location banner
-                if locationService.location == nil {
-                    Label("Acquiring GPS…", systemImage: "location.slash")
-                        .font(.appCaption.weight(.medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.black.opacity(0.7), in: Capsule())
-                        .padding(.top, 8)
-                }
-
+                topBarView
                 Spacer()
-
-                // BOTTOM AREA
-                VStack(spacing: 12) {
-                    if !vm.searchResults.isEmpty && !searchText.isEmpty {
-                        ExploreSearchResultsView(buildings: vm.searchResults, vm: vm, region: $region)
-                    }
-
-                    if showBuildings {
-                        HStack(alignment: .bottom) {
-                            ArchetypeLegend(mapItems: mapItems)
-                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                                .shadow(color: .black.opacity(0.1), radius: 4, y: 2)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 16)
-                    }
-
-                    HStack(alignment: .bottom, spacing: 10) {
-                        // Buildings
-                        Button { showBuildings.toggle() } label: {
-                            Image(systemName: "building.2.fill")
-                                .font(.appFootnoteBold)
-                                .foregroundStyle(showBuildings ? .white : .secondary)
-                                .frame(width: 44, height: 44)
-                                .background(showBuildings ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Circle())
-                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
-                        }
-                        // Community posts
-                        Button { showCommunityPosts.toggle() } label: {
-                            Image(systemName: "person.2.fill")
-                                .font(.appFootnoteBold)
-                                .foregroundStyle(showCommunityPosts ? Color(hex: "#F5A623") : .secondary)
-                                .frame(width: 44, height: 44)
-                                .background(showCommunityPosts ? AnyShapeStyle(Color(hex: "#F5A623").opacity(0.18)) : AnyShapeStyle(.regularMaterial), in: Circle())
-                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
-                        }
-                        // Wikipedia pins
-                        Button {
-                            vm.showWikipedia.toggle()
-                            if vm.showWikipedia { Task { await vm.loadLoreItems(near: region.center) } }
-                            else { vm.loreItems = [] }
-                        } label: {
-                            Image(systemName: "globe")
-                                .font(.appSubheadlineSemi)
-                                .foregroundStyle(vm.showWikipedia ? .white : .secondary)
-                                .frame(width: 44, height: 44)
-                                .background(vm.showWikipedia ? AnyShapeStyle(Color(hex: "#1D6FA4")) : AnyShapeStyle(.regularMaterial), in: Circle())
-                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
-                        }
-                        // Curated lore events
-                        Button {
-                            vm.showLoreEvents.toggle()
-                            if vm.showLoreEvents { Task { await vm.loadLoreItems(near: region.center) } }
-                            else { vm.loreEvents = [] }
-                        } label: {
-                            Image(systemName: "flame.fill")
-                                .font(.appSubheadlineSemi)
-                                .foregroundStyle(vm.showLoreEvents ? .white : .secondary)
-                                .frame(width: 44, height: 44)
-                                .background(vm.showLoreEvents ? AnyShapeStyle(Color(hex: "#C00000")) : AnyShapeStyle(.regularMaterial), in: Circle())
-                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
-                        }
-                        // Historic plaques
-                        Button {
-                            vm.showPlaques.toggle()
-                            if vm.showPlaques { Task { await vm.loadLoreItems(near: region.center) } }
-                            else { vm.plaques = [] }
-                        } label: {
-                            Text("🪧")
-                                .font(.system(size: 18))
-                                .frame(width: 44, height: 44)
-                                .background(vm.showPlaques ? AnyShapeStyle(Color(hex: "#7B5C2E").opacity(0.18)) : AnyShapeStyle(.regularMaterial), in: Circle())
-                                .overlay(Circle().strokeBorder(vm.showPlaques ? Color(hex: "#7B5C2E") : Color.clear, lineWidth: 1.5))
-                                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
-                        }
-                        Spacer()
-                        // Location button
-                        Button {
-                            let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
-                            withAnimation { region.center = coord }
-                        } label: {
-                            Image(systemName: "location.fill").font(.appTitle3).foregroundStyle(.white).frame(width: 48, height: 48).background(AppColors.accent, in: Circle()).shadow(color: AppColors.accent.opacity(0.4), radius: 8, x: 0, y: 4)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
-                .padding(.bottom, 48)
+                bottomAreaView
             }
             .zIndex(1)
-        }
 
-        .sheet(item: $vm.selectedBuilding) { b in
-            BuildingDetailSheet(building: b, vm: vm)
-                .environment(appState)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(item: $selectedPost) { post in
-            CommunityPostDetailSheet(post: post)
-                .presentationDetents([.medium])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(item: $selectedLoreItem) { item in
-            LoreDetailSheet(item: item)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(item: $selectedLoreEvent) { event in
-            LoreEventSheet(event: event)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(item: $selectedPlaque) { plaque in
-            PlaqueSheet(plaque: plaque)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showPinAskMore, onDismiss: { droppedPin = nil; droppedPinNearby = nil }) {
-            if let pin = droppedPin {
-                AskMoreSheet(context: .mapPin(coordinate: pin, nearbyInfo: droppedPinNearby))
+            // Archetype legend — anchored above the toolbar, never displaced by layer panel
+            if showBuildings {
+                VStack {
+                    Spacer()
+                    HStack(alignment: .bottom) {
+                        ArchetypeLegend(mapItems: mapItems)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                            .shadow(color: .black.opacity(0.1), radius: 4, y: 2)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, showLayersPanel ? 176 : 116)
+                }
+                .zIndex(2)
+                .allowsHitTesting(false)
             }
         }
-        .navigationBarHidden(true)
-        .task {
-            // Pre-warm Gemini connection so first search is fast
-            Task { await GeminiService.warmUp() }
-            let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
-            withAnimation { region.center = coord }
-            lastLoadCenter = coord
-            let userId = appState.currentUser?.id.uuidString
-            await vm.load(near: coord, userId: userId)
-            await loadCommunityPosts()
-            recomputeMapItems()
+    }
+
+    @ViewBuilder
+    private var mapLayerView: some View {
+        Map(position: Binding(
+            get: { .region(region) },
+            set: { if let r = $0.region { region = r } }
+        )) {
+            mapAnnotations
         }
+        .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
+        .environment(\.colorScheme, .light)
+        .ignoresSafeArea(.all, edges: .top)
+        .onMapCameraChange { context in
+            region = context.region
+            updateSearchHereVisibility()
+        }
+        .onMapCameraChange(frequency: .onEnd) { context in
+            Task { await loadCommunityPosts() }
+            if vm.showWikipedia || vm.showLoreEvents || vm.showPlaques || vm.showResidentAdvisor {
+                Task { await vm.loadLoreItems(near: context.region.center) }
+            }
+        }
+        .onChange(of: region.span.latitudeDelta) { _, _ in recomputeMapItems(); recomputeLoreMapItems() }
+        .onChange(of: vm.buildings.count) { _, _ in recomputeMapItems() }
+        .onChange(of: vm.searchResults.count) { _, _ in recomputeMapItems() }
+        .onChange(of: vm.loreEvents.count) { _, _ in recomputeLoreMapItems() }
+        .onChange(of: vm.activeLoreCategories) { _, _ in recomputeLoreMapItems() }
+        .mapControls { }
+        .simultaneousGesture(longPressDropPinGesture)
+    }
+
+    private var longPressDropPinGesture: some Gesture {
+        LongPressGesture(minimumDuration: 0.6)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+            .onEnded { value in
+                guard case .second(true, let drag) = value, let loc = drag?.location else { return }
+                handleDropPin(at: loc)
+            }
+    }
+
+    private func handleDropPin(at loc: CGPoint) {
+        let screenSize = UIScreen.main.bounds.size
+        let lat = region.center.latitude
+            - (Double(loc.y / screenSize.height) - 0.5) * region.span.latitudeDelta
+        let lng = region.center.longitude
+            + (Double(loc.x / screenSize.width) - 0.5) * region.span.longitudeDelta
+        let coord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+        let radius = 0.004
+        let nearby = vm.buildings
+            .filter { b in
+                guard let bLat = b.latitude, let bLng = b.longitude else { return false }
+                return abs(bLat - lat) < radius && abs(bLng - lng) < radius
+            }
+            .prefix(12)
+            .map { "\($0.displayName) (\($0.address ?? ""))" }
+        droppedPin = coord
+        droppedPinNearby = Array(nearby)
+        droppedPinAddress = nil
+        showPinAskMore = true
+        Task {
+            let location = CLLocation(latitude: lat, longitude: lng)
+            let placemarks = try? await CLGeocoder().reverseGeocodeLocation(location)
+            if let p = placemarks?.first {
+                let parts = [p.subThoroughfare, p.thoroughfare, p.subLocality ?? p.subAdministrativeArea].compactMap { $0 }
+                droppedPinAddress = parts.isEmpty ? nil : parts.joined(separator: " ")
+            }
+        }
+    }
+
+    // MARK: - Sub-expressions (split out to avoid type-checker timeout)
+
+    @ViewBuilder
+    private var topBarView: some View {
+        VStack(spacing: 0) {
+            // Row 1: search bar + dismiss
+            HStack(spacing: 10) {
+                ExploreSearchBar(searchText: $searchText, onSearch: {
+                    guard !searchText.isEmpty else {
+                        vm.searchResults = []
+                        vm.searchSuggestions = []
+                        liveSearchText = ""
+                        return
+                    }
+                    liveSearchText = searchText
+                    Task {
+                        vm.searchSuggestions = []
+                        await vm.search(query: searchText, center: region.center)
+                        if let first = vm.searchResults.first, let lat = first.latitude, let lng = first.longitude {
+                            withAnimation {
+                                region.center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                                region.span = MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
+                            }
+                        }
+                    }
+                }, onTextChange: { newValue in
+                    liveSearchText = newValue
+                    searchDebounceTask?.cancel()
+                    if newValue.isEmpty {
+                        vm.searchSuggestions = []
+                        vm.searchResults = []
+                        return
+                    }
+                    searchDebounceTask = Task {
+                        try? await Task.sleep(nanoseconds: 200_000_000)
+                        guard !Task.isCancelled else { return }
+                        await vm.quickSearch(query: newValue)
+                    }
+                }, onFocus: {
+                    guard !geminiWarmedUp else { return }
+                    geminiWarmedUp = true
+                    Task { await GeminiService.warmUp() }
+                })
+                DismissButton()
+                    .accessibilityLabel("Close map")
+            }
+            .padding(.horizontal, 16).padding(.top, 52)
+
+            if liveSearchText.isEmpty {
+                Text("Drop a pin and ask anything")
+                    .font(.appCaption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.horizontal, 20)
+                    .transition(.opacity)
+            }
+
+            // Prediction dropdown
+            if !vm.searchSuggestions.isEmpty && !liveSearchText.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(vm.searchSuggestions.prefix(6)) { building in
+                        Button {
+                            searchText = building.name ?? building.address ?? ""
+                            vm.searchSuggestions = []
+                            if let lat = building.latitude, let lng = building.longitude {
+                                withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
+                                    region.center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                                    region.span = MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
+                                }
+                                vm.selectedBuilding = building
+                            }
+                            Task { await vm.search(query: searchText, center: region.center) }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "building.2")
+                                    .font(.appCaption)
+                                    .foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(building.displayName)
+                                        .font(.appFootnoteBold)
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    if let style = building.style ?? building.primaryAesthetic {
+                                        Text(style)
+                                            .font(.appCaption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer()
+                                Image(systemName: "arrow.up.left")
+                                    .font(.appCaption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                        }
+                        .buttonStyle(.plain)
+
+                        if building.id != vm.searchSuggestions.prefix(6).last?.id {
+                            Divider().padding(.leading, 42)
+                        }
+                    }
+                }
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+
+        // Search Here button
+        if showBuildings && (showSearchHere || vm.isLoading) {
+            let searchAreaBg: AnyShapeStyle = showSearchHere ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial)
+            Button {
+                guard !vm.isLoading else { return }
+                Task {
+                    showSearchHere = false
+                    let coord = region.center
+                    lastLoadCenter = coord
+                    let userId = appState.currentUser?.id.uuidString
+                    await vm.load(near: coord, userId: userId)
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if vm.isLoading {
+                        ProgressView().scaleEffect(0.7).tint(.primary)
+                        Text("Searching…").font(.appFootnoteBold).foregroundStyle(.primary)
+                    } else {
+                        Image(systemName: "magnifyingglass").font(.appCaptionSemi)
+                        Text("Search this area").font(.appFootnoteBold)
+                    }
+                }
+                .foregroundStyle(showSearchHere ? .white : .primary)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .background(searchAreaBg, in: Capsule())
+                .shadow(color: .black.opacity(0.15), radius: 6, x: 0, y: 2)
+            }
+            .padding(.top, 12)
+            .transition(.scale.combined(with: .opacity).animation(.spring(response: 0.3, dampingFraction: 0.7)))
+        }
+
+        // GPS / location banner
+        if locationService.location == nil {
+            Label("Acquiring GPS…", systemImage: "location.slash")
+                .font(.appCaption.weight(.medium))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(.black.opacity(0.7), in: Capsule())
+                .padding(.top, 8)
+        }
+    }
+
+    @ViewBuilder
+    private var bottomAreaView: some View {
+        VStack(spacing: 12) {
+            if !vm.searchResults.isEmpty && !searchText.isEmpty {
+                ExploreSearchResultsView(buildings: vm.searchResults, vm: vm, region: $region)
+            }
+
+            layerControlsToolbar
+        }
+        .padding(.bottom, 48)
+    }
+
+    private var activeLayerCount: Int {
+        [showBuildings, showCommunityPosts, vm.showWikipedia, vm.showLoreEvents, vm.showPlaques, vm.showResidentAdvisor]
+            .filter { $0 }.count
+    }
+
+    @ViewBuilder
+    private var layerControlsToolbar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // Expanded layers panel
+            if showLayersPanel {
+                // Lore category filter chips — topmost, shown when lore layer is active
+                if vm.showLoreEvents {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(LoreEvent.Category.allCases, id: \.self) { cat in
+                                let active = vm.activeLoreCategories.contains(cat)
+                                Button {
+                                    if active && vm.activeLoreCategories.count == 1 { return }
+                                    if active { vm.activeLoreCategories.remove(cat) }
+                                    else { vm.activeLoreCategories.insert(cat) }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(cat.icon).font(.system(size: 11))
+                                        Text(cat.label).font(.appMicroSemi)
+                                    }
+                                    .foregroundStyle(active ? .white : .secondary)
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    .background(active ? AnyShapeStyle(Color(hex: "#C00000")) : AnyShapeStyle(.regularMaterial), in: Capsule())
+                                    .shadow(color: .black.opacity(0.08), radius: 3, x: 0, y: 1)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 2).padding(.vertical, 2)
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    let buildingsBg: AnyShapeStyle = showBuildings ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial)
+                    Button { showBuildings.toggle() } label: {
+                        Image(systemName: "building.2.fill")
+                            .font(.appFootnoteBold)
+                            .foregroundStyle(showBuildings ? .white : .secondary)
+                            .frame(width: 44, height: 44)
+                            .background(buildingsBg, in: Circle())
+                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                    }
+                    let postsBg: AnyShapeStyle = showCommunityPosts ? AnyShapeStyle(Color(hex: "#F5A623").opacity(0.18)) : AnyShapeStyle(.regularMaterial)
+                    Button { showCommunityPosts.toggle() } label: {
+                        Image(systemName: "person.2.fill")
+                            .font(.appFootnoteBold)
+                            .foregroundStyle(showCommunityPosts ? Color(hex: "#F5A623") : .secondary)
+                            .frame(width: 44, height: 44)
+                            .background(postsBg, in: Circle())
+                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                    }
+                    let wikiBg: AnyShapeStyle = vm.showWikipedia ? AnyShapeStyle(Color(hex: "#1D6FA4")) : AnyShapeStyle(.regularMaterial)
+                    Button {
+                        vm.showWikipedia.toggle()
+                        if vm.showWikipedia { Task { await vm.loadLoreItems(near: region.center) } }
+                        else { vm.loreItems = [] }
+                    } label: {
+                        Image(systemName: "globe")
+                            .font(.appSubheadlineSemi)
+                            .foregroundStyle(vm.showWikipedia ? .white : .secondary)
+                            .frame(width: 44, height: 44)
+                            .background(wikiBg, in: Circle())
+                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                    }
+                    let loreBg: AnyShapeStyle = vm.showLoreEvents ? AnyShapeStyle(Color(hex: "#C00000")) : AnyShapeStyle(.regularMaterial)
+                    Button {
+                        vm.showLoreEvents.toggle()
+                        if vm.showLoreEvents { Task { await vm.loadLoreItems(near: region.center) } }
+                        else { vm.loreEvents = [] }
+                    } label: {
+                        Image(systemName: "flame.fill")
+                            .font(.appSubheadlineSemi)
+                            .foregroundStyle(vm.showLoreEvents ? .white : .secondary)
+                            .frame(width: 44, height: 44)
+                            .background(loreBg, in: Circle())
+                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                    }
+                    let plaqueBg: AnyShapeStyle = vm.showPlaques ? AnyShapeStyle(Color(hex: "#7B5C2E").opacity(0.18)) : AnyShapeStyle(.regularMaterial)
+                    Button {
+                        vm.showPlaques.toggle()
+                        if vm.showPlaques { Task { await vm.loadLoreItems(near: region.center) } }
+                        else { vm.plaques = [] }
+                    } label: {
+                        Text("🪧")
+                            .font(.system(size: 18))
+                            .frame(width: 44, height: 44)
+                            .background(plaqueBg, in: Circle())
+                            .overlay(Circle().strokeBorder(vm.showPlaques ? Color(hex: "#7B5C2E") : Color.clear, lineWidth: 1.5))
+                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                    }
+                    let raBg: AnyShapeStyle = vm.showResidentAdvisor ? AnyShapeStyle(Color.black) : AnyShapeStyle(.regularMaterial)
+                    Button {
+                        vm.showResidentAdvisor.toggle()
+                        if vm.showResidentAdvisor { Task { await vm.loadLoreItems(near: region.center) } }
+                        else { vm.raEvents = [] }
+                    } label: {
+                        Image(systemName: "headphones")
+                            .font(.appSubheadlineSemi)
+                            .foregroundStyle(vm.showResidentAdvisor ? .white : .secondary)
+                            .frame(width: 44, height: 44)
+                            .background(raBg, in: Circle())
+                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                    }
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            HStack(alignment: .bottom, spacing: 10) {
+                // Layers toggle button
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                        showLayersPanel.toggle()
+                    }
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "square.3.layers.3d")
+                            .font(.appSubheadlineSemi)
+                            .foregroundStyle(showLayersPanel ? .white : .secondary)
+                            .frame(width: 44, height: 44)
+                            .background(showLayersPanel ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Circle())
+                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        if activeLayerCount > 0 {
+                            Text("\(activeLayerCount)")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 16, height: 16)
+                                .background(AppColors.accent, in: Circle())
+                                .offset(x: 4, y: -4)
+                        }
+                    }
+                }
+                Spacer()
+                // Location button
+                Button {
+                    let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
+                    withAnimation { region.center = coord }
+                } label: {
+                    Image(systemName: "location.fill")
+                        .font(.appTitle3)
+                        .foregroundStyle(.white)
+                        .frame(width: 48, height: 48)
+                        .background(AppColors.accent, in: Circle())
+                        .shadow(color: AppColors.accent.opacity(0.4), radius: 8, x: 0, y: 4)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
     }
 
     private func recomputeMapItems() {
         clusterDebounceTask?.cancel()
         clusterDebounceTask = Task {
-            try? await Task.sleep(nanoseconds: 100_000_000) // 100ms debounce
+            try? await Task.sleep(nanoseconds: 200_000_000) // 100ms debounce
             guard !Task.isCancelled else { return }
             let source = vm.searchResults.isEmpty ? vm.buildings : vm.searchResults
             let filtered = source.filter { $0.latitude != nil && $0.longitude != nil }
@@ -488,9 +661,9 @@ struct ExploreView: View {
     private func recomputeLoreMapItems() {
         loreClusterDebounceTask?.cancel()
         loreClusterDebounceTask = Task {
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            try? await Task.sleep(nanoseconds: 200_000_000)
             guard !Task.isCancelled else { return }
-            let events = vm.loreEvents
+            let events = vm.filteredLoreEvents
             let span = region.span
             let items = await Task.detached(priority: .userInitiated) {
                 computeLoreMapItems(events: events, span: span)
@@ -600,27 +773,26 @@ private struct ArchetypeLegend: View {
     let mapItems: [MapItem]
 
     private var entries: [(name: String, color: Color)] {
-        var seen: [String: Color] = [:]
-        for item in mapItems {
-            switch item {
-            case .single(let b):
-                if let rawName = b.primaryAesthetic, !rawName.isEmpty {
-                    let mappedName = rawName.capitalized
-                    if ArchetypeInfo.all[mappedName] != nil {
-                        seen[mappedName] = archetypeColor(for: mappedName)
-                    }
-                }
-            case .cluster(_, _, let dominant):
-                if let rawName = dominant, !rawName.isEmpty {
-                    let mappedName = rawName.capitalized
-                    if ArchetypeInfo.all[mappedName] != nil {
-                        seen[mappedName] = archetypeColor(for: mappedName)
-                    }
-                }
+        // Group by resolved color so each archetype color appears once with a canonical label.
+        var colorToName: [String: (name: String, color: Color)] = [:]
+        func record(_ rawName: String?) {
+            guard let raw = rawName, !raw.isEmpty else { return }
+            let color = archetypeColor(for: raw)
+            let hexKey = color.description
+            if colorToName[hexKey] == nil {
+                let label = canonicalArchetypeName(for: raw)
+                colorToName[hexKey] = (name: label, color: color)
             }
         }
-        return seen.map { ($0.key, $0.value) }
-            .sorted { $0.0 < $1.0 }
+        for item in mapItems {
+            switch item {
+            case .single(let b): record(b.primaryAesthetic ?? b.style)
+            case .cluster(_, _, let dominant): record(dominant)
+            }
+        }
+        return colorToName.values
+            .sorted { $0.name < $1.name }
+            .map { ($0.name, $0.color) }
     }
 
     var body: some View {
@@ -742,39 +914,59 @@ private struct DroppedPinView: View {
     }
 }
 
-// MARK: - Long Press Location Overlay
+// MARK: - Explore Sheets Modifier
 
-private struct LongPressLocationOverlay: UIViewRepresentable {
-    let onLongPress: (CGPoint) -> Void
+private struct ExploreSheetsModifier: ViewModifier {
+    @Bindable var vm: ExploreViewModel
+    var appState: AppState
+    @Binding var selectedPost: CommunityPost?
+    @Binding var selectedLoreItem: LoreItem?
+    @Binding var selectedLoreEvent: LoreEvent?
+    @Binding var selectedPlaque: PlaqueMark?
+    @Binding var selectedRAEvent: RAEvent?
+    @Binding var showPinAskMore: Bool
+    @Binding var droppedPin: CLLocationCoordinate2D?
+    @Binding var droppedPinNearby: [String]
+    @Binding var droppedPinAddress: String?
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.backgroundColor = .clear
-        let recognizer = UILongPressGestureRecognizer(
-            target: context.coordinator,
-            action: #selector(Coordinator.handle(_:))
-        )
-        recognizer.minimumPressDuration = 0.5
-        view.addGestureRecognizer(recognizer)
-        return view
-    }
-
-    func updateUIView(_ uiView: UIView, context: Context) {
-        context.coordinator.onLongPress = onLongPress
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(onLongPress: onLongPress) }
-
-    class Coordinator: NSObject {
-        var onLongPress: (CGPoint) -> Void
-        init(onLongPress: @escaping (CGPoint) -> Void) { self.onLongPress = onLongPress }
-
-        @objc func handle(_ recognizer: UILongPressGestureRecognizer) {
-            guard recognizer.state == .began else { return }
-            // Use window coordinate space so MapProxy.convert(_:from: .global) works correctly
-            let window = recognizer.view?.window
-            let point = recognizer.location(in: window)
-            DispatchQueue.main.async { self.onLongPress(point) }
-        }
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $vm.selectedBuilding) { b in
+                BuildingDetailSheet(building: b, vm: vm)
+                    .environment(appState)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $selectedPost) { post in
+                CommunityPostDetailSheet(post: post)
+                    .presentationDetents([.medium])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $selectedLoreItem) { item in
+                LoreDetailSheet(item: item)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $selectedLoreEvent) { event in
+                LoreEventSheet(event: event)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $selectedPlaque) { plaque in
+                PlaqueSheet(plaque: plaque)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $selectedRAEvent) { event in
+                RAEventSheet(event: event)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showPinAskMore, onDismiss: { droppedPin = nil; droppedPinNearby = []; droppedPinAddress = nil }) {
+                if let pin = droppedPin {
+                    AskMoreSheet(context: .mapPin(coordinate: pin, nearbyBuildings: droppedPinNearby, resolvedAddress: droppedPinAddress))
+                        .environment(appState)
+                }
+            }
     }
 }

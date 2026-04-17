@@ -63,16 +63,30 @@ struct CachedAsyncImage: View {
         }
         .task(id: url?.absoluteString ?? "_nil_") {
             guard let url else { image = nil; return }
-            // Serve from cache immediately — no blank flash on cell reuse
             if let cached = RemoteImageCache.cachedUIImage(for: url) {
                 image = cached
                 return
             }
-            // Only blank while loading if we don't already have an image
-            // (prevents stale image from previous URL flickering)
             image = nil
-            image = await RemoteImageCache.loadImage(from: url)
+            image = await withImageTimeout(seconds: 8) {
+                await RemoteImageCache.loadImage(from: url)
+            }
         }
+    }
+}
+
+// MARK: - Timeout helper
+
+private func withImageTimeout(seconds: Double, operation: @escaping @Sendable () async -> UIImage?) async -> UIImage? {
+    await withTaskGroup(of: UIImage?.self) { group in
+        group.addTask { await operation() }
+        group.addTask {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            return nil
+        }
+        let result = await group.next() ?? nil
+        group.cancelAll()
+        return result
     }
 }
 
@@ -96,20 +110,18 @@ struct CachedFirstAvailableImage<Placeholder: View>: View {
             }
         }
         .task(id: urls.map(\.absoluteString).joined(separator: "|")) {
-            // Check all cache layers first — serve instantly, no blank flash
             for url in urls {
                 if let cached = RemoteImageCache.cachedUIImage(for: url) {
                     image = cached
                     return
                 }
             }
-            // Nothing in cache — blank while we fetch
             image = nil
-            for url in urls {
-                if let loaded = await RemoteImageCache.loadImage(from: url) {
-                    image = loaded
-                    return
+            image = await withImageTimeout(seconds: 8) {
+                for url in urls {
+                    if let loaded = await RemoteImageCache.loadImage(from: url) { return loaded }
                 }
+                return nil
             }
         }
     }

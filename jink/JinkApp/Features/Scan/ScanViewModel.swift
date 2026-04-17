@@ -149,8 +149,16 @@ final class ScanViewModel {
         // (likes, dislikes, dwell, walk scans) should affect the archetype profile.
 
         // Trigger real-time progress updates (Achievements, Stamps, Streaks)
-        // confirmScan is deferred — user opts in via photo banner in BuildingInfoView
         await ProgressService.shared.processScan(userId: userId, match: topMatch)
+
+        // Auto-confirm high-confidence scans so they appear in passport immediately.
+        // The photo banner is only for training data — it shouldn't gate passport logging.
+        if let scanId = result.scanId,
+           let match = topMatch,
+           let confidence = match.confidence,
+           confidence >= 0.70 {
+            await ScanAPIService.shared.confirmScan(scanId: scanId, confirmedBin: match.bin, userId: userId)
+        }
 
         // Trigger passport refresh
         if let appState {

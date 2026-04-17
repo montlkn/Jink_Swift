@@ -20,8 +20,32 @@ struct LoreEvent: Identifiable, Decodable, Sendable {
     let imageUrl: String?
     let media: [LoreMedia]
 
-    enum Category: String, Decodable, Sendable {
+    enum Category: String, Decodable, Sendable, CaseIterable {
         case crime, popcult, history, weird, disaster, supernatural, industrial
+
+        var label: String {
+            switch self {
+            case .crime: return "Crime"
+            case .popcult: return "Pop Cult"
+            case .history: return "History"
+            case .weird: return "Weird"
+            case .disaster: return "Disaster"
+            case .supernatural: return "Supernatural"
+            case .industrial: return "Industrial"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .crime: return "🔪"
+            case .popcult: return "🎬"
+            case .history: return "📜"
+            case .weird: return "👁"
+            case .disaster: return "💥"
+            case .supernatural: return "👻"
+            case .industrial: return "⚙️"
+            }
+        }
     }
 
     var coordinate: CLLocationCoordinate2D {

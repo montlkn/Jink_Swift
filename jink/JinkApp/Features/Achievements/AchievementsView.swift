@@ -20,6 +20,28 @@ struct AchievementsView: View {
         return 1
     }
 
+    static func crestSymbol(for crestType: Int) -> String {
+        switch crestType {
+        case 0: return "camera.viewfinder"
+        case 2: return "star.fill"
+        case 3: return "flame.fill"
+        case 4: return "safari.fill"
+        case 5: return "laurel.leading"
+        case 6: return "figure.walk"
+        case 7: return "sunrise.fill"
+        default: return "shield.lefthalf.filled"
+        }
+    }
+
+    static func material(for rarity: Int) -> ForgedMedalMaterial {
+        switch rarity {
+        case 0: return .bronze
+        case 1: return .silver
+        case 2: return .iridescent
+        default: return .gold
+        }
+    }
+
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
@@ -51,7 +73,7 @@ struct AchievementsView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         ScrollView {
-                            LazyVGrid(columns: columns, spacing: 12) {
+                            LazyVGrid(columns: columns, spacing: 20) {
                                 ForEach(vm.achievements) { achievement in
                                     AchievementShieldCard(
                                         achievement: achievement,
@@ -110,46 +132,51 @@ struct AchievementShieldCard: View {
 
     @ViewBuilder
     private var cardContent: some View {
+        VStack(spacing: 10) {
+            medalShape
+                .frame(width: 104, height: 150)
+                .shadow(color: .black.opacity(achievement.isUnlocked ? 0.35 : 0.18), radius: 8, x: 1, y: 4)
+
+            Text(achievement.definition.title)
+                .font(.appBadge)
+                .foregroundStyle(achievement.isUnlocked ? Color.primary.opacity(0.85) : Color.secondary.opacity(0.55))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+                .padding(.horizontal, 4)
+        }
+        .padding(.top, 6)
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var medalShape: some View {
         if achievement.isUnlocked {
-            ZStack {
-                MetalStampCard(rarity: rarityIndex, crestType: crestType, size: CGSize(width: 112, height: 142))
-                    .frame(width: 112, height: 142)
-                    .allowsHitTesting(false)
-                Color.clear
-                    .contentShape(Rectangle())
-            }
-            .frame(width: 112, height: 142)
-            // No clipShape — the Metal shader renders the shield SDF with transparent
-            // background; clipping to RoundedRectangle cuts off the shield's pointed bottom.
-            .shadow(color: .black.opacity(0.25), radius: 6, x: 1, y: 3)
-            .frame(maxWidth: .infinity)
+            ForgedMedal(
+                material: AchievementsView.material(for: rarityIndex),
+                face: .front,
+                crestSymbol: AchievementsView.crestSymbol(for: crestType),
+                size: CGSize(width: 104, height: 150)
+            )
+            .allowsHitTesting(false)
         } else {
             ZStack {
                 ShieldShape()
-                    .fill(Color(red: 0.88, green: 0.85, blue: 0.80).opacity(0.65))
-                Circle()
-                    .stroke(Color(red: 0.55, green: 0.45, blue: 0.35).opacity(0.25),
-                            style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    .frame(width: 56, height: 56)
-                    .offset(y: -8)
-                VStack(spacing: 5) {
-                    Spacer()
-                    Image(systemName: "lock.fill")
-                        .font(.appBodySM)
-                        .foregroundStyle(Color(red: 0.45, green: 0.35, blue: 0.28).opacity(0.5))
-                    Text(achievement.definition.title)
-                        .font(.appBadge)
-                        .foregroundStyle(Color(red: 0.35, green: 0.28, blue: 0.22).opacity(0.45))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .padding(.horizontal, 8)
-                    Spacer().frame(height: 6)
-                }
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(hex: "#2A2823"), Color(hex: "#1A1815")],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                ShieldShape()
+                    .stroke(Color.white.opacity(0.06), lineWidth: 1)
+                Image(systemName: "lock.fill")
+                    .font(.appBodyMD)
+                    .foregroundStyle(Color.white.opacity(0.22))
+                    .shadow(color: .black.opacity(0.6), radius: 2, x: 0, y: 1)
             }
-            .frame(width: 112, height: 142)
-            .clipShape(ShieldShape())
-            .shadow(color: .black.opacity(0.08), radius: 2, x: 0, y: 1)
-            .frame(maxWidth: .infinity)
         }
     }
 }
@@ -186,10 +213,10 @@ struct AchievementDetailSheet: View {
             let medalHeight = medalWidth * 1.25
 
             ZStack {
-                // Subtle pulsing vignette glow
+                // Subtle pulsing vignette glow — warm metallic, not colored
                 if achievement.isUnlocked {
                     RadialGradient(
-                        colors: [rarityColor.opacity(pulseGlow ? 0.18 : 0.08), .clear],
+                        colors: [Color.white.opacity(pulseGlow ? 0.06 : 0.02), .clear],
                         center: .center,
                         startRadius: 0,
                         endRadius: geo.size.width * 0.9
@@ -211,9 +238,12 @@ struct AchievementDetailSheet: View {
                         .rotation3DEffect(.degrees(180), axis: (x: 0, y: 1, z: 0))
                     } else {
                         if achievement.isUnlocked {
-                            MetalStampCard(
-                                rarity: rarityIndex,
-                                crestType: AchievementsView.crestType(for: achievement.definition.id),
+                            ForgedMedal(
+                                material: AchievementsView.material(for: rarityIndex),
+                                face: .front,
+                                crestSymbol: AchievementsView.crestSymbol(
+                                    for: AchievementsView.crestType(for: achievement.definition.id)
+                                ),
                                 size: CGSize(width: medalWidth, height: medalHeight)
                             )
                         } else {
@@ -224,8 +254,8 @@ struct AchievementDetailSheet: View {
                 .frame(width: medalWidth, height: medalHeight)
                 .rotation3DEffect(.degrees(isFlipped ? 180 : 0), axis: (x: 0, y: 1, z: 0))
                 .animation(.spring(response: 0.6, dampingFraction: 0.75), value: isFlipped)
-                .shadow(color: rarityColor.opacity(0.35), radius: 40, x: 0, y: 16)
-                .shadow(color: .black.opacity(0.25), radius: 20, x: 0, y: 8)
+                .shadow(color: .black.opacity(0.55), radius: 40, x: 0, y: 16)
+                .shadow(color: .black.opacity(0.35), radius: 20, x: 0, y: 8)
 
                 // Full-screen tap target
                 Color.clear
@@ -258,109 +288,60 @@ struct AchievementDetailSheet: View {
     }
 }
 
-// MARK: - The Back Face (3D Engraved Details)
+// MARK: - The Back Face (engraved into the same piece of metal)
 struct AchievementBackFace: View {
     let achievement: AchievementWithStatus
     let rarityIndex: Int
     let rarityColor: Color
     let size: CGSize
-    
-    var body: some View {
-        ZStack {
-            // 3D Engraved Metal Plate
-            MetalStampCard(
-                rarity: rarityIndex,
-                crestType: AchievementsView.crestType(for: achievement.definition.id),
-                size: size,
-                isBack: true
-            )
-            .frame(width: size.width, height: size.height)
 
-            // Physical Content Overlay
-            VStack(spacing: 24) {
-                // Status Header — engraved, subtle
+    var body: some View {
+        ForgedMedal(
+            material: AchievementsView.material(for: rarityIndex),
+            face: .back,
+            size: size
+        ) {
+            VStack(spacing: 20) {
                 Text(achievement.isUnlocked ? "ACHIEVEMENT UNLOCKED" : "LOCKED ACHIEVEMENT")
                     .font(.appLabelXS)
-                    .foregroundStyle(achievement.isUnlocked ? rarityColor.opacity(0.9) : .white.opacity(0.25))
                     .kerning(2)
-                    .shadow(color: .black.opacity(0.9), radius: 0, x: 0, y: -1)
-                    .shadow(color: .white.opacity(0.1), radius: 0, x: 0, y: 1)
 
-                // Title — raised metal lettering
                 Text(achievement.definition.title)
                     .font(.appTitle)
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [.white, Color(white: 0.6)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.5)
-                    .shadow(color: .black.opacity(0.95), radius: 2, x: 0, y: 2)
-                    .shadow(color: .white.opacity(0.3), radius: 0, x: 0, y: -1)
 
-                // Divider — stamped line
-                ZStack {
-                    Rectangle()
-                        .fill(Color.black.opacity(0.7))
-                        .frame(height: 1)
-                    Rectangle()
-                        .fill(rarityColor.opacity(0.4))
-                        .frame(height: 1)
-                        .offset(y: 1)
-                }
-                .padding(.horizontal, 24)
+                Rectangle()
+                    .fill(Color.black.opacity(0.35))
+                    .frame(height: 1)
+                    .padding(.horizontal, 24)
 
-                // Requirement — recessed/engraved look
                 Text(achievement.definition.requirementText.replacingOccurrences(of: "1 unique buildings", with: "1 unique building"))
                     .font(.appFootnoteBold)
-                    .foregroundStyle(Color(white: 0.55))
                     .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.7)
-                    .shadow(color: .black.opacity(0.9), radius: 0, x: 0, y: 1)
-                    .shadow(color: .white.opacity(0.1), radius: 0, x: 0, y: -1)
 
-                // Reward — stamped XP
                 HStack(spacing: 6) {
                     Image(systemName: "star.fill")
                     Text("\(achievement.definition.xpReward) XP")
                 }
                 .font(.appTitle4)
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [rarityColor.opacity(1.0), rarityColor.opacity(0.7)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .shadow(color: .black.opacity(0.9), radius: 2, x: 0, y: 2)
-                .shadow(color: .white.opacity(0.2), radius: 0, x: 0, y: -1)
 
                 Spacer(minLength: 0)
 
-                // Date Stamped — deeply recessed
                 if let earnedAt = achievement.earnedAt {
                     Text("ACQUIRED\n\(earnedAt.formatted(date: .abbreviated, time: .omitted).uppercased())")
                         .font(.appCaption2Bold)
-                        .foregroundStyle(Color(white: 0.35))
                         .multilineTextAlignment(.center)
                         .kerning(0.5)
-                        .shadow(color: .black.opacity(0.95), radius: 0, x: 0, y: 1)
-                        .shadow(color: .white.opacity(0.1), radius: 0, x: 0, y: -1)
                 } else {
                     Image(systemName: "lock.fill")
                         .font(.appBodyMD)
-                        .foregroundStyle(Color(white: 0.15))
-                        .shadow(color: .black.opacity(0.9), radius: 2, y: 2)
-                        .shadow(color: .white.opacity(0.1), radius: 0, y: -1)
                 }
             }
-            .padding(.horizontal, 32)
-            .padding(.vertical, 48)
+            .padding(.horizontal, 28)
+            .padding(.vertical, 36)
         }
-        .frame(width: size.width, height: size.height)
     }
 }
 

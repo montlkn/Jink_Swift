@@ -7,29 +7,68 @@ final class SimilarBuildingsViewModel {
     var isLoading = false
     var errorMessage: String? = nil
 
-    func loadSimilar(to aesthetic: String) async {
+    func loadSimilar(to building: Building) async {
         isLoading = true
         defer { isLoading = false }
+
+        // Try RPC vector search across full DB if building has a profile
+        if let profile = building.aestheticProfile {
+            let vec = profile.all.map(\.score)
+            let params: [String: AnyJSON] = [
+                "query_vector": .array(vec.map { .double($0) }),
+                "match_count": .integer(20),
+                "exclude_bin": .string(building.bin)
+            ]
+            if let results: [Building] = try? await SupabaseService.shared.buildingsClient
+                .rpc("match_buildings_by_aesthetic", params: params)
+                .execute()
+                .value,
+               !results.isEmpty {
+                buildings = results
+                return
+            }
+        }
+
+        // Fallback: category match + client-side cosine sort
+        guard let aesthetic = building.primaryAesthetic else { return }
         do {
             let data = try await SupabaseService.shared.buildingsClient
                 .from("buildings_full_merge_scanning")
-                .select("bin, building_name, address, primary_aesthetic, year_built, geocoded_lat, geocoded_lng")
+                .select("bin, building_name, address, primary_aesthetic, year_built, geocoded_lat, geocoded_lng, normalized_profile")
                 .eq("primary_aesthetic", value: aesthetic)
-                .limit(20)
+                .neq("bin", value: building.bin)
+                .limit(50)
                 .execute()
-            
-            let decoder = JSONDecoder()
-            let decoded = try decoder.decode([Building].self, from: data.data)
-            buildings = decoded.filter { $0.name != nil && $0.name != "0" }
+            let candidates = try JSONDecoder().decode([Building].self, from: data.data)
+                .filter { $0.name != nil && $0.name != "0" }
+            if let sourceVec = building.aestheticProfile?.all.map(\.score) {
+                buildings = candidates
+                    .sorted { a, b in
+                        cosineSimilarity(sourceVec, a.aestheticProfile?.all.map(\.score) ?? []) >
+                        cosineSimilarity(sourceVec, b.aestheticProfile?.all.map(\.score) ?? [])
+                    }
+                    .prefix(20).map { $0 }
+            } else {
+                buildings = Array(candidates.prefix(20))
+            }
         } catch {
             errorMessage = error.localizedDescription
             print("[SimilarBuildingsViewModel] Error: \(error)")
         }
     }
+
+    private func cosineSimilarity(_ a: [Double], _ b: [Double]) -> Double {
+        guard a.count == b.count, !a.isEmpty else { return 0 }
+        let dot = zip(a, b).reduce(0.0) { $0 + $1.0 * $1.1 }
+        let magA = sqrt(a.reduce(0.0) { $0 + $1 * $1 })
+        let magB = sqrt(b.reduce(0.0) { $0 + $1 * $1 })
+        guard magA > 0, magB > 0 else { return 0 }
+        return dot / (magA * magB)
+    }
 }
 
 struct SimilarBuildingsView: View {
-    let aesthetic: String
+    let building: Building
     @State private var vm = SimilarBuildingsViewModel()
     @Environment(\.dismiss) private var dismiss
 
@@ -81,7 +120,7 @@ struct SimilarBuildingsView: View {
             }
             .terminalHeaderScreenChrome()
             .task {
-                await vm.loadSimilar(to: aesthetic)
+                await vm.loadSimilar(to: building)
             }
         }
     }

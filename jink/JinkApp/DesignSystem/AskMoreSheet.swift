@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreLocation
+import Supabase
 
 // MARK: - Context
 
@@ -9,17 +10,31 @@ enum AskMoreContext {
     case lore(title: String, summary: String, source: String?,
               coordinate: CLLocationCoordinate2D?)
     case loreEvent(title: String, summary: String, year: String?, address: String?)
+    case raEvent(title: String, venue: String, date: String, lineup: String)
     case plaque(title: String, inscription: String?, subject: String?, year: String?)
-    case mapPin(coordinate: CLLocationCoordinate2D, nearbyInfo: String?)
+    case mapPin(coordinate: CLLocationCoordinate2D, nearbyBuildings: [String], resolvedAddress: String?)
+
+    var contextType: String {
+        switch self {
+        case .building: return "building"
+        case .lore: return "lore"
+        case .loreEvent: return "lore_event"
+        case .raEvent: return "ra_event"
+        case .plaque: return "plaque"
+        case .mapPin: return "map_pin"
+        }
+    }
 
     var title: String {
         switch self {
         case .building(let name, _, _, _, _, _): return name
         case .lore(let title, _, _, _): return title
         case .loreEvent(let title, _, _, _): return title
+        case .raEvent(let title, _, _, _): return title
         case .plaque(let title, _, _, _): return title
-        case .mapPin(let coord, _):
-            return String(format: "%.4f, %.4f", coord.latitude, coord.longitude)
+        case .mapPin(let coord, _, let resolvedAddress):
+            if let addr = resolvedAddress { return addr }
+            return String(format: "Pin at %.4f, %.4f", coord.latitude, coord.longitude)
         }
     }
 
@@ -30,6 +45,8 @@ enum AskMoreContext {
         case .loreEvent(_, _, let year, let address):
             let parts = [year, address].compactMap { $0 }
             return parts.joined(separator: " · ").uppercased()
+        case .raEvent(_, let venue, let date, _):
+            return "\(venue) · \(date)".uppercased()
         case .plaque(_, _, let subject, let year):
             let parts = [subject, year].compactMap { $0 }
             return parts.isEmpty ? "NYC PLAQUE" : parts.joined(separator: " · ").uppercased()
@@ -57,14 +74,24 @@ enum AskMoreContext {
             if let a = address { parts.append(a) }
             parts.append(String(summary.prefix(300)))
             return parts.joined(separator: " ")
+        case .raEvent(let title, let venue, let date, let lineup):
+            return "Resident Advisor Event: \(title) at \(venue) on \(date). Lineup: \(lineup). The user is interested in nightlife, electronic music, and the venue's architecture/vibe."
         case .plaque(let title, let inscription, let subject, _):
             var s = "NYC plaque — \(title)."
             if let ins = inscription { s += " Inscription: \(String(ins.prefix(200)))." }
             if let sub = subject { s += " Subject: \(sub)." }
             return s
-        case .mapPin(let coord, let nearby):
-            var s = String(format: "The user has dropped a pin at coordinates %.5f, %.5f in New York City.", coord.latitude, coord.longitude)
-            if let n = nearby { s += " \(n)" }
+        case .mapPin(let coord, let nearby, let resolvedAddress):
+            var s: String
+            if let addr = resolvedAddress {
+                s = "The user has dropped a pin at \(addr) (coordinates %.5f, %.5f). Answer questions about this specific location and anything within roughly 400 metres."
+                s = String(format: "The user has dropped a pin at \(addr) (coordinates \(coord.latitude), \(coord.longitude)). Answer questions about this specific location and anything within roughly 400 metres.")
+            } else {
+                s = String(format: "The user has dropped a pin at coordinates %.5f, %.5f in New York City. Answer questions about this specific location and anything within roughly 400 metres of it.", coord.latitude, coord.longitude)
+            }
+            if !nearby.isEmpty {
+                s += " Buildings in the immediate area: \(nearby.joined(separator: "; "))."
+            }
             return s
         }
     }
@@ -76,6 +103,7 @@ private struct ChatMessage: Identifiable {
     let id = UUID()
     let role: Role
     var text: String
+    var isComplete: Bool = false  // true once streaming finishes
 
     enum Role { case user, assistant }
 }
@@ -84,17 +112,20 @@ private struct ChatMessage: Identifiable {
 
 struct AskMoreSheet: View {
     let context: AskMoreContext
+    @Environment(AppState.self) private var appState
 
     private static let maxTurns = 6  // 3 user + 3 assistant
 
-    @State private var messages: [ChatMessage] = []
+    @State private var messages: [ChatMessage] = []  // only completed messages
+    @State private var streamingText: String = ""     // live buffer, not in messages array
     @State private var input: String = ""
     @State private var isStreaming = false
-    @State private var scrollProxy: ScrollViewProxy?
+    @State private var isReady = false  // defers heavy content until after sheet animation
     @FocusState private var inputFocused: Bool
 
-    private var turnCount: Int { messages.count }
-    private var sessionComplete: Bool { turnCount >= Self.maxTurns }
+    // Count assistant turns (each = one full exchange)
+    private var assistantTurnCount: Int { messages.filter { $0.role == .assistant }.count }
+    private var sessionComplete: Bool { assistantTurnCount >= Self.maxTurns / 2 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -122,26 +153,42 @@ struct AskMoreSheet: View {
             Divider()
 
             // Message thread
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(messages) { msg in
-                            MessageBubble(message: msg)
-                                .id(msg.id)
-                        }
-                        if messages.isEmpty {
+            ScrollView {
+                VStack(spacing: 12) {
+                    if messages.isEmpty && !isStreaming {
+                        VStack(spacing: 8) {
                             Text("Ask anything about this \(contextNoun).")
                                 .font(.appBody)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
-                                .padding(.top, 40)
-                                .padding(.horizontal, 32)
+                            Text("History · Events · People · Architecture · Lore")
+                                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                                .foregroundStyle(.tertiary)
+                                .multilineTextAlignment(.center)
                         }
+                        .padding(.top, 40)
+                        .padding(.horizontal, 32)
                     }
-                    .padding(.vertical, 16)
+                    // Completed messages — stable, don't rebuild during streaming
+                    ForEach(Array(messages.enumerated()), id: \.element.id) { idx, msg in
+                        MessageBubble(
+                            message: msg,
+                            pairedQuestion: msg.role == .assistant && idx > 0 ? messages[idx - 1].text : nil,
+                            contextType: context.contextType,
+                            contextTitle: context.title,
+                            userId: appState.currentUser?.id,
+                            onSave: { saveConversation(upTo: idx) }
+                        )
+                    }
+                    // Isolated streaming bubble — only this updates per chunk
+                    if isStreaming {
+                        StreamingBubble(text: streamingText)
+                    }
+                    Color.clear.frame(height: 8)
                 }
-                .onAppear { scrollProxy = proxy }
+                .padding(.vertical, 16)
             }
+            .defaultScrollAnchor(.bottom)
 
             Divider()
 
@@ -158,7 +205,7 @@ struct AskMoreSheet: View {
                         .font(.appBody)
                         .lineLimit(1...4)
                         .focused($inputFocused)
-                        .disabled(isStreaming)
+                        .disabled(isStreaming || !isReady)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 13))
@@ -196,6 +243,11 @@ struct AskMoreSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden) // we draw our own
+        .task {
+            // Wait for sheet animation (~0.35s) before becoming fully interactive
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            isReady = true
+        }
     }
 
     // MARK: - Helpers
@@ -205,6 +257,7 @@ struct AskMoreSheet: View {
         case .building: return "building"
         case .lore: return "location"
         case .loreEvent: return "event"
+        case .raEvent: return "event"
         case .plaque: return "plaque"
         case .mapPin: return "location"
         }
@@ -216,13 +269,13 @@ struct AskMoreSheet: View {
 
         input = ""
         inputFocused = false
-        messages.append(ChatMessage(role: .user, text: trimmed))
-        messages.append(ChatMessage(role: .assistant, text: ""))
+        let userMsg = ChatMessage(role: .user, text: trimmed)
+        messages.append(userMsg)
+        streamingText = ""
         isStreaming = true
 
-        scrollToBottom()
-
-        let history = messages.dropLast().map { ["role": $0.role == .user ? "user" : "assistant", "content": $0.text] }
+        // Build history from completed messages only
+        let history = messages.map { ["role": $0.role == .user ? "user" : "assistant", "content": $0.text] }
         let ctx = context.systemContext
 
         Task {
@@ -230,18 +283,21 @@ struct AskMoreSheet: View {
                 messages: history,
                 contextMessage: ctx,
                 onChunk: { chunk in
-                    if let idx = messages.indices.last {
-                        messages[idx].text += chunk
-                        scrollToBottom()
-                    }
+                    streamingText += chunk
                 },
                 onComplete: {
+                    // Promote streamed text into completed messages array
+                    var completed = ChatMessage(role: .assistant, text: streamingText)
+                    completed.isComplete = true
+                    messages.append(completed)
+                    streamingText = ""
                     isStreaming = false
                 },
                 onError: { errorMsg in
-                    if let idx = messages.indices.last {
-                        messages[idx].text = errorMsg
-                    }
+                    var errMsg = ChatMessage(role: .assistant, text: errorMsg)
+                    errMsg.isComplete = true
+                    messages.append(errMsg)
+                    streamingText = ""
                     isStreaming = false
                 }
             )
@@ -249,10 +305,52 @@ struct AskMoreSheet: View {
     }
 
     private func scrollToBottom() {
-        guard let last = messages.last else { return }
-        withAnimation(.easeOut(duration: 0.2)) {
-            scrollProxy?.scrollTo(last.id, anchor: .bottom)
+        // .defaultScrollAnchor(.bottom) handles auto-scroll
+    }
+
+    private func saveConversation(upTo index: Int) {
+        guard let userId = appState.currentUser?.id.uuidString else { return }
+        let segment = Array(messages.prefix(index + 1))
+        let msgs = segment.map { ["role": $0.role == .user ? "user" : "assistant", "content": $0.text] }
+
+        let row = SavedConversationRow(
+            user_id: userId,
+            context_title: context.title,
+            context_subtitle: context.subtitle,
+            context_type: context.contextType,
+            messages: msgs
+        )
+
+        Task {
+            try? await SupabaseService.shared.client
+                .from("saved_conversations")
+                .insert(row)
+                .execute()
         }
+    }
+}
+
+private struct SavedConversationRow: Encodable {
+    let user_id: String
+    let context_title: String
+    let context_subtitle: String
+    let context_type: String
+    let messages: [[String: String]]
+}
+
+// MARK: - Streaming Bubble (live, plain text only)
+
+private struct StreamingBubble: View {
+    let text: String
+    var body: some View {
+        HStack(alignment: .top) {
+            FormattedResponse(text: text.isEmpty ? "…" : text)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 13))
+            Spacer(minLength: 48)
+        }
+        .padding(.horizontal, 20)
     }
 }
 
@@ -260,26 +358,248 @@ struct AskMoreSheet: View {
 
 private struct MessageBubble: View {
     let message: ChatMessage
+    var pairedQuestion: String?
+    var contextType: String = ""
+    var contextTitle: String = ""
+    var userId: UUID?
+    var onSave: (() -> Void)?
 
     var body: some View {
-        HStack {
-            if message.role == .user { Spacer(minLength: 60) }
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top) {
+                if message.role == .user { Spacer(minLength: 48) }
 
-            Text(message.text.isEmpty && message.role == .assistant ? "…" : message.text)
-                .font(.appBody)
-                .foregroundStyle(message.role == .user ? AppColors.accent : .primary.opacity(0.85))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(
-                    message.role == .user
-                        ? AppColors.accent.opacity(0.12)
-                        : Color(.systemGray6),
-                    in: RoundedRectangle(cornerRadius: 13)
+                if message.role == .user {
+                    Text(message.text.isEmpty ? "…" : message.text)
+                        .font(.appBody)
+                        .foregroundStyle(AppColors.accent)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(AppColors.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
+                } else {
+                    FormattedResponse(text: message.text)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 13))
+                }
+
+                if message.role == .assistant { Spacer(minLength: 48) }
+            }
+
+            if message.role == .assistant && message.isComplete {
+                MessageActions(
+                    text: message.text,
+                    question: pairedQuestion ?? "",
+                    contextType: contextType,
+                    contextTitle: contextTitle,
+                    userId: userId,
+                    onSave: onSave
                 )
-
-            if message.role == .assistant { Spacer(minLength: 60) }
+                .padding(.leading, 6)
+            }
         }
         .padding(.horizontal, 20)
+    }
+}
+
+// MARK: - Message Actions
+
+private struct MessageActions: View {
+    let text: String
+    let question: String
+    let contextType: String
+    let contextTitle: String
+    let userId: UUID?
+    let onSave: (() -> Void)?
+    @State private var feedback: Feedback? = nil
+    @State private var copied = false
+    @State private var saved = false
+    @State private var showShare = false
+
+    enum Feedback { case up, down }
+
+    private func strippedText(_ raw: String) -> String {
+        var result = ""
+        for line in raw.components(separatedBy: "\n") {
+            var l = line
+            if l.hasPrefix("## ") { l = String(l.dropFirst(3)) }
+            else if l.hasPrefix("# ") { l = String(l.dropFirst(2)) }
+            else if l.hasPrefix("- ") { l = String(l.dropFirst(2)) }
+            // Strip **bold** markers
+            var stripped = ""
+            var remaining = l[l.startIndex...]
+            while !remaining.isEmpty {
+                if let s = remaining.range(of: "**"),
+                   let e = remaining[s.upperBound...].range(of: "**") {
+                    stripped += remaining[remaining.startIndex..<s.lowerBound]
+                    stripped += remaining[s.upperBound..<e.lowerBound]
+                    remaining = remaining[e.upperBound...]
+                } else {
+                    stripped += remaining
+                    break
+                }
+            }
+            result += stripped + "\n"
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private struct FeedbackRow: Encodable {
+        let user_id: String?
+        let context_type: String
+        let context_title: String
+        let question: String
+        let answer: String
+        let feedback: String
+    }
+
+    private func logFeedback(_ value: Feedback) {
+        let row = FeedbackRow(
+            user_id: userId?.uuidString,
+            context_type: contextType,
+            context_title: contextTitle,
+            question: question,
+            answer: String(text.prefix(2000)),
+            feedback: value == .up ? "up" : "down"
+        )
+        Task {
+            try? await SupabaseService.shared.client
+                .from("ask_more_feedback")
+                .insert(row)
+                .execute()
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 16) {
+            // Copy
+            Button {
+                UIPasteboard.general.string = strippedText(text)
+                copied = true
+                Task {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    copied = false
+                }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(copied ? AppColors.accent : Color.primary.opacity(0.3))
+                    .animation(.easeInOut(duration: 0.2), value: copied)
+            }
+
+            // Share
+            Button {
+                showShare = true
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(Color.primary.opacity(0.3))
+            }
+            .sheet(isPresented: $showShare) {
+                ShareSheet(items: [strippedText(text)])
+            }
+
+            // Save Conversation
+            Button {
+                if !saved {
+                    onSave?()
+                    saved = true
+                }
+            } label: {
+                Image(systemName: saved ? "bookmark.fill" : "bookmark")
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(saved ? AppColors.accent : Color.primary.opacity(0.3))
+            }
+
+            // Thumbs up
+            Button {
+                feedback = feedback == .up ? nil : .up
+                if feedback == .up { logFeedback(.up) }
+            } label: {
+                Image(systemName: feedback == .up ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(feedback == .up ? AppColors.accent : Color.primary.opacity(0.3))
+            }
+
+            // Thumbs down
+            Button {
+                feedback = feedback == .down ? nil : .down
+                if feedback == .down { logFeedback(.down) }
+            } label: {
+                Image(systemName: feedback == .down ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(feedback == .down ? Color.red : Color.primary.opacity(0.3))
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Formatted Response
+
+/// Parses lightweight markdown from Grok and renders it with SwiftUI native text.
+/// Supports: ## headers, **bold**, - bullet lists, plain paragraphs.
+private struct FormattedResponse: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { _, seg in
+                switch seg {
+                case .header(let s):
+                    Text(s.uppercased())
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .foregroundStyle(AppColors.accent)
+                        .padding(.top, 4)
+                case .bullet(let s):
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("·")
+                            .font(.appBody)
+                            .foregroundStyle(AppColors.accent)
+                        styledText(s)
+                    }
+                case .paragraph(let s):
+                    styledText(s)
+                }
+            }
+        }
+    }
+
+    private enum Segment { case header(String), bullet(String), paragraph(String) }
+
+    private var segments: [Segment] {
+        text.components(separatedBy: "\n").compactMap { line in
+            let l = line.trimmingCharacters(in: .whitespaces)
+            if l.isEmpty { return nil }
+            if l.hasPrefix("## ") || l.hasPrefix("# ") {
+                return .header(l.drop(while: { $0 == "#" || $0 == " " }).description)
+            }
+            if l.hasPrefix("- ") || l.hasPrefix("• ") {
+                let body = String(l.dropFirst(2))
+                return .bullet(body)
+            }
+            return .paragraph(l)
+        }
+    }
+
+    /// Renders inline **bold** markers natively.
+    private func styledText(_ raw: String) -> Text {
+        var result = Text("")
+        var remaining = raw[raw.startIndex...]
+        while !remaining.isEmpty {
+            if let start = remaining.range(of: "**"),
+               let end = remaining[start.upperBound...].range(of: "**") {
+                let before = String(remaining[remaining.startIndex..<start.lowerBound])
+                let bold = String(remaining[start.upperBound..<end.lowerBound])
+                if !before.isEmpty { result = result + Text(before).font(.appBody).foregroundStyle(.primary.opacity(0.85)) }
+                result = result + Text(bold).font(.appBodyBold).foregroundStyle(.primary)
+                remaining = remaining[end.upperBound...]
+            } else {
+                result = result + Text(String(remaining)).font(.appBody).foregroundStyle(.primary.opacity(0.85))
+                break
+            }
+        }
+        return result
     }
 }
 
@@ -287,6 +607,7 @@ private struct MessageBubble: View {
 
 struct AskMoreButton: View {
     let context: AskMoreContext
+    @Environment(AppState.self) private var appState
     @State private var isPresented = false
 
     var body: some View {
@@ -307,6 +628,7 @@ struct AskMoreButton: View {
         .buttonStyle(.plain)
         .sheet(isPresented: $isPresented) {
             AskMoreSheet(context: context)
+                .environment(appState)
         }
     }
 }

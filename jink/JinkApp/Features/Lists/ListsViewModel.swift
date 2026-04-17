@@ -126,146 +126,174 @@ final class ListsViewModel {
         let select = "bin, building_name, address"
         let db = SupabaseService.shared.buildingsClient!
 
-        // Each query individually resilient — (try? ...) ?? [] so no single failure kills the batch
-        async let nameRows: [BuildingSearchRow] = (try? await db
+        // Two parallel queries: name+address and architect+style (collapsed from 5 for speed)
+        let archPattern = expandedQuery != query ? expandedPattern : pattern
+        async let nameAddrRows: [BuildingSearchRow] = (try? await db
             .from("buildings_full_merge_scanning").select(select)
-            .ilike("building_name", pattern: pattern).limit(25).execute().value) ?? []
-        async let architectRows: [BuildingSearchRow] = (try? await db
+            .or("building_name.ilike.\(pattern),address.ilike.\(pattern)")
+            .limit(30).execute().value) ?? []
+        async let archStyleRows: [BuildingSearchRow] = (try? await db
             .from("buildings_full_merge_scanning").select(select)
-            .ilike("architect", pattern: pattern).limit(25).execute().value) ?? []
-        async let architectExpandedRows: [BuildingSearchRow] = {
-            guard expandedQuery != query else { return [] }
-            return (try? await db.from("buildings_full_merge_scanning").select(select)
-                .ilike("architect", pattern: expandedPattern).limit(25).execute().value) ?? []
-        }()
-        async let addressRows: [BuildingSearchRow] = (try? await db
-            .from("buildings_full_merge_scanning").select(select)
-            .ilike("address", pattern: pattern).limit(15).execute().value) ?? []
-        async let styleRows: [BuildingSearchRow] = (try? await db
-            .from("buildings_full_merge_scanning").select(select)
-            .ilike("style", pattern: pattern).limit(15).execute().value) ?? []
+            .or("architect.ilike.\(archPattern),style.ilike.\(pattern)")
+            .limit(20).execute().value) ?? []
 
-        // No `try` — each async let already handles its own error
-        let (nr, ar, aer, adr, sr) = await (nameRows, architectRows, architectExpandedRows, addressRows, styleRows)
+        let (nar, asr) = await (nameAddrRows, archStyleRows)
 
         var seen = Set<String>()
         var merged: [BuildingSearchRow] = []
-        for row in nr + ar + aer + adr + sr {
+        for row in nar + asr {
             guard let bin = row.bin, !bin.isEmpty, seen.insert(bin).inserted else { continue }
             merged.append(row)
         }
-        print("[ListsViewModel] searchBuildings '\(query)': \(nr.count) name + \(ar.count) arch + \(adr.count) addr + \(sr.count) style = \(merged.count) unique")
         return toStoredBuildings(merged)
     }
 
     // MARK: - Suggestions
 
-    func fetchSuggestions(for list: DisplayList) async -> [StoredBuilding] {
-        let existingBins = list.buildings.map { $0.bin }
-        guard !existingBins.isEmpty else { return [] }
-
+    func fetchSuggestions(for list: DisplayList, userId: String? = nil) async -> [StoredBuilding] {
         struct ProfileRow: Decodable {
-            let primaryAesthetic: String?
-            let aestheticProfile: AestheticProfile?
-            enum CodingKeys: String, CodingKey {
-                case primaryAesthetic = "primary_aesthetic"
-                case aestheticProfile = "normalized_profile"
-            }
-            init(from decoder: Decoder) throws {
-                let c = try decoder.container(keyedBy: CodingKeys.self)
-                primaryAesthetic = try? c.decode(String.self, forKey: .primaryAesthetic)
-                aestheticProfile = try? c.decodeIfPresent(AestheticProfile.self, forKey: .aestheticProfile)
-            }
-        }
-
-        struct RpcResult: Decodable {
             let bin: String?
             let buildingName: String?
             let address: String?
+            let primaryAesthetic: String?
+            let normalizedProfile: AestheticProfile?
             enum CodingKeys: String, CodingKey {
                 case bin
                 case buildingName = "building_name"
                 case address
+                case primaryAesthetic = "primary_aesthetic"
+                case normalizedProfile = "normalized_profile"
             }
             init(from decoder: Decoder) throws {
                 let c = try decoder.container(keyedBy: CodingKeys.self)
-                // bin comes back as text "1033936.0" from the function
-                let raw = try? c.decode(String.self, forKey: .bin)
-                bin = raw.map { $0.replacingOccurrences(of: ".0", with: "") }
+                if let i = try? c.decode(Int.self, forKey: .bin) { bin = String(i) }
+                else if let d = try? c.decode(Double.self, forKey: .bin) { bin = String(Int(d)) }
+                else { bin = try? c.decode(String.self, forKey: .bin) }
                 buildingName = try? c.decode(String.self, forKey: .buildingName)
                 address = try? c.decode(String.self, forKey: .address)
+                primaryAesthetic = try? c.decode(String.self, forKey: .primaryAesthetic)
+                normalizedProfile = try? c.decode(AestheticProfile.self, forKey: .normalizedProfile)
             }
         }
+
+        let db = SupabaseService.shared.buildingsClient!
+        let existingBins = list.buildings.map { $0.bin.replacingOccurrences(of: ".0", with: "") }
 
         do {
-            // 1. Fetch profiles for buildings in the list to compute avg vector + top aesthetics
-            let cleanBins = existingBins.map { $0.replacingOccurrences(of: ".0", with: "") }
-            let allBinVariants = Array(Set(cleanBins + cleanBins.map { "\($0).0" }))
+            var avgVector: AestheticProfile
+            var topAesthetics: [String]
 
-            let profileRows: [ProfileRow] = try await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("primary_aesthetic, normalized_profile")
-                .in("bin", values: allBinVariants)
-                .execute()
-                .value
+            if existingBins.isEmpty {
+                // No buildings in list — derive target vector from user's own aesthetic profile
+                avgVector = await fetchUserAestheticProfile(userId: userId) ?? .default
+                topAesthetics = avgVector.all.sorted { $0.score > $1.score }.prefix(3).map { $0.name.lowercased() }
+            } else {
+                // Fetch profiles for buildings already in the list
+                let binVariants = Array(Set(existingBins + existingBins.map { "\($0).0" }))
+                let profileRows: [ProfileRow] = (try? await db
+                    .from("buildings_full_merge_scanning")
+                    .select("bin, primary_aesthetic, normalized_profile")
+                    .in("bin", values: binVariants)
+                    .execute()
+                    .value) ?? []
 
-            guard !profileRows.isEmpty else { return [] }
+                guard !profileRows.isEmpty else { return [] }
 
-            // 2. Compute avg vector (0–100 scale to match DB) + top 3 aesthetics by count
-            var sumC = 0.0, sumRo = 0.0, sumSt = 0.0, sumMo = 0.0, sumIn = 0.0
-            var sumVi = 0.0, sumPo = 0.0, sumVe = 0.0, sumAu = 0.0
-            var vectorCount = 0
-            var aestheticCounts: [String: Int] = [:]
-
-            for row in profileRows {
-                if let p = row.aestheticProfile {
-                    // AestheticProfile normalizes to 0–1 on decode; scale back to 0–100 for RPC
-                    sumC += p.classicist * 100; sumRo += p.romantic * 100; sumSt += p.stylist * 100
-                    sumMo += p.modernist * 100; sumIn += p.industrialist * 100; sumVi += p.visionary * 100
-                    sumPo += p.popCulturalist * 100; sumVe += p.vernacularist * 100; sumAu += p.austerist * 100
-                    vectorCount += 1
+                var sumC = 0.0, sumRo = 0.0, sumSt = 0.0, sumMo = 0.0, sumIn = 0.0
+                var sumVi = 0.0, sumPo = 0.0, sumVe = 0.0, sumAu = 0.0
+                var vectorCount = 0
+                var aestheticCounts: [String: Int] = [:]
+                for row in profileRows {
+                    if let p = row.normalizedProfile {
+                        sumC += p.classicist; sumRo += p.romantic; sumSt += p.stylist
+                        sumMo += p.modernist; sumIn += p.industrialist; sumVi += p.visionary
+                        sumPo += p.popCulturalist; sumVe += p.vernacularist; sumAu += p.austerist
+                        vectorCount += 1
+                    }
+                    if let a = row.primaryAesthetic, !a.isEmpty { aestheticCounts[a, default: 0] += 1 }
                 }
-                if let a = row.primaryAesthetic, !a.isEmpty { aestheticCounts[a, default: 0] += 1 }
+                guard vectorCount > 0 else { return [] }
+                let n = Double(vectorCount)
+                avgVector = AestheticProfile(
+                    classicist: sumC / n, romantic: sumRo / n, stylist: sumSt / n,
+                    modernist: sumMo / n, industrialist: sumIn / n, visionary: sumVi / n,
+                    popCulturalist: sumPo / n, vernacularist: sumVe / n, austerist: sumAu / n
+                )
+                topAesthetics = aestheticCounts.sorted { $0.value > $1.value }.prefix(3).map { $0.key }
+                guard !topAesthetics.isEmpty else { return [] }
             }
 
-            guard vectorCount > 0 else { return [] }
+            // Fetch candidates from buildingsClient matching top aesthetics, scored in Swift
+            let candidates: [ProfileRow] = (try? await db
+                .from("buildings_full_merge_scanning")
+                .select("bin, building_name, address, primary_aesthetic, normalized_profile")
+                .in("primary_aesthetic", values: topAesthetics)
+                .not("normalized_profile", operator: .is, value: AnyJSON.null)
+                .not("building_name", operator: .is, value: AnyJSON.null)
+                .neq("building_name", value: "0")
+                .limit(60)
+                .execute()
+                .value) ?? []
 
-            let n = Double(vectorCount)
-            let topAesthetics = aestheticCounts.sorted { $0.value > $1.value }.prefix(3).map { $0.key }
-            guard !topAesthetics.isEmpty else { return [] }
+            let excludeSet = Set(existingBins + existingBins.map { "\($0).0" })
 
-            // Exclude bins in DB format (with .0 suffix)
-            let excludeBins = cleanBins.map { "\($0).0" }
-
-            // 3. Single RPC call — DB does dot-product ranking across all matching buildings
-            let rpcParams: [String: AnyJSON] = [
-                "p_classicist":      .double(sumC / n),
-                "p_romantic":        .double(sumRo / n),
-                "p_stylist":         .double(sumSt / n),
-                "p_modernist":       .double(sumMo / n),
-                "p_industrialist":   .double(sumIn / n),
-                "p_visionary":       .double(sumVi / n),
-                "p_pop_culturalist": .double(sumPo / n),
-                "p_vernacularist":   .double(sumVe / n),
-                "p_austerist":       .double(sumAu / n),
-                "p_aesthetics":      .array(topAesthetics.map { .string($0) }),
-                "p_exclude_bins":    .array(excludeBins.map { .string($0) }),
-                "p_limit":           .integer(5),
-            ]
-            let results: [RpcResult] = try await SupabaseService.shared.buildingsClient
-                .rpc("suggest_buildings_by_profile", params: rpcParams)
-                .execute().value
-
-            return results.compactMap { row in
-                guard let bin = row.bin, !bin.isEmpty else { return nil }
-                let name = row.buildingName.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }
-                let addr = row.address.flatMap { $0.isEmpty ? nil : $0 }
-                guard name != nil || addr != nil else { return nil }
-                return StoredBuilding(bin: bin, name: name ?? addr ?? bin, address: addr ?? "")
-            }
-        } catch {
-            print("[ListsViewModel] Suggestions error: \(error)")
-            return []
+            return candidates
+                .filter { row in
+                    guard let bin = row.bin, !bin.isEmpty else { return false }
+                    return !excludeSet.contains(bin) && !excludeSet.contains(bin.replacingOccurrences(of: ".0", with: ""))
+                }
+                .compactMap { row -> (StoredBuilding, Double)? in
+                    guard let bin = row.bin, let p = row.normalizedProfile else { return nil }
+                    let score = p.classicist * avgVector.classicist + p.romantic * avgVector.romantic
+                        + p.stylist * avgVector.stylist + p.modernist * avgVector.modernist
+                        + p.industrialist * avgVector.industrialist + p.visionary * avgVector.visionary
+                        + p.popCulturalist * avgVector.popCulturalist + p.vernacularist * avgVector.vernacularist
+                        + p.austerist * avgVector.austerist
+                    let name = row.buildingName.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }
+                    let addr = row.address.flatMap { $0.isEmpty ? nil : $0 }
+                    guard name != nil || addr != nil else { return nil }
+                    let cleanBin = bin.replacingOccurrences(of: ".0", with: "")
+                    return (StoredBuilding(bin: cleanBin, name: name ?? addr ?? cleanBin, address: addr ?? ""), score)
+                }
+                .sorted { $0.1 > $1.1 }
+                .prefix(5)
+                .map { $0.0 }
         }
+    }
+
+    private func fetchUserAestheticProfile(userId: String?) async -> AestheticProfile? {
+        guard let userId else { return nil }
+        // Decode normalized_scores as a raw JSON string then parse manually
+        struct AestheticRow: Decodable {
+            let normalizedScores: String?
+            enum CodingKeys: String, CodingKey { case normalizedScores = "normalized_scores" }
+        }
+        guard let rows: [AestheticRow] = try? await SupabaseService.shared.client
+            .from("user_aesthetic_profiles")
+            .select("normalized_scores")
+            .eq("user_id", value: userId)
+            .limit(1)
+            .execute()
+            .value,
+            let str = rows.first?.normalizedScores,
+            let data = str.data(using: .utf8),
+            let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+
+        func dbl(_ k: String) -> Double {
+            let v: Double
+            if let d = parsed[k] as? Double { v = d }
+            else if let s = parsed[k] as? String, let d = Double(s) { v = d }
+            else { return 0 }
+            return v > 1.0 ? v / 100.0 : v
+        }
+        let profile = AestheticProfile(
+            classicist: dbl("classicist"), romantic: dbl("romantic"), stylist: dbl("stylist"),
+            modernist: dbl("modernist"), industrialist: dbl("industrialist"), visionary: dbl("visionary"),
+            popCulturalist: dbl("pop_culturalist"), vernacularist: dbl("vernacularist"), austerist: dbl("austerist")
+        )
+        let sum = profile.classicist + profile.romantic + profile.stylist + profile.modernist
+            + profile.industrialist + profile.visionary + profile.popCulturalist + profile.vernacularist + profile.austerist
+        return sum > 0 ? profile : nil
     }
 }

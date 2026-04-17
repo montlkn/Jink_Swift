@@ -55,6 +55,62 @@ function selectLimitedIoIds(ids: string[], limit: number): { selected: string[];
   return { selected: picked, totalFound };
 }
 
+async function handleSearch(url: URL, request: Request): Promise<Response> {
+  const term = url.searchParams.get("term");
+  if (!term || term.trim().length < 2) {
+    return new Response("Missing or too-short `term` parameter", { status: 400 });
+  }
+  const boroughId = Math.max(1, Math.min(5, parseInt(url.searchParams.get("borough") || "1", 10)));
+  const BOROUGH_COLLECTIONS: { [key: number]: string } = {
+    1: "SO_975f712b-36ad-47b7-9cbe-cc3903b25a28",
+    2: "SO_9e4eb57a-ad8d-4a1d-aab2-ad185f3bc776",
+    3: "SO_08e7300c-3bed-42a9-b36b-67a82c6de64d",
+    4: "SO_b14bdf88-6623-45ab-b049-59cbfee063af",
+    5: "SO_34a3ebbc-4c5e-4bb5-abd9-1e1df85bcfdf"
+  };
+  const collectionId = BOROUGH_COLLECTIONS[boroughId];
+  const listLimit = parseListLimit(url);
+  const baseUrl = new URL(request.url).origin;
+
+  try {
+    // Preservica full-text search within the borough collection
+    const searchUrl = `${PRESERVICA_ORIGIN}/search?term=${encodeURIComponent(term)}&collection=${collectionId}&pg=1`;
+    const html = await fetchPreservicaHtml(searchUrl, { remaining: 10, cache: new Map() });
+
+    // Extract IO IDs from search result items (no Block/Lot filtering — take all matches)
+    const ioIds: string[] = [];
+    const seen = new Set<string>();
+    const parts = html.split(/<div class="one_sixth[^"]* result-item/);
+    for (const chunk of parts) {
+      const ioM = chunk.match(/\/download\/thumbnail\/(IO_[a-f0-9-]+)/);
+      if (ioM) {
+        const id = ioM[1];
+        if (!seen.has(id)) { seen.add(id); ioIds.push(id); }
+      }
+    }
+
+    if (ioIds.length === 0) {
+      return new Response(
+        JSON.stringify({ count: 0, images: [], extent: "search", term }),
+        { status: 200, headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=3600" } }
+      );
+    }
+
+    const { selected, totalFound } = selectLimitedIoIds(ioIds, listLimit);
+    const images = selected.map((io) => ({ io_id: io, url: `${baseUrl}/image?io=${io}` }));
+    return new Response(
+      JSON.stringify({ count: images.length, total_found: totalFound, capped: totalFound > images.length ? true : undefined, images, extent: "search", term }),
+      { headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=3600" } }
+    );
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return new Response(JSON.stringify({ error: msg, term }), {
+      status: 502,
+      headers: { "Content-Type": "application/json" }
+    });
+  }
+}
+
 export default {
   async fetch(request: Request, _env: Env, _ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -65,6 +121,10 @@ export default {
 
     if (url.pathname === "/image") {
       return proxyImage(url);
+    }
+
+    if (url.pathname === "/search") {
+      return handleSearch(url, request);
     }
 
     if (url.pathname !== "/fetch" && url.pathname !== "/list") {

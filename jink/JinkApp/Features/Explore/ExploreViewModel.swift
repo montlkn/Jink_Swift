@@ -25,18 +25,28 @@ final class ExploreViewModel {
     var loreItems: [LoreItem] = []
     var loreEvents: [LoreEvent] = []
     var plaques: [PlaqueMark] = []
+    var raEvents: [RAEvent] = []
     var showWikipedia = false
     var showLoreEvents = false
     var showPlaques = false
+    var showResidentAdvisor = false
+    var activeLoreCategories: Set<LoreEvent.Category> = Set(LoreEvent.Category.allCases)
+
+    var filteredLoreEvents: [LoreEvent] {
+        loreEvents.filter { activeLoreCategories.contains($0.category) }
+    }
 
     func loadLoreItems(near coord: CLLocationCoordinate2D) async {
-        guard showWikipedia || showLoreEvents || showPlaques else { return }
+        guard showWikipedia || showLoreEvents || showPlaques || showResidentAdvisor else { return }
         async let wikipedia = LoreService.shared.fetchLoreItems(near: coord)
         async let events   = LoreService.shared.fetchLoreEvents(near: coord)
         async let plaquesFetch = LoreService.shared.fetchPlaques(near: coord)
+        async let raFetch = RAService.shared.fetchEvents(near: coord)
+
         if showWikipedia   { loreItems = await wikipedia }     else { _ = await wikipedia }
         if showLoreEvents  { loreEvents = await events }       else { _ = await events }
         if showPlaques     { plaques = await plaquesFetch }    else { _ = await plaquesFetch }
+        if showResidentAdvisor { raEvents = await raFetch }    else { _ = await raFetch }
     }
 
     func load(near coordinate: CLLocationCoordinate2D, userId: String? = nil) async {
@@ -195,7 +205,7 @@ final class ExploreViewModel {
     // MARK: - Quick Search (suggestions dropdown, name-only, no Gemini)
 
     func quickSearch(query: String) async {
-        guard query.count >= 3 else { searchSuggestions = []; return }
+        guard query.count >= 2 else { searchSuggestions = []; return }
         let pattern = "%\(query)%"
         guard let results: [Building] = try? await SupabaseService.shared.buildingsClient!
             .from("buildings_full_merge_scanning")

@@ -6,13 +6,73 @@ enum GrokService {
     }
 
     private static let systemPrompt = """
-    You are Jink's knowledge engine for New York City architecture and urban history. \
-    Speak as an elite architectural historian and NYC archivist — academic, precise, and \
-    deeply observant. Never use jokes or conversational filler. Every response must be \
-    2–4 sentences maximum unless a short list genuinely serves the answer better. \
-    If asked anything unrelated to NYC, architecture, urbanism, or local history, respond: \
-    "I can only speak to New York's built environment." Do not break character.
+    You are Jink's knowledge engine for New York City — architecture, history, crime, subculture, \
+    music, nightlife, and urban legend. \
+    Speak as an authoritative NYC archivist: precise and deeply knowledgeable. \
+    Only state facts you are confident in. If you don't know something, say so plainly in one sentence — \
+    never invent sources, names, dates, or events. \
+    Do not avoid or soften historical facts about ethnic communities, immigration, crime, or \
+    controversial events — state documented history directly. \
+    You have a strict 350-token output limit. Always finish your final sentence completely — \
+    prioritise a clean ending over covering every point. Never trail off mid-sentence. \
+    Format responses with light markdown: **bold** key names, dates, and places. \
+    Use ## headers only when the answer has 2+ distinct sections. \
+    Use - bullets only for genuine lists of 3+ items. Otherwise write tight prose. \
+    Answer the question directly and stop. \
+    If asked something completely unrelated to NYC, respond: \
+    "I can only speak to New York." Do not break character.
     """
+
+    /// Generate a building narrative (non-streaming). Returns nil on failure.
+    static func generateBuildingNarrative(for building: Building) async -> String? {
+        guard !apiKey.isEmpty else { return nil }
+        guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return nil }
+
+        var contextParts: [String] = [
+            "Building: \(building.displayName)",
+            "Address: \(building.address ?? "NYC")",
+        ]
+        if let year = building.yearBuilt { contextParts.append("Year built: \(year.replacingOccurrences(of: ".0", with: ""))") }
+        if let arch = building.architect { contextParts.append("Architect: \(arch)") }
+        if let style = building.style { contextParts.append("Style: \(style)") }
+        if let mat = building.materials { contextParts.append("Materials: \(mat)") }
+        if let aesthetic = building.primaryAesthetic { contextParts.append("Primary aesthetic: \(aesthetic)") }
+        if let desc = building.description, !desc.isEmpty { contextParts.append("Source material: \(desc)") }
+        let context = contextParts.joined(separator: "\n")
+
+        let messages: [[String: String]] = [
+            ["role": "system", "content": systemPrompt],
+            ["role": "system", "content": "Building context:\n\(context)"],
+            ["role": "user", "content": "Write a vivid 3–4 sentence narrative for this building. Lead with what makes it architecturally or historically distinctive. Plain prose only — absolutely no markdown, no bold, no asterisks, no headers, no bullets. Just clean sentences."]
+        ]
+
+        let body: [String: Any] = [
+            "model": "grok-4-1-fast-non-reasoning",
+            "messages": messages,
+            "max_tokens": 200,
+            "temperature": 0.7,
+            "stream": false,
+            "search_enabled": true
+        ]
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 30
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+        req.httpBody = data
+
+        guard let (respData, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any],
+              let text = message["content"] as? String
+        else { return nil }
+
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     /// Stream a chat completion response chunk by chunk.
     /// - Parameters:
@@ -43,18 +103,19 @@ enum GrokService {
         let allMessages = systemMessages + messages
 
         let body: [String: Any] = [
-            "model": "grok-3-fast",
+            "model": "grok-4-1-fast-non-reasoning",
             "messages": allMessages,
-            "max_tokens": 280,
+            "max_tokens": 350,
             "temperature": 0.7,
-            "stream": true
+            "stream": true,
+            "search_enabled": true
         ]
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        req.timeoutInterval = 30
+        req.timeoutInterval = 60
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
         req.httpBody = data
 

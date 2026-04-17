@@ -9,33 +9,45 @@ struct ScanAPIRequest: Encodable, Sendable {
 }
 
 struct ScanPerformance: Decodable {
+    // V1 fields
     let totalMs: Int?
     let resizeMs: Int?
     let uploadAndGeoMs: Int?
     let referenceImagesMs: Int?
+    let numRefs: Int?
+    // V2 fields
+    let uploadMs: Int?
+    let geospatialMs: Int?
+    let clipCostUsd: Double?
+    // Shared
     let clipMs: Int?
     let numCandidates: Int?
-    let numRefs: Int?
 
     enum CodingKeys: String, CodingKey {
         case totalMs = "total_ms"
         case resizeMs = "resize_ms"
         case uploadAndGeoMs = "upload_and_geo_ms"
         case referenceImagesMs = "reference_images_ms"
+        case numRefs = "num_refs"
+        case uploadMs = "upload_ms"
+        case geospatialMs = "geospatial_ms"
+        case clipCostUsd = "clip_cost_usd"
         case clipMs = "clip_ms"
         case numCandidates = "num_candidates"
-        case numRefs = "num_refs"
     }
 
     var summary: String {
         var parts: [String] = []
-        if let t = totalMs    { parts.append("total \(t)ms") }
-        if let r = resizeMs   { parts.append("resize \(r)ms") }
+        if let t = totalMs        { parts.append("total \(t)ms") }
+        if let r = resizeMs       { parts.append("resize \(r)ms") }
         if let u = uploadAndGeoMs { parts.append("upload+geo \(u)ms") }
+        if let u = uploadMs       { parts.append("upload \(u)ms") }
+        if let g = geospatialMs   { parts.append("geo \(g)ms") }
         if let ref = referenceImagesMs { parts.append("refs \(ref)ms") }
-        if let c = clipMs     { parts.append("clip \(c)ms") }
-        if let n = numCandidates { parts.append("\(n) candidates") }
-        if let r = numRefs    { parts.append("\(r) refs") }
+        if let c = clipMs         { parts.append("clip \(c)ms") }
+        if let cost = clipCostUsd, cost > 0 { parts.append("$\(String(format: "%.4f", cost))") }
+        if let n = numCandidates  { parts.append("\(n) candidates") }
+        if let r = numRefs        { parts.append("\(r) refs") }
         return parts.joined(separator: " | ")
     }
 }

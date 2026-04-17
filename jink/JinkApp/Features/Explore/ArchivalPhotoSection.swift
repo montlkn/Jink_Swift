@@ -24,15 +24,16 @@ private struct ArchiveListResponse: Decodable {
 // MARK: - Archival Photo Section
 
 struct ArchivalPhotoSection: View {
-    let bbl: String
+    let building: Building
 
     @State private var images: [ArchiveImage] = []
     @State private var isLoading = true
     @State private var hasError = false
     @State private var selectedImage: ArchiveImage? = nil
-    /// True when results include other lots on the tax block (proxy widened past strict BBL lot).
     @State private var includesOtherLotsOnBlock = false
     @State private var moreFramesAvailable: Int? = nil
+    /// How images were found — "search", "lot", or "block"
+    @State private var resolvedExtent: String = "lot"
 
     /// Down-sample on the server (evenly spaced along browse order) so blocks with many angles stay usable.
     private static let listLimit = 16
@@ -61,10 +62,17 @@ struct ArchivalPhotoSection: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 8)
 
-            } else if hasError || images.isEmpty {
-                Text("No archival photos found for this building.")
-                    .font(.appCaption.monospaced())
-                    .foregroundStyle(.secondary)
+            } else if hasError || images.isEmpty || includesOtherLotsOnBlock {
+                if includesOtherLotsOnBlock {
+                    Text("No archival photos found for this exact lot.\n1940 survey images for the surrounding block exist but may show different buildings.")
+                        .font(.appCaption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("No archival photos found for this building.")
+                        .font(.appCaption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
 
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -84,20 +92,13 @@ struct ArchivalPhotoSection: View {
                     .padding(.vertical, 2)
                 }
 
-                Text("Source: NYC Municipal Archives, 1939–1941")
+                Text(resolvedExtent == "search" ? "Source: NYC Municipal Archives (name search)" : "Source: NYC Municipal Archives, 1939–1941")
                     .font(.appMonoCaption)
                     .foregroundStyle(.tertiary)
                     .textCase(.uppercase)
 
-                if includesOtherLotsOnBlock {
-                    Text("The 1940 survey often uses a different lot number than today’s BBL; these frames may include other parcels on the same block.")
-                        .font(.appMicro)
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
                 if let extra = moreFramesAvailable, extra > 0 {
-                    Text("Showing a sample of \(images.count) frames; \(extra) more exist for this lot or block in the archives.")
+                    Text("Showing a sample of \(images.count) frames; \(extra) more exist for this lot in the archives.")
                         .font(.appMicro)
                         .foregroundStyle(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -111,51 +112,63 @@ struct ArchivalPhotoSection: View {
     }
 
     private func loadImages() async {
-        // Clean BBL: strip .0 suffix, ensure 10-digit format for archive proxy
-        let cleanBbl = bbl
-            .replacingOccurrences(of: ".0", with: "")
-            .trimmingCharacters(in: .whitespaces)
+        let lim = Self.listLimit
 
-        // BBL must be at least 10 chars (1 borough + 5 block + 4 lot) for the proxy to parse
+        // Step 1: Try name-based search if building has a usable name
+        let searchName = building.name.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }
+        if let name = searchName,
+           let borough = building.bbl.flatMap({ $0.isEmpty ? nil : String($0.prefix(1)) }),
+           let searchUrl = URL(string: "\(proxyBase)/search?term=\(name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? name)&borough=\(borough)&limit=\(lim)") {
+            if let (data, resp) = try? await URLSession.shared.data(from: searchUrl),
+               let http = resp as? HTTPURLResponse, http.statusCode == 200,
+               let parsed = try? JSONDecoder().decode(ArchiveListResponse.self, from: data),
+               let imgs = parsed.images, !imgs.isEmpty {
+                images = Self.mapArchiveItems(imgs)
+                resolvedExtent = "search"
+                moreFramesAvailable = Self.extraFrameCount(parsed: parsed, shown: imgs.count)
+                isLoading = false
+                return
+            }
+        }
+
+        // Step 2: BBL exact-lot fallback
+        let bbl = building.bbl ?? ""
+        let cleanBbl = bbl.replacingOccurrences(of: ".0", with: "").trimmingCharacters(in: .whitespaces)
         guard cleanBbl.count >= 10 else {
-            hasError = true
+            hasError = images.isEmpty
             isLoading = false
             return
         }
 
-        let lim = Self.listLimit
-        let strictUrl = URL(string: "\(proxyBase)/list?bbl=\(cleanBbl)&extent=lot&strict=1&limit=\(lim)")
-        let wideUrl = URL(string: "\(proxyBase)/list?bbl=\(cleanBbl)&extent=lot&limit=\(lim)")
-        guard let strictUrl, let wideUrl else {
-            hasError = true
-            isLoading = false
-            return
+        guard let strictUrl = URL(string: "\(proxyBase)/list?bbl=\(cleanBbl)&extent=lot&strict=1&limit=\(lim)"),
+              let wideUrl = URL(string: "\(proxyBase)/list?bbl=\(cleanBbl)&extent=lot&limit=\(lim)") else {
+            hasError = true; isLoading = false; return
         }
 
         do {
-            // Prefer exact block+lot only; then widen if the 1940 index used another lot on the block.
             let (data0, resp0) = try await URLSession.shared.data(from: strictUrl)
             if let http0 = resp0 as? HTTPURLResponse, http0.statusCode == 200,
                let parsed = try? JSONDecoder().decode(ArchiveListResponse.self, from: data0),
                let imgs = parsed.images, !imgs.isEmpty {
                 images = Self.mapArchiveItems(imgs)
-                includesOtherLotsOnBlock = false
+                resolvedExtent = "lot"
                 moreFramesAvailable = Self.extraFrameCount(parsed: parsed, shown: imgs.count)
             } else {
                 let (data1, resp1) = try await URLSession.shared.data(from: wideUrl)
                 guard let http1 = resp1 as? HTTPURLResponse, http1.statusCode == 200,
                       let parsed = try? JSONDecoder().decode(ArchiveListResponse.self, from: data1),
                       let imgs = parsed.images, !imgs.isEmpty else {
-                    hasError = true
-                    isLoading = false
-                    return
+                    hasError = images.isEmpty; isLoading = false; return
                 }
-                images = Self.mapArchiveItems(imgs)
                 includesOtherLotsOnBlock = parsed.extent == "block"
-                moreFramesAvailable = Self.extraFrameCount(parsed: parsed, shown: imgs.count)
+                resolvedExtent = parsed.extent ?? "lot"
+                if !includesOtherLotsOnBlock {
+                    images = Self.mapArchiveItems(imgs)
+                    moreFramesAvailable = Self.extraFrameCount(parsed: parsed, shown: imgs.count)
+                }
             }
         } catch {
-            hasError = true
+            if images.isEmpty { hasError = true }
         }
         isLoading = false
     }

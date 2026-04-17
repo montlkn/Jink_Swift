@@ -38,7 +38,7 @@ struct ListDetailView: View {
             List {
                 Section {
                     heroCard
-                        .listRowInsets(EdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20))
+                        .listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20))
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                 }
@@ -100,13 +100,7 @@ struct ListDetailView: View {
     private var heroCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("SUBJECT")
-                    .font(.appCaptionBold)
-                    .foregroundStyle(.secondary)
-                    .tracking(1.5)
-
                 Spacer()
-
                 Button(action: toggleEditing) {
                     Text(isEditing ? "DONE" : "EDIT")
                         .font(.appCaptionBold)
@@ -141,20 +135,7 @@ struct ListDetailView: View {
                 .font(.appMonospacedCaption(size: 12, weight: .bold))
                 .foregroundStyle(.secondary)
                 .tracking(1)
-
-            if isEditing {
-                TextField("Description", text: $editMood, axis: .vertical)
-                    .font(.appMonospacedCaption(size: 13))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3...6)
-            } else if !(list?.mood.isEmpty ?? true) {
-                Text(list?.mood ?? "")
-                    .font(.appMonospacedCaption(size: 13))
-                    .foregroundStyle(.secondary)
-                    .lineSpacing(4)
-            }
         }
-        .padding(.horizontal, 20)
         .padding(.vertical, 16)
     }
 
@@ -209,7 +190,6 @@ struct ListDetailView: View {
             // Start editing
             editName = list?.name ?? ""
             editTagline = list?.tagline ?? ""
-            editMood = list?.mood ?? ""
         }
         isEditing.toggle()
     }
@@ -257,7 +237,8 @@ struct ListBuildingCard: View {
                     .limit(1)
                     .execute()
                     .value
-                userPhotoUrl = rows?.first?.userPhotoUrl
+                let url = rows?.first?.userPhotoUrl
+                userPhotoUrl = url?.contains("/scans/") == true ? nil : url
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -289,6 +270,7 @@ struct AddBuildingSheet: View {
     let vm: ListsViewModel
     let onAdd: (StoredBuilding) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppState.self) private var appState
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>? = nil
     @FocusState private var isSearchFocused: Bool
@@ -313,7 +295,7 @@ struct AddBuildingSheet: View {
                             if newValue.count < 2 { searchResults = []; return }
                             searchTask = Task {
                                 // Debounce — wait 300ms for user to pause typing
-                                try? await Task.sleep(nanoseconds: 300_000_000)
+                                try? await Task.sleep(nanoseconds: 150_000_000)
                                 guard !Task.isCancelled else { return }
                                 let results = await vm.searchBuildings(query: newValue)
                                 guard !Task.isCancelled else { return }
@@ -414,7 +396,7 @@ struct AddBuildingSheet: View {
                     isSearchFocused = true
                 }
                 Task {
-                    let results = await vm.fetchSuggestions(for: list)
+                    let results = await vm.fetchSuggestions(for: list, userId: appState.currentUser?.id.uuidString)
                     suggestions = results
                 }
             }

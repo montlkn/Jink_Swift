@@ -74,6 +74,30 @@ func archetypeColor(for name: String?) -> Color {
     }
 }
 
+func canonicalArchetypeName(for name: String?) -> String {
+    let lower = name?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    switch lower {
+    case "classicist":      return "Classicist"
+    case "romantic":        return "Romantic"
+    case "stylist":         return "Stylist"
+    case "modernist":       return "Modernist"
+    case "industrialist":   return "Industrialist"
+    case "visionary":       return "Visionary"
+    case "pop culturalist": return "Pop Culturalist"
+    case "vernacularist":   return "Vernacularist"
+    case "austerist":       return "Austerist"
+    default:
+        if lower.contains("vernacular") || lower.contains("colonial") || lower.contains("revival") || lower.contains("garden") { return "Vernacularist" }
+        if lower.contains("classic") || lower.contains("renaissance") || lower.contains("beaux") || lower.contains("greek") { return "Classicist" }
+        if lower.contains("modern") || lower.contains("international") { return "Modernist" }
+        if lower.contains("brutalist") || lower.contains("minimal") { return "Austerist" }
+        if lower.contains("gothic") || lower.contains("tudor") || lower.contains("romantic") { return "Romantic" }
+        if lower.contains("deco") || lower.contains("nouveau") { return "Stylist" }
+        if lower.contains("industrial") || lower.contains("warehouse") { return "Industrialist" }
+        return name?.capitalized ?? "Unknown"
+    }
+}
+
 // MARK: - MapItem
 
 enum MapItem: Identifiable {
@@ -102,57 +126,31 @@ enum MapItem: Identifiable {
 // MARK: - Clustering
 
 nonisolated func computeMapItems(buildings: [Building], span: MKCoordinateSpan) -> [MapItem] {
-    let threshold = clusterThreshold(for: span)
-    guard threshold > 0 else { return buildings.map { .single($0) } }
+    let cellSize = span.latitudeDelta / 12.0
+    guard cellSize > 0 else { return buildings.map { .single($0) } }
 
-    var assigned = [Bool](repeating: false, count: buildings.count)
-    var items: [MapItem] = []
+    var cells: [CellKey: [Building]] = [:]
+    for b in buildings {
+        guard let lat = b.latitude, let lng = b.longitude else { continue }
+        let key = CellKey(row: Int(floor(lat / cellSize)), col: Int(floor(lng / cellSize)))
+        cells[key, default: []].append(b)
+    }
 
-    for i in 0..<buildings.count {
-        guard !assigned[i] else { continue }
-        guard let iLat = buildings[i].latitude, let iLng = buildings[i].longitude else {
-            assigned[i] = true; continue
-        }
-        var group = [buildings[i]]
-        assigned[i] = true
-
-        for j in (i + 1)..<buildings.count {
-            guard !assigned[j],
-                  let jLat = buildings[j].latitude,
-                  let jLng = buildings[j].longitude else { continue }
-            if sqrt(pow(iLat - jLat, 2) + pow(iLng - jLng, 2)) <= threshold {
-                group.append(buildings[j])
-                assigned[j] = true
-            }
-        }
-
+    return cells.values.flatMap { group -> [MapItem] in
         if group.count == 1 {
-            items.append(.single(group[0]))
-        } else {
-            let lat = group.compactMap(\.latitude).reduce(0, +) / Double(group.count)
-            let lng = group.compactMap(\.longitude).reduce(0, +) / Double(group.count)
-            let aesthetics = group.compactMap { b -> String? in
-                b.primaryAesthetic?.lowercased() ?? b.style?.lowercased()
-            }
-            let counts = aesthetics.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
-            items.append(.cluster(count: group.count,
-                                   coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng),
-                                   dominantAesthetic: counts.max(by: { $0.value < $1.value })?.key))
+            return [.single(group[0])]
         }
+        let lat = group.compactMap(\.latitude).reduce(0, +) / Double(group.count)
+        let lng = group.compactMap(\.longitude).reduce(0, +) / Double(group.count)
+        let counts = group.compactMap { $0.primaryAesthetic?.lowercased() ?? $0.style?.lowercased() }
+            .reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+        return [.cluster(count: group.count,
+                         coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                         dominantAesthetic: counts.max(by: { $0.value < $1.value })?.key)]
     }
-    return items
 }
 
-nonisolated private func clusterThreshold(for span: MKCoordinateSpan) -> Double {
-    switch span.latitudeDelta {
-    case ..<0.001: return 0        // tight zoom
-    case ..<0.003: return 0.0002
-    case ..<0.005: return 0.0005
-    case ..<0.01:  return 0.001
-    case ..<0.02:  return 0.002
-    default:       return 0.008
-    }
-}
+private struct CellKey: Hashable, Sendable { let row: Int; let col: Int }
 
 // MARK: - LoreMapItem
 
@@ -178,41 +176,22 @@ enum LoreMapItem: Identifiable {
 }
 
 nonisolated func computeLoreMapItems(events: [LoreEvent], span: MKCoordinateSpan) -> [LoreMapItem] {
-    let threshold = clusterThreshold(for: span)
-    guard threshold > 0 else { return events.map { .single($0) } }
+    let cellSize = span.latitudeDelta / 12.0
+    guard cellSize > 0 else { return events.map { .single($0) } }
 
-    var assigned = [Bool](repeating: false, count: events.count)
-    var items: [LoreMapItem] = []
-
-    for i in 0..<events.count {
-        guard !assigned[i] else { continue }
-        var group = [events[i]]
-        assigned[i] = true
-        let iLat = events[i].lat
-        let iLng = events[i].lng
-
-        for j in (i + 1)..<events.count {
-            guard !assigned[j] else { continue }
-            let jLat = events[j].lat
-            let jLng = events[j].lng
-            if sqrt(pow(iLat - jLat, 2) + pow(iLng - jLng, 2)) <= threshold {
-                group.append(events[j])
-                assigned[j] = true
-            }
-        }
-
-        if group.count == 1 {
-            items.append(.single(group[0]))
-        } else {
-            let lat = group.map { $0.lat }.reduce(0, +) / Double(group.count)
-            let lng = group.map { $0.lng }.reduce(0, +) / Double(group.count)
-            let cats = group.map { $0.category }
-            let counts = cats.reduce(into: [LoreEvent.Category: Int]()) { $0[$1, default: 0] += 1 }
-            let dominant = counts.max(by: { $0.value < $1.value })?.key
-            items.append(.cluster(count: group.count,
-                                  coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng),
-                                  dominantCategory: dominant))
-        }
+    var cells: [CellKey: [LoreEvent]] = [:]
+    for e in events {
+        let key = CellKey(row: Int(floor(e.lat / cellSize)), col: Int(floor(e.lng / cellSize)))
+        cells[key, default: []].append(e)
     }
-    return items
+
+    return cells.values.flatMap { group -> [LoreMapItem] in
+        if group.count == 1 { return [.single(group[0])] }
+        let lat = group.map { $0.lat }.reduce(0, +) / Double(group.count)
+        let lng = group.map { $0.lng }.reduce(0, +) / Double(group.count)
+        let counts = group.map { $0.category }.reduce(into: [LoreEvent.Category: Int]()) { $0[$1, default: 0] += 1 }
+        return [.cluster(count: group.count,
+                         coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                         dominantCategory: counts.max(by: { $0.value < $1.value })?.key)]
+    }
 }

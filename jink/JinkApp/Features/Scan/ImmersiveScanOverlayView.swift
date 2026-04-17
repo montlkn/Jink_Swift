@@ -176,7 +176,7 @@ struct DatabaseSearchView: View {
                 LinearGradient(colors: [.clear, .black, .black, .clear], startPoint: .top, endPoint: .bottom)
             )
             .onAppear {
-                withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) {
+                withAnimation(.linear(duration: 3.5).repeatForever(autoreverses: false)) {
                     phase = 1.0
                 }
             }

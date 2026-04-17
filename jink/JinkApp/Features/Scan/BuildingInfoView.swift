@@ -38,11 +38,13 @@ struct BuildingInfoView: View {
         ZStack(alignment: .top) {
             ScrollView {
                 VStack(spacing: 0) {
-                    // Top Image Section
+                    // Top Image Section — tracks scroll offset
                     carouselSection
-                        .background(GeometryReader { geo in
-                            Color.clear.preference(key: ScrollOffsetPreferenceKey.self, value: geo.frame(in: .global).minY)
-                        })
+                        .background(
+                            GeometryReader { geo in
+                                Color.clear.preference(key: ScrollOffsetPreferenceKey.self, value: geo.frame(in: .global).minY)
+                            }
+                        )
 
                     if vm.isLoading {
                         ProgressView()
@@ -60,7 +62,7 @@ struct BuildingInfoView: View {
                 scrollOffset = value
             }
 
-            // Custom Header Overlay
+            // Header fades in once carousel scrolls off screen
             headerOverlay
                 .opacity(headerOpacity)
 
@@ -90,8 +92,8 @@ struct BuildingInfoView: View {
             )
         }
         .sheet(isPresented: $showSimilar) {
-            if let aesthetic = vm.building?.primaryAesthetic {
-                SimilarBuildingsView(aesthetic: aesthetic)
+            if let building = vm.building {
+                SimilarBuildingsView(building: building)
             }
         }
         .sheet(isPresented: $showShare) {
@@ -119,6 +121,7 @@ struct BuildingInfoView: View {
                 }
             }()
             _ = await (loadTask, photoTask)
+            await vm.fetchGrokNarrative()
             // Show photo banner if this is a scan with a backend scanId
             if fromScan, scanId != nil {
                 withAnimation { showPhotoBanner = true }
@@ -304,77 +307,81 @@ struct BuildingInfoView: View {
     }
 
     private var headerOverlay: some View {
-        HStack(spacing: 10) {
-            // Back button
-            Button(action: { dismiss() }) {
-                Image(systemName: "chevron.left")
-                    .font(.appBodyBold)
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Color.black.opacity(0.35))
-                    .clipShape(Circle())
-            }
-            .accessibilityLabel("Back")
-
-            Spacer()
-
-            // Thumbs — always visible, top-right
-            Button(action: {
-                if let userId = appState.currentUser?.id.uuidString { vm.toggleLike(userId: userId, appState: appState) }
-            }) {
-                Image(systemName: vm.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                    .font(.appSubheadlineSemi)
-                    .foregroundStyle(vm.isLiked ? AppColors.success : .white)
-                    .frame(width: 40, height: 40)
-                    .background(Color.black.opacity(0.35))
-                    .clipShape(Circle())
-            }
-            .accessibilityLabel(vm.isLiked ? "Remove like" : "Like this building")
-
-            Button(action: {
-                if let userId = appState.currentUser?.id.uuidString { vm.toggleDislike(userId: userId, appState: appState) }
-            }) {
-                Image(systemName: vm.isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                    .font(.appSubheadlineSemi)
-                    .foregroundStyle(vm.isDisliked ? AppColors.error : .white)
-                    .frame(width: 40, height: 40)
-                    .background(Color.black.opacity(0.35))
-                    .clipShape(Circle())
-            }
-            .accessibilityLabel(vm.isDisliked ? "Remove dislike" : "Dislike this building")
-
-            // Share button
-            Button(action: { Task { await shareBuilding() } }) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.appSubheadlineSemi)
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Color.black.opacity(0.35))
-                    .clipShape(Circle())
-            }
-            .accessibilityLabel("Share building")
-
-            // More menu
-            Menu {
-                Button(action: { showAddToList = true }) {
-                    Label("Save to List", systemImage: "list.bullet.below.rectangle")
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                // Back
+                Button(action: { dismiss() }) {
+                    Image(systemName: "chevron.left")
+                        .font(.appBodyBold)
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
                 }
-                Button(action: { showSimilar = true }) {
-                    Label("Find Similar Buildings", systemImage: "square.on.square")
+                .accessibilityLabel("Back")
+
+                // JNK ID monospaced label
+                if let building = vm.building {
+                    Text("JNK-\(building.bin)")
+                        .font(.appMonospacedCaption(size: 11, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .lineLimit(1)
                 }
-                Button(action: { openInMaps() }) {
-                    Label("Open in Maps", systemImage: "map")
+
+                Spacer()
+
+                // Thumbs up
+                Button(action: {
+                    if let userId = appState.currentUser?.id.uuidString { vm.toggleLike(userId: userId, appState: appState) }
+                }) {
+                    Image(systemName: vm.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        .font(.appSubheadline)
+                        .foregroundStyle(vm.isLiked ? AppColors.success : .white)
+                        .frame(width: 44, height: 44)
                 }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.appBodyBold)
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(Color.black.opacity(0.35))
-                    .clipShape(Circle())
+                .accessibilityLabel(vm.isLiked ? "Remove like" : "Like")
+
+                // Thumbs down
+                Button(action: {
+                    if let userId = appState.currentUser?.id.uuidString { vm.toggleDislike(userId: userId, appState: appState) }
+                }) {
+                    Image(systemName: vm.isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                        .font(.appSubheadline)
+                        .foregroundStyle(vm.isDisliked ? AppColors.error : .white)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(vm.isDisliked ? "Remove dislike" : "Dislike")
+
+                // Share
+                Button(action: { Task { await shareBuilding() } }) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.appSubheadline)
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Share")
+
+                // More menu
+                Menu {
+                    Button(action: { showAddToList = true }) {
+                        Label("Save to List", systemImage: "list.bullet.below.rectangle")
+                    }
+                    Button(action: { showSimilar = true }) {
+                        Label("Find Similar Buildings", systemImage: "square.on.square")
+                    }
+                    Button(action: { openInMaps() }) {
+                        Label("Open in Maps", systemImage: "map")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.appBodyBold)
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                }
             }
+            .padding(.horizontal, 4)
+            .background(Color.black.opacity(0.85))
+
+            Divider().background(Color.white.opacity(0.15))
         }
-        .padding(.horizontal, 16)
         .padding(.top, UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .first?.windows.first?.safeAreaInsets.top ?? 56)
@@ -390,10 +397,9 @@ struct BuildingInfoView: View {
 
             // Aesthetic Arc
             VStack(alignment: .leading, spacing: 12) {
-                Text("Aesthetic Profile")
-                    .font(.appCaptionBold)
+                Text("AESTHETIC //")
+                    .font(.appMonospacedCaption(size: 12, weight: .bold))
                     .foregroundStyle(AppColors.accent)
-                    .textCase(.uppercase)
                     .padding(.horizontal)
 
                 if let primaryAesthetic = building.primaryAesthetic, !primaryAesthetic.isEmpty {
@@ -423,9 +429,9 @@ struct BuildingInfoView: View {
             }
             .padding(.vertical)
 
-            // Archival Photos
-            if let bbl = building.bbl, !bbl.isEmpty {
-                archivalPhotosSection(bbl: bbl)
+            // Archival Photos — show if building has a name or BBL to search with
+            if building.name != nil || (building.bbl != nil && !building.bbl!.isEmpty) {
+                archivalPhotosSection(building: building)
             }
 
             // Ask More
@@ -567,47 +573,69 @@ struct BuildingInfoView: View {
     }
 
     private func loreSection(_ building: Building) -> some View {
-        let rawDesc = building.description
-        let desc = rawDesc.map { cleanStorytelling($0) }
-        let isCorrupted = desc.flatMap { Double($0) } != nil
-        let isValid = desc != nil && (desc?.count ?? 0) > 10 && !isCorrupted
+        let fallbackRaw = building.description.map { cleanStorytelling($0) }
+        let fallbackCorrupted = fallbackRaw.flatMap { Double($0) } != nil
+        let hasFallback = fallbackRaw != nil && (fallbackRaw?.count ?? 0) > 10 && !fallbackCorrupted
 
-        return VStack(alignment: .leading, spacing: 12) {
+        // Never show Gemini fallback while Grok is in-flight — skeleton instead
+        let displayText: String?
+        if let grok = vm.grokNarrative {
+            displayText = grok
+        } else if !vm.isGeneratingNarrative && hasFallback {
+            displayText = fallbackRaw
+        } else {
+            displayText = nil
+        }
+
+        return VStack(alignment: .leading, spacing: 16) {
             Text("LORE //")
                 .font(.appMonospacedCaption(size: 12, weight: .bold))
                 .foregroundStyle(AppColors.accent)
 
-            Text(isValid ? (desc ?? "No historical records available for this building.") : "No historical records found for this building. This building may not be a designated NYC landmark.")
-                .font(.appBody)
-                .lineSpacing(5)
-                .foregroundStyle(isValid ? .primary : .secondary)
+            if vm.isGeneratingNarrative {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(Color.primary.opacity(0.1))
+                            .frame(height: 14)
+                            .frame(maxWidth: .infinity)
+                    }
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color.primary.opacity(0.1))
+                        .frame(height: 14)
+                        .frame(maxWidth: UIScreen.main.bounds.width * 0.6, alignment: .leading)
+                }
+                .redacted(reason: .placeholder)
+            } else if let text = displayText {
+                Text(text)
+                    .font(.appBody)
+                    .lineSpacing(6)
+                    .foregroundStyle(.primary)
 
-            if isValid {
-                Text("Source: NYC Landmarks Preservation Commission")
-                    .font(.appCaption2)
-                    .foregroundStyle(.tertiary)
-                    .italic()
+                HStack(spacing: 4) {
+                    if vm.grokNarrative != nil {
+                        Image(systemName: "sparkles")
+                            .font(.appCaption2)
+                            .foregroundStyle(AppColors.accent.opacity(0.7))
+                    }
+                    Text(vm.grokNarrative != nil ? "AI-researched via Grok" : "Source: NYC Landmarks Preservation Commission")
+                        .font(.appCaption2)
+                        .foregroundStyle(.tertiary)
+                }
+            } else {
+                Text("No historical records found for this building.")
+                    .font(.appBody)
+                    .foregroundStyle(.secondary)
             }
-
         }
         .padding(20)
         .overlay(alignment: .bottom) { Divider() }
     }
 
-    private func archivalPhotosSection(bbl: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("ARCHIVE // 1940 TAX SURVEY")
-                .font(.appMonospacedCaption(size: 12, weight: .bold))
-                .foregroundStyle(.secondary)
-
-            Text("Images are original 1939–1941 municipal survey photographs")
-                .font(.appMicro.monospaced())
-                .foregroundStyle(.tertiary)
-
-            ArchivalPhotoSection(bbl: bbl)
-        }
-        .padding(.horizontal)
-        .padding(.bottom, 20)
+    private func archivalPhotosSection(building: Building) -> some View {
+        ArchivalPhotoSection(building: building)
+            .padding(.horizontal)
+            .padding(.bottom, 20)
     }
 
     private var fallbackContent: some View {
@@ -665,13 +693,12 @@ struct BuildingInfoView: View {
     }
 }
 
-
-
 // MARK: - Preference Key
 
 struct ScrollOffsetPreferenceKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
-    }
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
+
+
+
