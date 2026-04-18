@@ -225,6 +225,7 @@ struct ScanView: View {
                 }
             }
             .onAppear {
+                locationService.startUpdating()
                 // Configure VM once with the real environment LocationService
                 if !vmConfigured {
                     vm = ScanViewModel(locationService: locationService)
@@ -244,6 +245,9 @@ struct ScanView: View {
                     }
                 }
                 loadAestheticProfile()
+            }
+            .onDisappear {
+                locationService.startLowPowerUpdating()
             }
         }
     }

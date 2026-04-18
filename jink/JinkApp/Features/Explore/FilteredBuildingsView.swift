@@ -32,7 +32,7 @@ final class FilteredBuildingsViewModel {
                 data = try await SupabaseService.shared.buildingsClient
                     .from("buildings_full_merge_scanning")
                     .select("bin, building_name, address, geocoded_lat, geocoded_lng")
-                    .ilike(column, pattern: value)
+                    .ilike(column, pattern: "%\(value)%")
                     .not("building_name", operator: .is, value: AnyJSON.null)
                     .neq("building_name", value: "")
                     .neq("building_name", value: "0")
@@ -78,35 +78,14 @@ struct FilteredBuildingsView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                TerminalHeader(
-                    title: filter.field.uppercased(),
-                    count: vm.buildings.count,
-                    status: vm.isLoading ? "LOADING" : "SYNCED",
-                    backAction: { dismiss() }
-                )
-
-                // Subheader — filter value
-                HStack {
-                    Text(filter.value.uppercased())
-                        .font(.appMonoFootnote)
-                        .foregroundStyle(AppColors.accent)
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(Color(uiColor: .secondarySystemBackground))
-
+            Group {
                 if vm.isLoading {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.top, 40)
                 } else if vm.buildings.isEmpty {
-                    Text("No records found.")
-                        .font(.appCaption.monospaced())
+                    Text("No buildings found.")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.top, 40)
                 } else {
                     List(vm.buildings) { building in
                         NavigationLink(destination: BuildingInfoView(
@@ -131,7 +110,19 @@ struct FilteredBuildingsView: View {
                     .listStyle(.plain)
                 }
             }
-            .terminalHeaderScreenChrome()
+            .navigationTitle(filter.field)
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+                ToolbarItem(placement: .principal) {
+                    Text(filter.value)
+                        .font(.appCaption)
+                        .foregroundStyle(AppColors.accent)
+                        .lineLimit(1)
+                }
+            }
         }
         .task { await vm.load(field: filter.field, value: filter.value) }
     }

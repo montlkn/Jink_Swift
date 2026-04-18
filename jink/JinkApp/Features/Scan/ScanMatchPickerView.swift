@@ -128,12 +128,12 @@ struct ScanMatchPickerView: View {
             Spacer()
 
             if let confidence = match.confidence {
-                Text("\(Int(confidence * 100))%")
+                Text("\(Int(confidence))%")
                     .font(.appCaptionBold)
-                    .foregroundStyle(confidence >= 0.60 ? AppColors.accent : .secondary)
+                    .foregroundStyle(confidence >= 60.0 ? AppColors.accent : .secondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background((confidence >= 0.60 ? AppColors.accent : Color.secondary).opacity(0.12), in: Capsule())
+                    .background((confidence >= 60.0 ? AppColors.accent : Color.secondary).opacity(0.12), in: Capsule())
             }
 
             Image(systemName: "chevron.right")

@@ -129,6 +129,8 @@ struct WalkNavView: View {
         }, message: {
             Text(vm.errorMessage ?? "")
         })
+        .onAppear { locationService.startUpdating() }
+        .onDisappear { locationService.startLowPowerUpdating() }
     }
 
     private func refreshAppState() {

@@ -74,51 +74,48 @@ struct SimilarBuildingsView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                TerminalHeader(
-                    title: "SIMILAR_STRUCTURES",
-                    count: vm.buildings.count,
-                    status: "SYNCED",
-                    backAction: { dismiss() },
-                    rightView: { AnyView(Button("Done") { dismiss() }) }
-                )
-                
-                Group {
-                    if vm.isLoading {
-                        ProgressView()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if let error = vm.errorMessage {
-                        Text(error).foregroundStyle(.red)
-                    } else if vm.buildings.isEmpty {
-                        Text("No geometric matches detected.")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        List(vm.buildings) { building in
-                            NavigationLink(destination: BuildingInfoView(
-                                bin: building.bin,
-                                name: building.name ?? "",
-                                address: building.address ?? "",
-                                latitude: building.latitude,
-                                longitude: building.longitude
-                            )) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(building.name ?? "Unclassified Structure")
-                                        .font(.appHeadline)
-                                    if let address = building.address {
-                                        Text(address)
-                                            .font(.appSubheadline)
-                                            .foregroundStyle(.secondary)
-                                    }
+            Group {
+                if vm.isLoading {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let error = vm.errorMessage {
+                    Text(error).foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if vm.buildings.isEmpty {
+                    Text("No similar buildings found.")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(vm.buildings) { building in
+                        NavigationLink(destination: BuildingInfoView(
+                            bin: building.bin,
+                            name: building.name ?? "",
+                            address: building.address ?? "",
+                            latitude: building.latitude,
+                            longitude: building.longitude
+                        )) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(building.name ?? "Unclassified Structure")
+                                    .font(.appHeadline)
+                                if let address = building.address {
+                                    Text(address)
+                                        .font(.appSubheadline)
+                                        .foregroundStyle(.secondary)
                                 }
-                                .padding(.vertical, 4)
                             }
+                            .padding(.vertical, 4)
                         }
-                        .listStyle(.plain)
                     }
+                    .listStyle(.plain)
                 }
             }
-            .terminalHeaderScreenChrome()
+            .navigationTitle("Similar Structures")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
             .task {
                 await vm.loadSimilar(to: building)
             }

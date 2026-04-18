@@ -23,14 +23,13 @@ final class LocationService: NSObject {
     private let locationManager = CLLocationManager()
     private let motionManager = CMMotionManager()
     private var isUpdating = false
+    private var isHighPower = false
     private var isBackgrounded = false
     private var observers: [AnyCancellable] = []
 
     override init() {
         super.init()
         locationManager.delegate = self
-        locationManager.desiredAccuracy = kCLLocationAccuracyBest
-        locationManager.distanceFilter = 5
         setupBackgroundObservers()
     }
 
@@ -54,10 +53,14 @@ final class LocationService: NSObject {
             motionManager.stopAccelerometerUpdates()
             locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation // Keep high accuracy for walking track
         } else {
-            // Resume full fidelity
-            locationManager.desiredAccuracy = kCLLocationAccuracyBest
-            locationManager.startUpdatingHeading()
-            startAccelerometerIfNeeded()
+            // Resume sensors at the appropriate power level
+            if isHighPower {
+                locationManager.desiredAccuracy = kCLLocationAccuracyBest
+                locationManager.startUpdatingHeading()
+                startAccelerometerIfNeeded()
+            } else {
+                locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+            }
         }
     }
 
@@ -65,14 +68,28 @@ final class LocationService: NSObject {
         locationManager.requestWhenInUseAuthorization()
     }
 
+    /// Full-power mode: best-accuracy GPS + compass + accelerometer. Use during scan and active walk.
     func startUpdating() {
+        locationManager.desiredAccuracy = kCLLocationAccuracyBest
+        locationManager.distanceFilter = 5
         isUpdating = true
+        isHighPower = true
         locationManager.startUpdatingLocation()
-        
-        guard !isBackgrounded else { return } // Don't start heading/motion if already backgrounded
-        
+
+        guard !isBackgrounded else { return }
         locationManager.startUpdatingHeading()
         startAccelerometerIfNeeded()
+    }
+
+    /// Low-power mode: coarse GPS only, no compass, no accelerometer. Use during browse/explore.
+    func startLowPowerUpdating() {
+        locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        locationManager.distanceFilter = 30
+        isUpdating = true
+        isHighPower = false
+        locationManager.startUpdatingLocation()
+        locationManager.stopUpdatingHeading()
+        motionManager.stopAccelerometerUpdates()
     }
 
     private func startAccelerometerIfNeeded() {
@@ -133,7 +150,7 @@ extension LocationService: CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didChangeAuthorization status: CLAuthorizationStatus) {
         authorizationStatus = status
         if status == .authorizedWhenInUse || status == .authorizedAlways {
-            startUpdating()
+            startLowPowerUpdating()
         }
     }
 
