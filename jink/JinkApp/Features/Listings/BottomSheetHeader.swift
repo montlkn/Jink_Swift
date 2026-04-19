@@ -24,7 +24,7 @@ public struct BottomSheetHeader: View {
                 .fill(Color.secondary.opacity(0.4))
                 .frame(width: 36, height: 4)
                 .padding(.top, 8)
-                .padding(.bottom, 8)
+                .padding(.bottom, 16)
 
             HStack(spacing: 12) {
                 if showBackButton, let backAction {

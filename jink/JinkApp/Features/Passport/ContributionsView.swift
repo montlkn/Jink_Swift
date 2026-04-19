@@ -53,6 +53,7 @@ struct ContributionsView: View {
                 .listStyle(.plain)
             }
         }
+        .terminalHeaderScreenChrome()
         .sheet(item: $selectedContribution) { post in
             ContributionDetailSheet(post: post)
         }

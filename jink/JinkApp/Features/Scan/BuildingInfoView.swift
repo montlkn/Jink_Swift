@@ -16,6 +16,7 @@ struct BuildingInfoView: View {
     var scanPhoto: UIImage? = nil
     var scanId: String? = nil
     var confirmedBin: String? = nil
+    var asSheet: Bool = false
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -45,6 +46,11 @@ struct BuildingInfoView: View {
                                 Color.clear.preference(key: ScrollOffsetPreferenceKey.self, value: geo.frame(in: .global).minY)
                             }
                         )
+                        .overlay(alignment: .topTrailing) {
+                            if asSheet {
+                                sheetActionPill
+                            }
+                        }
 
                     if vm.isLoading {
                         ProgressView()
@@ -62,9 +68,11 @@ struct BuildingInfoView: View {
                 scrollOffset = value
             }
 
-            // Header fades in once carousel scrolls off screen
-            headerOverlay
-                .opacity(headerOpacity)
+            // Header fades in once carousel scrolls off screen (push-nav only)
+            if !asSheet {
+                headerOverlay
+                    .opacity(headerOpacity)
+            }
 
             // Photo save banner — shown when scan has a scanId (photo was uploaded to backend)
             if showPhotoBanner && !photoBannerDismissed {
@@ -103,6 +111,8 @@ struct BuildingInfoView: View {
         }
         .sheet(item: $showFilter) { filter in
             FilteredBuildingsView(filter: filter)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
         }
         .task {
             if let match = scanMatch { vm.loadFromMatch(match) }
@@ -121,6 +131,13 @@ struct BuildingInfoView: View {
                 }
             }()
             _ = await (loadTask, photoTask)
+            // If lat/lng weren't passed in (e.g. from passport/lists), derive
+            // Street View URL from the loaded building so the carousel has a
+            // fallback when R2 aerials are missing.
+            if vm.streetViewUrl == nil,
+               let lat = vm.building?.latitude, let lng = vm.building?.longitude {
+                vm.buildStreetViewUrl(latitude: lat, longitude: lng)
+            }
             await vm.fetchGrokNarrative()
             // Show photo banner if this is a scan with a backend scanId
             if fromScan, scanId != nil {
@@ -222,12 +239,16 @@ struct BuildingInfoView: View {
             ))
         }
         // Card 1b: user photo URL from DB (fromScan=false)
-        if !fromScan, let urlStr = vm.userPhotoUrl, let url = URL(string: urlStr) {
-            cards.append(AnyView(
-                CachedAsyncImage(url: url, contentMode: .fill)
-                    .frame(height: 380)
-                    .clipped()
-            ))
+        if !fromScan {
+            if let urlStr = vm.userPhotoUrl, let url = URL(string: urlStr) {
+                cards.append(AnyView(
+                    CachedAsyncImage(url: url, contentMode: .fill)
+                        .frame(height: 380)
+                        .clipped()
+                ))
+            } else if vm.isLoading {
+                cards.append(AnyView(imagePlaceholder))
+            }
         }
         // Card 2: Google Street View static image
         if let svUrl = vm.streetViewUrl, let url = URL(string: svUrl) {
@@ -236,6 +257,8 @@ struct BuildingInfoView: View {
                     .frame(height: 380)
                     .clipped()
             ))
+        } else if vm.isLoading {
+            cards.append(AnyView(imagePlaceholder))
         }
         // Card 3: R2 CDN → heroImageUrl → placeholder (always present)
         let currentBin = vm.building?.bin ?? bin
@@ -252,16 +275,11 @@ struct BuildingInfoView: View {
     }
 
     private var imagePlaceholder: some View {
-        Color.gray.opacity(0.15).frame(height: 380)
+        Color(.systemGray5).frame(height: 380)
             .overlay {
-                VStack(spacing: 8) {
-                    Image(systemName: "building.columns.fill")
-                        .font(.appNumericSM)
-                        .foregroundStyle(.secondary)
-                    Text("No image available")
-                        .font(.appCaption)
-                        .foregroundStyle(.secondary)
-                }
+                Image(systemName: "building.columns.fill")
+                    .font(.appNumericSM)
+                    .foregroundStyle(.tertiary)
             }
     }
 
@@ -385,6 +403,60 @@ struct BuildingInfoView: View {
         .padding(.top, UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .first?.windows.first?.safeAreaInsets.top ?? 56)
+    }
+
+    private var sheetActionPill: some View {
+        HStack(spacing: 4) {
+            Button(action: {
+                if let userId = appState.currentUser?.id.uuidString { vm.toggleLike(userId: userId, appState: appState) }
+            }) {
+                Image(systemName: vm.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    .font(.appSubheadline)
+                    .foregroundStyle(vm.isLiked ? AppColors.success : Color.primary)
+                    .frame(width: 40, height: 40)
+            }
+            .accessibilityLabel(vm.isLiked ? "Remove like" : "Like")
+
+            Button(action: {
+                if let userId = appState.currentUser?.id.uuidString { vm.toggleDislike(userId: userId, appState: appState) }
+            }) {
+                Image(systemName: vm.isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                    .font(.appSubheadline)
+                    .foregroundStyle(vm.isDisliked ? AppColors.error : Color.primary)
+                    .frame(width: 40, height: 40)
+            }
+            .accessibilityLabel(vm.isDisliked ? "Remove dislike" : "Dislike")
+
+            Button(action: { Task { await shareBuilding() } }) {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.appSubheadline)
+                    .foregroundStyle(Color.primary)
+                    .frame(width: 40, height: 40)
+            }
+            .accessibilityLabel("Share")
+
+            Menu {
+                Button(action: { showAddToList = true }) {
+                    Label("Save to List", systemImage: "list.bullet.below.rectangle")
+                }
+                Button(action: { showSimilar = true }) {
+                    Label("Find Similar Buildings", systemImage: "square.on.square")
+                }
+                Button(action: { openInMaps() }) {
+                    Label("Open in Maps", systemImage: "map")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.appBodyBold)
+                    .foregroundStyle(Color.primary)
+                    .frame(width: 40, height: 40)
+            }
+        }
+        .padding(.horizontal, 4)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
+        .padding(.trailing, 12)
+        .padding(.top, 12)
     }
 
     private func buildingContent(_ building: Building) -> some View {

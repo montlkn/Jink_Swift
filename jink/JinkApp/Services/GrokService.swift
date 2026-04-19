@@ -23,6 +23,26 @@ enum GrokService {
     "I can only speak to New York." Do not break character.
     """
 
+    static func fetchRAGContext(for name: String) async -> String? {
+        guard let encodedName = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://lucienmount--nyc-scan-api-fastapi-app.modal.run/rag/search?building_name=\(encodedName)&limit=3") else { return nil }
+        
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 10
+        
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let items = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return nil }
+            
+            let chunks = items.compactMap { $0["chunk_text"] as? String }
+            guard !chunks.isEmpty else { return nil }
+            return chunks.joined(separator: "\n---\n")
+        } catch {
+            return nil
+        }
+    }
+
     /// Generate a building narrative (non-streaming). Returns nil on failure.
     static func generateBuildingNarrative(for building: Building) async -> String? {
         guard !apiKey.isEmpty else { return nil }
@@ -37,7 +57,11 @@ enum GrokService {
         if let style = building.style { contextParts.append("Style: \(style)") }
         if let mat = building.materials { contextParts.append("Materials: \(mat)") }
         if let aesthetic = building.primaryAesthetic { contextParts.append("Primary aesthetic: \(aesthetic)") }
-        if let desc = building.description, !desc.isEmpty { contextParts.append("Source material: \(desc)") }
+        
+        if let ragContext = await fetchRAGContext(for: building.displayName) {
+            contextParts.append("Archival Landmark Context:\n\(ragContext)")
+        }
+        
         let context = contextParts.joined(separator: "\n")
 
         let messages: [[String: String]] = [

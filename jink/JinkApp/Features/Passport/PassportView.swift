@@ -106,10 +106,6 @@ struct PassportView: View {
                                         StatStripItem(icon: "camera.badge.plus", text: "\(vm.contributions.count) Contributions", color: .orange)
                                     }
                                     .buttonStyle(.plain)
-                                    NavigationLink(destination: TourSelectView()) {
-                                        StatStripItem(icon: "map.fill", text: "Tours", color: AppColors.accent)
-                                    }
-                                    .buttonStyle(.plain)
                                 }
                                 .padding(.horizontal)
                             }
@@ -385,7 +381,7 @@ struct ScannedBuildingsSheet: View {
             }
         }
         .sheet(item: $selectedBuilding) { building in
-            BuildingInfoView(bin: building.bin, name: building.displayName, address: building.address ?? "")
+            BuildingInfoView(bin: building.bin, name: building.displayName, address: building.address ?? "", asSheet: true)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
@@ -447,15 +443,18 @@ struct ScannedBuildingCard: View {
         let r2Pitch = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_40pitch.jpg")
         let r2Flat = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_0pitch.jpg")
         let userUrl: URL? = {
-            guard let urlStr = building.photoUrl,
-                  !urlStr.contains("/scans/") else { return nil }  // old broken upload path
+            guard let urlStr = building.photoUrl else { return nil }
             return URL(string: urlStr) ?? URL(string: urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
         }()
         let urls = [userUrl, r2Pitch, r2Flat].compactMap { $0 }
 
         return CachedFirstAvailableImage(urls: urls, contentMode: .fill) {
             Color(.systemGray5)
-                .overlay { ProgressView().scaleEffect(0.7) }
+                .overlay {
+                    Image(systemName: "building.columns")
+                        .font(.appBody)
+                        .foregroundStyle(.tertiary)
+                }
         }
         .frame(width: 64, height: 64)
         .clipShape(RoundedRectangle(cornerRadius: 10))

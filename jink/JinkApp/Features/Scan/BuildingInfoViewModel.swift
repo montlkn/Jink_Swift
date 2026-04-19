@@ -35,7 +35,7 @@ final class BuildingInfoViewModel {
             .execute()
             .value
         let url = rows?.first?.userPhotoUrl
-        await MainActor.run { self.userPhotoUrl = url?.contains("/scans/") == true ? nil : url }
+        await MainActor.run { self.userPhotoUrl = url }
     }
 
     func buildStreetViewUrl(latitude: Double, longitude: Double) {

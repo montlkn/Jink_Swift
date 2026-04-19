@@ -238,7 +238,7 @@ struct ListBuildingCard: View {
                     .execute()
                     .value
                 let url = rows?.first?.userPhotoUrl
-                userPhotoUrl = url?.contains("/scans/") == true ? nil : url
+                userPhotoUrl = url
             }
 
             VStack(alignment: .leading, spacing: 4) {

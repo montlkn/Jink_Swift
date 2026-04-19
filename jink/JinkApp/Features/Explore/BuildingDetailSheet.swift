@@ -320,7 +320,7 @@ struct BuildingDetailSheet: View {
             .execute()
             .value
         let url = rows?.first?.userPhotoUrl
-        userPhotoUrl = url?.contains("/scans/") == true ? nil : url
+        userPhotoUrl = url
     }
 
     private func checkSavedState() {

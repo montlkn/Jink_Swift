@@ -29,10 +29,18 @@ final class FilteredBuildingsViewModel {
                     .limit(100)
                     .execute()
             } else {
+                // Normalise value: lowercase, trim, and for multi-valued fields
+                // (e.g. materials "Brick, Stone") match the first token so we find
+                // rows where the token is one of many. Wrap in %…% so the match
+                // tolerates trailing qualifiers ("Neo-Renaissance Revival").
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                let firstToken = trimmed.split(separator: ",").first.map(String.init) ?? trimmed
+                let needle = firstToken.trimmingCharacters(in: .whitespaces).lowercased()
+                let pattern = "%\(needle)%"
                 data = try await SupabaseService.shared.buildingsClient
                     .from("buildings_full_merge_scanning")
                     .select("bin, building_name, address, geocoded_lat, geocoded_lng")
-                    .ilike(column, pattern: value)
+                    .ilike(column, pattern: pattern)
                     .not("building_name", operator: .is, value: AnyJSON.null)
                     .neq("building_name", value: "")
                     .neq("building_name", value: "0")
@@ -79,23 +87,11 @@ struct FilteredBuildingsView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                TerminalHeader(
+                BottomSheetHeader(
                     title: filter.field.uppercased(),
-                    count: vm.buildings.count,
-                    status: vm.isLoading ? "LOADING" : "SYNCED",
-                    backAction: { dismiss() }
+                    subtitle: filter.value.uppercased(),
+                    showBackButton: false
                 )
-
-                // Subheader — filter value
-                HStack {
-                    Text(filter.value.uppercased())
-                        .font(.appMonoFootnote)
-                        .foregroundStyle(AppColors.accent)
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(Color(uiColor: .secondarySystemBackground))
 
                 if vm.isLoading {
                     ProgressView()
