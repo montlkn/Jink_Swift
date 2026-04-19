@@ -12,15 +12,18 @@ Usage:
     python3 scripts/audit_featured_buildings.py
 """
 
+import os
 import requests
 import json
 import csv
 import sys
 from typing import Optional
 
-# ── Supabase buildings DB
-SUPABASE_URL = "https://cglsuoymdcchrxyzofjb.supabase.co"
-SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNnbHN1b3ltZGNjaHJ4eXpvZmpiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTk2NzYyNTIsImV4cCI6MjA3NTI1MjI1Mn0.4GqCKT3fe8HTDTx_O5BTYe7m4TXOWgKYkAdmZfl4jG0"
+# ── Supabase buildings DB (read from env — see jink/Secrets.xcconfig)
+SUPABASE_URL = os.environ.get("BUILDINGS_SUPABASE_URL", "")
+SUPABASE_KEY = os.environ.get("BUILDINGS_SUPABASE_ANON_KEY", "")
+if not SUPABASE_URL or not SUPABASE_KEY:
+    sys.exit("Set BUILDINGS_SUPABASE_URL and BUILDINGS_SUPABASE_ANON_KEY env vars.")
 
 HEADERS = {
     "apikey": SUPABASE_KEY,

@@ -14,11 +14,14 @@ Requires: pip install requests
 import requests
 import json
 import os
+import sys
 import math
 from urllib.parse import urljoin, urlparse, parse_qs, urlencode, urlunparse
 
 # ── Config ────────────────────────────────────────────────────────────────────
-API_KEY    = "AIzaSyCCri80SeKCHJOL2ERRgF_GrcvXJLx5zHc"
+API_KEY    = os.environ.get("GOOGLE_MAP_TILES_API_KEY", "")
+if not API_KEY:
+    sys.exit("Set GOOGLE_MAP_TILES_API_KEY env var.")
 ROOT_URL   = "https://tile.googleapis.com/v1/3dtiles/root.json"
 
 # Target: 82-92 Beaver Street — The Cocoa Exchange Building, FiDi NYC
