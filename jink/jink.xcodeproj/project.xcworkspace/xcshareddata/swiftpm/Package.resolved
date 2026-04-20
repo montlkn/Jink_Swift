@@ -2,33 +2,6 @@
   "originHash" : "3664bf8dc0786469947cbb3dc06ce9da52eab06dd692bee88641402a11512167",
   "pins" : [
     {
-      "identity" : "mapbox-common-ios",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/mapbox/mapbox-common-ios.git",
-      "state" : {
-        "revision" : "2bd7654fb02d8d33fc37b09a871c3593bbab3039",
-        "version" : "24.20.0-SNAPSHOT-02-20--04-56.git-0fcfdcc"
-      }
-    },
-    {
-      "identity" : "mapbox-core-maps-ios",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/mapbox/mapbox-core-maps-ios.git",
-      "state" : {
-        "revision" : "102ffc2d50dea9d843fcc491f33f1eec1feeba7a",
-        "version" : "11.20.0-SNAPSHOT-02-20--04-56.git-0fcfdcc"
-      }
-    },
-    {
-      "identity" : "mapbox-maps-ios",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/mapbox/mapbox-maps-ios",
-      "state" : {
-        "branch" : "main",
-        "revision" : "67d68ac09e384bc808cba1af298f0ff079fe3822"
-      }
-    },
-    {
       "identity" : "supabase-swift",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/supabase/supabase-swift",
@@ -80,15 +53,6 @@
       "state" : {
         "revision" : "45eb0224913ea070ec4fba17291b9e7ecf4749ca",
         "version" : "1.5.1"
-      }
-    },
-    {
-      "identity" : "turf-swift",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/mapbox/turf-swift.git",
-      "state" : {
-        "revision" : "bf840e6b9529d105687840fe2c9dcd74197d46d1",
-        "version" : "4.0.0"
       }
     },
     {

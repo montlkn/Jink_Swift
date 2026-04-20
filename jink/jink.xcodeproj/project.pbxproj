@@ -22,7 +22,6 @@
 		4769EBFFB47EC73B2950D75E /* WalkGlassCompass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D3467F162102267EEF5E11B /* WalkGlassCompass.swift */; };
 		4CEF2790D14087591A9FBC02 /* BuildingInfoViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A4098B6BFFB7DBD2FB75CE /* BuildingInfoViewModel.swift */; };
 		4D32B44B296FF890E3D94AFA /* ARKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A6F7682737484F42D31BA903 /* ARKit.framework */; };
-		552C5CAF2F4D500B00F48FA7 /* MapboxMaps in Frameworks */ = {isa = PBXBuildFile; productRef = 552C5CAE2F4D500B00F48FA7 /* MapboxMaps */; };
 		552C5CB22F4D50CD00F48FA7 /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 552C5CB12F4D50CD00F48FA7 /* Supabase */; };
 		5592A82A2F4D4ADF006AD44E /* ScanViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A8152F4D4ADF006AD44E /* ScanViewModel.swift */; };
 		5592A82B2F4D4ADF006AD44E /* AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A80D2F4D4ADF006AD44E /* AuthView.swift */; };
@@ -310,7 +309,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				552C5CB22F4D50CD00F48FA7 /* Supabase in Frameworks */,
-				552C5CAF2F4D500B00F48FA7 /* MapboxMaps in Frameworks */,
 				4D32B44B296FF890E3D94AFA /* ARKit.framework in Frameworks */,
 				F314018BC69FF87356C7076A /* SceneKit.framework in Frameworks */,
 			);
@@ -684,7 +682,6 @@
 			);
 			name = jink;
 			packageProductDependencies = (
-				552C5CAE2F4D500B00F48FA7 /* MapboxMaps */,
 				552C5CB12F4D50CD00F48FA7 /* Supabase */,
 			);
 			productName = jink;
@@ -739,7 +736,6 @@
 			mainGroup = 5592A7EE2F4D493D006AD44E;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				5592A8062F4D49E3006AD44E /* XCRemoteSwiftPackageReference "mapbox-maps-ios" */,
 				552C5CB02F4D50C300F48FA7 /* XCRemoteSwiftPackageReference "supabase-swift" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -1184,22 +1180,9 @@
 				minimumVersion = 2.5.1;
 			};
 		};
-		5592A8062F4D49E3006AD44E /* XCRemoteSwiftPackageReference "mapbox-maps-ios" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/mapbox/mapbox-maps-ios";
-			requirement = {
-				branch = main;
-				kind = branch;
-			};
-		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		552C5CAE2F4D500B00F48FA7 /* MapboxMaps */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 5592A8062F4D49E3006AD44E /* XCRemoteSwiftPackageReference "mapbox-maps-ios" */;
-			productName = MapboxMaps;
-		};
 		552C5CB12F4D50CD00F48FA7 /* Supabase */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 552C5CB02F4D50C300F48FA7 /* XCRemoteSwiftPackageReference "supabase-swift" */;

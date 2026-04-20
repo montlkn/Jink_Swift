@@ -4,7 +4,6 @@
 //
 // Dependencies to add:
 //   • https://github.com/supabase/supabase-swift  — Up to Next Major 2.0.0
-//   • https://github.com/mapbox/mapbox-maps-ios   — Up to Next Major 11.0.0
 
 import PackageDescription
 
@@ -13,14 +12,12 @@ let package = Package(
     platforms: [.iOS(.v17)],
     dependencies: [
         .package(url: "https://github.com/supabase/supabase-swift", from: "2.0.0"),
-        .package(url: "https://github.com/mapbox/mapbox-maps-ios", from: "11.0.0"),
     ],
     targets: [
         .target(
             name: "JinkApp",
             dependencies: [
                 .product(name: "Supabase", package: "supabase-swift"),
-                .product(name: "MapboxMaps", package: "mapbox-maps-ios"),
             ]
         ),
     ]
