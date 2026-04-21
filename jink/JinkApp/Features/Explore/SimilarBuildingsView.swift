@@ -74,50 +74,72 @@ struct SimilarBuildingsView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if vm.isLoading {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let error = vm.errorMessage {
-                    Text(error).foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if vm.buildings.isEmpty {
-                    Text("No similar buildings found.")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    List(vm.buildings) { building in
-                        NavigationLink(destination: BuildingInfoView(
-                            bin: building.bin,
-                            name: building.name ?? "",
-                            address: building.address ?? "",
-                            latitude: building.latitude,
-                            longitude: building.longitude
-                        )) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(building.name ?? "Unclassified Structure")
-                                    .font(.appHeadline)
-                                if let address = building.address {
-                                    Text(address)
-                                        .font(.appSubheadline)
-                                        .foregroundStyle(.secondary)
+            ZStack(alignment: .top) {
+                Group {
+                    if vm.isLoading {
+                        ProgressView()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if let error = vm.errorMessage {
+                        Text(error).foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if vm.buildings.isEmpty {
+                        Text("No similar buildings found.")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        List(vm.buildings) { building in
+                            NavigationLink(destination: BuildingInfoView(
+                                bin: building.bin,
+                                name: building.name ?? "",
+                                address: building.address ?? "",
+                                latitude: building.latitude,
+                                longitude: building.longitude
+                            )) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(building.name ?? "Unclassified Structure")
+                                        .font(.appHeadline)
+                                    if let address = building.address {
+                                        Text(address)
+                                            .font(.appSubheadline)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
+                                .padding(.vertical, 4)
                             }
-                            .padding(.vertical, 4)
                         }
+                        .listStyle(.plain)
                     }
-                    .listStyle(.plain)
                 }
-            }
-            .navigationTitle("Similar Structures")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                .navigationBarHidden(true)
+                .task {
+                    await vm.loadSimilar(to: building)
                 }
-            }
-            .task {
-                await vm.loadSimilar(to: building)
+
+                // Pill header
+                HStack {
+                    Button(action: { dismiss() }) {
+                        Image(systemName: "chevron.left")
+                            .font(.appBodyBold)
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.regularMaterial, in: Capsule())
+                    }
+                    .accessibilityLabel("Back")
+
+                    Spacer()
+
+                    Text("SIMILAR STRUCTURES")
+                        .font(.appMonospacedCaption(size: 11, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, (UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }
+                    .first?.windows.first?.safeAreaInsets.top ?? 56) + 4)
             }
         }
     }

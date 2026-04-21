@@ -23,6 +23,38 @@ enum GrokService {
     "I can only speak to New York." Do not break character.
     """
 
+    // MARK: - Raw Generation (for callers that supply their own prompt)
+
+    static func generate(prompt: String, maxTokens: Int = 300, temperature: Double = 0.1) async -> String? {
+        guard !apiKey.isEmpty else { return nil }
+        guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 20
+        let body: [String: Any] = [
+            "model": "grok-3-mini",
+            "messages": [["role": "user", "content": prompt]],
+            "max_tokens": maxTokens,
+            "temperature": temperature
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+        req.httpBody = data
+        do {
+            let (res, _) = try await URLSession.shared.data(for: req)
+            if let json = try? JSONSerialization.jsonObject(with: res) as? [String: Any],
+               let choices = json["choices"] as? [[String: Any]],
+               let message = choices.first?["message"] as? [String: Any],
+               let text = message["content"] as? String {
+                return text.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        } catch { print("[GrokService] \(error)") }
+        return nil
+    }
+
+    // MARK: - Building Narratives
+
     /// Generate a building narrative (non-streaming). Returns nil on failure.
     static func generateBuildingNarrative(for building: Building) async -> String? {
         guard !apiKey.isEmpty else { return nil }

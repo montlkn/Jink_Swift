@@ -13,6 +13,7 @@
 		0E920807927094FD8D096A3C /* ArchetypeCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14B368B2F574E69799F0CE89 /* ArchetypeCards.swift */; };
 		12CF9F4D9A7EE003C7CC9DDA /* WorkSans-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = DCF6AE473C5B4C5B5EC9A472 /* WorkSans-Italic.ttf */; };
 		13BAE712B6B3ED1C5BA635E4 /* ExploreHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317F8498BF4E7FD1EF2F9C8 /* ExploreHelpers.swift */; };
+		SQI001001SQI001001SQI001 /* SearchQueryInterpreter.swift in Sources */ = {isa = PBXBuildFile; fileRef = SQI002002SQI002002SQI002 /* SearchQueryInterpreter.swift */; };
 		1436001803F3F6B793A2E24C /* AppleMapsDirectionsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D451A0F1FEBA4649B56ABF08 /* AppleMapsDirectionsService.swift */; };
 		144B1EBF8A8D4AE5F9E2B099 /* WalkARProximityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19C74FDFCD4B0DCC1EB56075 /* WalkARProximityView.swift */; };
 		15EDB6EAC352AD3DBCDCC97F /* WalkStopInsightsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7D63DCECBADFE5F0989092E /* WalkStopInsightsView.swift */; };
@@ -66,6 +67,7 @@
 		7DE4931484D8A350386A8CF0 /* CheckpointCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55CD72D1CA7D3B23946CCCA8 /* CheckpointCard.swift */; };
 		8BC62AE20C164941B340D78E /* PlaquePin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B489FD96BC042F1840456F0 /* PlaquePin.swift */; };
 		907CB0093BCD4F18B8879259 /* ScanMatchPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300B993FF5C144C78771909F /* ScanMatchPickerView.swift */; };
+		A34A564CF72049FCB4F6F572 /* WrongBuildingPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACF54F34DAF5460C8393A089 /* WrongBuildingPickerView.swift */; };
 		96DDCE7ACAE2497FBE9B5FB0 /* GyroParallaxHeroView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE32846B67614A8FB3975816 /* GyroParallaxHeroView.swift */; };
 		96FAC4A22B88415EA1D5154A /* VintageStampCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D520B2B31EE242C6A7F8D16B /* VintageStampCard.swift */; };
 		972CCA7187F8420226F27FD7 /* SavedConversationDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B70D4F93859453E50FAE8F1 /* SavedConversationDetailView.swift */; };
@@ -190,6 +192,7 @@
 		22D7A6AD7692159F18C1D2E2 /* NotFoundView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundView.swift; sourceTree = "<group>"; };
 		2A85AC39E9824D7AA6FDF993 /* PerforatedStampShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerforatedStampShape.swift; sourceTree = "<group>"; };
 		300B993FF5C144C78771909F /* ScanMatchPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanMatchPickerView.swift; sourceTree = "<group>"; };
+		ACF54F34DAF5460C8393A089 /* WrongBuildingPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WrongBuildingPickerView.swift; sourceTree = "<group>"; };
 		30A4098B6BFFB7DBD2FB75CE /* BuildingInfoViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingInfoViewModel.swift; sourceTree = "<group>"; };
 		3213B808478F9B2F3B0DB040 /* AboutCheckpointSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AboutCheckpointSheet.swift; sourceTree = "<group>"; };
 		34B11A5F1549A516E0871F62 /* NotFoundViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundViewModel.swift; sourceTree = "<group>"; };
@@ -260,6 +263,7 @@
 		75A43B5D56BA174B6C3BBE64 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		7D3467F162102267EEF5E11B /* WalkGlassCompass.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkGlassCompass.swift; sourceTree = "<group>"; };
 		8317F8498BF4E7FD1EF2F9C8 /* ExploreHelpers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExploreHelpers.swift; sourceTree = "<group>"; };
+		SQI002002SQI002002SQI002 /* SearchQueryInterpreter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SearchQueryInterpreter.swift; sourceTree = "<group>"; };
 		83EAB6AC7F5EAA9D3172CABF /* NotFoundViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundViewModel.swift; sourceTree = "<group>"; };
 		87036F65707A85575C3DD58E /* BuildingDetailSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingDetailSheet.swift; sourceTree = "<group>"; };
 		882868F05CE15E3B69B045D7 /* ImmersiveScanOverlayView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ImmersiveScanOverlayView.swift; sourceTree = "<group>"; };
@@ -547,6 +551,7 @@
 				59753354450AEAB0807A3215 /* BuildingAddToListSheet.swift */,
 				882868F05CE15E3B69B045D7 /* ImmersiveScanOverlayView.swift */,
 				300B993FF5C144C78771909F /* ScanMatchPickerView.swift */,
+				ACF54F34DAF5460C8393A089 /* WrongBuildingPickerView.swift */,
 			);
 			path = Scan;
 			sourceTree = "<group>";
@@ -774,6 +779,7 @@
 				93F5CF53DDAE765A86EEEAC7 /* SimilarBuildingsView.swift */,
 				FB001002FB001002FB001002 /* FilteredBuildingsView.swift */,
 				8317F8498BF4E7FD1EF2F9C8 /* ExploreHelpers.swift */,
+				SQI002002SQI002002SQI002 /* SearchQueryInterpreter.swift */,
 				B40F597144848943C730AF87 /* ExploreSearchResultsView.swift */,
 				87036F65707A85575C3DD58E /* BuildingDetailSheet.swift */,
 				50EAD2805FAAC1E77677FE7D /* ArchivalPhotoSection.swift */,
@@ -1003,6 +1009,7 @@
 				FB001001FB001001FB001001 /* FilteredBuildingsView.swift in Sources */,
 				DDDC2955FB27F636CF6E701B /* TourARView.swift in Sources */,
 				13BAE712B6B3ED1C5BA635E4 /* ExploreHelpers.swift in Sources */,
+				SQI001001SQI001001SQI001 /* SearchQueryInterpreter.swift in Sources */,
 				2DB996DEABCA63E3254A5822 /* ExploreSearchResultsView.swift in Sources */,
 				0367253611E5820683D1E126 /* BuildingDetailSheet.swift in Sources */,
 				D8212746CEC34CDAB9E99772 /* ArchivalPhotoSection.swift in Sources */,
@@ -1013,6 +1020,7 @@
 				1436001803F3F6B793A2E24C /* AppleMapsDirectionsService.swift in Sources */,
 				4CEF2790D14087591A9FBC02 /* BuildingInfoViewModel.swift in Sources */,
 				907CB0093BCD4F18B8879259 /* ScanMatchPickerView.swift in Sources */,
+				A34A564CF72049FCB4F6F572 /* WrongBuildingPickerView.swift in Sources */,
 				B79B288B25EF1A731E68D87E /* BuildingAddToListSheet.swift in Sources */,
 				BFCA011A7810349AC8C0438F /* ArchetypeDetailSheet.swift in Sources */,
 				2C00F5B39E029648765AEA27 /* ArchetypeInfo.swift in Sources */,
@@ -1210,6 +1218,7 @@
 				INFOPLIST_KEY_NSCameraUsageDescription = "Jink uses your camera to identify buildings.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Jink uses your location to find nearby buildings and guide your walks.";
 				INFOPLIST_KEY_NSMotionUsageDescription = "Jink uses your device motion to improve building identification accuracy.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Jink uses your photo library to share community finds.";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -1249,6 +1258,7 @@
 				INFOPLIST_KEY_NSCameraUsageDescription = "Jink uses your camera to identify buildings.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Jink uses your location to find nearby buildings and guide your walks.";
 				INFOPLIST_KEY_NSMotionUsageDescription = "Jink uses your device motion to improve building identification accuracy.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Jink uses your photo library to share community finds.";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

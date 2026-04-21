@@ -4,6 +4,7 @@ import SwiftUI
 import AVFoundation
 import UIKit
 import CoreLocation
+import MapKit
 
 struct ScanView: View {
     @Environment(AppState.self) private var appState
@@ -187,7 +188,9 @@ struct ScanView: View {
                             scanMatch: match,
                             scanPhoto: vm.scanPhoto,
                             scanId: vm.scanResult?.scanId,
-                            confirmedBin: match.bin
+                            confirmedBin: match.bin,
+                            detectedPOI: vm.detectedPOI,
+                            allScanMatches: vm.scanResult?.matches ?? []
                         )
                     }
                 }
@@ -319,6 +322,95 @@ struct ScanView: View {
     }
 }
 
+// MARK: - Combined Place Searcher
+
+struct PlaceResult: Hashable {
+    let title: String
+    let subtitle: String
+}
+
+@Observable
+final class PlaceSearcher: NSObject, MKLocalSearchCompleterDelegate {
+    var query = "" {
+        didSet {
+            let q = query.trimmingCharacters(in: .whitespaces)
+            completer.queryFragment = q
+            if q.isEmpty {
+                dbResults = []
+            } else {
+                searchDB(q)
+            }
+        }
+    }
+    
+    var results: [PlaceResult] {
+        var merged = dbResults
+        // Filter out MapKit results that roughly match DB results by title
+        let mapKitConverted = mapKitResults.map { PlaceResult(title: $0.title, subtitle: $0.subtitle) }
+        for mk in mapKitConverted {
+            if !merged.contains(where: { $0.title.lowercased() == mk.title.lowercased() }) {
+                merged.append(mk)
+            }
+        }
+        return merged
+    }
+
+    private var completer = MKLocalSearchCompleter()
+    private var mapKitResults: [MKLocalSearchCompletion] = []
+    private var dbResults: [PlaceResult] = []
+    private var searchTask: Task<Void, Never>? = nil
+
+    override init() {
+        super.init()
+        completer.delegate = self
+        completer.resultTypes = .pointOfInterest
+    }
+    
+    func setRegion(latitude: Double, longitude: Double) {
+        completer.region = MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
+            latitudinalMeters: 500, longitudinalMeters: 500
+        )
+    }
+
+    func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
+        self.mapKitResults = completer.results
+    }
+    
+    private func searchDB(_ q: String) {
+        searchTask?.cancel()
+        searchTask = Task {
+            try? await Task.sleep(nanoseconds: 300_000_000) // debounce
+            if Task.isCancelled { return }
+            let p = "%\(q)%"
+            struct SimpleBuilding: Decodable {
+                let building_name: String?
+                let address: String?
+            }
+            if let rows: [SimpleBuilding] = try? await SupabaseService.shared.buildingsClient
+                .from("buildings_full_merge_scanning")
+                .select("building_name, address")
+                .or("building_name.ilike.\(p),address.ilike.\(p)")
+                .limit(10)
+                .execute().value {
+                
+                let mapped = rows.compactMap { row -> PlaceResult? in
+                    let name = row.building_name ?? row.address ?? ""
+                    guard !name.isEmpty else { return nil }
+                    let subtitle = row.building_name != nil ? (row.address ?? "Jink Database") : "Jink Database"
+                    return PlaceResult(title: name, subtitle: subtitle)
+                }
+                
+                await MainActor.run {
+                    if !Task.isCancelled {
+                        self.dbResults = mapped
+                    }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Community Post Compose Sheet
 struct CommunityPostSheet: View {
     let image: UIImage
@@ -327,86 +419,149 @@ struct CommunityPostSheet: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     @State private var caption: String = ""
+    @State private var placeName: String = ""
     @State private var isSubmitting = false
     @State private var errorMessage: String? = nil
+    @State private var imageExpanded = false
+    
+    @State private var placeSearcher = PlaceSearcher()
+    @State private var showCompletions = false
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                TerminalHeader(
-                    title: "COMMUNITY_POST",
-                    status: "SYNCED",
-                    backAction: { dismiss() }
-                )
-                
-                ScrollView {
-                    VStack(spacing: 20) {
-                        // Preview image
-                        Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(height: 200)
-                    .clipped()
-                    .cornerRadius(12)
+        VStack(spacing: 0) {
+            TerminalHeader(
+                title: "COMMUNITY_POST",
+                status: "SYNCED",
+                backAction: { dismiss() }
+            )
+
+            ScrollView {
+                VStack(spacing: 20) {
+                    // Preview image — tap to expand
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(height: 200)
+                        .clipped()
+                        .cornerRadius(12)
+                        .padding(.horizontal)
+                        .onTapGesture { imageExpanded = true }
+
+                    // Place name field (Searchable)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Place name")
+                            .font(.appHeadline)
+                        TextField("Search nearby places...", text: $placeName)
+                            .textFieldStyle(.roundedBorder)
+                            .submitLabel(.next)
+                            .onChange(of: placeName) { _, newValue in
+                                placeSearcher.query = newValue
+                                showCompletions = !newValue.isEmpty
+                            }
+
+                        if showCompletions && !placeSearcher.results.isEmpty {
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    ForEach(placeSearcher.results, id: \.self) { result in
+                                        Button {
+                                            placeName = result.title
+                                            showCompletions = false
+                                        } label: {
+                                            VStack(alignment: .leading) {
+                                                Text(result.title)
+                                                    .foregroundStyle(.primary)
+                                                if !result.subtitle.isEmpty {
+                                                    Text(result.subtitle)
+                                                        .font(.appCaption)
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                            }
+                                            .padding(.vertical, 8)
+                                            .padding(.horizontal, 12)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                        Divider()
+                                    }
+                                }
+                            }
+                            .frame(maxHeight: 150)
+                            .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.2), lineWidth: 1))
+                        }
+                    }
                     .padding(.horizontal)
 
-                // Caption field
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("What did you find?")
-                        .font(.appHeadline)
-                    TextField("An interesting detail, a memory, a hidden gem...", text: $caption)
-                        .submitLabel(.send)
-                        .onSubmit {
-                            if !caption.trimmingCharacters(in: .whitespaces).isEmpty && !isSubmitting {
-                                submitPost()
+                    // Caption field
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("What did you find?")
+                            .font(.appHeadline)
+                        TextField("An interesting detail, a memory, a hidden gem...", text: $caption)
+                            .submitLabel(.send)
+                            .onSubmit {
+                                if !caption.trimmingCharacters(in: .whitespaces).isEmpty && !isSubmitting {
+                                    submitPost()
+                                }
                             }
-                        }
-                        .textFieldStyle(.roundedBorder)
-                }
-                .padding(.horizontal)
-
-                // Location indicator
-                HStack(spacing: 6) {
-                    Image(systemName: "location.fill")
-                        .font(.appCaption)
-                        .foregroundStyle(AppColors.accent)
-                    Text(String(format: "%.4f, %.4f", latitude, longitude))
-                        .font(.appCaption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal)
-
-                if let err = errorMessage {
-                    Text(err)
-                        .font(.appCaption)
-                        .foregroundStyle(.red)
-                        .padding(.horizontal)
-                }
-
-                Spacer()
-
-                Button(action: submitPost) {
-                    HStack {
-                        if isSubmitting {
-                            ProgressView()
-                                .tint(.white)
-                        }
-                        Text(isSubmitting ? "Posting..." : "Post to Community")
-                            .fontWeight(.semibold)
+                            .textFieldStyle(.roundedBorder)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(caption.trimmingCharacters(in: .whitespaces).isEmpty ? Color.gray : AppColors.accent)
-                    .foregroundStyle(.white)
-                    .cornerRadius(12)
-                }
-                .disabled(caption.trimmingCharacters(in: .whitespaces).isEmpty || isSubmitting)
-                .padding(.horizontal)
-                .padding(.bottom, 20)
+                    .padding(.horizontal)
+
+                    // Location indicator
+                    HStack(spacing: 6) {
+                        Image(systemName: "location.fill")
+                            .font(.appCaption)
+                            .foregroundStyle(AppColors.accent)
+                        Text(String(format: "%.4f, %.4f", latitude, longitude))
+                            .font(.appCaption)
+                            .foregroundStyle(.secondary)
                     }
+                    .padding(.horizontal)
+
+                    if let err = errorMessage {
+                        Text(err)
+                            .font(.appCaption)
+                            .foregroundStyle(.red)
+                            .padding(.horizontal)
+                    }
+
+                    Spacer()
+
+                    Button(action: submitPost) {
+                        HStack {
+                            if isSubmitting { ProgressView().tint(.white) }
+                            Text(isSubmitting ? "Posting..." : "Post to Community")
+                                .fontWeight(.semibold)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(caption.trimmingCharacters(in: .whitespaces).isEmpty ? Color.gray : AppColors.accent)
+                        .foregroundStyle(.white)
+                        .cornerRadius(12)
+                    }
+                    .disabled(caption.trimmingCharacters(in: .whitespaces).isEmpty || isSubmitting)
+                    .padding(.horizontal)
+                    .padding(.bottom, 20)
                 }
             }
-            .terminalHeaderScreenChrome()
+        }
+        .background(Color(.systemBackground))
+        .terminalHeaderScreenChrome()
+        .fullScreenCover(isPresented: $imageExpanded) {
+            FullScreenImageViewer(image: Image(uiImage: image), onDismiss: { imageExpanded = false })
+        }
+        .onAppear {
+            placeSearcher.setRegion(latitude: latitude, longitude: longitude)
+            Task {
+                let loc = CLLocation(latitude: latitude, longitude: longitude)
+                guard let placemark = try? await CLGeocoder().reverseGeocodeLocation(loc).first else { return }
+                let street = [placemark.subThoroughfare, placemark.thoroughfare].compactMap { $0 }.joined(separator: " ")
+                let resolved = placemark.name.flatMap { $0.isEmpty ? nil : $0 }
+                    ?? (street.isEmpty ? nil : street)
+                    ?? placemark.locality
+                if let resolved, placeName.isEmpty {
+                    placeName = resolved
+                }
+            }
         }
     }
 
@@ -420,16 +575,40 @@ struct CommunityPostSheet: View {
         Task {
             do {
                 try await CommunityPostService.shared.submitPost(
+                    userId: appState.currentUser!.id.uuidString,
                     imageData: imageData,
                     caption: caption.trimmingCharacters(in: .whitespaces),
                     latitude: latitude,
-                    longitude: longitude
+                    longitude: longitude,
+                    placeName: placeName.trimmingCharacters(in: .whitespaces)
                 )
                 PostHogService.shared.capture("community_post_submitted")
                 dismiss()
             } catch {
                 errorMessage = "Failed to post: \(error.localizedDescription)"
                 isSubmitting = false
+            }
+        }
+    }
+}
+
+// MARK: - Full Screen Image Viewer
+struct FullScreenImageViewer: View {
+    let image: Image
+    let onDismiss: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            image
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 28))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(20)
             }
         }
     }
@@ -515,15 +694,70 @@ final class CameraUIView: UIView {
 
         session.addInput(input)
         currentInput = input
+
+        // Configure continuous auto-focus and auto-exposure
+        if input.device.isFocusModeSupported(.continuousAutoFocus) {
+            let device = input.device
+            try? device.lockForConfiguration()
+            device.focusMode = .continuousAutoFocus
+            if device.isExposureModeSupported(.continuousAutoExposure) {
+                device.exposureMode = .continuousAutoExposure
+            }
+            device.unlockForConfiguration()
+        }
+
         if session.canAddOutput(photoOutput) { session.addOutput(photoOutput) }
+
+        // Enable video stabilization on the connection
+        if let connection = photoOutput.connection(with: .video),
+           connection.isVideoStabilizationSupported {
+            connection.preferredVideoStabilizationMode = .auto
+        }
 
         previewLayer = AVCaptureVideoPreviewLayer(session: session)
         previewLayer.videoGravity = .resizeAspectFill
         layer.addSublayer(previewLayer)
 
+        // Tap-to-focus gesture
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleFocusTap(_:)))
+        addGestureRecognizer(tap)
+
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             self?.session.startRunning()
         }
+    }
+
+    @objc private func handleFocusTap(_ gesture: UITapGestureRecognizer) {
+        let point = gesture.location(in: self)
+        let cameraPoint = previewLayer.captureDevicePointConverted(fromLayerPoint: point)
+        guard let device = currentInput?.device else { return }
+        try? device.lockForConfiguration()
+        if device.isFocusPointOfInterestSupported && device.isFocusModeSupported(.autoFocus) {
+            device.focusPointOfInterest = cameraPoint
+            device.focusMode = .autoFocus
+        }
+        if device.isExposurePointOfInterestSupported && device.isExposureModeSupported(.autoExpose) {
+            device.exposurePointOfInterest = cameraPoint
+            device.exposureMode = .autoExpose
+        }
+        device.unlockForConfiguration()
+        showFocusIndicator(at: point)
+    }
+
+    private func showFocusIndicator(at point: CGPoint) {
+        let size: CGFloat = 70
+        let focusView = UIView(frame: CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size))
+        focusView.layer.borderColor = UIColor.yellow.cgColor
+        focusView.layer.borderWidth = 1.5
+        focusView.backgroundColor = .clear
+        addSubview(focusView)
+        UIView.animate(withDuration: 0.1, animations: {
+            focusView.transform = CGAffineTransform(scaleX: 0.85, y: 0.85)
+        }, completion: { _ in
+            UIView.animate(withDuration: 0.6, delay: 0.5, options: [], animations: {
+                focusView.alpha = 0
+            }, completion: { _ in focusView.removeFromSuperview() })
+        })
     }
 
     override func layoutSubviews() {

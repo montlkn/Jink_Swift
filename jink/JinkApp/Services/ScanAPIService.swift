@@ -94,7 +94,8 @@ struct ScanAPIResponse: Decodable {
     }
 }
 
-struct ScanMatch: Decodable, Equatable {
+struct ScanMatch: Decodable, Equatable, Identifiable, Hashable {
+    var id: String { bin }
     let bin: String
     let bbl: String?
     let name: String?
@@ -284,14 +285,20 @@ final class ScanAPIService {
 
         request.httpBody = body
 
+        let t0 = Date()
+        print("[ScanAPI] ▶ POST \(imageData.count / 1024)KB to \(endpoint.host ?? "")")
         let (data, response) = try await URLSession.shared.data(for: request)
+        let rttMs = Int(Date().timeIntervalSince(t0) * 1000)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             let body = String(data: data, encoding: .utf8) ?? "no body"
             throw NSError(domain: "ScanAPI", code: http.statusCode,
                           userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode): \(body)"])
         }
         let decoder = JSONDecoder()
-        return try decoder.decode(ScanAPIResponse.self, from: data)
+        let result = try decoder.decode(ScanAPIResponse.self, from: data)
+        let modalMs = result.performance?.totalMs ?? 0
+        print("[ScanAPI] ◀ RTT \(rttMs)ms | Modal exec \(modalMs)ms | Network+coldstart \(rttMs - modalMs)ms")
+        return result
     }
 }
 

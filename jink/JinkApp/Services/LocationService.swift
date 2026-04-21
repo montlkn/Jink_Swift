@@ -20,6 +20,22 @@ final class LocationService: NSObject {
     /// Smoothing factor: lower = smoother but laggier. 0.15 is responsive without jitter.
     private let headingSmoothingFactor: Double = 0.15
 
+    private var locationBuffer: [CLLocation] = []
+    private let locationBufferSize = 3
+
+    var smoothedLocation: CLLocation? {
+        guard !locationBuffer.isEmpty else { return location }
+        let lats = locationBuffer.map { $0.coordinate.latitude }.sorted()
+        let lngs = locationBuffer.map { $0.coordinate.longitude }.sorted()
+        let mid = locationBuffer.count / 2
+        let best = locationBuffer.min(by: { $0.horizontalAccuracy < $1.horizontalAccuracy })!
+        return CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: lats[mid], longitude: lngs[mid]),
+            altitude: best.altitude, horizontalAccuracy: best.horizontalAccuracy,
+            verticalAccuracy: best.verticalAccuracy, timestamp: best.timestamp
+        )
+    }
+
     private let locationManager = CLLocationManager()
     private let motionManager = CMMotionManager()
     private var isUpdating = false
@@ -138,7 +154,10 @@ final class LocationService: NSObject {
 
 extension LocationService: CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        location = locations.last
+        guard let latest = locations.last else { return }
+        location = latest
+        locationBuffer.append(latest)
+        if locationBuffer.count > locationBufferSize { locationBuffer.removeFirst() }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {

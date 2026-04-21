@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import CoreLocation
+import MapKit
 
 enum ImmersiveScanState: Equatable {
     case idle
@@ -26,6 +27,7 @@ final class ScanViewModel {
     var showRetryButton = false
     var showPicker = false
     var pickerMatches: [ScanMatch] = []
+    var detectedPOI: String? = nil
 
     let locationService: LocationService
 
@@ -34,7 +36,7 @@ final class ScanViewModel {
     }
 
     func scan(image: UIImage, userId: String, appState: AppState? = nil) async {
-        guard let location = locationService.location else {
+        guard let location = locationService.smoothedLocation else {
             errorMessage = "Waiting for GPS…"
             return
         }
@@ -96,7 +98,7 @@ final class ScanViewModel {
             if result.verified {
                 let topMatch = result.topMatch
                 let confidence = topMatch?.confidence ?? 1.0
-                let needsPicker = (result.showPicker == true || confidence < 0.70) && result.matches.count > 1
+                let needsPicker = result.showPicker == true || confidence < 0.70
 
                 let bin = topMatch?.bin ?? ""
                 let perf = result.performance
@@ -115,6 +117,7 @@ final class ScanViewModel {
                     self.showPicker = true
                 } else {
                     await handleVerifiedScan(result: result, userId: userId, subtype: "api_scan", appState: appState)
+                    await detectNearbyPOI(userLocation: location, gpsAccuracy: gpsAccuracy)
                     if let match = topMatch {
                         await MainActor.run { self.immersiveState = .matchFound(match: match) }
                         try? await Task.sleep(nanoseconds: 800_000_000)
@@ -151,14 +154,8 @@ final class ScanViewModel {
         // Trigger real-time progress updates (Achievements, Stamps, Streaks)
         await ProgressService.shared.processScan(userId: userId, match: topMatch)
 
-        // Auto-confirm high-confidence scans so they appear in passport immediately.
-        // The photo banner is only for training data — it shouldn't gate passport logging.
-        if let scanId = result.scanId,
-           let match = topMatch,
-           let confidence = match.confidence,
-           confidence >= 0.70 {
-            await ScanAPIService.shared.confirmScan(scanId: scanId, confirmedBin: match.bin, userId: userId)
-        }
+        // Photo upload is gated by user consent in BuildingInfoView's photo banner.
+        // confirmScan() is called there when the user taps "Save".
 
         // Trigger passport refresh
         if let appState {
@@ -167,6 +164,33 @@ final class ScanViewModel {
         }
 
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    /// Look up nearby POI (e.g. a business the user is standing inside).
+    /// Uses GPS accuracy as an indoor signal: worse accuracy = wider search radius.
+    private func detectNearbyPOI(userLocation: CLLocation, gpsAccuracy: Double) async {
+        let isLikelyIndoors = gpsAccuracy > 20
+        let searchRadius: Double = isLikelyIndoors ? 40 : 25
+        let matchRadius: Double = isLikelyIndoors ? 30 : 15
+
+        let req = MKLocalSearch.Request()
+        req.pointOfInterestFilter = .includingAll
+        req.region = MKCoordinateRegion(
+            center: userLocation.coordinate,
+            latitudinalMeters: searchRadius,
+            longitudinalMeters: searchRadius
+        )
+        req.resultTypes = .pointOfInterest
+
+        guard let results = try? await MKLocalSearch(request: req).start() else { return }
+        let poi = results.mapItems.first { item in
+            let poiLocation = CLLocation(latitude: item.placemark.coordinate.latitude,
+                                         longitude: item.placemark.coordinate.longitude)
+            return userLocation.distance(from: poiLocation) <= matchRadius
+        }
+        if let name = poi?.name {
+            await MainActor.run { self.detectedPOI = name }
+        }
     }
 
     /// Check if a building is within the scan cone (±30°, 40m)

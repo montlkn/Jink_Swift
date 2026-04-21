@@ -78,15 +78,21 @@ struct OnboardingQuizView: View {
 
     var body: some View {
         NavigationStack {
-            quizContent
+            VStack(spacing: 0) {
+                TerminalHeader(
+                    title: "Aesthetic Quiz",
+                    context: .sheet,
+                    rightView: {
+                        AnyView(Button("Close") { isPresented = false }
+                            .font(.appCaptionBold)
+                            .foregroundStyle(.secondary))
+                    }
+                )
+                quizContent
+            }
+            .terminalHeaderScreenChrome()
             .navigationDestination(isPresented: $showResults) {
                 QuizResultsView(isFirstTime: vm.isFirstQuizSubmission, onComplete: { isPresented = false })
-            }
-            .navigationBarHidden(false)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Close") { isPresented = false }
-                }
             }
         }
         .task {
@@ -229,6 +235,11 @@ private struct QuizQuestionView: View {
                             .fill(AppColors.accent)
                             .frame(width: geo.size.width * vm.progress)
                             .animation(.spring(duration: 0.4), value: vm.progress)
+                        Image(systemName: "figure.walk")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(AppColors.accent)
+                            .offset(x: max(0, geo.size.width * vm.progress - 7), y: -12)
+                            .animation(.spring(duration: 0.4), value: vm.progress)
                     }
                 }
                 .frame(height: 4)
@@ -324,7 +335,9 @@ private struct OptionCard: View {
             VStack(spacing: 0) {
                 if let imageUrl = option.imageUrl, let url = URL(string: imageUrl) {
                     CachedAsyncImage(url: url)
-                        .aspectRatio(1, contentMode: .fit)
+                        .aspectRatio(contentMode: .fill)
+                        .frame(height: 160)
+                        .clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 11))
                 }
 

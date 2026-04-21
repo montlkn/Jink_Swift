@@ -59,6 +59,14 @@ final class QuizViewModel {
             struct ResponseRow: Decodable {
                 let questionId: String
                 enum CodingKeys: String, CodingKey { case questionId = "question_id" }
+                init(from decoder: Decoder) throws {
+                    let c = try decoder.container(keyedBy: CodingKeys.self)
+                    if let intId = try? c.decode(Int.self, forKey: .questionId) {
+                        questionId = String(intId)
+                    } else {
+                        questionId = try c.decode(String.self, forKey: .questionId)
+                    }
+                }
             }
             let pastResponses: [ResponseRow] = try await SupabaseService.shared.client
                 .from("quiz_responses")

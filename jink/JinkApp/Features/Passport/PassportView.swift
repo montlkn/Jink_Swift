@@ -106,10 +106,10 @@ struct PassportView: View {
                                         StatStripItem(icon: "camera.badge.plus", text: "\(vm.contributions.count) Contributions", color: .orange)
                                     }
                                     .buttonStyle(.plain)
-                                    NavigationLink(destination: TourSelectView()) {
-                                        StatStripItem(icon: "map.fill", text: "Tours", color: AppColors.accent)
-                                    }
-                                    .buttonStyle(.plain)
+                                    // NavigationLink(destination: TourSelectView()) {
+                                    //     StatStripItem(icon: "map.fill", text: "Tours", color: AppColors.accent)
+                                    // }
+                                    // .buttonStyle(.plain)
                                 }
                                 .padding(.horizontal)
                             }
@@ -820,7 +820,8 @@ struct ContributionCard: View {
     let post: CommunityPost
 
     var displayName: String {
-        post.caption.isEmpty ? "Untitled contribution" : post.caption
+        if let place = post.placeName, !place.isEmpty { return place }
+        return post.caption.isEmpty ? "Untitled contribution" : post.caption
     }
 
     var dateStr: String {
@@ -847,6 +848,17 @@ struct ContributionCard: View {
             }
 
             Spacer()
+
+            if post.likeCount > 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "heart.fill")
+                        .font(.appCaption2)
+                        .foregroundStyle(.red)
+                    Text("\(post.likeCount)")
+                        .font(.appCaption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
 
             Image(systemName: "chevron.right")
                 .font(.appCaption)

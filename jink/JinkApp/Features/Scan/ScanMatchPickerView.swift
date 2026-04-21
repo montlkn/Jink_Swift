@@ -16,9 +16,9 @@ struct ScanMatchPickerView: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Which building is this?")
+                    Text(matches.count == 1 ? "Is this the right building?" : "Which building is this?")
                         .font(.appTitle3.bold())
-                    Text("We found multiple possibilities. Pick the right one.")
+                    Text(matches.count == 1 ? "Confirm or report as unrecognised." : "We found multiple possibilities. Pick the right one.")
                         .font(.appSubheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -81,17 +81,17 @@ struct ScanMatchPickerView: View {
 
     private func matchRow(_ match: ScanMatch) -> some View {
         HStack(spacing: 14) {
-            // Scan photo thumbnail or placeholder
-            Group {
-                if let photo = scanPhoto {
-                    Image(uiImage: photo)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Rectangle()
-                        .fill(Color.secondary.opacity(0.2))
-                        .overlay(Image(systemName: "building.2").foregroundStyle(.secondary))
-                }
+            // R2 aerial thumbnail for this specific candidate
+            CachedFirstAvailableImage(
+                urls: [
+                    URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(match.bin)/0deg_40pitch.jpg"),
+                    URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(match.bin)/0deg_0pitch.jpg")
+                ].compactMap { $0 },
+                contentMode: .fill
+            ) {
+                Rectangle()
+                    .fill(Color.secondary.opacity(0.2))
+                    .overlay(Image(systemName: "building.2").foregroundStyle(.secondary))
             }
             .frame(width: 56, height: 56)
             .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -156,8 +156,9 @@ struct ScanMatchPickerView: View {
             await vm.handleVerifiedScan(result: chosenResult, userId: userId, subtype: "picker", appState: appState)
             vm.scanResult = chosenResult
             vm.showPicker = false
+            dismiss()
+            try? await Task.sleep(nanoseconds: 300_000_000)
             vm.showResult = true
         }
-        dismiss()
     }
 }

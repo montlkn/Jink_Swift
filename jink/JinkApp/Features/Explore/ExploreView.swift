@@ -2,6 +2,9 @@ import Auth
 import SwiftUI
 import MapKit
 import UIKit
+import PhotosUI
+import UniformTypeIdentifiers
+import ImageIO
 
 // MARK: - ExploreView
 
@@ -31,12 +34,16 @@ struct ExploreView: View {
     @State private var loreClusterDebounceTask: Task<Void, Never>? = nil
     @State private var searchDebounceTask: Task<Void, Never>? = nil
     @State private var clusterDebounceTask: Task<Void, Never>? = nil
-    @State private var geminiWarmedUp = false
+    @State private var searchWarmedUp = false
     @State private var droppedPin: CLLocationCoordinate2D? = nil
     @State private var showPinAskMore = false
     @State private var droppedPinNearby: [String] = []
     @State private var droppedPinAddress: String? = nil
     @State private var showLayersPanel = false
+    @State private var showContributeFlow = false
+    @State private var contributePickedImage: UIImage? = nil
+    @State private var contributeImageCoord: CLLocationCoordinate2D? = nil
+    @State private var showContributeCompose = false
 
     @MapContentBuilder
     private var mapAnnotations: some MapContent {
@@ -199,6 +206,33 @@ struct ExploreView: View {
                 droppedPinNearby: $droppedPinNearby,
                 droppedPinAddress: $droppedPinAddress
             ))
+            .sheet(isPresented: $showContributeFlow) {
+                if let coord = locationService.location?.coordinate {
+                    ContributePickerWrapper(
+                        onPick: { image, location in
+                            contributePickedImage = image
+                            contributeImageCoord = location
+                            showContributeFlow = false
+                            showContributeCompose = true
+                        },
+                        onCancel: { showContributeFlow = false }
+                    )
+                    .ignoresSafeArea()
+                }
+            }
+            .sheet(isPresented: $showContributeCompose, onDismiss: {
+                contributePickedImage = nil
+                contributeImageCoord = nil
+                Task { await loadCommunityPosts() }
+            }) {
+                if let image = contributePickedImage {
+                    let coord = locationService.location?.coordinate
+                    let lat = contributeImageCoord?.latitude ?? coord?.latitude ?? 0
+                    let lng = contributeImageCoord?.longitude ?? coord?.longitude ?? 0
+                    CommunityPostSheet(image: image, latitude: lat, longitude: lng)
+                        .environment(appState)
+                }
+            }
             .navigationBarHidden(true)
             .task {
                 Task { await GeminiService.warmUp() }
@@ -246,7 +280,7 @@ struct ExploreView: View {
                         Spacer()
                     }
                     .padding(.horizontal, 16)
-                    .padding(.bottom, showLayersPanel ? 176 : 116)
+                    .padding(.bottom, showLayersPanel ? (vm.showLoreEvents ? 220 : 176) : 116)
                 }
                 .zIndex(2)
                 .allowsHitTesting(false)
@@ -361,9 +395,9 @@ struct ExploreView: View {
                         await vm.quickSearch(query: newValue)
                     }
                 }, onFocus: {
-                    guard !geminiWarmedUp else { return }
-                    geminiWarmedUp = true
-                    Task { await GeminiService.warmUp() }
+                    guard !searchWarmedUp else { return }
+                    searchWarmedUp = true
+                    Task { await SearchQueryInterpreter.warmUp() }
                 })
                 DismissButton()
                     .accessibilityLabel("Close map")
@@ -623,6 +657,23 @@ struct ExploreView: View {
                         }
                     }
                 }
+
+                // Contribute button — visible when community posts layer is active
+                if showCommunityPosts {
+                    Button {
+                        showContributeFlow = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.appSubheadlineSemi)
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Color(hex: "#F5A623"), in: Circle())
+                            .shadow(color: Color(hex: "#F5A623").opacity(0.4), radius: 6, x: 0, y: 3)
+                    }
+                    .disabled(locationService.location == nil)
+                    .transition(.scale.combined(with: .opacity))
+                }
+
                 Spacer()
                 // Location button
                 Button {
@@ -736,7 +787,7 @@ private struct BuildingCallout: View {
     let isScanned: Bool
 
     private var color: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
-    private var label: String { building.address ?? building.name ?? "Building" }
+    private var label: String { building.name ?? building.address ?? "Building" }
     
     var body: some View {
         VStack(spacing: 0) {
@@ -815,15 +866,26 @@ struct CommunityPostPin: View {
     let post: CommunityPost
     var body: some View {
         VStack(spacing: 0) {
-            ZStack {
-                Circle()
-                    .fill(Color.yellow)
-                    .frame(width: 28, height: 28)
-                    .overlay(Circle().stroke(.white, lineWidth: 1.5))
-                    .shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
-                Image(systemName: "lightbulb.fill")
-                    .font(.appFootnoteBold)
-                    .foregroundStyle(.white)
+            ZStack(alignment: .topTrailing) {
+                ZStack {
+                    Circle()
+                        .fill(Color.yellow)
+                        .frame(width: 28, height: 28)
+                        .overlay(Circle().stroke(.white, lineWidth: 1.5))
+                        .shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
+                    Image(systemName: "lightbulb.fill")
+                        .font(.appFootnoteBold)
+                        .foregroundStyle(.white)
+                }
+                if post.likeCount > 0 {
+                    Text("\(post.likeCount)")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4)
+                        .frame(minWidth: 16, minHeight: 16)
+                        .background(Color.red, in: Capsule())
+                        .offset(x: 6, y: -6)
+                }
             }
             Triangle().fill(Color.yellow).frame(width: 8, height: 6)
         }
@@ -834,22 +896,47 @@ struct CommunityPostPin: View {
 
 struct CommunityPostDetailSheet: View {
     let post: CommunityPost
+    @Environment(AppState.self) private var appState
     @State private var showReportConfirm = false
     @State private var reported = false
+    @State private var imageExpanded = false
+    @State private var isLiked = false
+    @State private var likeCount = 0
+    @State private var isTogglingLike = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // Photo
+            // Photo — tap to expand
             let encodedUrl = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
-            CachedAsyncImage(url: encodedUrl, contentMode: .fit)
-                .cornerRadius(12)
+            ZStack(alignment: .bottomTrailing) {
+                CachedAsyncImage(url: encodedUrl, contentMode: .fill)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 220)
+                    .clipped()
+                    .cornerRadius(12)
+                    .onTapGesture { imageExpanded = true }
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.appCaption)
+                    .foregroundStyle(.white)
+                    .padding(6)
+                    .background(.black.opacity(0.5), in: Circle())
+                    .padding(10)
+                    .allowsHitTesting(false)
+            }
 
-            // Caption
-            Text(post.caption)
-                .font(.appBody)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            // Place name + Caption
+            if let place = post.placeName, !place.isEmpty {
+                Text(place)
+                    .font(.appFootnoteBold)
+                    .foregroundStyle(AppColors.accent)
+            }
+            if !post.caption.isEmpty {
+                Text(post.caption)
+                    .font(.appBody)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
-            // Metadata
+            // Metadata + Like
             HStack(spacing: 12) {
                 Image(systemName: "lightbulb.fill")
                     .foregroundStyle(.yellow)
@@ -862,6 +949,34 @@ struct CommunityPostDetailSheet: View {
                         .font(.appCaption)
                         .foregroundStyle(.secondary)
                 }
+            }
+
+            // Like button
+            HStack(spacing: 10) {
+                Button {
+                    guard !isTogglingLike, let userId = appState.currentUser?.id.uuidString else { return }
+                    isTogglingLike = true
+                    Task {
+                        if let newLiked = try? await CommunityPostService.shared.toggleLike(postId: post.id, userId: userId) {
+                            isLiked = newLiked
+                            likeCount = max(0, likeCount + (newLiked ? 1 : -1))
+                        }
+                        isTogglingLike = false
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isLiked ? "heart.fill" : "heart")
+                            .foregroundStyle(isLiked ? .red : .secondary)
+                        Text(likeCount > 0 ? "\(likeCount)" : "Like")
+                            .font(.appSubheadlineSemi)
+                            .foregroundStyle(isLiked ? .red : .secondary)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Color(.systemGray6), in: Capsule())
+                }
+                .disabled(isTogglingLike)
+                Spacer()
             }
 
             // Report button
@@ -885,6 +1000,39 @@ struct CommunityPostDetailSheet: View {
         }
         .padding(.horizontal, 20)
         .padding(.top, 24)
+        .sheet(isPresented: $imageExpanded) {
+            let encodedUrl = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
+            ExploreFullScreenImageViewer(url: encodedUrl, onDismiss: { imageExpanded = false })
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
+        .task {
+            likeCount = post.likeCount
+            guard let userId = appState.currentUser?.id.uuidString else { return }
+            async let liked = CommunityPostService.shared.hasUserLiked(postId: post.id, userId: userId)
+            async let count = CommunityPostService.shared.fetchLikeCount(postId: post.id)
+            isLiked = (try? await liked) ?? false
+            if let fresh = try? await count { likeCount = fresh }
+        }
+    }
+}
+
+private struct ExploreFullScreenImageViewer: View {
+    let url: URL?
+    let onDismiss: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            CachedAsyncImage(url: url, contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 28))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(20)
+            }
+        }
     }
 }
 
@@ -939,7 +1087,8 @@ private struct ExploreSheetsModifier: ViewModifier {
             }
             .sheet(item: $selectedPost) { post in
                 CommunityPostDetailSheet(post: post)
-                    .presentationDetents([.medium])
+                    .environment(appState)
+                    .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
             .sheet(item: $selectedLoreItem) { item in
@@ -968,5 +1117,74 @@ private struct ExploreSheetsModifier: ViewModifier {
                         .environment(appState)
                 }
             }
+    }
+}
+
+private struct ContributePickerWrapper: UIViewControllerRepresentable {
+    let onPick: (UIImage, CLLocationCoordinate2D?) -> Void
+    let onCancel: () -> Void
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 1
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {
+        context.coordinator.onPick = onPick
+        context.coordinator.onCancel = onCancel
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick, onCancel: onCancel) }
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        var onPick: (UIImage, CLLocationCoordinate2D?) -> Void
+        var onCancel: () -> Void
+
+        init(onPick: @escaping (UIImage, CLLocationCoordinate2D?) -> Void, onCancel: @escaping () -> Void) {
+            self.onPick = onPick
+            self.onCancel = onCancel
+        }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            guard let provider = results.first?.itemProvider,
+                  provider.canLoadObject(ofClass: UIImage.self) else {
+                onCancel()
+                return
+            }
+            
+            // Try to load the raw data for EXIF extraction
+            provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, error in
+                var location: CLLocationCoordinate2D? = nil
+                if let data = data,
+                   let source = CGImageSourceCreateWithData(data as CFData, nil),
+                   let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+                   let gps = properties[kCGImagePropertyGPSDictionary as String] as? [String: Any] {
+                   
+                    if let lat = gps[kCGImagePropertyGPSLatitude as String] as? Double,
+                       let latRef = gps[kCGImagePropertyGPSLatitudeRef as String] as? String,
+                       let lon = gps[kCGImagePropertyGPSLongitude as String] as? Double,
+                       let lonRef = gps[kCGImagePropertyGPSLongitudeRef as String] as? String {
+                       
+                        let latitude = latRef == "N" ? lat : -lat
+                        let longitude = lonRef == "E" ? lon : -lon
+                        location = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+                    }
+                }
+                
+                provider.loadObject(ofClass: UIImage.self) { [weak self] image, _ in
+                    DispatchQueue.main.async {
+                        if let image = image as? UIImage {
+                            self?.onPick(image, location)
+                        } else {
+                            self?.onCancel()
+                        }
+                    }
+                }
+            }
+        }
     }
 }

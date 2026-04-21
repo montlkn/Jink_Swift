@@ -53,7 +53,8 @@ final class ExploreViewModel {
         isLoading = true
         defer { isLoading = false }
         loadCenter = coordinate
-        searchResults = [] // Clear search results when just browsing
+        searchResults = []
+        Task { await SearchQueryInterpreter.warmUp() }
 
         // Pre-populate from in-memory cache for instant map render
         let cached = GPSGridCacheService.shared.allBuildings
@@ -262,85 +263,40 @@ final class ExploreViewModel {
         let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile"
         let table = "buildings_full_merge_scanning"
 
-        // 1. Interpret query and kick off POI search concurrently
-        async let interpretFetch = GeminiService.interpretQueryFull(cleanQuery)
+        // 1. Grok interpretation + raw ilike fire simultaneously
+        let p = "%\(cleanQuery)%"
+        async let interpretFetch = SearchQueryInterpreter.interpret(cleanQuery)
+        async let trackD: [Building] = (try? await SupabaseService.shared.buildingsClient
+            .from(table).select(fields)
+            .or("building_name.ilike.\(p),address.ilike.\(p),architect.ilike.\(p),style.ilike.\(p),mat_prim.ilike.\(p)")
+            .not("geocoded_lat", operator: .is, value: AnyJSON.null)
+            .limit(40).execute().value) ?? []
 
-            let interpretation = await interpretFetch
+        let interpretation = await interpretFetch
+        let aestheticVec = interpretation.aestheticVector
 
-            // 2. Kick off POI search + all four building query tracks concurrently
-            let aestheticVec = interpretation.aestheticVector
+        // Track A: architectural/style ilike on Grok-expanded terms
+        async let trackA: [Building] = {
+            guard let archQuery = interpretation.architecturalQuery, !archQuery.isEmpty else { return [] }
+            return await self.fetchByArchitecturalQuery(archQuery, fields: fields, table: table)
+        }()
 
-            // Track A: architectural/style ilike (architect, style, building_name)
-            async let trackA: [Building] = {
-                guard let archQuery = interpretation.architecturalQuery, !archQuery.isEmpty else { return [] }
-                return await self.fetchByArchitecturalQuery(archQuery, fields: fields, table: table)
-            }()
+        // Track B: style_family exact match — fast indexed column
+        async let trackB: [Building] = {
+            guard let sf = interpretation.styleFamily else { return [] }
+            return (try? await SupabaseService.shared.buildingsClient
+                .from(table).select(fields)
+                .eq("style_family", value: sf)
+                .not("geocoded_lat", operator: .is, value: AnyJSON.null)
+                .limit(60).execute().value) ?? []
+        }()
 
-            // Track B: style_family exact match — fast indexed column, no vector needed
-            async let trackB: [Building] = {
-                guard let sf = interpretation.styleFamily else { return [] }
-                return (try? await SupabaseService.shared.buildingsClient
-                    .from(table).select(fields)
-                    .eq("style_family", value: sf)
-                    .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-                    .limit(60).execute().value) ?? []
-            }()
-
-            // Track C: vector RPC (bonus — kept but not load-bearing)
-            // Pre-compute on MainActor before handing off to async let closure
-            let vecForRPC = orderedVector(aestheticVec)
-            let vecJSONForRPC = AnyJSON.array(vecForRPC.map { .double($0) })
-            let vecRadiusKm = interpretation.poiQuery != nil ? 3.0 : 5.0
-            async let trackC: [Building] = {
-                guard !aestheticVec.isEmpty else { return [] }
-                let params: [String: AnyJSON] = [
-                    "query_vector": vecJSONForRPC,
-                    "center_lat": .double(searchCenter.latitude),
-                    "center_lng": .double(searchCenter.longitude),
-                    "radius_km": .double(vecRadiusKm)
-                ]
-                print("[ExploreViewModel] [vector] query='\(cleanQuery)' vec=\(vecForRPC.map { String(format: "%.2f", $0) })")
-                struct VectorRow: Decodable {
-                    let bin: String?; let bbl: String?; let building_name: String?; let address: String?
-                    let architect: String?; let year_built: String?; let style: String?; let storytelling: String?
-                    let landmark: String?; let mat_prim: String?; let building_type: String?
-                    let geocoded_lat: String?; let geocoded_lng: String?
-                    let primary_aesthetic: String?; let secondary_aesthetic: String?
-                    let normalized_profile: AnyValue?; let similarity: Double?
-                }
-                let rows: [VectorRow] = (try? await SupabaseService.shared.buildingsClient
-                    .rpc("search_buildings_by_vector", params: params).execute().value) ?? []
-                print("[ExploreViewModel] [vector] returned \(rows.count)")
-                return rows.compactMap { row -> Building? in
-                    guard let bLat = row.geocoded_lat.flatMap(Double.init),
-                          let bLng = row.geocoded_lng.flatMap(Double.init) else { return nil }
-                    let name = (row.building_name != nil && row.building_name != "0" && !row.building_name!.isEmpty)
-                        ? row.building_name! : row.address ?? "Building"
-                    return Building.placeholder(bin: row.bin ?? "", bbl: row.bbl, name: name,
-                        address: row.address ?? "", latitude: bLat, longitude: bLng,
-                        primaryAesthetic: row.primary_aesthetic, secondaryAesthetic: row.secondary_aesthetic,
-                        storytelling: row.storytelling, style: row.style, yearBuilt: row.year_built,
-                        architect: row.architect, materials: row.mat_prim,
-                        aestheticProfile: buildAestheticProfile(from: row.normalized_profile))
-                }
-            }()
-
-            // Track D: broad ilike safety net — always runs
-            async let trackD: [Building] = {
-                let p = "%\(cleanQuery)%"
-                return (try? await SupabaseService.shared.buildingsClient
-                    .from(table).select(fields)
-                    .or("building_name.ilike.\(p),address.ilike.\(p),architect.ilike.\(p),style.ilike.\(p),mat_prim.ilike.\(p)")
-                    .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-                    .limit(40).execute().value) ?? []
-            }()
-
-            // Await all four tracks and merge — arch results rank first
-            let (a, b, c, d) = await (trackA, trackB, trackC, trackD)
-            print("[ExploreViewModel] tracks: A=\(a.count) B=\(b.count) C=\(c.count) D=\(d.count)")
+        // Await all tracks and merge — arch results rank first
+        let (a, b, d) = await (trackA, trackB, trackD)
+            print("[ExploreViewModel] tracks: A=\(a.count) B=\(b.count) D=\(d.count)")
             var results: [Building] = []
             var seenBins = Set<String>()
-            for building in a + b + c + d {
+            for building in a + b + d {
                 if seenBins.insert(building.bin).inserted { results.append(building) }
             }
             print("[ExploreViewModel] merged \(results.count) unique buildings")
@@ -413,10 +369,15 @@ final class ExploreViewModel {
             // 4. POI filter — for each style-matched building, check if MapKit finds the POI inside it
             // Style is primary; POI is a filter applied on top of style results
             if let poiQuery = interpretation.poiQuery, !results.isEmpty {
-                let candidates = results  // check all style buildings, not just nearest 20
-                print("[ExploreViewModel] POI filter '\(poiQuery)' against \(candidates.count) style buildings")
+                // Limit to 30 nearest to stay under MapKit's 50 req/min throttle
+                let mapCenter2 = CLLocation(latitude: searchCenter.latitude, longitude: searchCenter.longitude)
+                let candidates = Array(results.sorted { b1, b2 in
+                    let d1 = b1.latitude.map { mapCenter2.distance(from: CLLocation(latitude: $0, longitude: b1.longitude ?? 0)) } ?? Double.infinity
+                    let d2 = b2.latitude.map { mapCenter2.distance(from: CLLocation(latitude: $0, longitude: b2.longitude ?? 0)) } ?? Double.infinity
+                    return d1 < d2
+                }.prefix(30))
+                print("[ExploreViewModel] POI filter '\(poiQuery)' against \(candidates.count) buildings")
 
-                // Fire all MapKit searches concurrently — one per candidate building
                 var matched: [(Building, String?)] = []
                 await withTaskGroup(of: (Building, String?)?.self) { group in
                     for building in candidates {
@@ -449,15 +410,10 @@ final class ExploreViewModel {
                 }
 
                 print("[ExploreViewModel] POI filter: \(matched.count)/\(candidates.count) buildings have '\(poiQuery)' inside")
-                if matched.isEmpty {
-                    print("[ExploreViewModel] No POI matches — showing style results unfiltered")
-                    // results unchanged — fall through to ranking
-                } else {
-                    results = matched.map { (bld, venue) in
-                        var tagged = bld
-                        tagged.poiName = venue
-                        return tagged
-                    }
+                results = matched.map { (bld, venue) in
+                    var tagged = bld
+                    tagged.poiName = venue
+                    return tagged
                 }
             }
 

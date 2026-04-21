@@ -16,6 +16,8 @@ struct BuildingInfoView: View {
     var scanPhoto: UIImage? = nil
     var scanId: String? = nil
     var confirmedBin: String? = nil
+    var detectedPOI: String? = nil
+    var allScanMatches: [ScanMatch] = []
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -28,6 +30,9 @@ struct BuildingInfoView: View {
     @State private var scrollOffset: CGFloat = 0
     @State private var showPhotoBanner = false
     @State private var photoBannerDismissed = false
+    @State private var showWrongBuildingAlert = false
+    @State private var showCorrectionPicker = false
+    @State private var correctionDestination: ScanMatch? = nil
 
     @State private var viewStartTime: Date? = nil
     @State private var accumulatedDwellTime: TimeInterval = 0
@@ -71,7 +76,7 @@ struct BuildingInfoView: View {
                 VStack {
                     Spacer()
                     photoBannerView
-                        .padding(.bottom, 100)
+                        .padding(.bottom, 32)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 .animation(.easeInOut(duration: 0.3), value: showPhotoBanner)
@@ -79,6 +84,33 @@ struct BuildingInfoView: View {
         }
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
+        .sheet(isPresented: $showCorrectionPicker) {
+            WrongBuildingPickerView(
+                candidates: allScanMatches.filter { $0.bin != bin },
+                originalBin: bin,
+                scanId: scanId,
+                onSelect: { match in
+                    correctionDestination = match
+                },
+                onNoneOfThese: {
+                    dismiss()
+                }
+            )
+        }
+        .navigationDestination(item: $correctionDestination) { match in
+            BuildingInfoView(
+                bin: match.bin,
+                name: match.name ?? "Unknown Building",
+                address: match.address ?? "",
+                latitude: match.latitude,
+                longitude: match.longitude,
+                fromScan: true,
+                scanMatch: match,
+                scanPhoto: scanPhoto,
+                scanId: scanId,
+                confirmedBin: match.bin
+            )
+        }
         .sheet(isPresented: $showAddToList) {
             AddToListSheet(
                 bin: vm.building?.bin ?? bin,
@@ -183,12 +215,26 @@ struct BuildingInfoView: View {
             if let building = vm.building {
                 VStack(alignment: .leading, spacing: 4) {
                     if fromScan {
-                        Text("+50 XP")
-                            .font(.appCaptionBold)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(AppColors.accent, in: Capsule())
+                        HStack(spacing: 6) {
+                            Text("+50 XP")
+                                .font(.appCaptionBold)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(AppColors.accent, in: Capsule())
+                            if let poi = detectedPOI {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "mappin.circle.fill")
+                                        .font(.system(size: 10))
+                                    Text("Inside: \(poi)")
+                                        .font(.appCaption)
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(.ultraThinMaterial, in: Capsule())
+                            }
+                        }
                     }
                     Text(building.displayName)
                         .font(.appTitle2.bold())
@@ -307,59 +353,77 @@ struct BuildingInfoView: View {
     }
 
     private var headerOverlay: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                // Back
-                Button(action: { dismiss() }) {
-                    Image(systemName: "chevron.left")
-                        .font(.appBodyBold)
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Back")
+        HStack(alignment: .center) {
+            // Back pill
+            Button(action: { dismiss() }) {
+                Image(systemName: "chevron.left")
+                    .font(.appBodyBold)
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+            }
+            .accessibilityLabel("Back")
 
-                // JNK ID monospaced label
-                if let building = vm.building {
-                    Text("JNK-\(building.bin)")
-                        .font(.appMonospacedCaption(size: 11, weight: .regular))
-                        .foregroundStyle(.white.opacity(0.6))
-                        .lineLimit(1)
-                }
+            Spacer()
 
-                Spacer()
-
-                // Thumbs up
+            // Action pills
+            HStack(spacing: 2) {
                 Button(action: {
                     if let userId = appState.currentUser?.id.uuidString { vm.toggleLike(userId: userId, appState: appState) }
                 }) {
                     Image(systemName: vm.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
                         .font(.appSubheadline)
-                        .foregroundStyle(vm.isLiked ? AppColors.success : .white)
-                        .frame(width: 44, height: 44)
+                        .foregroundStyle(vm.isLiked ? AppColors.success : .primary)
+                        .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel(vm.isLiked ? "Remove like" : "Like")
 
-                // Thumbs down
                 Button(action: {
                     if let userId = appState.currentUser?.id.uuidString { vm.toggleDislike(userId: userId, appState: appState) }
                 }) {
                     Image(systemName: vm.isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
                         .font(.appSubheadline)
-                        .foregroundStyle(vm.isDisliked ? AppColors.error : .white)
-                        .frame(width: 44, height: 44)
+                        .foregroundStyle(vm.isDisliked ? AppColors.error : .primary)
+                        .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel(vm.isDisliked ? "Remove dislike" : "Dislike")
 
-                // Share
+                if fromScan {
+                    Button(action: { showWrongBuildingAlert = true }) {
+                        Image(systemName: "xmark")
+                            .font(.appSubheadline)
+                            .foregroundStyle(.primary)
+                            .frame(width: 36, height: 36)
+                    }
+                    .accessibilityLabel("Report wrong building")
+                    .confirmationDialog("Is this the wrong building?", isPresented: $showWrongBuildingAlert, titleVisibility: .visible) {
+                        Button("Report Wrong Building", role: .destructive) {
+                            let others = allScanMatches.filter { $0.bin != bin }
+                            if others.isEmpty {
+                                PostHogService.shared.capture("scan_wrong_building_reported", properties: [
+                                    "original_bin": bin,
+                                    "corrected_bin": "none",
+                                    "scan_id": scanId as Any,
+                                    "candidates_shown": 0
+                                ])
+                                dismiss()
+                            } else {
+                                showCorrectionPicker = true
+                            }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    }
+                }
+
                 Button(action: { Task { await shareBuilding() } }) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.appSubheadline)
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
+                        .foregroundStyle(.primary)
+                        .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel("Share")
 
-                // More menu
                 Menu {
                     Button(action: { showAddToList = true }) {
                         Label("Save to List", systemImage: "list.bullet.below.rectangle")
@@ -373,18 +437,18 @@ struct BuildingInfoView: View {
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.appBodyBold)
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
+                        .foregroundStyle(.primary)
+                        .frame(width: 36, height: 36)
                 }
             }
-            .padding(.horizontal, 4)
-            .background(Color.black.opacity(0.85))
-
-            Divider().background(Color.white.opacity(0.15))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(.regularMaterial, in: Capsule())
         }
-        .padding(.top, UIApplication.shared.connectedScenes
+        .padding(.horizontal, 16)
+        .padding(.top, (UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
-            .first?.windows.first?.safeAreaInsets.top ?? 56)
+            .first?.windows.first?.safeAreaInsets.top ?? 56) + 4)
     }
 
     private func buildingContent(_ building: Building) -> some View {

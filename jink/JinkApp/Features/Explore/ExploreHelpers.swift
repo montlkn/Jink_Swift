@@ -150,7 +150,11 @@ nonisolated func computeMapItems(buildings: [Building], span: MKCoordinateSpan) 
     }
 }
 
-private struct CellKey: Hashable, Sendable { let row: Int; let col: Int }
+private struct CellKey: Hashable, Sendable {
+    let row: Int; let col: Int
+    nonisolated func hash(into hasher: inout Hasher) { hasher.combine(row); hasher.combine(col) }
+    nonisolated static func == (lhs: CellKey, rhs: CellKey) -> Bool { lhs.row == rhs.row && lhs.col == rhs.col }
+}
 
 // MARK: - LoreMapItem
 

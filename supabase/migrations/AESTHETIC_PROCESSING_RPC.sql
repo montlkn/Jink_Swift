@@ -26,7 +26,7 @@ DECLARE
   v_building_profile JSONB;
   v_style_archetype TEXT;
   v_style_score DOUBLE PRECISION;
-  v_prior_strength DOUBLE PRECISION := 0.1;  -- vectors are 0-1 scale; prior fades after ~2 events
+  v_prior_strength DOUBLE PRECISION := 2.0;  -- dampens per-event swings; profile shifts smoothly not in lurches
   v_prior_total DOUBLE PRECISION;
   v_scored_events INT := 0;
 BEGIN
@@ -145,7 +145,7 @@ BEGIN
   END IF;
 
   -- Confidence based only on events that had vector data (ghost events excluded)
-  v_confidence := LEAST(95, 10 + (COALESCE(v_profile.total_events_processed, 0) + v_scored_events) * 1.5);
+  v_confidence := LEAST(95, 10 + 45.0 * LN(1.0 + (COALESCE(v_profile.total_events_processed, 0) + v_scored_events)::DOUBLE PRECISION / 35.0));
 
   -- Update profile
   UPDATE user_aesthetic_profiles
@@ -155,7 +155,7 @@ BEGIN
     action_counts = v_action_counts,
     confidence = v_confidence,
     total_events_processed = COALESCE(total_events_processed, 0) + v_events_processed,
-    updated_at = NOW()
+    last_updated = NOW()
   WHERE user_id = p_user_id;
 
   -- Mark events as processed

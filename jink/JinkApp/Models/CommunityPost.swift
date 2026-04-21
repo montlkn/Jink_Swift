@@ -1,6 +1,7 @@
 import Foundation
 import Supabase
 
+
 /// A community post — user-pinned observation, memory, or find shown on the explore map for all users
 struct CommunityPost: Identifiable, Decodable {
     let id: String
@@ -12,6 +13,8 @@ struct CommunityPost: Identifiable, Decodable {
     let buildingBbl: String?
     let createdAt: Date?
     let isFlagged: Bool
+    let placeName: String?
+    let likeCount: Int
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -22,6 +25,8 @@ struct CommunityPost: Identifiable, Decodable {
         case buildingBbl = "building_bbl"
         case createdAt = "created_at"
         case isFlagged = "is_flagged"
+        case placeName = "place_name"
+        case likeCount = "like_count"
     }
 
     init(from decoder: Decoder) throws {
@@ -29,12 +34,14 @@ struct CommunityPost: Identifiable, Decodable {
         id = try c.decode(String.self, forKey: .id)
         userId = try c.decode(String.self, forKey: .userId)
         imageUrl = try c.decode(String.self, forKey: .imageUrl)
-        caption = try c.decode(String.self, forKey: .caption)
+        caption = (try? c.decode(String.self, forKey: .caption)) ?? ""
         latitude = try c.decodeIfPresent(Double.self, forKey: .latitude)
         longitude = try c.decodeIfPresent(Double.self, forKey: .longitude)
         buildingBbl = try c.decodeIfPresent(String.self, forKey: .buildingBbl)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
         isFlagged = try c.decodeIfPresent(Bool.self, forKey: .isFlagged) ?? false
+        placeName = try c.decodeIfPresent(String.self, forKey: .placeName)
+        likeCount = (try? c.decode(Int.self, forKey: .likeCount)) ?? 0
     }
 }
 
@@ -43,11 +50,10 @@ struct CommunityPost: Identifiable, Decodable {
 class CommunityPostService {
     static let shared = CommunityPostService()
 
-    /// Fetch posts within a bounding box for the explore map
     func fetchPosts(minLat: Double, maxLat: Double, minLng: Double, maxLng: Double) async throws -> [CommunityPost] {
         let posts: [CommunityPost] = try await SupabaseService.shared.client
             .from("community_posts")
-            .select()
+            .select("id, user_id, image_url, caption, latitude, longitude, building_bbl, created_at, is_flagged, place_name, like_count")
             .gte("latitude", value: minLat)
             .lte("latitude", value: maxLat)
             .gte("longitude", value: minLng)
@@ -56,15 +62,13 @@ class CommunityPostService {
             .limit(50)
             .execute()
             .value
-
         return posts
     }
 
-    /// Fetch posts created by a specific user (for passport contributions view)
     func fetchUserPosts(userId: String) async throws -> [CommunityPost] {
         let posts: [CommunityPost] = try await SupabaseService.shared.client
             .from("community_posts")
-            .select("id, user_id, image_url, caption, latitude, longitude, building_bbl, created_at, is_flagged")
+            .select("id, user_id, image_url, caption, latitude, longitude, building_bbl, created_at, is_flagged, place_name, like_count")
             .eq("user_id", value: userId)
             .order("created_at", ascending: false)
             .limit(20)
@@ -73,7 +77,6 @@ class CommunityPostService {
         return posts
     }
 
-    /// Delete a community post by ID (removes from DB and community map)
     func deletePost(id: String) async throws {
         try await SupabaseService.shared.client
             .from("community_posts")
@@ -82,7 +85,6 @@ class CommunityPostService {
             .execute()
     }
 
-    /// Flag a community post as inappropriate
     func flagPost(id: String) async throws {
         try await SupabaseService.shared.client
             .from("community_posts")
@@ -91,9 +93,14 @@ class CommunityPostService {
             .execute()
     }
 
-    /// Submit a new community post
-    func submitPost(imageData: Data, caption: String, latitude: Double, longitude: Double) async throws {
-        // Upload image to Supabase storage
+    func submitPost(
+        userId: String? = nil,
+        imageData: Data,
+        caption: String,
+        latitude: Double,
+        longitude: Double,
+        placeName: String? = nil
+    ) async throws {
         let fileName = "\(UUID().uuidString).jpg"
         let storagePath = "community-posts/\(fileName)"
 
@@ -106,17 +113,56 @@ class CommunityPostService {
             .getPublicURL(path: storagePath)
             .absoluteString
 
-        // Insert post record
-        let payload: [String: AnyJSON] = [
+        var payload: [String: AnyJSON] = [
             "image_url": .string(publicUrl),
             "caption": .string(caption),
             "latitude": .double(latitude),
             "longitude": .double(longitude)
         ]
+        if let name = placeName, !name.isEmpty {
+            payload["place_name"] = .string(name)
+        }
 
         try await SupabaseService.shared.client
             .from("community_posts")
             .insert(payload)
             .execute()
+    }
+
+    func toggleLike(postId: String, userId: String) async throws -> Bool {
+        let params: [String: AnyJSON] = [
+            "p_post_id": .string(postId),
+            "p_user_id": .string(userId)
+        ]
+        let response = try await SupabaseService.shared.client
+            .rpc("toggle_post_like", params: params)
+            .execute()
+        let result: Bool = try JSONDecoder().decode(Bool.self, from: response.data)
+        return result
+    }
+
+    func fetchLikeCount(postId: String) async throws -> Int {
+        struct Row: Decodable { let like_count: Int }
+        let row: Row = try await SupabaseService.shared.client
+            .from("community_posts")
+            .select("like_count")
+            .eq("id", value: postId)
+            .single()
+            .execute()
+            .value
+        return row.like_count
+    }
+
+    func hasUserLiked(postId: String, userId: String) async throws -> Bool {
+        struct LikeRow: Decodable { let id: String }
+        let rows: [LikeRow] = try await SupabaseService.shared.client
+            .from("community_post_likes")
+            .select("id")
+            .eq("post_id", value: postId)
+            .eq("user_id", value: userId)
+            .limit(1)
+            .execute()
+            .value
+        return !rows.isEmpty
     }
 }

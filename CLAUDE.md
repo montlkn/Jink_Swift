@@ -57,7 +57,7 @@ All custom UI components live in `JinkApp/DesignSystem/`:
 - `VintageStampCard` — Victorian postage stamp with perforated border and `KamonSymbol`. Takes `rarity: StampRarity`. Symbols are architecturally-inspired, complexity scales with rarity (legendary always draws cathedral facade).
 - `PerforatedStampShape` — custom Shape for stamp scallop border
 - `ArchetypeOrb` — animated radial gradient orb, tappable to open ProfileDetailView
-
+- `Terminal Header` — headers for sheets and pages and views to be used and its variants do not use default ios headers etc.
 **Canvas hole-punching:** SwiftUI `GraphicsContext.fill()` has no `blendMode` parameter. For cutouts always use even-odd fill: add both outer and inner paths to one `Path`, then `ctx.fill(combined, with: .color(...), style: FillStyle(eoFill: true))`.
 
 ## File Organisation

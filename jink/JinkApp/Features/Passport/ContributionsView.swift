@@ -1,4 +1,5 @@
 import SwiftUI
+import Auth
 
 struct ContributionsView: View {
     @Environment(\.dismiss) private var dismiss
@@ -80,20 +81,41 @@ struct ContributionsView: View {
 private struct ContributionDetailSheet: View {
     let post: CommunityPost
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppState.self) private var appState
+    @State private var imageExpanded = false
+    @State private var isLiked = false
+    @State private var likeCount = 0
+    @State private var isTogglingLike = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    let encodedUrl = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
+                    let encodedUrl: URL? = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
                     CachedAsyncImage(url: encodedUrl, contentMode: .fill)
                         .frame(maxWidth: .infinity)
                         .frame(height: 260)
                         .clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 16))
                         .padding(.horizontal)
+                        .onTapGesture { imageExpanded = true }
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.appCaption)
+                                .foregroundStyle(.white)
+                                .padding(6)
+                                .background(.black.opacity(0.5), in: Circle())
+                                .padding(.trailing, 24)
+                                .padding(.bottom, 8)
+                                .allowsHitTesting(false)
+                        }
 
                     VStack(alignment: .leading, spacing: 6) {
+                        if let place = post.placeName, !place.isEmpty {
+                            Text(place)
+                                .font(.appFootnoteBold)
+                                .foregroundStyle(AppColors.accent)
+                        }
                         Text(post.caption.isEmpty ? "Untitled contribution" : post.caption)
                             .font(.appTitle5)
                         if let date = post.createdAt {
@@ -101,6 +123,35 @@ private struct ContributionDetailSheet: View {
                                 .font(.appCaption)
                                 .foregroundStyle(.tertiary)
                         }
+                    }
+                    .padding(.horizontal)
+
+                    // Like button
+                    HStack(spacing: 10) {
+                        Button {
+                            guard !isTogglingLike, let userId = appState.currentUser?.id.uuidString else { return }
+                            isTogglingLike = true
+                            Task {
+                                if let newLiked = try? await CommunityPostService.shared.toggleLike(postId: post.id, userId: userId) {
+                                    isLiked = newLiked
+                                    likeCount = max(0, likeCount + (newLiked ? 1 : -1))
+                                }
+                                isTogglingLike = false
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: isLiked ? "heart.fill" : "heart")
+                                    .foregroundStyle(isLiked ? .red : .secondary)
+                                Text(likeCount > 0 ? "\(likeCount)" : "Like")
+                                    .font(.appSubheadlineSemi)
+                                    .foregroundStyle(isLiked ? .red : .secondary)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(Color(.systemGray6), in: Capsule())
+                        }
+                        .disabled(isTogglingLike)
+                        Spacer()
                     }
                     .padding(.horizontal)
                 }
@@ -112,6 +163,39 @@ private struct ContributionDetailSheet: View {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Done") { dismiss() }
                 }
+            }
+        }
+        .sheet(isPresented: $imageExpanded) {
+            let encodedUrl: URL? = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
+            FullScreenCachedImageViewer(url: encodedUrl, onDismiss: { imageExpanded = false })
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
+        .task {
+            likeCount = post.likeCount
+            guard let userId = appState.currentUser?.id.uuidString else { return }
+            async let liked = CommunityPostService.shared.hasUserLiked(postId: post.id, userId: userId)
+            async let count = CommunityPostService.shared.fetchLikeCount(postId: post.id)
+            isLiked = (try? await liked) ?? false
+            if let fresh = try? await count { likeCount = fresh }
+        }
+    }
+}
+
+private struct FullScreenCachedImageViewer: View {
+    let url: URL?
+    let onDismiss: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            CachedAsyncImage(url: url, contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 28))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(20)
             }
         }
     }
