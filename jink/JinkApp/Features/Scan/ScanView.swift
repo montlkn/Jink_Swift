@@ -184,13 +184,15 @@ struct ScanView: View {
                             address: match.address ?? "",
                             latitude: match.latitude,
                             longitude: match.longitude,
+                            preloadedBuilding: BuildingCacheService.shared.cachedBuilding(for: match.bin),
                             fromScan: true,
                             scanMatch: match,
                             scanPhoto: vm.scanPhoto,
                             scanId: vm.scanResult?.scanId,
                             confirmedBin: match.bin,
                             detectedPOI: vm.detectedPOI,
-                            allScanMatches: vm.scanResult?.matches ?? []
+                            allScanMatches: vm.scanResult?.matches ?? [],
+                            scanPerception: vm.scanPerception
                         )
                     }
                 }
@@ -225,6 +227,8 @@ struct ScanView: View {
                         latitude: locationService.location?.coordinate.latitude ?? 0,
                         longitude: locationService.location?.coordinate.longitude ?? 0
                     )
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
                 }
             }
             .onAppear {
@@ -300,7 +304,7 @@ struct ScanView: View {
             return
         }
         guard let userId = appState.currentUser?.id.uuidString else { return }
-        Task { await vm.scan(image: image, userId: userId, appState: appState) }
+        Task { await vm.scan(image: image, userId: userId, appState: appState, isUltraWide: useUltraWide) }
     }
 
     private var communityToggleButton: some View {
@@ -327,6 +331,7 @@ struct ScanView: View {
 struct PlaceResult: Hashable {
     let title: String
     let subtitle: String
+    var bin: String? = nil  // non-nil for DB results, nil for MapKit results
 }
 
 @Observable
@@ -384,21 +389,23 @@ final class PlaceSearcher: NSObject, MKLocalSearchCompleterDelegate {
             if Task.isCancelled { return }
             let p = "%\(q)%"
             struct SimpleBuilding: Decodable {
+                let bin: String?
                 let building_name: String?
                 let address: String?
             }
             if let rows: [SimpleBuilding] = try? await SupabaseService.shared.buildingsClient
                 .from("buildings_full_merge_scanning")
-                .select("building_name, address")
+                .select("bin, building_name, address")
                 .or("building_name.ilike.\(p),address.ilike.\(p)")
                 .limit(10)
                 .execute().value {
-                
+
                 let mapped = rows.compactMap { row -> PlaceResult? in
                     let name = row.building_name ?? row.address ?? ""
                     guard !name.isEmpty else { return nil }
                     let subtitle = row.building_name != nil ? (row.address ?? "Jink Database") : "Jink Database"
-                    return PlaceResult(title: name, subtitle: subtitle)
+                    let cleanBin = row.bin.map { $0.replacingOccurrences(of: ".0", with: "") }
+                    return PlaceResult(title: name, subtitle: subtitle, bin: cleanBin)
                 }
                 
                 await MainActor.run {
@@ -432,7 +439,7 @@ struct CommunityPostSheet: View {
             TerminalHeader(
                 title: "COMMUNITY_POST",
                 status: "SYNCED",
-                backAction: { dismiss() }
+                context: .sheet
             )
 
             ScrollView {
@@ -566,9 +573,13 @@ struct CommunityPostSheet: View {
     }
 
     private func submitPost() {
-        guard appState.currentUser?.id.uuidString != nil,
-              let imageData = image.jpegData(compressionQuality: 0.8) else {
+        guard appState.currentUser?.id.uuidString != nil else {
             errorMessage = "Not signed in"
+            return
+        }
+        let resized = image.resizedToFit(maxDimension: 1920)
+        guard let imageData = resized.jpegData(compressionQuality: 0.8) else {
+            errorMessage = "Image error"
             return
         }
         isSubmitting = true
@@ -776,6 +787,18 @@ extension CameraUIView: AVCapturePhotoCaptureDelegate {
         guard let data = photo.fileDataRepresentation(), let image = UIImage(data: data) else { return }
         DispatchQueue.main.async { [weak self] in
             self?.onCapture?(image)
+        }
+    }
+}
+
+private extension UIImage {
+    func resizedToFit(maxDimension: CGFloat) -> UIImage {
+        let longest = max(size.width, size.height)
+        guard longest > maxDimension else { return self }
+        let scale = maxDimension / longest
+        let newSize = CGSize(width: size.width * scale, height: size.height * scale)
+        return UIGraphicsImageRenderer(size: newSize).image { _ in
+            draw(in: CGRect(origin: .zero, size: newSize))
         }
     }
 }

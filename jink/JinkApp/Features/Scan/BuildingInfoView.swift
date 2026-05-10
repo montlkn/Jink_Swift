@@ -19,6 +19,7 @@ struct BuildingInfoView: View {
     var confirmedBin: String? = nil
     var detectedPOI: String? = nil
     var allScanMatches: [ScanMatch] = []
+    var scanPerception: GrokContext.PerceptionAttributes? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -530,7 +531,7 @@ struct BuildingInfoView: View {
             }
 
             // Ask More
-            AskMoreButton(context: .fullBuilding(building: building, perception: nil))
+            AskMoreButton(context: .fullBuilding(building: building, perception: scanPerception))
             .padding(.horizontal)
             .padding(.bottom, 24)
         }

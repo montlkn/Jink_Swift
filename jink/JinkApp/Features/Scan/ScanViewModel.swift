@@ -28,6 +28,8 @@ final class ScanViewModel {
     var showPicker = false
     var pickerMatches: [ScanMatch] = []
     var detectedPOI: String? = nil
+    /// CLIP perception from the most recent scan — passed to Grok for grounded lore.
+    var scanPerception: GrokContext.PerceptionAttributes? = nil
 
     let locationService: LocationService
 
@@ -113,6 +115,7 @@ final class ScanViewModel {
                     "needs_picker": needsPicker
                 ])
                 self.scanResult = result
+                self.scanPerception = result.perception
 
                 if needsPicker {
                     // Show picker — user will confirm the right building

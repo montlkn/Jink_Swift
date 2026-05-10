@@ -64,7 +64,10 @@ enum GrokService {
         guard !apiKey.isEmpty else { return nil }
         guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return nil }
 
-        let context = GrokContext.buildingContext(building, perception: perception)
+        let neighborhood = await GrokContext.reverseGeocodeNeighborhood(
+            lat: building.latitude ?? 0, lng: building.longitude ?? 0
+        )
+        let context = GrokContext.buildingContext(building, perception: perception, neighborhood: neighborhood)
 
         let messages: [[String: String]] = [
             ["role": "system", "content": systemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction],

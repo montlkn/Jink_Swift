@@ -68,6 +68,18 @@ enum AskMoreContext {
         }
     }
 
+    /// Async version — resolves neighborhood via reverse-geocode for .fullBuilding.
+    /// All other cases return synchronously.
+    func resolvedSystemContext() async -> String {
+        if case .fullBuilding(let building, let perception) = self {
+            let neighborhood = await GrokContext.reverseGeocodeNeighborhood(
+                lat: building.latitude ?? 0, lng: building.longitude ?? 0
+            )
+            return GrokContext.buildingContext(building, perception: perception, neighborhood: neighborhood)
+        }
+        return systemContext
+    }
+
     var systemContext: String {
         switch self {
         case .fullBuilding(let building, let perception):
@@ -353,9 +365,9 @@ struct AskMoreSheet: View {
 
         // Build history from completed messages only
         let history = messages.map { ["role": $0.role == .user ? "user" : "assistant", "content": $0.text] }
-        let ctx = context.systemContext
 
         Task {
+            let ctx = await context.resolvedSystemContext()
             await GrokService.streamResponse(
                 messages: history,
                 contextMessage: ctx,

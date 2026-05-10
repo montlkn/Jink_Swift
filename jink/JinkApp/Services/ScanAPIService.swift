@@ -60,6 +60,8 @@ struct ScanAPIResponse: Decodable {
     let verificationMethod: String?
     let processingTimeMs: Int?
     let performance: ScanPerformance?
+    /// CLIP zero-shot visual attributes extracted from the scan photo.
+    let perception: GrokContext.PerceptionAttributes?
 
     /// Best match = first match (highest confidence)
     var topMatch: ScanMatch? { matches.first }
@@ -73,7 +75,8 @@ struct ScanAPIResponse: Decodable {
     /// Memberwise init for cache-hit construction
     init(scanId: String? = nil, matches: [ScanMatch], showPicker: Bool? = false,
          canContribute: Bool? = true, verificationMethod: String? = nil,
-         processingTimeMs: Int? = nil, performance: ScanPerformance? = nil) {
+         processingTimeMs: Int? = nil, performance: ScanPerformance? = nil,
+         perception: GrokContext.PerceptionAttributes? = nil) {
         self.scanId = scanId
         self.matches = matches
         self.showPicker = showPicker
@@ -81,6 +84,7 @@ struct ScanAPIResponse: Decodable {
         self.verificationMethod = verificationMethod
         self.processingTimeMs = processingTimeMs
         self.performance = performance
+        self.perception = perception
     }
 
     enum CodingKeys: String, CodingKey {
@@ -91,6 +95,7 @@ struct ScanAPIResponse: Decodable {
         case verificationMethod = "verification_method"
         case processingTimeMs = "processing_time_ms"
         case performance
+        case perception
     }
 }
 

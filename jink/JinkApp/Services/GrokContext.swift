@@ -1,4 +1,5 @@
 import Foundation
+import CoreLocation
 
 /// Unified building context passed to all Grok calls.
 /// Both narrative generation and AskMore use this — they diverged because
@@ -31,9 +32,12 @@ struct GrokContext {
     }
 
     /// Build the context string for Grok from a Building model + optional perception.
+    /// Pass `neighborhood` from a prior `reverseGeocodeNeighborhood` call — callers
+    /// that don't have it can pass nil and the field is simply omitted.
     static func buildingContext(
         _ building: Building,
-        perception: PerceptionAttributes? = nil
+        perception: PerceptionAttributes? = nil,
+        neighborhood: String? = nil
     ) -> String {
         var parts: [String] = []
 
@@ -44,6 +48,9 @@ struct GrokContext {
         // Explicit geography — the missing piece that caused borough hallucinations
         if let borough = building.borough, !borough.isEmpty {
             parts.append("Borough: \(borough)")
+        }
+        if let n = neighborhood, !n.isEmpty {
+            parts.append("Neighborhood: \(n)")
         }
         if let lat = building.latitude, let lng = building.longitude {
             parts.append(String(format: "Coordinates: %.5f, %.5f", lat, lng))
@@ -74,6 +81,18 @@ struct GrokContext {
         }
 
         return parts.joined(separator: "\n")
+    }
+
+    /// Reverse-geocode lat/lng to a neighborhood name (subLocality).
+    /// Returns nil quickly on failure — never blocks the Grok call.
+    static func reverseGeocodeNeighborhood(lat: Double, lng: Double) async -> String? {
+        let location = CLLocation(latitude: lat, longitude: lng)
+        return await withCheckedContinuation { continuation in
+            CLGeocoder().reverseGeocodeLocation(location) { placemarks, _ in
+                let neighborhood = placemarks?.first?.subLocality
+                continuation.resume(returning: neighborhood)
+            }
+        }
     }
 
     /// Hardening suffix added to every narrative system prompt.
