@@ -7,27 +7,35 @@ import Supabase
 enum AskMoreContext {
     case building(name: String, address: String, year: String?, architect: String?,
                   style: String?, description: String?)
+    /// Full-fidelity building context — used from scan and map detail paths where a Building
+    /// model is available. Carries borough, coordinates, and optional CLIP perception so
+    /// Grok cannot hallucinate the wrong borough or neighborhood.
+    case fullBuilding(building: Building, perception: GrokContext.PerceptionAttributes?)
     case lore(title: String, summary: String, source: String?,
               coordinate: CLLocationCoordinate2D?)
     case loreEvent(title: String, summary: String, year: String?, address: String?)
     case raEvent(title: String, venue: String, date: String, lineup: String)
     case plaque(title: String, inscription: String?, subject: String?, year: String?)
     case mapPin(coordinate: CLLocationCoordinate2D, nearbyBuildings: [String], resolvedAddress: String?)
+    case aestheticProfile(profile: AestheticProfile)
 
     var contextType: String {
         switch self {
         case .building: return "building"
+        case .fullBuilding: return "building"
         case .lore: return "lore"
         case .loreEvent: return "lore_event"
         case .raEvent: return "ra_event"
         case .plaque: return "plaque"
         case .mapPin: return "map_pin"
+        case .aestheticProfile: return "aesthetic_profile"
         }
     }
 
     var title: String {
         switch self {
         case .building(let name, _, _, _, _, _): return name
+        case .fullBuilding(let building, _): return building.displayName
         case .lore(let title, _, _, _): return title
         case .loreEvent(let title, _, _, _): return title
         case .raEvent(let title, _, _, _): return title
@@ -35,12 +43,15 @@ enum AskMoreContext {
         case .mapPin(let coord, _, let resolvedAddress):
             if let addr = resolvedAddress { return addr }
             return String(format: "Pin at %.4f, %.4f", coord.latitude, coord.longitude)
+        case .aestheticProfile:
+            return "Your Aesthetic Profile"
         }
     }
 
     var subtitle: String {
         switch self {
         case .building(_, let address, _, _, _, _): return address.uppercased()
+        case .fullBuilding(let building, _): return (building.address ?? "").uppercased()
         case .lore(_, _, let source, _): return (source ?? "LOCATION LORE").uppercased()
         case .loreEvent(_, _, let year, let address):
             let parts = [year, address].compactMap { $0 }
@@ -51,12 +62,20 @@ enum AskMoreContext {
             let parts = [subject, year].compactMap { $0 }
             return parts.isEmpty ? "NYC PLAQUE" : parts.joined(separator: " · ").uppercased()
         case .mapPin: return "DROPPED PIN"
+        case .aestheticProfile(let ap):
+            let names = topThreeArchetypes(ap).prefix(3).map { $0.name.uppercased() }
+            return names.joined(separator: " · ")
         }
     }
 
     var systemContext: String {
         switch self {
+        case .fullBuilding(let building, let perception):
+            return GrokContext.buildingContext(building, perception: perception)
         case .building(let name, let address, let year, let architect, let style, let desc):
+            // Note: borough/coords are not in this enum case because AskMoreContext.building
+            // is called from non-scan paths (map, passport) that only have the shallow fields.
+            // For scan-path building opens, GrokContext.buildingContext(_ building:) is used directly.
             var parts = ["Building: \(name), \(address)."]
             if let y = year { parts.append("Built \(y).") }
             if let a = architect { parts.append("Architect: \(a).") }
@@ -84,17 +103,55 @@ enum AskMoreContext {
         case .mapPin(let coord, let nearby, let resolvedAddress):
             var s: String
             if let addr = resolvedAddress {
-                s = "The user has dropped a pin at \(addr) (coordinates %.5f, %.5f). Answer questions about this specific location and anything within roughly 400 metres."
-                s = String(format: "The user has dropped a pin at \(addr) (coordinates \(coord.latitude), \(coord.longitude)). Answer questions about this specific location and anything within roughly 400 metres.")
+                s = "The user has dropped a pin at \(addr) (coordinates \(coord.latitude), \(coord.longitude)). The coordinates are authoritative — answer about this exact location, do not substitute a different place."
             } else {
-                s = String(format: "The user has dropped a pin at coordinates %.5f, %.5f in New York City. Answer questions about this specific location and anything within roughly 400 metres of it.", coord.latitude, coord.longitude)
+                s = String(format: "The user has dropped a pin at coordinates %.5f, %.5f in New York City. The coordinates are authoritative — answer about this exact location, do not substitute a different place.", coord.latitude, coord.longitude)
             }
+            s += " Answer questions about this specific location and anything within roughly 1,300 feet (a few city blocks)."
             if !nearby.isEmpty {
-                s += " Buildings in the immediate area: \(nearby.joined(separator: "; "))."
+                s += " Nearby places and buildings: \(nearby.joined(separator: "; "))."
             }
             return s
+        case .aestheticProfile(let ap):
+            let top = topThreeArchetypes(ap)
+            var lines: [String] = [
+                "You are assisting a user of Jink, an NYC architecture exploration app. The user has completed an aesthetic profiling quiz. Below is their aesthetic profile — treat it as authoritative context for all questions.",
+                "",
+                "TOP ARCHETYPES:"
+            ]
+            for (i, entry) in top.enumerated() {
+                guard let info = ArchetypeInfo.all[entry.name] else { continue }
+                let pct = Int(entry.score * 100)
+                lines.append("\(i + 1). \(entry.name) (\(pct)%) — \"\(info.tagline)\"")
+                lines.append("   Core Concept: \(info.coreConcept)")
+                lines.append("   Vibes: \(info.vibes.joined(separator: ", "))")
+                lines.append("   Movements: \(info.movements.joined(separator: " · "))")
+                lines.append("   Urban Expression: \(info.urbanExpression)")
+                lines.append("")
+            }
+            lines.append("""
+Always give *specific* named recommendations — actual NYC buildings with addresses, real artists/films/books, real neighborhoods and streets. Never give generic advice like "explore historic districts" without naming the exact one and why it fits this person's profile. Cross-reference their archetype blend when recommending: a Modernist-Classicist mix should get buildings that live in that tension. Use web search to verify addresses and details. Stay within NYC architecture, urban history, and culture.
+""")
+            return lines.joined(separator: "\n")
         }
     }
+
+    var suggestedPrompts: [String] {
+        switch self {
+        case .aestheticProfile:
+            return [
+                "What NYC buildings should I explore first?",
+                "What does my top archetype say about me?",
+                "Give me cultural references that match my taste",
+                "How can I develop my aesthetic eye in NYC?"
+            ]
+        default: return []
+        }
+    }
+}
+
+private func topThreeArchetypes(_ ap: AestheticProfile) -> [(name: String, score: Double)] {
+    ap.all.sorted { $0.score > $1.score }.prefix(3).map { ($0.name, $0.score) }
 }
 
 // MARK: - Message model
@@ -156,18 +213,37 @@ struct AskMoreSheet: View {
             ScrollView {
                 VStack(spacing: 12) {
                     if messages.isEmpty && !isStreaming {
-                        VStack(spacing: 8) {
-                            Text("Ask anything about this \(contextNoun).")
-                                .font(.appBody)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                            Text("History · Events · People · Architecture · Lore")
-                                .font(.appMonospacedCaption(size: 11, weight: .bold))
-                                .foregroundStyle(.tertiary)
-                                .multilineTextAlignment(.center)
+                        VStack(spacing: 16) {
+                            if context.suggestedPrompts.isEmpty {
+                                Text("Ask anything about this \(contextNoun).")
+                                    .font(.appBody)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                Text("History · Events · People · Architecture · Lore")
+                                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                                    .foregroundStyle(.tertiary)
+                                    .multilineTextAlignment(.center)
+                            } else {
+                                Text("Your taste, decoded.")
+                                    .font(.appBody)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                Text("Ask anything about what your aesthetic says about you — or where to explore next.")
+                                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                                    .foregroundStyle(.tertiary)
+                                    .multilineTextAlignment(.center)
+                                SuggestedPromptsGrid(
+                                    prompts: context.suggestedPrompts,
+                                    onSelect: { prompt in
+                                        input = prompt
+                                        send()
+                                    }
+                                )
+                                .padding(.top, 4)
+                            }
                         }
                         .padding(.top, 40)
-                        .padding(.horizontal, 32)
+                        .padding(.horizontal, context.suggestedPrompts.isEmpty ? 32 : 20)
                     }
                     // Completed messages — stable, don't rebuild during streaming
                     ForEach(Array(messages.enumerated()), id: \.element.id) { idx, msg in
@@ -254,12 +330,13 @@ struct AskMoreSheet: View {
 
     private var contextNoun: String {
         switch context {
-        case .building: return "building"
+        case .building, .fullBuilding: return "building"
         case .lore: return "location"
         case .loreEvent: return "event"
         case .raEvent: return "event"
         case .plaque: return "plaque"
         case .mapPin: return "location"
+        case .aestheticProfile: return "profile"
         }
     }
 
@@ -282,6 +359,8 @@ struct AskMoreSheet: View {
             await GrokService.streamResponse(
                 messages: history,
                 contextMessage: ctx,
+                injectGeographicGrounding: context.contextType == "building",
+                maxTokens: context.contextType == "aesthetic_profile" ? 600 : 350,
                 onChunk: { chunk in
                     streamingText += chunk
                 },
@@ -338,16 +417,36 @@ private struct SavedConversationRow: Encodable {
     let messages: [[String: String]]
 }
 
+// MARK: - Walking Loader
+
+private struct WalkingLoader: View {
+    @State private var bobbing = false
+    var body: some View {
+        Image(systemName: "figure.walk")
+            .font(.system(size: 18, weight: .medium))
+            .foregroundStyle(.secondary)
+            .offset(y: bobbing ? -4 : 2)
+            .animation(.easeInOut(duration: 0.5).repeatForever(autoreverses: true), value: bobbing)
+            .onAppear { bobbing = true }
+    }
+}
+
 // MARK: - Streaming Bubble (live, plain text only)
 
 private struct StreamingBubble: View {
     let text: String
     var body: some View {
         HStack(alignment: .top) {
-            FormattedResponse(text: text.isEmpty ? "…" : text)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 13))
+            Group {
+                if text.isEmpty {
+                    WalkingLoader()
+                } else {
+                    FormattedResponse(text: text)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 13))
             Spacer(minLength: 48)
         }
         .padding(.horizontal, 20)
@@ -422,9 +521,9 @@ private struct MessageActions: View {
         var result = ""
         for line in raw.components(separatedBy: "\n") {
             var l = line
-            if l.hasPrefix("## ") { l = String(l.dropFirst(3)) }
-            else if l.hasPrefix("# ") { l = String(l.dropFirst(2)) }
-            else if l.hasPrefix("- ") { l = String(l.dropFirst(2)) }
+            while l.hasPrefix("#") { l = String(l.dropFirst()) }
+            if l.hasPrefix(" ") { l = String(l.dropFirst()) }
+            if l.hasPrefix("- ") { l = String(l.dropFirst(2)) }
             // Strip **bold** markers
             var stripped = ""
             var remaining = l[l.startIndex...]
@@ -571,7 +670,7 @@ private struct FormattedResponse: View {
         text.components(separatedBy: "\n").compactMap { line in
             let l = line.trimmingCharacters(in: .whitespaces)
             if l.isEmpty { return nil }
-            if l.hasPrefix("## ") || l.hasPrefix("# ") {
+            if l.hasPrefix("###") || l.hasPrefix("##") || l.hasPrefix("# ") {
                 return .header(l.drop(while: { $0 == "#" || $0 == " " }).description)
             }
             if l.hasPrefix("- ") || l.hasPrefix("• ") {
@@ -582,10 +681,11 @@ private struct FormattedResponse: View {
         }
     }
 
-    /// Renders inline **bold** markers natively.
+    /// Renders inline **bold** markers natively. Single-asterisk italic markers are stripped.
     private func styledText(_ raw: String) -> Text {
+        let cleaned = raw.replacingOccurrences(of: #"(?<!\*)\*(?!\*)"#, with: "", options: .regularExpression)
         var result = Text("")
-        var remaining = raw[raw.startIndex...]
+        var remaining = cleaned[cleaned.startIndex...]
         while !remaining.isEmpty {
             if let start = remaining.range(of: "**"),
                let end = remaining[start.upperBound...].range(of: "**") {
@@ -629,6 +729,36 @@ struct AskMoreButton: View {
         .sheet(isPresented: $isPresented) {
             AskMoreSheet(context: context)
                 .environment(appState)
+        }
+    }
+}
+
+// MARK: - Suggested Prompts Grid
+
+private struct SuggestedPromptsGrid: View {
+    let prompts: [String]
+    let onSelect: (String) -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ForEach(prompts, id: \.self) { prompt in
+                Button { onSelect(prompt) } label: {
+                    Text(prompt)
+                        .font(.appFootnote)
+                        .foregroundStyle(AppColors.accent)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(AppColors.accent.opacity(0.08),
+                                    in: RoundedRectangle(cornerRadius: 11))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11)
+                                .stroke(AppColors.accent.opacity(0.20), lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 }

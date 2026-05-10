@@ -1,8 +1,10 @@
 import SwiftUI
 import Auth
+import CoreLocation
 
 /// Sheet shown when the user reports the scanned building is wrong.
-/// Presents the alternative ML candidates so the user can pick the correct one.
+/// Presents the alternative ML candidates so the user can pick the correct one,
+/// or lets them search manually.
 struct WrongBuildingPickerView: View {
     /// All candidates from the original scan, excluding the currently-shown building.
     let candidates: [ScanMatch]
@@ -22,7 +24,7 @@ struct WrongBuildingPickerView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Which one is it?")
                         .font(.appTitle3.bold())
-                    Text("Select the correct building or report it as unrecognised.")
+                    Text("Select the correct building or search manually.")
                         .font(.appSubheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -57,27 +59,32 @@ struct WrongBuildingPickerView: View {
                             Divider().padding(.leading, 20)
                         }
 
-                        // None of these
-                        Button {
-                            PostHogService.shared.capture("scan_wrong_building_reported", properties: [
-                                "original_bin": originalBin,
-                                "corrected_bin": "none",
-                                "scan_id": scanId as Any,
-                                "candidates_shown": candidates.count
-                            ])
-                            dismiss()
-                            onNoneOfThese()
-                        } label: {
+                        // Search manually
+                        NavigationLink(destination: ManualBuildingSearchView(
+                            scanId: scanId,
+                            originalBin: originalBin,
+                            onSelect: { match in
+                                dismiss()
+                                onSelect(match)
+                            },
+                            onNoneOfThese: {
+                                dismiss()
+                                onNoneOfThese()
+                            }
+                        )) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("None of these are it")
+                                    Text("Search for the building")
                                         .font(.appSubheadlineSemi)
                                         .foregroundStyle(.primary)
-                                    Text("Go back and try scanning again")
+                                    Text("Find by name or address")
                                         .font(.appCaption)
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
+                                Image(systemName: "magnifyingglass")
+                                    .font(.appCaption)
+                                    .foregroundStyle(.secondary)
                                 Image(systemName: "chevron.right")
                                     .font(.appCaption)
                                     .foregroundStyle(.tertiary)
@@ -100,21 +107,11 @@ struct WrongBuildingPickerView: View {
 
     private func matchRow(_ match: ScanMatch) -> some View {
         HStack(spacing: 14) {
-            CachedFirstAvailableImage(
-                urls: [
-                    URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(match.bin)/0deg_40pitch.jpg"),
-                    URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(match.bin)/0deg_0pitch.jpg")
-                ].compactMap { $0 },
-                contentMode: .fill
-            ) {
-                Rectangle()
-                    .fill(Color.secondary.opacity(0.2))
-                    .overlay(Image(systemName: "building.2").foregroundStyle(.secondary))
-            }
-            .frame(width: 56, height: 56)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            matchThumbnail(match)
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(match.name ?? match.address ?? "Unknown Building")
                     .font(.appSubheadlineSemi)
                     .foregroundStyle(.primary)
@@ -125,20 +122,17 @@ struct WrongBuildingPickerView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                HStack(spacing: 6) {
-                    if let year = match.yearBuilt, !year.isEmpty {
-                        Text("Est. \(year)")
-                            .font(.appCaption)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let style = match.style, !style.isEmpty {
-                        Text("·")
-                            .font(.appCaption)
-                            .foregroundStyle(.secondary)
-                        Text(style)
-                            .font(.appCaption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                matchMetaLine(match)
+                if !match.evidence.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(match.evidence.prefix(2), id: \.self) { chip in
+                            Text(chip)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.secondary.opacity(0.1), in: Capsule())
+                        }
                     }
                 }
             }
@@ -160,5 +154,160 @@ struct WrongBuildingPickerView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
+    }
+
+    @ViewBuilder
+    private func matchThumbnail(_ match: ScanMatch) -> some View {
+        let urlStr = match.thumbnailUrl
+            ?? "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(match.bin)/0deg_40pitch.jpg"
+        CachedAsyncImage(url: URL(string: urlStr), contentMode: .fill)
+    }
+
+    private func matchMetaLine(_ match: ScanMatch) -> some View {
+        HStack(spacing: 6) {
+            if let year = match.yearBuilt, !year.isEmpty {
+                Text("Est. \(year)")
+                    .font(.appCaption)
+                    .foregroundStyle(.secondary)
+            }
+            if let dist = match.distanceMeters {
+                Text("·")
+                    .font(.appCaption)
+                    .foregroundStyle(.secondary)
+                Text("~\(Int(dist))m")
+                    .font(.appCaption)
+                    .foregroundStyle(.secondary)
+            }
+            if let offset = match.bearingOffsetDeg {
+                Text("·")
+                    .font(.appCaption)
+                    .foregroundStyle(.secondary)
+                Text("\(Int(abs(offset)))° off")
+                    .font(.appCaption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+// MARK: - Manual Building Search
+
+private struct ManualBuildingSearchView: View {
+    let scanId: String?
+    let originalBin: String
+    var onSelect: (ScanMatch) -> Void
+    var onNoneOfThese: () -> Void
+
+    @Environment(AppState.self) private var appState
+    @Environment(LocationService.self) private var locationService
+    @State private var searcher = PlaceSearcher()
+    @State private var notInDBToast = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("Search by name or address", text: $searcher.query)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                if !searcher.query.isEmpty {
+                    Button { searcher.query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+
+            Divider()
+
+            if searcher.results.isEmpty && !searcher.query.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "building.2")
+                        .font(.appTitle3)
+                        .foregroundStyle(.secondary)
+                    Text("No results")
+                        .font(.appSubheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(searcher.results, id: \.self) { result in
+                    Button {
+                        handleSelection(result)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(result.title)
+                                .font(.appSubheadlineSemi)
+                                .foregroundStyle(.primary)
+                            Text(result.bin != nil ? result.subtitle : result.subtitle + " · MapKit")
+                                .font(.appCaption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .listStyle(.plain)
+            }
+
+            Divider()
+
+            Button {
+                onNoneOfThese()
+            } label: {
+                Text("Not in database — go back to scan")
+                    .font(.appCaption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 14)
+            }
+        }
+        .navigationTitle("Find Building")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if let loc = locationService.location {
+                searcher.setRegion(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if notInDBToast {
+                Text("Building not in database yet")
+                    .font(.appCaptionBold)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.black.opacity(0.8), in: Capsule())
+                    .padding(.bottom, 24)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: notInDBToast)
+    }
+
+    private func handleSelection(_ result: PlaceResult) {
+        guard let bin = result.bin else {
+            // MapKit-only result — no BIN, can't confirm
+            notInDBToast = true
+            Task {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                await MainActor.run { notInDBToast = false }
+            }
+            return
+        }
+        let userId = appState.currentUser?.id.uuidString ?? ""
+        PostHogService.shared.capture("scan_manual_search_confirmed", properties: [
+            "original_bin": originalBin,
+            "corrected_bin": bin,
+            "scan_id": scanId as Any
+        ])
+        if let sid = scanId {
+            Task { await ScanAPIService.shared.confirmScan(scanId: sid, confirmedBin: bin, userId: userId) }
+        }
+        let match = ScanMatch(bin: bin, name: result.title, address: result.subtitle)
+        onSelect(match)
     }
 }

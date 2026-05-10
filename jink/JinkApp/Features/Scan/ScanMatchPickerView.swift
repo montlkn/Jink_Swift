@@ -81,22 +81,11 @@ struct ScanMatchPickerView: View {
 
     private func matchRow(_ match: ScanMatch) -> some View {
         HStack(spacing: 14) {
-            // R2 aerial thumbnail for this specific candidate
-            CachedFirstAvailableImage(
-                urls: [
-                    URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(match.bin)/0deg_40pitch.jpg"),
-                    URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(match.bin)/0deg_0pitch.jpg")
-                ].compactMap { $0 },
-                contentMode: .fill
-            ) {
-                Rectangle()
-                    .fill(Color.secondary.opacity(0.2))
-                    .overlay(Image(systemName: "building.2").foregroundStyle(.secondary))
-            }
-            .frame(width: 56, height: 56)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            matchThumbnail(match)
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(match.name ?? match.address ?? "Unknown Building")
                     .font(.appSubheadlineSemi)
                     .foregroundStyle(.primary)
@@ -113,14 +102,33 @@ struct ScanMatchPickerView: View {
                             .font(.appCaption)
                             .foregroundStyle(.secondary)
                     }
-                    if let style = match.style, !style.isEmpty {
+                    if let dist = match.distanceMeters {
                         Text("·")
                             .font(.appCaption)
                             .foregroundStyle(.secondary)
-                        Text(style)
+                        Text("~\(Int(dist))m")
                             .font(.appCaption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                    }
+                    if let offset = match.bearingOffsetDeg {
+                        Text("·")
+                            .font(.appCaption)
+                            .foregroundStyle(.secondary)
+                        Text("\(Int(abs(offset)))° off")
+                            .font(.appCaption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if !match.evidence.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(match.evidence.prefix(2), id: \.self) { chip in
+                            Text(chip)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.secondary.opacity(0.1), in: Capsule())
+                        }
                     }
                 }
             }
@@ -130,10 +138,10 @@ struct ScanMatchPickerView: View {
             if let confidence = match.confidence {
                 Text("\(Int(confidence))%")
                     .font(.appCaptionBold)
-                    .foregroundStyle(confidence >= 60.0 ? AppColors.accent : .secondary)
+                    .foregroundStyle(confidence >= 40.0 ? AppColors.accent : .secondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background((confidence >= 60.0 ? AppColors.accent : Color.secondary).opacity(0.12), in: Capsule())
+                    .background((confidence >= 40.0 ? AppColors.accent : Color.secondary).opacity(0.12), in: Capsule())
             }
 
             Image(systemName: "chevron.right")
@@ -142,6 +150,13 @@ struct ScanMatchPickerView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
+    }
+
+    @ViewBuilder
+    private func matchThumbnail(_ match: ScanMatch) -> some View {
+        let urlStr = match.thumbnailUrl
+            ?? "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(match.bin)/0deg_40pitch.jpg"
+        CachedAsyncImage(url: URL(string: urlStr), contentMode: .fill)
     }
 
     private func selectMatch(_ match: ScanMatch) {

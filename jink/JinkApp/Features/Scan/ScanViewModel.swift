@@ -35,7 +35,7 @@ final class ScanViewModel {
         self.locationService = locationService
     }
 
-    func scan(image: UIImage, userId: String, appState: AppState? = nil) async {
+    func scan(image: UIImage, userId: String, appState: AppState? = nil, isUltraWide: Bool = false) async {
         guard let location = locationService.smoothedLocation else {
             errorMessage = "Waiting for GPS…"
             return
@@ -84,7 +84,9 @@ final class ScanViewModel {
                 bearing: bearing,
                 pitch: pitch,
                 gpsAccuracy: gpsAccuracy,
-                userId: userId
+                headingAccuracy: locationService.headingAccuracy,
+                userId: userId,
+                isUltraWide: isUltraWide
             )
 
             immersiveTask.cancel()
@@ -98,7 +100,9 @@ final class ScanViewModel {
             if result.verified {
                 let topMatch = result.topMatch
                 let confidence = topMatch?.confidence ?? 1.0
-                let needsPicker = result.showPicker == true || confidence < 0.70
+                // Server's show_picker is authoritative — it uses margin + softmax calibration.
+                // The legacy < 0.80 client-side fallback is removed to avoid double-triggering.
+                let needsPicker = result.showPicker == true
 
                 let bin = topMatch?.bin ?? ""
                 let perf = result.performance
@@ -116,9 +120,17 @@ final class ScanViewModel {
                     await MainActor.run { self.immersiveState = .idle }
                     self.showPicker = true
                 } else {
-                    await handleVerifiedScan(result: result, userId: userId, subtype: "api_scan", appState: appState)
                     await detectNearbyPOI(userLocation: location, gpsAccuracy: gpsAccuracy)
                     if let match = topMatch {
+                        // Prime the building cache so BuildingInfoView opens instantly
+                        let placeholder = Building.placeholder(
+                            bin: match.bin, bbl: match.bbl,
+                            name: match.name ?? "", address: match.address ?? "",
+                            latitude: match.latitude, longitude: match.longitude,
+                            style: match.style, yearBuilt: match.yearBuilt,
+                            architect: match.architect, materials: match.materials
+                        )
+                        BuildingCacheService.shared.prime(placeholder)
                         await MainActor.run { self.immersiveState = .matchFound(match: match) }
                         try? await Task.sleep(nanoseconds: 800_000_000)
                     }
@@ -144,6 +156,16 @@ final class ScanViewModel {
         }
         
         isScanning = false
+    }
+
+    /// Called by BuildingInfoView after the user has dwelled on the result without disputing it.
+    func processScanMatch(match: ScanMatch?, userId: String, appState: AppState?) async {
+        await ProgressService.shared.processScan(userId: userId, match: match)
+        if let appState {
+            await MainActor.run { appState.passportRefreshTrigger += 1 }
+            await appState.refreshAestheticProfile()
+        }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
     func handleVerifiedScan(result: ScanAPIResponse, userId: String, subtype: String, appState: AppState? = nil) async {

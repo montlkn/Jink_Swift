@@ -132,6 +132,10 @@ final class LocationService: NSObject {
     /// Compass bearing in degrees (0–360) — returns smoothed value
     var compassBearing: Double { smoothedHeading }
 
+    /// CLHeading.headingAccuracy in degrees (-1 if invalid).
+    /// Passed to the scan API so the backend can widen the cone appropriately.
+    var headingAccuracy: Double { heading?.headingAccuracy ?? -1 }
+
     /// Apply exponential moving average with angular interpolation
     private func updateSmoothedHeading(raw: Double) {
         guard hasInitialHeading else {

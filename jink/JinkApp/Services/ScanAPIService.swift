@@ -107,19 +107,26 @@ struct ScanMatch: Decodable, Equatable, Identifiable, Hashable {
     let use: String?
     let distanceMeters: Double?
     let bearingDifference: Double?
+    let bearingOffsetDeg: Double?
     let confidence: Double?
     let isLandmark: Bool?
     let latitude: Double?
     let longitude: Double?
+    /// R2 aerial thumbnail URL (pipeline v3+). nil = show placeholder.
+    let thumbnailUrl: String?
+    /// Human-readable evidence chips from CLIP perception ↔ metadata alignment.
+    let evidence: [String]
 
     enum CodingKeys: String, CodingKey {
-        case bin, bbl, name, address, architect, style, materials, use, confidence
+        case bin, bbl, name, address, architect, style, materials, use, confidence, evidence
         case yearBuilt = "year_built"
         case distanceMeters = "distance_meters"
         case bearingDifference = "bearing_difference"
+        case bearingOffsetDeg = "bearing_offset_deg"
         case isLandmark = "is_landmark"
         case latitude = "geocoded_lat"
         case longitude = "geocoded_lng"
+        case thumbnailUrl = "thumbnail_url"
     }
 
     init(from decoder: Decoder) throws {
@@ -142,9 +149,12 @@ struct ScanMatch: Decodable, Equatable, Identifiable, Hashable {
         self.confidence = try? container.decodeIfPresent(Double.self, forKey: .confidence)
         self.distanceMeters = try? container.decodeIfPresent(Double.self, forKey: .distanceMeters)
         self.bearingDifference = try? container.decodeIfPresent(Double.self, forKey: .bearingDifference)
+        self.bearingOffsetDeg = try? container.decodeIfPresent(Double.self, forKey: .bearingOffsetDeg)
         self.isLandmark = try? container.decodeIfPresent(Bool.self, forKey: .isLandmark)
         self.latitude = try? container.decodeIfPresent(Double.self, forKey: .latitude)
         self.longitude = try? container.decodeIfPresent(Double.self, forKey: .longitude)
+        self.thumbnailUrl = try? container.decodeIfPresent(String.self, forKey: .thumbnailUrl)
+        self.evidence = (try? container.decodeIfPresent([String].self, forKey: .evidence)) ?? []
         // yearBuilt: API sends as int, double, or string (e.g. "1901.0")
         if let yearInt = try? container.decode(Int.self, forKey: .yearBuilt) {
             self.yearBuilt = String(yearInt)
@@ -165,13 +175,17 @@ struct ScanMatch: Decodable, Equatable, Identifiable, Hashable {
     init(bin: String, bbl: String? = nil, name: String? = nil, address: String? = nil,
          architect: String? = nil, yearBuilt: String? = nil, style: String? = nil,
          materials: String? = nil, use: String? = nil, distanceMeters: Double? = nil,
-         bearingDifference: Double? = nil, confidence: Double? = nil, isLandmark: Bool? = nil,
-         latitude: Double? = nil, longitude: Double? = nil) {
+         bearingDifference: Double? = nil, bearingOffsetDeg: Double? = nil,
+         confidence: Double? = nil, isLandmark: Bool? = nil,
+         latitude: Double? = nil, longitude: Double? = nil,
+         thumbnailUrl: String? = nil, evidence: [String] = []) {
         self.bin = bin; self.bbl = bbl; self.name = name; self.address = address
         self.architect = architect; self.yearBuilt = yearBuilt; self.style = style
         self.materials = materials; self.use = use; self.distanceMeters = distanceMeters
-        self.bearingDifference = bearingDifference; self.confidence = confidence
-        self.isLandmark = isLandmark; self.latitude = latitude; self.longitude = longitude
+        self.bearingDifference = bearingDifference; self.bearingOffsetDeg = bearingOffsetDeg
+        self.confidence = confidence; self.isLandmark = isLandmark
+        self.latitude = latitude; self.longitude = longitude
+        self.thumbnailUrl = thumbnailUrl; self.evidence = evidence
     }
 }
 
@@ -184,14 +198,14 @@ final class ScanAPIService {
         return URL(string: "https://lucienmount--nyc-scan-api-fastapi-app.modal.run")!
     }
 
-    func scan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, userId: String? = nil) async throws -> ScanAPIResponse {
+    func scan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false) async throws -> ScanAPIResponse {
         let delays = [1.0, 2.0, 4.0]
         var attempt = 0
         var lastError: Error?
 
         while attempt < delays.count + 1 {
             do {
-                return try await performScan(image: image, lat: lat, lng: lng, bearing: bearing, pitch: pitch, gpsAccuracy: gpsAccuracy, userId: userId)
+                return try await performScan(image: image, lat: lat, lng: lng, bearing: bearing, pitch: pitch, gpsAccuracy: gpsAccuracy, headingAccuracy: headingAccuracy, userId: userId, isUltraWide: isUltraWide)
             } catch {
                 lastError = error
                 if attempt < delays.count {
@@ -231,7 +245,7 @@ final class ScanAPIService {
         }
     }
 
-    private func performScan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, userId: String? = nil) async throws -> ScanAPIResponse {
+    private func performScan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false) async throws -> ScanAPIResponse {
         var baseString = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         // If the base URL already ends in /api/scan, don't append it again
         if baseString.hasSuffix("/api/scan") {
@@ -279,7 +293,12 @@ final class ScanAPIService {
         appendField("phone_pitch", "\(pitch)")
         appendField("phone_roll", "0")
         appendField("gps_accuracy", String(format: "%.1f", gpsAccuracy))
+        if headingAccuracy >= 0 {
+            appendField("heading_accuracy", String(format: "%.1f", headingAccuracy))
+        }
         if let userId { appendField("user_id", userId) }
+        appendField("lens_type", isUltraWide ? "ultrawide" : "standard")
+        appendField("use_pipeline_v3", "true")
 
         body.append("--\(boundary)--\r\n".data(using: .utf8)!)
 

@@ -15,6 +15,7 @@ enum GrokService {
     controversial events — state documented history directly. \
     You have a strict 350-token output limit. Always finish your final sentence completely — \
     prioritise a clean ending over covering every point. Never trail off mid-sentence. \
+    Always express distances in miles and feet, never kilometres or metres. \
     Format responses with light markdown: **bold** key names, dates, and places. \
     Use ## headers only when the answer has 2+ distinct sections. \
     Use - bullets only for genuine lists of 3+ items. Otherwise write tight prose. \
@@ -25,14 +26,14 @@ enum GrokService {
 
     // MARK: - Raw Generation (for callers that supply their own prompt)
 
-    static func generate(prompt: String, maxTokens: Int = 300, temperature: Double = 0.1) async -> String? {
+    static func generate(prompt: String, maxTokens: Int = 300, temperature: Double = 0.1, timeout: TimeInterval = 20) async -> String? {
         guard !apiKey.isEmpty else { return nil }
         guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return nil }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        req.timeoutInterval = 20
+        req.timeoutInterval = timeout
         let body: [String: Any] = [
             "model": "grok-3-mini",
             "messages": [["role": "user", "content": prompt]],
@@ -56,33 +57,26 @@ enum GrokService {
     // MARK: - Building Narratives
 
     /// Generate a building narrative (non-streaming). Returns nil on failure.
-    static func generateBuildingNarrative(for building: Building) async -> String? {
+    static func generateBuildingNarrative(
+        for building: Building,
+        perception: GrokContext.PerceptionAttributes? = nil
+    ) async -> String? {
         guard !apiKey.isEmpty else { return nil }
         guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return nil }
 
-        var contextParts: [String] = [
-            "Building: \(building.displayName)",
-            "Address: \(building.address ?? "NYC")",
-        ]
-        if let year = building.yearBuilt { contextParts.append("Year built: \(year.replacingOccurrences(of: ".0", with: ""))") }
-        if let arch = building.architect { contextParts.append("Architect: \(arch)") }
-        if let style = building.style { contextParts.append("Style: \(style)") }
-        if let mat = building.materials { contextParts.append("Materials: \(mat)") }
-        if let aesthetic = building.primaryAesthetic { contextParts.append("Primary aesthetic: \(aesthetic)") }
-        if let desc = building.description, !desc.isEmpty { contextParts.append("Source material: \(desc)") }
-        let context = contextParts.joined(separator: "\n")
+        let context = GrokContext.buildingContext(building, perception: perception)
 
         let messages: [[String: String]] = [
-            ["role": "system", "content": systemPrompt],
+            ["role": "system", "content": systemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction],
             ["role": "system", "content": "Building context:\n\(context)"],
-            ["role": "user", "content": "Write a vivid 3–4 sentence narrative for this building. Lead with what makes it architecturally or historically distinctive. Plain prose only — absolutely no markdown, no bold, no asterisks, no headers, no bullets. Just clean sentences."]
+            ["role": "user", "content": "Write a vivid 3–4 sentence narrative for this building. Use the building context above as your primary source, supplemented by web search. If the context has rich fields (architect, style, materials, description), lean on those heavily. If context is sparse, search for documented history of this exact building and address. Only state facts you can ground in the context or verified web sources — do not invent names, dates, events, or architectural details. If after searching you find nothing substantive beyond what is in the context, write a concise description based strictly on the available fields (year, style, materials, aesthetic) without embellishment. Plain prose only — no markdown, no bold, no asterisks, no headers, no bullets."]
         ]
 
         let body: [String: Any] = [
             "model": "grok-4-1-fast-non-reasoning",
             "messages": messages,
             "max_tokens": 200,
-            "temperature": 0.7,
+            "temperature": 0.3,
             "stream": false,
             "search_enabled": true
         ]
@@ -116,6 +110,8 @@ enum GrokService {
     static func streamResponse(
         messages: [[String: String]],
         contextMessage: String? = nil,
+        injectGeographicGrounding: Bool = false,
+        maxTokens: Int = 350,
         onChunk: @escaping @Sendable (String) -> Void,
         onComplete: @escaping @Sendable () -> Void,
         onError: @escaping @Sendable (String) -> Void
@@ -126,8 +122,12 @@ enum GrokService {
         }
         guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return }
 
+        let basePrompt = injectGeographicGrounding
+            ? systemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction
+            : systemPrompt
+
         var systemMessages: [[String: String]] = [
-            ["role": "system", "content": systemPrompt]
+            ["role": "system", "content": basePrompt]
         ]
         if let ctx = contextMessage {
             systemMessages.append(["role": "system", "content": ctx])
@@ -137,7 +137,7 @@ enum GrokService {
         let body: [String: Any] = [
             "model": "grok-4-1-fast-non-reasoning",
             "messages": allMessages,
-            "max_tokens": 350,
+            "max_tokens": maxTokens,
             "temperature": 0.7,
             "stream": true,
             "search_enabled": true

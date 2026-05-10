@@ -11,6 +11,7 @@ struct BuildingInfoView: View {
     let address: String
     var latitude: Double? = nil
     var longitude: Double? = nil
+    var preloadedBuilding: Building? = nil
     var fromScan: Bool = false
     var scanMatch: ScanMatch? = nil
     var scanPhoto: UIImage? = nil
@@ -38,6 +39,7 @@ struct BuildingInfoView: View {
     @State private var accumulatedDwellTime: TimeInterval = 0
     @State private var lastForegroundTime: Date? = nil
     @Environment(\.scenePhase) private var scenePhase
+    @State private var processScanTask: Task<Void, Never>? = nil
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -90,6 +92,15 @@ struct BuildingInfoView: View {
                 originalBin: bin,
                 scanId: scanId,
                 onSelect: { match in
+                    // Prime cache so the corrected BuildingInfoView opens instantly
+                    let placeholder = Building.placeholder(
+                        bin: match.bin, bbl: match.bbl,
+                        name: match.name ?? "", address: match.address ?? "",
+                        latitude: match.latitude, longitude: match.longitude,
+                        style: match.style, yearBuilt: match.yearBuilt,
+                        architect: match.architect, materials: match.materials
+                    )
+                    BuildingCacheService.shared.prime(placeholder)
                     correctionDestination = match
                 },
                 onNoneOfThese: {
@@ -104,6 +115,7 @@ struct BuildingInfoView: View {
                 address: match.address ?? "",
                 latitude: match.latitude,
                 longitude: match.longitude,
+                preloadedBuilding: BuildingCacheService.shared.cachedBuilding(for: match.bin),
                 fromScan: true,
                 scanMatch: match,
                 scanPhoto: scanPhoto,
@@ -138,14 +150,16 @@ struct BuildingInfoView: View {
         }
         .task {
             if let match = scanMatch { vm.loadFromMatch(match) }
-            if let lat = latitude, let lng = longitude {
-                vm.buildStreetViewUrl(latitude: lat, longitude: lng)
-            }
+            let lat = latitude ?? preloadedBuilding?.latitude
+            let lng = longitude ?? preloadedBuilding?.longitude
+            // Build Street View URL immediately if we have a preloaded building
+            if let b = preloadedBuilding { vm.buildStreetViewUrl(building: b) }
             let userId = appState.currentUser?.id.uuidString
             async let loadTask: () = vm.load(
                 bin: bin.isEmpty ? nil : bin,
-                name: name, latitude: latitude, longitude: longitude,
-                userId: userId
+                name: name, latitude: lat, longitude: lng,
+                userId: userId,
+                preloadedBuilding: preloadedBuilding
             )
             async let photoTask: () = {
                 if !fromScan, let uid = userId, !bin.isEmpty {
@@ -153,6 +167,8 @@ struct BuildingInfoView: View {
                 }
             }()
             _ = await (loadTask, photoTask)
+            // Build / update Street View URL now that vm.building is populated
+            if let b = vm.building { vm.buildStreetViewUrl(building: b) }
             await vm.fetchGrokNarrative()
             // Show photo banner if this is a scan with a backend scanId
             if fromScan, scanId != nil {
@@ -165,6 +181,19 @@ struct BuildingInfoView: View {
         .onAppear {
             viewStartTime = Date()
             lastForegroundTime = Date()
+            if fromScan, let match = scanMatch,
+               let userId = appState.currentUser?.id.uuidString {
+                processScanTask = Task {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    guard !Task.isCancelled else { return }
+                    await ProgressService.shared.processScan(userId: userId, match: match)
+                    await MainActor.run {
+                        appState.passportRefreshTrigger += 1
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    }
+                    await appState.refreshAestheticProfile()
+                }
+            }
         }
         .onDisappear {
             if let last = lastForegroundTime {
@@ -399,6 +428,8 @@ struct BuildingInfoView: View {
                     .accessibilityLabel("Report wrong building")
                     .confirmationDialog("Is this the wrong building?", isPresented: $showWrongBuildingAlert, titleVisibility: .visible) {
                         Button("Report Wrong Building", role: .destructive) {
+                            processScanTask?.cancel()
+                            processScanTask = nil
                             let others = allScanMatches.filter { $0.bin != bin }
                             if others.isEmpty {
                                 PostHogService.shared.capture("scan_wrong_building_reported", properties: [
@@ -499,14 +530,7 @@ struct BuildingInfoView: View {
             }
 
             // Ask More
-            AskMoreButton(context: .building(
-                name: building.displayName,
-                address: building.address ?? address,
-                year: building.yearBuilt?.replacingOccurrences(of: ".0", with: ""),
-                architect: building.architect,
-                style: building.style,
-                description: building.description
-            ))
+            AskMoreButton(context: .fullBuilding(building: building, perception: nil))
             .padding(.horizontal)
             .padding(.bottom, 24)
         }
