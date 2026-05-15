@@ -21,7 +21,10 @@ final class LocationService: NSObject {
     private let headingSmoothingFactor: Double = 0.15
 
     private var locationBuffer: [CLLocation] = []
-    private let locationBufferSize = 3
+    /// 3 was the original median window; bumped to 10 in Phase 11 so the
+    /// 5-point median used by `scanReadyLocation(...)` has enough history
+    /// to discard a single drift spike.
+    private let locationBufferSize = 10
 
     var smoothedLocation: CLLocation? {
         guard !locationBuffer.isEmpty else { return location }
@@ -34,6 +37,113 @@ final class LocationService: NSObject {
             altitude: best.altitude, horizontalAccuracy: best.horizontalAccuracy,
             verticalAccuracy: best.verticalAccuracy, timestamp: best.timestamp
         )
+    }
+
+    // MARK: - Scan-time freshness gate (Phase 10)
+
+    /// Source of the lat/lng we submit. Telemetry reads this so we can
+    /// correlate drift outcomes to the smoothing path that produced them.
+    enum GPSSource: String { case live, smoothed, smoothed5p, arkitGeo, stale }
+
+    /// Snapshot of the pose we're about to submit, plus a label explaining
+    /// which path produced it. Returned by `scanReadyLocation`.
+    struct ScanPose {
+        let location: CLLocation
+        let source: GPSSource
+        let headingAccuracy: Double
+        /// Seconds since the underlying CLLocation was emitted.
+        let ageSeconds: Double
+    }
+
+    /// Boost accuracy specifically for an in-flight scan. Restore via
+    /// `restoreScanAccuracy()` once the request is in flight. Idempotent.
+    func beginScanAccuracyBoost() {
+        guard isUpdating, isHighPower else { return }
+        locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        locationManager.distanceFilter = 1
+        locationManager.requestLocation()
+    }
+
+    /// Step back from BestForNavigation so background battery doesn't
+    /// suffer. Pair with `beginScanAccuracyBoost()`.
+    func restoreScanAccuracy() {
+        guard isUpdating else { return }
+        if isHighPower {
+            locationManager.desiredAccuracy = kCLLocationAccuracyBest
+            locationManager.distanceFilter = 5
+        } else {
+            locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+            locationManager.distanceFilter = 30
+        }
+    }
+
+    /// Block up to `maxWait` seconds for a CLLocation whose accuracy is
+    /// `<= maxAccuracy` and whose timestamp is within `maxAge` of now.
+    /// Returns the best pose we have at the end either way (matcher cone
+    /// widens honestly when accuracy is bad — never block the scan).
+    func scanReadyLocation(
+        maxAccuracy: Double = 20,
+        maxAge: TimeInterval = 3,
+        maxWait: TimeInterval = 2
+    ) async -> ScanPose? {
+        beginScanAccuracyBoost()
+        defer { restoreScanAccuracy() }
+
+        let deadline = Date().addingTimeInterval(maxWait)
+        // Poll at ~10Hz; the location callback updates `self.location` so
+        // we don't need a Combine sink for a 2-second wait.
+        while Date() < deadline {
+            if let cand = bestScanCandidate(maxAccuracy: maxAccuracy, maxAge: maxAge) {
+                return cand
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return bestScanCandidate(maxAccuracy: .infinity, maxAge: .infinity)
+    }
+
+    /// Pull the best pose out of the buffer regardless of whether it passes
+    /// the gate. Caller uses the returned `source`/`ageSeconds` to decide
+    /// whether to warn the user.
+    private func bestScanCandidate(
+        maxAccuracy: Double, maxAge: TimeInterval
+    ) -> ScanPose? {
+        guard let live = location else { return nil }
+        let now = Date()
+        let liveAge = now.timeIntervalSince(live.timestamp)
+        let liveOk = live.horizontalAccuracy <= maxAccuracy && liveAge <= maxAge
+
+        if liveOk {
+            return ScanPose(
+                location: live, source: .live,
+                headingAccuracy: headingAccuracy, ageSeconds: liveAge
+            )
+        }
+
+        // Phase 11: walk-points / median smoothing fallback.
+        if let smoothed = smoothedLocation {
+            let age = now.timeIntervalSince(smoothed.timestamp)
+            let drift = smoothed.distance(from: live)
+            // If smoothed disagrees with live by >40m, the live point is
+            // probably a canyon-bounce — prefer the median.
+            let source: GPSSource = drift > 40 ? .smoothed5p : .smoothed
+            return ScanPose(
+                location: smoothed, source: source,
+                headingAccuracy: headingAccuracy, ageSeconds: age
+            )
+        }
+
+        // No better option than the stale live point.
+        return ScanPose(
+            location: live, source: .stale,
+            headingAccuracy: headingAccuracy, ageSeconds: liveAge
+        )
+    }
+
+    /// True when the compass is reporting accuracy worse than ~30° or is
+    /// invalid (-1). Surface a "calibrate compass" toast when this fires.
+    var needsCompassCalibration: Bool {
+        let acc = headingAccuracy
+        return acc < 0 || acc > 30
     }
 
     private let locationManager = CLLocationManager()

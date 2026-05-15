@@ -39,10 +39,14 @@ final class ScanViewModel {
     }
 
     func scan(image: UIImage, userId: String, appState: AppState? = nil, isUltraWide: Bool = false) async {
-        guard let location = locationService.smoothedLocation else {
+        // Phase 10: ask LocationService for the best pose it can produce
+        // within 2s, with BestForNavigation accuracy boost. Falls back
+        // gracefully to the median-smoothed point if the live fix is stale.
+        guard let pose = await locationService.scanReadyLocation() else {
             errorMessage = "Waiting for GPS…"
             return
         }
+        let location = pose.location
 
         self.scanPhoto = image
         isScanning = true
@@ -60,6 +64,17 @@ final class ScanViewModel {
         let lng = location.coordinate.longitude
 
         let gpsAccuracy = location.horizontalAccuracy
+
+        // Telemetry: lets us correlate poor real-world accuracy back to
+        // which smoothing branch was used. Read in PostHog as
+        // `scan_location_quality` to track median accuracy over time.
+        PostHogService.shared.capture("scan_location_quality", properties: [
+            "horizontal_accuracy": gpsAccuracy,
+            "heading_accuracy": locationService.headingAccuracy,
+            "fresh_seconds": pose.ageSeconds,
+            "gps_source": pose.source.rawValue,
+            "needs_calibration": locationService.needsCompassCalibration
+        ])
 
         self.immersiveState = .coneOfVision(lat: lat, lng: lng, bearing: bearing)
 
