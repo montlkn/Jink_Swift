@@ -26,6 +26,7 @@ final class ScanViewModel {
     var scanPhoto: UIImage? = nil
     var showRetryButton = false
     var showPicker = false
+    var showMapPicker = false
     var pickerMatches: [ScanMatch] = []
     var detectedPOI: String? = nil
     /// CLIP perception from the most recent scan — passed to Grok for grounded lore.
@@ -49,6 +50,7 @@ final class ScanViewModel {
         notFound = false
         showRetryButton = false
         showPicker = false
+        showMapPicker = false
         pickerMatches = []
         loadingMessage = "Calibrating environmental sensors..."
 
@@ -118,10 +120,18 @@ final class ScanViewModel {
                 self.scanPerception = result.perception
 
                 if needsPicker {
-                    // Show picker — user will confirm the right building
-                    self.pickerMatches = Array(result.matches.prefix(3))
+                    // Prefer the map picker whenever candidates carry footprint
+                    // geometry — it's a more tactile disambig. Fall back to the
+                    // legacy list picker when footprints are absent.
+                    let mapCandidates = Array(result.matches.prefix(5))
+                    let hasFootprints = mapCandidates.contains { $0.footprintGeoJson != nil }
+                    self.pickerMatches = mapCandidates
                     await MainActor.run { self.immersiveState = .idle }
-                    self.showPicker = true
+                    if hasFootprints {
+                        self.showMapPicker = true
+                    } else {
+                        self.showPicker = true
+                    }
                 } else {
                     await detectNearbyPOI(userLocation: location, gpsAccuracy: gpsAccuracy)
                     if let match = topMatch {

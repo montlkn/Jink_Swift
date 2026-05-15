@@ -56,6 +56,7 @@ struct ScanAPIResponse: Decodable {
     let scanId: String?
     let matches: [ScanMatch]
     let showPicker: Bool?
+    let bail: Bool?
     let canContribute: Bool?
     let verificationMethod: String?
     let processingTimeMs: Int?
@@ -74,12 +75,13 @@ struct ScanAPIResponse: Decodable {
 
     /// Memberwise init for cache-hit construction
     init(scanId: String? = nil, matches: [ScanMatch], showPicker: Bool? = false,
-         canContribute: Bool? = true, verificationMethod: String? = nil,
+         bail: Bool? = false, canContribute: Bool? = true, verificationMethod: String? = nil,
          processingTimeMs: Int? = nil, performance: ScanPerformance? = nil,
          perception: GrokContext.PerceptionAttributes? = nil) {
         self.scanId = scanId
         self.matches = matches
         self.showPicker = showPicker
+        self.bail = bail
         self.canContribute = canContribute
         self.verificationMethod = verificationMethod
         self.processingTimeMs = processingTimeMs
@@ -91,6 +93,7 @@ struct ScanAPIResponse: Decodable {
         case scanId = "scan_id"
         case matches
         case showPicker = "show_picker"
+        case bail
         case canContribute = "can_contribute"
         case verificationMethod = "verification_method"
         case processingTimeMs = "processing_time_ms"
@@ -121,6 +124,10 @@ struct ScanMatch: Decodable, Equatable, Identifiable, Hashable {
     let thumbnailUrl: String?
     /// Human-readable evidence chips from CLIP perception ↔ metadata alignment.
     let evidence: [String]
+    /// PostGIS footprint as a GeoJSON string (MultiPolygon, SRID 4326).
+    /// Only populated when backend is returning picker candidates so the
+    /// map picker can overlay polygons.
+    let footprintGeoJson: String?
 
     enum CodingKeys: String, CodingKey {
         case bin, bbl, name, address, architect, style, materials, use, confidence, evidence
@@ -132,6 +139,7 @@ struct ScanMatch: Decodable, Equatable, Identifiable, Hashable {
         case latitude = "geocoded_lat"
         case longitude = "geocoded_lng"
         case thumbnailUrl = "thumbnail_url"
+        case footprintGeoJson = "footprint_geojson"
     }
 
     init(from decoder: Decoder) throws {
@@ -160,6 +168,7 @@ struct ScanMatch: Decodable, Equatable, Identifiable, Hashable {
         self.longitude = try? container.decodeIfPresent(Double.self, forKey: .longitude)
         self.thumbnailUrl = try? container.decodeIfPresent(String.self, forKey: .thumbnailUrl)
         self.evidence = (try? container.decodeIfPresent([String].self, forKey: .evidence)) ?? []
+        self.footprintGeoJson = try? container.decodeIfPresent(String.self, forKey: .footprintGeoJson)
         // yearBuilt: API sends as int, double, or string (e.g. "1901.0")
         if let yearInt = try? container.decode(Int.self, forKey: .yearBuilt) {
             self.yearBuilt = String(yearInt)
@@ -183,7 +192,8 @@ struct ScanMatch: Decodable, Equatable, Identifiable, Hashable {
          bearingDifference: Double? = nil, bearingOffsetDeg: Double? = nil,
          confidence: Double? = nil, isLandmark: Bool? = nil,
          latitude: Double? = nil, longitude: Double? = nil,
-         thumbnailUrl: String? = nil, evidence: [String] = []) {
+         thumbnailUrl: String? = nil, evidence: [String] = [],
+         footprintGeoJson: String? = nil) {
         self.bin = bin; self.bbl = bbl; self.name = name; self.address = address
         self.architect = architect; self.yearBuilt = yearBuilt; self.style = style
         self.materials = materials; self.use = use; self.distanceMeters = distanceMeters
@@ -191,6 +201,7 @@ struct ScanMatch: Decodable, Equatable, Identifiable, Hashable {
         self.confidence = confidence; self.isLandmark = isLandmark
         self.latitude = latitude; self.longitude = longitude
         self.thumbnailUrl = thumbnailUrl; self.evidence = evidence
+        self.footprintGeoJson = footprintGeoJson
     }
 }
 

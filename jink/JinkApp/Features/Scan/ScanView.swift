@@ -213,6 +213,17 @@ struct ScanView: View {
                     )
                 }
             }
+            .sheet(isPresented: $vm.showMapPicker) {
+                if let result = vm.scanResult {
+                    ScanMapPickerView(
+                        matches: vm.pickerMatches,
+                        scanResult: result,
+                        userLocation: locationService.location?.coordinate,
+                        vm: vm
+                    )
+                    .presentationDetents([.large])
+                }
+            }
             .navigationDestination(isPresented: $vm.notFound) {
                 NotFoundView(
                     photo: vm.scanPhoto,

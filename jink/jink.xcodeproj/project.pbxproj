@@ -68,6 +68,7 @@
 		7DE4931484D8A350386A8CF0 /* CheckpointCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55CD72D1CA7D3B23946CCCA8 /* CheckpointCard.swift */; };
 		8BC62AE20C164941B340D78E /* PlaquePin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B489FD96BC042F1840456F0 /* PlaquePin.swift */; };
 		907CB0093BCD4F18B8879259 /* ScanMatchPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300B993FF5C144C78771909F /* ScanMatchPickerView.swift */; };
+		E94E6A60A69E40559A0B7C77 /* ScanMapPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28874A4000E6409FA45954E6 /* ScanMapPickerView.swift */; };
 		96DDCE7ACAE2497FBE9B5FB0 /* GyroParallaxHeroView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE32846B67614A8FB3975816 /* GyroParallaxHeroView.swift */; };
 		96FAC4A22B88415EA1D5154A /* VintageStampCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D520B2B31EE242C6A7F8D16B /* VintageStampCard.swift */; };
 		972CCA7187F8420226F27FD7 /* SavedConversationDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B70D4F93859453E50FAE8F1 /* SavedConversationDetailView.swift */; };
@@ -196,6 +197,7 @@
 		22D7A6AD7692159F18C1D2E2 /* NotFoundView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundView.swift; sourceTree = "<group>"; };
 		2A85AC39E9824D7AA6FDF993 /* PerforatedStampShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerforatedStampShape.swift; sourceTree = "<group>"; };
 		300B993FF5C144C78771909F /* ScanMatchPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanMatchPickerView.swift; sourceTree = "<group>"; };
+		28874A4000E6409FA45954E6 /* ScanMapPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanMapPickerView.swift; sourceTree = "<group>"; };
 		30A4098B6BFFB7DBD2FB75CE /* BuildingInfoViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingInfoViewModel.swift; sourceTree = "<group>"; };
 		3213B808478F9B2F3B0DB040 /* AboutCheckpointSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AboutCheckpointSheet.swift; sourceTree = "<group>"; };
 		34B11A5F1549A516E0871F62 /* NotFoundViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundViewModel.swift; sourceTree = "<group>"; };
@@ -559,6 +561,7 @@
 				59753354450AEAB0807A3215 /* BuildingAddToListSheet.swift */,
 				882868F05CE15E3B69B045D7 /* ImmersiveScanOverlayView.swift */,
 				300B993FF5C144C78771909F /* ScanMatchPickerView.swift */,
+				28874A4000E6409FA45954E6 /* ScanMapPickerView.swift */,
 				ACF54F34DAF5460C8393A089 /* WrongBuildingPickerView.swift */,
 			);
 			path = Scan;
@@ -1035,6 +1038,7 @@
 				1436001803F3F6B793A2E24C /* AppleMapsDirectionsService.swift in Sources */,
 				4CEF2790D14087591A9FBC02 /* BuildingInfoViewModel.swift in Sources */,
 				907CB0093BCD4F18B8879259 /* ScanMatchPickerView.swift in Sources */,
+				E94E6A60A69E40559A0B7C77 /* ScanMapPickerView.swift in Sources */,
 				A34A564CF72049FCB4F6F572 /* WrongBuildingPickerView.swift in Sources */,
 				B79B288B25EF1A731E68D87E /* BuildingAddToListSheet.swift in Sources */,
 				BFCA011A7810349AC8C0438F /* ArchetypeDetailSheet.swift in Sources */,
