@@ -103,10 +103,16 @@ final class ScanViewModel {
 
             if result.verified {
                 let topMatch = result.topMatch
-                let confidence = topMatch?.confidence ?? 1.0
-                // Server's show_picker is authoritative — it uses margin + softmax calibration.
-                // The legacy < 0.80 client-side fallback is removed to avoid double-triggering.
-                let needsPicker = result.showPicker == true
+                // Backend returns confidence on a 0–100 scale (e.g. 60.4 for an
+                // auto-confirm). Default 100 here so a missing topMatch doesn't
+                // accidentally trip the picker.
+                let confidence = topMatch?.confidence ?? 100
+                // Picker is the primary disambig UX, not a fallback. Show it
+                // whenever the server flags it OR top-1 confidence < 70, so the
+                // user can tap the right building on the map rather than getting
+                // a maybe-wrong auto-confirm. (Server-side bail uses 20 as a
+                // floor; this 70 ceiling is the "let the user decide" line.)
+                let needsPicker = result.showPicker == true || confidence < 70.0
 
                 let bin = topMatch?.bin ?? ""
                 let perf = result.performance

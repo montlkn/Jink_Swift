@@ -235,7 +235,7 @@ final class ScanAPIService {
         throw lastError ?? URLError(.unknown)
     }
 
-    func confirmScan(scanId: String, confirmedBin: String, userId: String) async {
+    func confirmScan(scanId: String, confirmedBin: String, userId: String, verificationMethod: String = "photo_banner") async {
         let baseString = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard let endpoint = URL(string: "\(baseString)/api/scans/\(scanId)/confirm") else { return }
         var request = URLRequest(url: endpoint)
@@ -251,6 +251,7 @@ final class ScanAPIService {
         }
         appendField("confirmed_bin", confirmedBin)
         appendField("user_id", userId)
+        appendField("verification_method", verificationMethod)
         body.append("--\(boundary)--\r\n".data(using: .utf8)!)
         request.httpBody = body
         do {

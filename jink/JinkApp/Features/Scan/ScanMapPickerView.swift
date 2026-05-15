@@ -41,9 +41,9 @@ struct ScanMapPickerView: View {
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
-                title: "Pick Building",
+                title: "Tap the Building",
                 count: matches.count,
-                status: "tap a footprint",
+                status: "you're looking at",
                 backAction: { dismissPicker() },
                 context: .sheet
             )
@@ -150,17 +150,10 @@ struct ScanMapPickerView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                HStack(spacing: 6) {
-                    if let dist = match.distanceMeters {
-                        Text("~\(Int(dist))m")
-                            .font(.appCaption)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let conf = match.confidence {
-                        Text("\(Int(conf))%")
-                            .font(.appCaptionBold)
-                            .foregroundStyle(isSelected ? AppColors.accent : .secondary)
-                    }
+                if let dist = match.distanceMeters {
+                    Text("~\(Int(dist))m")
+                        .font(.appCaption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -203,6 +196,17 @@ struct ScanMapPickerView: View {
             verificationMethod: "map_picker"
         )
         Task {
+            // Fire-and-forget — map-picker taps are gold-quality training
+            // data even if the photo-save banner is later dismissed. See
+            // scanning_strategy_2026-05-15.md (flywheel).
+            if let scanId = scanResult.scanId {
+                await ScanAPIService.shared.confirmScan(
+                    scanId: scanId,
+                    confirmedBin: bin,
+                    userId: userId,
+                    verificationMethod: "map_picker"
+                )
+            }
             await vm.handleVerifiedScan(result: chosenResult, userId: userId, subtype: "map_picker", appState: appState)
             vm.scanResult = chosenResult
             vm.showMapPicker = false

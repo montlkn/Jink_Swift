@@ -175,6 +175,14 @@ struct ScanMatchPickerView: View {
             verificationMethod: "picker"
         )
         Task {
+            if let scanId = scanResult.scanId {
+                await ScanAPIService.shared.confirmScan(
+                    scanId: scanId,
+                    confirmedBin: match.bin,
+                    userId: userId,
+                    verificationMethod: "list_picker"
+                )
+            }
             await vm.handleVerifiedScan(result: chosenResult, userId: userId, subtype: "picker", appState: appState)
             vm.scanResult = chosenResult
             vm.showPicker = false
