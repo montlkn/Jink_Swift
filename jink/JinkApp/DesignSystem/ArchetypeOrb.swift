@@ -72,6 +72,13 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
         while c.count < 3 { c.append(AppColors.accent) }
         return c
     }
+    var orbWeights: [Float] {
+        let scores = topThree.map { Float($0.score) }
+        let total = scores.reduce(0, +)
+        var w = total > 0 ? scores.map { $0 / total } : [Float](repeating: 1.0/3.0, count: scores.count)
+        while w.count < 3 { w.append(0) }
+        return w
+    }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -123,7 +130,7 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
                 }
 
                 // Metal orb
-                MetalOrbView(colors: orbColors, dominantColor: dominantColor, size: size)
+                MetalOrbView(colors: orbColors, weights: orbWeights, dominantColor: dominantColor, size: size)
                     .frame(width: size, height: size)
                     .clipShape(Circle())
                     .shadow(color: dominantColor.opacity(0.15), radius: 20, x: 0, y: 4)
@@ -143,9 +150,9 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
                 heavyHaptic.prepare()
                 lightHaptic.prepare()
             }
-            .onTapGesture(count: 2) {
+            .simultaneousGesture(TapGesture(count: 2).onEnded {
                 handleTap(action: doubleTapAction)
-            }
+            })
             .onTapGesture(count: 1) {
                 handleTap(action: tapAction)
             }

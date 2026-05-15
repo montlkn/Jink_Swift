@@ -10,9 +10,10 @@ final class PassportViewModel {
     var achievementCount: Int = 0
     var scanCount: Int = 0
     var walkSummaries: [WalkSummary] = []
-    var scannedBuildings: [ScannedBuilding] = []
     var featuredBuilding: Building? = nil
     var contributions: [CommunityPost] = []
+    var listCount: Int = 0
+    var conversationCount: Int = 0
     var isLoading = false
     var errorMessage: String? = nil
     private(set) var hasLoadedOnce = false
@@ -20,15 +21,6 @@ final class PassportViewModel {
     private var userId: String? = nil
     private var cachedFeaturedBuilding: Building? = nil
     private var cachedFeaturedBuildingDate: Date? = nil
-    private var buildingInfoCache: [String: BuildingInfo] = [:]
-
-    private struct BuildingInfo {
-        var name: String?
-        var address: String?
-        var style: String?
-        var yearBuilt: String?
-        var architect: String?
-    }
 
     var passportNumber: String {
         guard let userId = userId else { return "AR-0000-0000" }
@@ -47,8 +39,6 @@ final class PassportViewModel {
     func load(userId: String, force: Bool = false) async {
         guard !hasLoadedOnce || force else { return }
         self.userId = userId
-        // Clear enrichment cache on force reload so stale BIN→name mappings don't persist
-        if force { buildingInfoCache = [:] }
         // Show cached data immediately, skip spinner if we have it
         loadFromCache(userId: userId)
         if !hasLoadedOnce { isLoading = true }
@@ -61,9 +51,11 @@ final class PassportViewModel {
             group.addTask { await self.fetchStampCount(userId: userId) }
             group.addTask { await self.fetchAchievementCount(userId: userId) }
             group.addTask { await self.fetchWalkSummaries(userId: userId) }
-            group.addTask { await self.fetchScannedBuildings(userId: userId) }
+            group.addTask { await self.fetchScannedBuildings(userId: userId, force: force) }
             group.addTask { await self.fetchFeaturedBuilding() }
             group.addTask { await self.fetchContributions(userId: userId) }
+            group.addTask { await self.fetchConversationCount(userId: userId) }
+            group.addTask { await self.fetchListCount() }
         }
 
         hasLoadedOnce = true
@@ -92,11 +84,6 @@ final class PassportViewModel {
         stampCount = d.integer(forKey: cacheKey("stamps", userId: userId))
         achievementCount = d.integer(forKey: cacheKey("achievements", userId: userId))
         scanCount = d.integer(forKey: cacheKey("scans", userId: userId))
-        // Restore the full scannedBuildings array so the sheet isn't empty on first open
-        if let data = d.data(forKey: cacheKey("scannedBuildings", userId: userId)),
-           let buildings = try? JSONDecoder().decode([ScannedBuilding].self, from: data) {
-            scannedBuildings = buildings
-        }
         if let data = d.data(forKey: cacheKey("walks", userId: userId)),
            let w = try? JSONDecoder().decode([WalkSummary].self, from: data) {
             walkSummaries = w.filter { ($0.durationSeconds ?? 0) >= 120 && ($0.scanCount ?? 0) >= 1 }
@@ -109,8 +96,6 @@ final class PassportViewModel {
         d.set(stampCount, forKey: cacheKey("stamps", userId: userId))
         d.set(achievementCount, forKey: cacheKey("achievements", userId: userId))
         d.set(scanCount, forKey: cacheKey("scans", userId: userId))
-        // Persist the full list so ScannedBuildingsSheet is populated on cold launch
-        if let data = try? JSONEncoder().encode(scannedBuildings) { d.set(data, forKey: cacheKey("scannedBuildings", userId: userId)) }
         if let data = try? JSONEncoder().encode(walkSummaries) { d.set(data, forKey: cacheKey("walks", userId: userId)) }
     }
 
@@ -182,154 +167,9 @@ final class PassportViewModel {
         }
     }
 
-    private func fetchScannedBuildings(userId: String) async {
-        do {
-            let uniqueScans = try await fetchRawScans(userId: userId)
-
-            // Phase 1: Build filtered list with cached data
-            scannedBuildings = buildScannedList(from: uniqueScans, infoMap: buildingInfoCache)
-            scanCount = scannedBuildings.count
-
-            // Phase 2: Enrich uncached BINs in background
-            let uncachedBins = uniqueScans.map(\.bin).filter { buildingInfoCache[$0] == nil }
-            if !uncachedBins.isEmpty {
-                Task {
-                    let newInfo = await self.enrichBuildings(bins: uncachedBins)
-                    await MainActor.run {
-                        for (bin, info) in newInfo {
-                            self.buildingInfoCache[bin] = info
-                        }
-                        self.scannedBuildings = self.buildScannedList(from: uniqueScans, infoMap: self.buildingInfoCache)
-                        self.scanCount = self.scannedBuildings.count
-                    }
-                }
-            }
-        } catch {
-            print("[PassportViewModel] Scanned buildings error: \(error)")
-        }
-    }
-
-    private func fetchRawScans(userId: String) async throws -> [(bin: String, photoUrl: String?, address: String?, date: Date?)] {
-        struct ScanRow: Decodable {
-            let confirmedBin: String?
-            let userPhotoUrl: String?
-            let userContributedAddress: String?
-            let createdAt: Date?
-            enum CodingKeys: String, CodingKey {
-                case confirmedBin = "confirmed_bin"
-                case userPhotoUrl = "user_photo_url"
-                case userContributedAddress = "user_contributed_address"
-                case createdAt = "created_at"
-            }
-        }
-        let rows: [ScanRow] = try await SupabaseService.shared.buildingsClient
-            .from("scans")
-            .select("confirmed_bin, user_photo_url, user_contributed_address, created_at")
-            .eq("user_id", value: userId)
-            .not("confirmed_bin", operator: .is, value: "null")
-            .neq("confirmed_bin", value: "")
-            .neq("confirmed_bin", value: "0")
-            .order("created_at", ascending: false)
-            .execute()
-            .value
-
-        var seenBins = Set<String>()
-        var uniqueScans: [(bin: String, photoUrl: String?, address: String?, date: Date?)] = []
-        for row in rows {
-            guard let bin = row.confirmedBin, !bin.isEmpty, bin != "0", bin != "null", !seenBins.contains(bin) else { continue }
-            seenBins.insert(bin)
-            uniqueScans.append((bin: bin, photoUrl: row.userPhotoUrl, address: row.userContributedAddress, date: row.createdAt))
-        }
-        return uniqueScans
-    }
-
-    private func enrichBuildings(bins: [String]) async -> [String: BuildingInfo] {
-        struct BuildingRow: Decodable {
-            let bin: String
-            let buildingName: String?
-            let address: String?
-            let style: String?
-            let architect: String?
-            let yearBuilt: String?
-            enum CodingKeys: String, CodingKey {
-                case bin
-                case buildingName = "building_name"
-                case address, style, architect
-                case yearBuilt = "year_built"
-            }
-            init(from decoder: Decoder) throws {
-                let c = try decoder.container(keyedBy: CodingKeys.self)
-                if let binInt = try? c.decode(Int.self, forKey: .bin) {
-                    bin = String(binInt)
-                } else if let binDouble = try? c.decode(Double.self, forKey: .bin) {
-                    bin = String(Int(binDouble))
-                } else {
-                    bin = (try? c.decode(String.self, forKey: .bin)) ?? ""
-                }
-                buildingName = try c.decodeIfPresent(String.self, forKey: .buildingName)
-                address = try c.decodeIfPresent(String.self, forKey: .address)
-                style = try c.decodeIfPresent(String.self, forKey: .style)
-                architect = try c.decodeIfPresent(String.self, forKey: .architect)
-                yearBuilt = try c.decodeIfPresent(String.self, forKey: .yearBuilt)
-            }
-        }
-
-        let binSuffixed = bins.map { "\($0).0" }
-        let allBins = bins + binSuffixed
-
-        var result: [String: BuildingInfo] = [:]
-        guard let buildingRows: [BuildingRow] = try? await SupabaseService.shared.buildingsClient
-            .from("buildings_full_merge_scanning")
-            .select("bin, building_name, address, style, architect, year_built")
-            .in("bin", values: allBins)
-            .execute()
-            .value else { return result }
-
-        for row in buildingRows {
-            let cleanBin = row.bin.replacingOccurrences(of: ".0", with: "")
-            let name = row.buildingName.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }
-            let addr = row.address.flatMap { $0.isEmpty ? nil : $0 }
-            let style = row.style.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
-            let year = row.yearBuilt.flatMap { $0.isEmpty || $0 == "0" ? nil : $0.replacingOccurrences(of: ".0", with: "") }
-            let arch = row.architect.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
-            result[cleanBin] = BuildingInfo(name: name, address: addr, style: style, yearBuilt: year, architect: arch)
-        }
-        print("[PassportViewModel] Enriched \(result.count) buildings for \(bins.count) BINs")
-        return result
-    }
-
-    private func buildScannedList(from scans: [(bin: String, photoUrl: String?, address: String?, date: Date?)], infoMap: [String: BuildingInfo]) -> [ScannedBuilding] {
-        scans.compactMap { scan in
-            let info = infoMap[scan.bin]
-            let building = ScannedBuilding(
-                bin: scan.bin,
-                name: info?.name,
-                address: scan.address ?? info?.address,
-                photoUrl: scan.photoUrl,
-                scannedAt: scan.date,
-                style: info?.style,
-                yearBuilt: info?.yearBuilt,
-                architect: info?.architect
-            )
-
-            // Only filter if enrichment has actually run for this BIN (info != nil).
-            // If info == nil, the BIN is not in the cache yet (Phase 1) — keep it.
-            if let info {
-                let hasName    = !(building.name?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
-                                 && building.name != "0"
-                let hasAddress = !(building.address?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
-                // Drop only when enrichment returned a row but that row has no useful identity.
-                // If the user scanned it, we keep it unless both name AND address are definitively empty.
-                let enrichmentFoundNothing = info.name == nil && info.address == nil
-                                             && info.style == nil && info.yearBuilt == nil
-                if enrichmentFoundNothing && !hasName && !hasAddress {
-                    return nil
-                }
-            }
-            // Phase 1 (info == nil): always keep — enrichment will refine the list momentarily.
-
-            return building
-        }
+    private func fetchScannedBuildings(userId: String, force: Bool = false) async {
+        await BuildingCacheService.shared.loadScannedBuildings(userId: userId, force: force)
+        scanCount = BuildingCacheService.shared.scannedBuildings.count
     }
 
     private func fetchWalkSummaries(userId: String) async {
@@ -352,6 +192,23 @@ final class PassportViewModel {
         } catch {
             print("[PassportViewModel] Walk summaries error: \(error)")
         }
+    }
+
+    private func fetchConversationCount(userId: String) async {
+        do {
+            let data = try await SupabaseService.shared.client
+                .from("saved_conversations")
+                .select("id", head: true, count: .exact)
+                .eq("user_id", value: userId)
+                .execute()
+            conversationCount = data.count ?? 0
+        } catch {
+            print("[PassportViewModel] Conversation count error: \(error)")
+        }
+    }
+
+    private func fetchListCount() async {
+        listCount = ListStorageService.shared.getAllLists().count
     }
 
     private func fetchContributions(userId: String) async {

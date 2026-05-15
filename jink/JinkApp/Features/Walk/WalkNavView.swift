@@ -57,7 +57,10 @@ struct WalkNavView: View {
                     vm: vm,
                     completeAction: { Task { await completeWalk() } },
                     adHocScanAction: { showAdHocScan = true },
-                    verifyAction: { showVerifyScan = true },
+                    verifyAction: {
+                    vm.showARProximity = false
+                    showVerifyScan = true
+                },
                     routeInstruction: vm.currentRouteInstruction
                 )
                 .padding(.horizontal, 20)
@@ -74,15 +77,21 @@ struct WalkNavView: View {
         .navigationBarHidden(true)
         .toolbar(vm.isWalkActive ? .hidden : .visible, for: .tabBar)
         .onChange(of: vm.distanceToCurrentStop) { _, dist in
-            guard let dist, !vm.showARProximity, !vm.showInsights, !isVerifyCooldown else { return }
+            guard let dist,
+                  !vm.showARProximity,
+                  !showVerifyScan,
+                  !vm.showInsights,
+                  !isVerifyCooldown,
+                  let stop = vm.currentStop,
+                  !vm.visitedBuildingIds.contains(stop.id) else { return }
             if dist <= arProximityThreshold {
-                isVerifyCooldown = true  // Prevent re-trigger while AR is active
+                isVerifyCooldown = true
                 vm.showARProximity = true
             }
         }
         .onChange(of: vm.showARProximity) { _, show in
-            // Clear cooldown if AR is dismissed without verifying (user tapped X)
-            if !show && !vm.showInsights {
+            // Only clear cooldown if AR was dismissed without a successful verification
+            if !show && !vm.verificationSucceeded {
                 isVerifyCooldown = false
             }
         }
@@ -96,7 +105,8 @@ struct WalkNavView: View {
         }
         .fullScreenCover(isPresented: $showVerifyScan) {
             ScanView(showDismissButton: true, onVerified: { match in
-                Task { await vm.handleWalkVerification(match: match) }
+                let userId = appState.currentUser?.id.uuidString ?? ""
+                Task { await vm.handleWalkVerification(match: match, userId: userId) }
             })
             .environment(appState)
             .environment(locationService)

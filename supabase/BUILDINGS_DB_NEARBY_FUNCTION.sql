@@ -10,6 +10,7 @@ ALTER TABLE buildings_full_merge_scanning
 ADD COLUMN IF NOT EXISTS geog geography(Point, 4326);
 
 -- 3. Populate geography column from existing lat/lng data (cast TEXT to DOUBLE PRECISION)
+--    Run this both on initial setup AND whenever new rows are added with coordinates but geog IS NULL
 UPDATE buildings_full_merge_scanning
 SET geog = ST_SetSRID(
     ST_MakePoint(
@@ -29,6 +30,7 @@ CREATE INDEX IF NOT EXISTS idx_buildings_geog
 ON buildings_full_merge_scanning USING GIST(geog);
 
 -- 5. Create RPC function for nearby building queries
+--    Returns aesthetic fields so walk scoring works without falling back to style proxy
 CREATE OR REPLACE FUNCTION nearby_buildings(
     lat DOUBLE PRECISION,
     lng DOUBLE PRECISION,
@@ -37,11 +39,15 @@ CREATE OR REPLACE FUNCTION nearby_buildings(
 )
 RETURNS TABLE (
     bin TEXT,
+    bbl TEXT,
     building_name TEXT,
     address TEXT,
     architect TEXT,
     style TEXT,
     year_built TEXT,
+    storytelling TEXT,
+    primary_aesthetic TEXT,
+    secondary_aesthetic TEXT,
     geocoded_lat TEXT,
     geocoded_lng TEXT,
     distance_km DOUBLE PRECISION
@@ -50,11 +56,15 @@ BEGIN
     RETURN QUERY
     SELECT
         b.bin,
+        b.bbl,
         b.building_name,
         b.address,
         b.architect,
         b.style,
         b.year_built,
+        b.storytelling,
+        b.primary_aesthetic,
+        b.secondary_aesthetic,
         b.geocoded_lat,
         b.geocoded_lng,
         (ST_Distance(
@@ -74,7 +84,8 @@ END;
 $$ LANGUAGE plpgsql STABLE;
 
 -- 6. Test the function
--- SELECT * FROM nearby_buildings(40.7484, -73.9857, 1.0, 50);
+-- SELECT * FROM nearby_buildings(40.7484, -73.9857, 1.0, 50);  -- Midtown
+-- SELECT * FROM nearby_buildings(40.7443, -73.9236, 0.3, 10);  -- Sunnyside
 
 -- 7. Grant access to anon role (for public API access)
 GRANT EXECUTE ON FUNCTION nearby_buildings(DOUBLE PRECISION, DOUBLE PRECISION, DOUBLE PRECISION, INTEGER) TO anon;

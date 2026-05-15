@@ -103,11 +103,6 @@ struct CompassDial: View {
             // Fixed north indicator bar at top
             NorthIndicator()
 
-            // Center dot
-            Circle()
-                .fill(Color.primary.opacity(0.6))
-                .frame(width: 6, height: 6)
-
             // Target needle — rotates independently to bearing
             TargetNeedle()
                 .rotationEffect(.degrees(arrowAccum))
@@ -287,14 +282,13 @@ private struct TickRing: View {
 
 private struct NorthIndicator: View {
     var body: some View {
-        VStack {
+        GeometryReader { geo in
             RoundedRectangle(cornerRadius: 2)
                 .fill(Color.white.opacity(0.9))
                 .frame(width: 3, height: 14)
                 .shadow(color: .white.opacity(0.6), radius: 4)
-            Spacer()
+                .position(x: geo.size.width / 2, y: 9)
         }
-        .padding(.top, 2)
     }
 }
 
@@ -324,11 +318,11 @@ private struct TargetNeedle: View {
             arrowHead.closeSubpath()
             ctx.fill(arrowHead, with: .color(.white))
 
-            // Small circle at base
-            let dotR: CGFloat = 4
+            // Center pivot dot
+            let dotR: CGFloat = 5
             ctx.fill(
                 Path(ellipseIn: CGRect(x: c.x - dotR, y: c.y - dotR, width: dotR*2, height: dotR*2)),
-                with: .color(Color.white.opacity(0.7))
+                with: .color(Color.white.opacity(0.85))
             )
         }
     }

@@ -32,6 +32,12 @@ final class ExploreViewModel {
     var showResidentAdvisor = false
     var activeLoreCategories: Set<LoreEvent.Category> = Set(LoreEvent.Category.allCases)
 
+    var grokLiveText: String = ""
+    var grokLiveStreaming: Bool = false
+    var loreSearchResults: [LoreItem] = []
+    // POI-only results when MapKit found venues but none matched a DB building
+    var poiOnlyItems: [MKMapItem] = []
+
     var filteredLoreEvents: [LoreEvent] {
         loreEvents.filter { activeLoreCategories.contains($0.category) }
     }
@@ -126,6 +132,7 @@ final class ExploreViewModel {
             print("[ExploreViewModel]  fetched \(uniqueBuildings.count) unique buildings via RPC (from \(nearby.count) raw)")
             buildings = uniqueBuildings
             GPSGridCacheService.shared.mergeBuildings(uniqueBuildings)
+            for b in uniqueBuildings { BuildingCacheService.shared.prime(b) }
         } catch {
             print("[ExploreViewModel]  nearby_buildings RPC failed: \(error)")
         }
@@ -255,6 +262,7 @@ final class ExploreViewModel {
         guard !query.isEmpty else { return }
         isLoading = true
         defer { isLoading = false }
+        poiOnlyItems = []
 
         let searchCenter = center ?? loadCenter ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
         let cleanQuery = query.trimmingCharacters(in: .whitespaces)
@@ -274,6 +282,29 @@ final class ExploreViewModel {
 
         let interpretation = await interpretFetch
         let aestheticVec = interpretation.aestheticVector
+
+        // Fire Grok live card in parallel for venue/POI queries — does not block DB tracks
+        if SearchQueryInterpreter.needsGrokLiveCard(cleanQuery) {
+            let liveQuery = cleanQuery
+            let liveCenter = searchCenter
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.grokLiveText = ""
+                self.grokLiveStreaming = true
+                // Reverse geocode to neighborhood name so Grok answers about the right area
+                let neighborhood = await resolveNeighborhood(liveCenter)
+                await GrokService.streamResponse(
+                    messages: [["role": "user", "content": "What are the best \(liveQuery) near \(neighborhood)? Name specific venues, their address, and the building they're in. Be concise."]],
+                    maxTokens: 200,
+                    onChunk: { @MainActor [weak self] chunk in self?.grokLiveText += chunk },
+                    onComplete: { @MainActor [weak self] in self?.grokLiveStreaming = false },
+                    onError: { @MainActor [weak self] _ in self?.grokLiveStreaming = false }
+                )
+            }
+        } else {
+            grokLiveText = ""
+            grokLiveStreaming = false
+        }
 
         // Track A: architectural/style ilike on Grok-expanded terms
         async let trackA: [Building] = {
@@ -366,54 +397,67 @@ final class ExploreViewModel {
                 print("[ExploreViewModel] Citywide ilike fallback: \(results.count) buildings")
             }
 
-            // 4. POI filter — for each style-matched building, check if MapKit finds the POI inside it
-            // Style is primary; POI is a filter applied on top of style results
-            if let poiQuery = interpretation.poiQuery, !results.isEmpty {
-                // Limit to 30 nearest to stay under MapKit's 50 req/min throttle
-                let mapCenter2 = CLLocation(latitude: searchCenter.latitude, longitude: searchCenter.longitude)
-                let candidates = Array(results.sorted { b1, b2 in
-                    let d1 = b1.latitude.map { mapCenter2.distance(from: CLLocation(latitude: $0, longitude: b1.longitude ?? 0)) } ?? Double.infinity
-                    let d2 = b2.latitude.map { mapCenter2.distance(from: CLLocation(latitude: $0, longitude: b2.longitude ?? 0)) } ?? Double.infinity
-                    return d1 < d2
-                }.prefix(30))
-                print("[ExploreViewModel] POI filter '\(poiQuery)' against \(candidates.count) buildings")
-
-                var matched: [(Building, String?)] = []
-                await withTaskGroup(of: (Building, String?)?.self) { group in
-                    for building in candidates {
-                        group.addTask {
-                            guard let lat = building.latitude, let lng = building.longitude else { return nil }
-                            let bLoc = CLLocation(latitude: lat, longitude: lng)
-                            let req = MKLocalSearch.Request()
-                            req.naturalLanguageQuery = poiQuery
-                            req.region = MKCoordinateRegion(
-                                center: CLLocationCoordinate2D(latitude: lat, longitude: lng),
-                                latitudinalMeters: 80, longitudinalMeters: 80)
-                            guard let items = try? await MKLocalSearch(request: req).start().mapItems else { return nil }
-                            let hit = items.first {
-                                let pLoc = CLLocation(latitude: $0.placemark.coordinate.latitude,
-                                                      longitude: $0.placemark.coordinate.longitude)
-                                let dist = bLoc.distance(from: pLoc)
-                                return dist <= 40
-                            }
-                            if let hit {
-                                print("[ExploreViewModel] ✓ '\(building.name ?? building.address ?? building.bin)' has '\(hit.name ?? "?")' at \(String(format: "%.0f", bLoc.distance(from: CLLocation(latitude: hit.placemark.coordinate.latitude, longitude: hit.placemark.coordinate.longitude))))m")
-                            }
-                            return hit.map { (building, $0.name ?? poiQuery) }
-                        }
+            // 4. POI filter — one area-wide MapKit search, match each POI to its nearest building.
+            // Building geocoords are centroids; POI coords are entrances — typical offset 50–200m in NYC.
+            if let poiCategory = interpretation.poiCategory {
+                let poiNLQuery: String = {
+                    switch poiCategory {
+                    case .nightlife:    return "bar"
+                    case .cafe:         return "cafe"
+                    case .restaurant:   return "restaurant"
+                    case .museum:       return "museum"
+                    case .library:      return "library"
+                    case .hotel:        return "hotel"
+                    case .movieTheater: return "theater"
+                    default:            return interpretation.poiQuery ?? "place"
                     }
-                    for await result in group {
-                        if let (bld, venueName) = result {
-                            matched.append((bld, venueName))
+                }()
+
+                let req = MKLocalSearch.Request()
+                req.naturalLanguageQuery = poiNLQuery
+                req.pointOfInterestFilter = MKPointOfInterestFilter(including: [poiCategory])
+                req.region = MKCoordinateRegion(center: searchCenter, latitudinalMeters: 1500, longitudinalMeters: 1500)
+                req.resultTypes = .pointOfInterest
+
+                let poiItems = (try? await MKLocalSearch(request: req).start().mapItems) ?? []
+                print("[ExploreViewModel] POI area search '\(poiNLQuery)' returned \(poiItems.count) venues")
+
+                // Always store all POI items for fallback carousel
+                poiOnlyItems = Array(poiItems.prefix(10))
+
+                // Pre-filter to buildings within 1.5km — style DB may have returned citywide matches
+                let localResults = results.filter { b in
+                    guard let lat = b.latitude, let lng = b.longitude else { return false }
+                    return CLLocation(latitude: lat, longitude: lng)
+                        .distance(from: CLLocation(latitude: searchCenter.latitude, longitude: searchCenter.longitude)) <= 1500
+                }
+
+                // Match each building to its nearest POI within 200m (entrance offset tolerance)
+                var matched: [(Building, String?)] = []
+                for building in localResults {
+                    guard let lat = building.latitude, let lng = building.longitude else { continue }
+                    let bLoc = CLLocation(latitude: lat, longitude: lng)
+                    if let nearest = poiItems.min(by: {
+                        bLoc.distance(from: CLLocation(latitude: $0.placemark.coordinate.latitude, longitude: $0.placemark.coordinate.longitude)) <
+                        bLoc.distance(from: CLLocation(latitude: $1.placemark.coordinate.latitude, longitude: $1.placemark.coordinate.longitude))
+                    }) {
+                        let dist = bLoc.distance(from: CLLocation(latitude: nearest.placemark.coordinate.latitude, longitude: nearest.placemark.coordinate.longitude))
+                        if dist <= 200 {
+                            print("[ExploreViewModel] ✓ '\(building.name ?? building.bin)' ↔ '\(nearest.name ?? "?")' at \(String(format: "%.0f", dist))m")
+                            matched.append((building, nearest.name))
                         }
                     }
                 }
 
-                print("[ExploreViewModel] POI filter: \(matched.count)/\(candidates.count) buildings have '\(poiQuery)' inside")
-                results = matched.map { (bld, venue) in
-                    var tagged = bld
-                    tagged.poiName = venue
-                    return tagged
+                print("[ExploreViewModel] POI filter: \(matched.count)/\(localResults.count) local buildings matched '\(poiNLQuery)'")
+                if !matched.isEmpty {
+                    // Tag matched buildings; keep full results on map for context
+                    let matchedBins = Set(matched.map { $0.0.bin })
+                    results = results.map { bld in
+                        guard matchedBins.contains(bld.bin),
+                              let venue = matched.first(where: { $0.0.bin == bld.bin })?.1 else { return bld }
+                        var tagged = bld; tagged.poiName = venue; return tagged
+                    }
                 }
             }
 
@@ -442,7 +486,19 @@ final class ExploreViewModel {
             }
 
         buildings = results
-        searchResults = Array(results.prefix(20))
+        for b in results { BuildingCacheService.shared.prime(b) }
+        if interpretation.poiCategory != nil {
+            // Carousel shows only POI-matched buildings (those with poiName set), or empty → poiOnlyItems shown
+            searchResults = results.filter { $0.poiName != nil }
+        } else {
+            searchResults = Array(results.prefix(20))
+        }
+        loreSearchResults = searchLore(query: cleanQuery)
+    }
+
+    func searchLore(query: String) -> [LoreItem] {
+        let q = query.lowercased()
+        return loreItems.filter { $0.title.lowercased().contains(q) || $0.summary.lowercased().contains(q) }
     }
 
     nonisolated private func buildAestheticProfile(from val: AnyValue?) -> AestheticProfile? {
@@ -509,5 +565,18 @@ final class ExploreViewModel {
             rawScore += 0.05
         }
         return min(max(rawScore, 0), 1)
+    }
+
+    // Reverse geocode to a human-readable neighborhood string for Grok prompts
+    nonisolated private func resolveNeighborhood(_ coord: CLLocationCoordinate2D) async -> String {
+        let location = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
+        let placemarks = try? await CLGeocoder().reverseGeocodeLocation(location)
+        guard let p = placemarks?.first else {
+            return "NYC (\(String(format: "%.4f", coord.latitude)), \(String(format: "%.4f", coord.longitude)))"
+        }
+        let parts = [p.subLocality, p.locality, p.administrativeArea]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+        return parts.isEmpty ? "New York City" : parts.joined(separator: ", ")
     }
 }

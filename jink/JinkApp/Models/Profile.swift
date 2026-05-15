@@ -54,9 +54,13 @@ struct ScannedBuilding: Identifiable, Codable {
     let style: String?
     let yearBuilt: String?
     let architect: String?
+    let heroImageUrl: String?
+    let latitude: Double?
+    let longitude: Double?
 
     init(bin: String, name: String?, address: String?, photoUrl: String?,
-         scannedAt: Date?, style: String?, yearBuilt: String?, architect: String?) {
+         scannedAt: Date?, style: String?, yearBuilt: String?, architect: String?,
+         heroImageUrl: String? = nil, latitude: Double? = nil, longitude: Double? = nil) {
         self.id = UUID()
         self.bin = bin
         self.name = name
@@ -66,6 +70,9 @@ struct ScannedBuilding: Identifiable, Codable {
         self.style = style
         self.yearBuilt = yearBuilt
         self.architect = architect
+        self.heroImageUrl = heroImageUrl
+        self.latitude = latitude
+        self.longitude = longitude
     }
 
     var displayName: String {

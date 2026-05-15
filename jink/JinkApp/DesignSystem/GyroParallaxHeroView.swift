@@ -1,12 +1,15 @@
 import SwiftUI
 import CoreMotion
 import Combine
+import CoreImage
+import CoreImage.CIFilterBuiltins
 
 // MARK: - GyroParallaxHeroView
 
 /// Hero image view with gyroscope-driven parallax.
 /// Load priority: R2 aerial photo → Google Street View Static → empty state.
 /// Synchronously pre-checks URLCache in init so re-navigation never flashes shimmer.
+/// Image is desaturated + film-grained via Core Image (GPU-backed) on load.
 struct GyroParallaxHeroView: View {
 
     let building: Building
@@ -20,16 +23,23 @@ struct GyroParallaxHeroView: View {
     @State private var appeared:  Bool
     @StateObject private var motion = MotionManager()
 
+    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
     // MARK: Init — pre-populate from URLCache to eliminate re-navigation flash
 
     init(building: Building) {
         self.building = building
         let bin  = building.bin.replacingOccurrences(of: ".0", with: "")
         let urls = Self.r2URLs(for: bin)
-        let hit  = urls.lazy.compactMap { RemoteImageCache.cachedUIImage(for: $0) }.first
-        _heroImage = State(initialValue: hit)
-        _isLoading = State(initialValue: hit == nil)
-        _appeared  = State(initialValue: hit != nil)
+        if let hit = urls.lazy.compactMap({ RemoteImageCache.cachedUIImage(for: $0) }).first {
+            _heroImage = State(initialValue: Self.processImage(hit))
+            _isLoading = State(initialValue: false)
+            _appeared  = State(initialValue: true)
+        } else {
+            _heroImage = State(initialValue: nil)
+            _isLoading = State(initialValue: true)
+            _appeared  = State(initialValue: false)
+        }
     }
 
     // MARK: Helpers
@@ -45,19 +55,72 @@ struct GyroParallaxHeroView: View {
             .compactMap { URL(string: $0) }
     }
 
-    /// Full candidate list: R2 → GSV Static (needs coords + key).
+    /// Full candidate list: R2 → GSV Static (address-string location preferred over centroid coords).
     private var candidateURLs: [URL] {
         var urls = Self.r2URLs(for: cleanBin)
-        if let lat = building.latitude,
-           let lng = building.longitude,
-           let key = Bundle.main.infoDictionary?["MAPS_API_KEY"] as? String,
-           !key.isEmpty {
-            let gsv = "https://maps.googleapis.com/maps/api/streetview" +
-                      "?size=800x600&location=\(lat),\(lng)" +
-                      "&heading=45&pitch=15&fov=80&source=outdoor&key=\(key)"
-            if let u = URL(string: gsv) { urls.append(u) }
+        guard let key = Bundle.main.infoDictionary?["MAPS_API_KEY"] as? String, !key.isEmpty else { return urls }
+        let location: String
+        if let address = building.address, !address.isEmpty,
+           let encoded = "\(address) New York NY".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            location = encoded
+        } else if let lat = building.latitude, let lng = building.longitude {
+            location = "\(lat),\(lng)"
+        } else {
+            return urls
         }
+        let gsv = "https://maps.googleapis.com/maps/api/streetview" +
+                  "?size=800x600&location=\(location)" +
+                  "&pitch=20&fov=80&source=outdoor&key=\(key)"
+        if let u = URL(string: gsv) { urls.append(u) }
         return urls
+    }
+
+    // MARK: - B&W + Grain processing (Core Image, GPU-backed)
+
+    private static func processImage(_ input: UIImage) -> UIImage {
+        guard let ciInput = CIImage(image: input) else { return input }
+
+        // 1. Desaturate to pure luminance
+        let mono = CIFilter.photoEffectMono()
+        mono.inputImage = ciInput
+        guard let monoOut = mono.outputImage else { return input }
+
+        // 2. Boost contrast slightly for gritty print look
+        let contrast = CIFilter.colorControls()
+        contrast.inputImage = monoOut
+        contrast.contrast = 1.15
+        contrast.brightness = -0.04
+        contrast.saturation = 0
+        guard let contrastOut = contrast.outputImage else { return input }
+
+        // 3. Film grain via random noise blended in
+        let noise = CIFilter.randomGenerator()
+        guard let noiseOut = noise.outputImage else { return input }
+
+        // Crop noise to image bounds, desaturate it, scale intensity
+        let grainIntensity: CGFloat = 0.06
+        let croppedNoise = noiseOut.cropped(to: ciInput.extent)
+        let grainMono = CIFilter.colorMatrix()
+        grainMono.inputImage = croppedNoise
+        // Map noise RGB → luminance offset; rVector/gVector/bVector stay default, aVector to 0
+        grainMono.rVector = CIVector(x: grainIntensity, y: 0, z: 0, w: 0)
+        grainMono.gVector = CIVector(x: 0, y: grainIntensity, z: 0, w: 0)
+        grainMono.bVector = CIVector(x: 0, y: 0, z: grainIntensity, w: 0)
+        grainMono.aVector = CIVector(x: 0, y: 0, z: 0, w: 0)
+        grainMono.biasVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+        guard let grainOut = grainMono.outputImage else { return input }
+
+        // Blend grain over B&W image using screen blend
+        let blend = CIFilter.screenBlendMode()
+        blend.inputImage = grainOut
+        blend.backgroundImage = contrastOut
+        guard let blended = blend.outputImage else { return input }
+
+        // 4. Render to UIImage at screen scale, matching original size
+        let scale = input.scale
+        let extent = ciInput.extent
+        guard let cgImg = ciContext.createCGImage(blended, from: extent) else { return input }
+        return UIImage(cgImage: cgImg, scale: scale, orientation: input.imageOrientation)
     }
 
     // MARK: Body
@@ -107,7 +170,10 @@ struct GyroParallaxHeroView: View {
             // Check full URL list (incl. GSV) against cache before going to network
             for url in candidateURLs {
                 if let cached = RemoteImageCache.cachedUIImage(for: url) {
-                    heroImage = cached
+                    let processed = await Task.detached(priority: .userInitiated) {
+                        Self.processImage(cached)
+                    }.value
+                    heroImage = processed
                     isLoading = false
                     appeared  = true
                     return
@@ -118,7 +184,10 @@ struct GyroParallaxHeroView: View {
             isLoading = true
             for url in candidateURLs {
                 if let img = await RemoteImageCache.loadImage(from: url) {
-                    heroImage = img
+                    let processed = await Task.detached(priority: .userInitiated) {
+                        Self.processImage(img)
+                    }.value
+                    heroImage = processed
                     isLoading = false
                     withAnimation(.easeOut(duration: 0.4)) { appeared = true }
                     return

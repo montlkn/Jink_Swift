@@ -6,8 +6,10 @@ struct ProfileDetailView: View {
     let profile: Profile
     let aestheticProfile: AestheticProfile
     @Environment(\.dismiss) var dismiss
+    @Environment(AppState.self) private var appState
     @State private var selectedArchetype: ArchetypeInfo? = nil
     @State private var showQuiz = false
+    @State private var showSignOutConfirm = false
 
     var sortedArchetypes: [(name: String, score: Double, color: Color, bio: String)] {
         let all = aestheticProfile.all
@@ -103,6 +105,20 @@ struct ProfileDetailView: View {
 
                     Divider().padding(.horizontal)
 
+                    // Ask More — aesthetic profile chat
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("EXPLORE YOUR TASTE")
+                            .font(.appCaptionBold)
+                            .foregroundStyle(.secondary)
+                            .kerning(1.5)
+                            .padding(.horizontal, 24)
+
+                        AskMoreButton(context: .aestheticProfile(profile: aestheticProfile))
+                            .padding(.horizontal, 24)
+                    }
+
+                    Divider().padding(.horizontal)
+
                     // Retake quiz
                     Button {
                         showQuiz = true
@@ -115,7 +131,26 @@ struct ProfileDetailView: View {
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal)
+
+                    Divider().padding(.horizontal)
+
+                    Button(role: .destructive) {
+                        showSignOutConfirm = true
+                    } label: {
+                        Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                            .font(.appSubheadlineBold)
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity)
+                            .padding()
+                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal)
                     .padding(.bottom, 32)
+                    .confirmationDialog("Sign Out?", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
+                        Button("Sign Out", role: .destructive) { Task { try? await appState.signOut() } }
+                        Button("Cancel", role: .cancel) { }
+                    }
                 }
                 .padding(.vertical, 16)
             }

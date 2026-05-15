@@ -8,6 +8,7 @@ import CoreMotion
 
 struct MetalOrbView: UIViewRepresentable {
     let colors: [Color]
+    let weights: [Float]
     let dominantColor: Color
     let size: CGFloat
 
@@ -25,14 +26,14 @@ struct MetalOrbView: UIViewRepresentable {
         view.isUserInteractionEnabled = false
 
         if let device = view.device {
-            context.coordinator.setup(device: device, view: view, colors: colors)
+            context.coordinator.setup(device: device, view: view, colors: colors, weights: weights)
         }
         view.delegate = context.coordinator
         return view
     }
 
     func updateUIView(_ uiView: MTKView, context: Context) {
-        context.coordinator.updateColors(colors)
+        context.coordinator.updateColors(colors, weights: weights)
     }
 
     func makeCoordinator() -> OrbRenderer {
@@ -49,6 +50,8 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     // Shared across ALL orb instances so smoke state is identical on every screen
     private static let sharedStartTime: Date = Date()
     private var orbColors: [SIMD4<Float>] = []
+    private var orbWeights: [Float] = [0.6, 0.3, 0.1]
+    private var setupTime: Double = 0
     private let motionManager = CMMotionManager()
     private var tilt = SIMD2<Float>(0, 0)
     private var rawTilt = SIMD2<Float>(0, 0)   // gyro-integrated accumulator
@@ -70,19 +73,24 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
         motionManager.startDeviceMotionUpdates()
     }
 
-    func setup(device: MTLDevice, view: MTKView, colors: [Color]) {
+    func setup(device: MTLDevice, view: MTKView, colors: [Color], weights: [Float]) {
         self.device = device
         self.commandQueue = device.makeCommandQueue()
         self.orbColors = colors.prefix(3).map { $0.toSIMD() }
         while self.orbColors.count < 3 {
-            self.orbColors.append(SIMD4<Float>(0.2, 0.5, 0.9, 1))
+            self.orbColors.append(SIMD4<Float>(1, 1, 1, 1))
         }
+        self.orbWeights = Array(weights.prefix(3))
+        while self.orbWeights.count < 3 { self.orbWeights.append(0) }
+        self.setupTime = Date().timeIntervalSince(OrbRenderer.sharedStartTime)
         buildPipeline(view: view)
     }
 
-    func updateColors(_ colors: [Color]) {
+    func updateColors(_ colors: [Color], weights: [Float]) {
         orbColors = colors.prefix(3).map { $0.toSIMD() }
-        while orbColors.count < 3 { orbColors.append(SIMD4<Float>(0.2, 0.5, 0.9, 1)) }
+        while orbColors.count < 3 { orbColors.append(SIMD4<Float>(1, 1, 1, 1)) }
+        orbWeights = Array(weights.prefix(3))
+        while orbWeights.count < 3 { orbWeights.append(0) }
     }
 
     private func buildPipeline(view: MTKView) {
@@ -111,11 +119,12 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             return v;
         }
 
-        struct Uniforms { float time; float2 tilt; };
+        struct Uniforms { float time; float2 tilt; float colorReveal; };
 
         fragment float4 frag(VertOut in [[stage_in]],
                              constant Uniforms &u [[buffer(0)]],
-                             constant float4  *col[[buffer(1)]]) {
+                             constant float4  *col[[buffer(1)]],
+                             constant float   *w  [[buffer(2)]]) {
             float2 uv = in.uv;
             float  r  = length(uv);
             if(r > 1.0) return float4(0);
@@ -154,9 +163,12 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             float smokeAlpha = density * edgeFade * 1.4;
             smokeAlpha = clamp(smokeAlpha, 0.0, 0.85);
 
-            // Composite smoke color (60/30/10)
+            // Composite smoke color weighted by normalized archetype scores
             float3 c0=col[0].rgb, c1=col[1].rgb, c2=col[2].rgb;
-            float3 smokeCol = c0 * 0.60 + c1 * 0.30 + c2 * 0.10;
+            float3 smokeCol = c0 * w[0] + c1 * w[1] + c2 * w[2];
+            // Ink-in-water reveal: fade from white as color blooms in
+            float inkT = smoothstep(0.0, 1.0, u.colorReveal);
+            smokeCol = mix(float3(0.96, 0.97, 0.99), smokeCol, inkT);
             float luma = dot(smokeCol, float3(0.299, 0.587, 0.114));
             smokeCol = mix(float3(luma), smokeCol, 1.35);
             smokeCol = saturate(smokeCol);
@@ -308,15 +320,19 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
 
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: descriptor) else { return }
 
-        struct Uniforms { var time: Float; var tilt: SIMD2<Float> }
+        struct Uniforms { var time: Float; var _pad: Float = 0; var tilt: SIMD2<Float>; var colorReveal: Float; var _pad2: Float = 0 }
+        let elapsed = Float(now - setupTime)
+        let revealDuration: Float = 2.0
         var uniforms = Uniforms(
-            time: Float(Date().timeIntervalSince(OrbRenderer.sharedStartTime)),
-            tilt: tilt
+            time: Float(now),
+            tilt: tilt,
+            colorReveal: min(elapsed / revealDuration, 1.0)
         )
 
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.size, index: 0)
         encoder.setFragmentBytes(&orbColors, length: MemoryLayout<SIMD4<Float>>.size * 3, index: 1)
+        encoder.setFragmentBytes(&orbWeights, length: MemoryLayout<Float>.size * 3, index: 2)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         encoder.endEncoding()
 
@@ -341,6 +357,6 @@ private extension Color {
                 Float(components.count >= 4 ? components[3] : 1.0)
             )
         }
-        return SIMD4<Float>(0.2, 0.5, 0.9, 1.0) // Fallback
+        return SIMD4<Float>(1.0, 1.0, 1.0, 1.0) // Fallback — white until real color loads
     }
 }

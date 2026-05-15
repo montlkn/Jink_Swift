@@ -15,13 +15,13 @@ struct WalkStartView: View {
     @State private var time: Double = 30
     @State private var includeVisited = false
     @State private var navigateToNav = false
-    @State private var showXPDetail = false
     @State private var showExplore = false
-    @State private var xp: Int = 0
-    @State private var level: Int = 1
-    @State private var streakCount: Int = 0
+    @State private var searchIsActive = false
+    @State private var showExploreWithBuilding: Building? = nil
+    @State private var exploreSearchQuery: String? = nil
     @State private var aestheticProfile: AestheticProfile? = nil
     @State private var instructionToggle = false
+    @State private var showAbandonConfirm = false
     private let instructionTimer = Timer.publish(every: 3.0, on: .main, in: .common).autoconnect()
 
     init() {
@@ -59,41 +59,49 @@ struct WalkStartView: View {
             ZStack {
                 Color(.systemBackground).ignoresSafeArea()
 
-                VStack(spacing: 0) {
-
-                    // ── Header: XP level orb (tappable) + map placeholder ──
-                    let prog = getProgressToNextLevel(xp)
-                    let tierCol = getTierColor(prog.currentTier)
-
-                    HStack(alignment: .center) {
-                        // XP Orb — tap to expand inline banner
-                        Button {
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
-                                showXPDetail.toggle()
-                            }
-                        } label: {
-                            ZStack {
-                                Circle()
-                                    .fill(Color(.systemGray6))
-                                    .frame(width: 56, height: 56)
-                                Circle()
-                                    .trim(from: 0, to: CGFloat(prog.progressPercent / 100))
-                                    .stroke(tierCol.opacity(0.3 + 0.7 * (prog.progressPercent / 100)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                                    .frame(width: 54, height: 54)
-                                    .rotationEffect(.degrees(-90))
-                                Circle()
-                                    .stroke(tierCol.opacity(0.15), lineWidth: 3)
-                                    .frame(width: 54, height: 54)
-                                Text("\(prog.currentLevel)")
-                                    .font(.appTitle4)
-                                    .foregroundStyle(Color(.label))
-                            }
-                            .frame(width: 56, height: 56)
+                if searchIsActive {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                         }
-                        .buttonStyle(.plain)
+                }
 
+                VStack(spacing: 0) {
+                    // ── Header: search bar + map button ──
+                    HStack(alignment: .center, spacing: 0) {
+                        WalkSearchBar(isActive: $searchIsActive, onSelectBuilding: { building in
+                            showExploreWithBuilding = building
+                        }, onSubmitQuery: { query in
+                            exploreSearchQuery = query
+                        })
+                        .environment(locationService)
+
+                        if !searchIsActive {
+                            Button { showExplore = true } label: {
+                                ZStack {
+                                    Circle()
+                                        .fill(Color(.systemGray5))
+                                        .frame(width: 56, height: 56)
+                                    Image(systemName: "map.fill")
+                                        .font(.appBodyMD)
+                                        .foregroundStyle(AppColors.accent)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.leading, 12)
+                            .transition(.scale(scale: 0.7).combined(with: .opacity))
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, 16)
+                    .animation(.spring(response: 0.38, dampingFraction: 0.78), value: searchIsActive)
+
+                    if !searchIsActive {
                         Spacer()
 
+                        // XP multiplier above the number counter
                         Text(xpMultiplierString)
                             .font(.appFootnoteBold)
                             .foregroundStyle(.white)
@@ -101,121 +109,100 @@ struct WalkStartView: View {
                             .padding(.vertical, 8)
                             .background(Capsule().fill(xpBonusColor))
                             .shadow(color: xpBonusColor.opacity(0.4), radius: 6, y: 3)
-                            .zIndex(1)
+                            .contentTransition(.numericText())
+                            .animation(.easeOut(duration: 0.15), value: xpMultiplierString)
+                            .padding(.bottom, 8)
+
+                        // ── Time row: − number + ──
+                        HStack(alignment: .center, spacing: 0) {
+                            Button { adjustTime(-1) } label: {
+                                Text("−")
+                                    .font(.appNumericXS)
+                                    .foregroundStyle(.primary)
+                                    .opacity(0.5)
+                                    .frame(width: 52, height: 64)
+                            }
+                            .buttonStyle(.plain)
+
+                            Text("\(Int(time))")
+                                .font(.appHero)
+                                .foregroundStyle(xpBonusColor)
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                                .animation(.easeOut(duration: 0.10), value: time)
+                                .frame(width: 130, alignment: .center)
+                                .lineLimit(1)
+
+                            Button { adjustTime(1) } label: {
+                                Text("+")
+                                    .font(.appNumericXS)
+                                    .foregroundStyle(.primary)
+                                    .opacity(0.5)
+                                    .frame(width: 52, height: 64)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Text("MIN")
+                            .font(.appCaptionBold)
+                            .foregroundStyle(.secondary)
+                            .kerning(4)
+                            .padding(.bottom, 12)
+
+                        // ── Arc slider with orb centred inside ──
+                        ZStack {
+                            ArcTimeSlider(value: $time, min: 5, max: 95, arcColor: xpBonusColor) {}
+
+                            let orbAesthetic = aestheticProfile ?? AestheticProfile.default
+                            ArchetypeOrb(
+                                aesthetic: orbAesthetic,
+                                tapAction: {
+                                    Task { await startWalk() }
+                                },
+                                doubleTapAction: {
+                                    if vm.isWalkActive {
+                                        showAbandonConfirm = true
+                                    } else {
+                                        Task { await startWalk() }
+                                    }
+                                }
+                            )
+                            .scaleEffect(0.72)
+                        }
+                        .frame(width: 310, height: 310)
+
+                        // ── Shimmer text under the orb ──
+                        ShimmerInstructionText(
+                            text: vm.isWalkActive ? (instructionToggle ? "Tap twice to start new" : "Tap to resume") : "Press orb to start jink"
+                        )
+                        .contentTransition(.opacity)
+                        .padding(.top, 22)
+                        .onReceive(instructionTimer) { _ in
+                            if vm.isWalkActive {
+                                withAnimation(.easeInOut(duration: 0.6)) { instructionToggle.toggle() }
+                            }
+                        }
 
                         Spacer()
 
-                        // Map button → ExploreView
-                        Button { showExplore = true } label: {
-                            ZStack {
-                                Circle()
-                                    .fill(Color(.systemGray5))
-                                    .frame(width: 56, height: 56)
-                                Image(systemName: "map.fill")
-                                    .font(.appBodyMD)
-                                    .foregroundStyle(AppColors.accent)
-                            }
-                        }
-                        .buttonStyle(.plain)
+                        // ── NEW/ALL toggle pinned near bottom tab ──
+                        NewAllToggle(includeVisited: $includeVisited)
+                            .padding(.bottom, 28)
+                    } else {
+                        Spacer()
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 16)
-
-                    // XP detail banner — expands below header on tap
-                    if showXPDetail {
-                        XPBanner(xp: xp, streakCount: streakCount)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 10)
-                            .transition(.scale(scale: 0.95, anchor: .topLeading).combined(with: .opacity))
-                    }
-
-                    Spacer()
-
-                    // ── Time row: − number + ──
-                    HStack(alignment: .center, spacing: 0) {
-                        Button { adjustTime(-1) } label: {
-                            Text("−")
-                                .font(.appNumericXS)
-                                .foregroundStyle(.primary)
-                                .opacity(0.5)
-                                .frame(width: 52, height: 64)
-                        }
-                        .buttonStyle(.plain)
-
-                        Text("\(Int(time))")
-                            .font(.appHero)
-                            .foregroundStyle(xpBonusColor)
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                            .animation(.easeOut(duration: 0.10), value: time)
-                            .frame(width: 130, alignment: .center)
-                            .lineLimit(1)
-
-                        Button { adjustTime(1) } label: {
-                            Text("+")
-                                .font(.appNumericXS)
-                                .foregroundStyle(.primary)
-                                .opacity(0.5)
-                                .frame(width: 52, height: 64)
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    Text("MIN")
-                        .font(.appCaptionBold)
-                        .foregroundStyle(.secondary)
-                        .kerning(4)
-                        .padding(.bottom, 12)
-
-                    // ── Arc slider with orb centred inside ──
-                    ZStack {
-                        ArcTimeSlider(value: $time, min: 5, max: 95, arcColor: xpBonusColor) {}
-
-                        let orbAesthetic = aestheticProfile ?? AestheticProfile.default
-                        ArchetypeOrb(
-                            aesthetic: orbAesthetic,
-                            tapAction: {
-                                Task { await startWalk() }
-                            },
-                            doubleTapAction: {
-                                Task { await startNewWalk() }
-                            }
-                        )
-                        .scaleEffect(0.72)
-                    }
-                    .frame(width: 310, height: 310)
-
-                    // ── Shimmer text under the orb ──
-                    ShimmerInstructionText(
-                        text: vm.isWalkActive ? (instructionToggle ? "Tap twice to start new" : "Tap to resume") : "Press orb to start jink"
-                    )
-                    .contentTransition(.opacity)
-                    .padding(.top, 22)
-                    .onReceive(instructionTimer) { _ in
-                        if vm.isWalkActive {
-                            withAnimation(.easeInOut(duration: 0.6)) { instructionToggle.toggle() }
-                        }
-                    }
-
-                    Spacer()
-
-                    // ── NEW/ALL toggle pinned near bottom tab ──
-                    NewAllToggle(includeVisited: $includeVisited)
-                        .padding(.bottom, 28)
                 }
             }
             .navigationBarHidden(true)
             .navigationDestination(isPresented: $navigateToNav) {
                 WalkNavView(vm: vm, onWalkComplete: {
                     navigateToNav = false
-                    loadXP()
                 })
             }
             .onAppear {
                 if !vm.isWalkActive {
                     vm = WalkViewModel(locationService: locationService)
                 }
-                loadXP()
                 loadProfile()
             }
             .sheet(isPresented: $showExplore) {
@@ -223,10 +210,31 @@ struct WalkStartView: View {
                     .environment(locationService)
                     .environment(appState)
             }
+            .sheet(item: $showExploreWithBuilding) { building in
+                ExploreView(focusedBuilding: building)
+                    .environment(locationService)
+                    .environment(appState)
+            }
+            .sheet(isPresented: Binding(
+                get: { exploreSearchQuery != nil },
+                set: { if !$0 { exploreSearchQuery = nil } }
+            )) {
+                ExploreView(initialQuery: exploreSearchQuery)
+                    .environment(locationService)
+                    .environment(appState)
+            }
             .alert("Error", isPresented: .constant(vm.errorMessage != nil)) {
                 Button("OK") { vm.errorMessage = nil }
             } message: {
                 Text(vm.errorMessage ?? "")
+            }
+            .alert("Abandon Jink?", isPresented: $showAbandonConfirm) {
+                Button("Abandon", role: .destructive) {
+                    Task { await startNewWalk() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Your current jink progress will be lost.")
             }
         }
         .toolbar(navigateToNav ? .hidden : .visible, for: .tabBar)
@@ -281,96 +289,6 @@ struct WalkStartView: View {
         await startWalk()
     }
 
-    private func loadXP() {
-        guard let userId = appState.currentUser?.id.uuidString else { return }
-        Task {
-            do {
-                struct XPRow: Decodable { let total_xp: Int; let level: Int; let daily_streak_count: Int? }
-                let row: XPRow = try await SupabaseService.shared.client
-                    .from("profiles")
-                    .select("total_xp, level, daily_streak_count")
-                    .eq("id", value: userId)
-                    .single()
-                    .execute()
-                    .value
-                xp = row.total_xp
-                level = getLevelFromXP(row.total_xp)
-                streakCount = row.daily_streak_count ?? 0
-            } catch {}
-        }
-    }
-}
-
-// MARK: - XP Banner (inline pop-out)
-
-struct XPBanner: View {
-    let xp: Int
-    let streakCount: Int
-
-    private var progress: XPProgress { getProgressToNextLevel(xp) }
-    private var tierColor: Color { getTierColor(progress.currentTier) }
-
-    var body: some View {
-        VStack(spacing: 10) {
-            // Title + tier | XP count
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(progress.currentTitle.uppercased())
-                        .font(.appHeadlineSM)
-                        .foregroundStyle(tierColor)
-                        .kerning(0.5)
-                    Text(progress.currentTier.uppercased())
-                        .font(.appMicroBold)
-                        .foregroundStyle(.secondary)
-                        .kerning(1.5)
-                }
-
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("\(progress.xpInLevel)")
-                        .font(.appTitle4)
-                        .foregroundStyle(tierColor)
-                    Text("/ \(progress.xpNeeded) XP")
-                        .font(.appMicro)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            // Progress bar
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(tierColor.opacity(0.12)).frame(height: 4)
-                    Rectangle()
-                        .fill(tierColor)
-                        .frame(width: geo.size.width * CGFloat(progress.progressPercent / 100), height: 4)
-                }
-            }
-            .frame(height: 4)
-
-            // Streak + XP to next rank
-            HStack {
-                HStack(spacing: 4) {
-                    Image(systemName: "flame.fill").foregroundStyle(AppColors.daily)
-                    let multiplier = min(1.0 + Double(streakCount) * 0.1, 2.5)
-                    Text("\(streakCount) DAY STREAK  |  \(String(format: "%.1f", multiplier))X XP")
-                        .font(.appMicroBold)
-                        .foregroundStyle(AppColors.daily)
-                        .kerning(0.5)
-                }
-                .opacity(streakCount > 0 ? 1 : 0.4)
-                Spacer()
-                Text("\(progress.xpNeeded - progress.xpInLevel) XP TO NEXT RANK")
-                    .font(.appNano)
-                    .foregroundStyle(.secondary)
-                    .kerning(0.5)
-                    .italic()
-            }
-        }
-        .padding(16)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
-        .shadow(color: tierColor.opacity(0.12), radius: 8, y: 4)
-    }
 }
 
 // MARK: - NEW/ALL Toggle

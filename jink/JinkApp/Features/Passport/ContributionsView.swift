@@ -73,6 +73,7 @@ struct ContributionsView: View {
             }
             Button("Cancel", role: .cancel) { contributionToDelete = nil }
         }
+        .terminalHeaderScreenChrome()
     }
 }
 

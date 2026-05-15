@@ -88,6 +88,7 @@ final class WalkViewModel {
     var showARProximity = false
     var verifiedBuildingDetail: ScanMatch? = nil
     var verificationLoadingMessage = ""
+    var verificationSucceeded = false
 
     // Navigation state
     var buildings: [BuildingStop] = []
@@ -258,23 +259,34 @@ final class WalkViewModel {
 
             if let match = result.topMatch, let stop = currentStop, matchesStop(match: match, stop: stop) {
                 // Success: Verified the correct building
-                // Note: no aesthetic event here — walk scans are passive (curated route, not user preference).
-                // Aesthetic signal comes only if user subsequently likes/saves the building.
-                // Record scan in walk_seen_points so complete_walk_session counts it for XP
                 if let wId = walkId {
-                    let seenPayload: [String: AnyJSON] = [
-                        "walk_id": .string(wId),
-                        "building_id": .string(stop.bbl ?? stop.bin ?? stop.id),
-                        "lat": .double(lat),
-                        "lng": .double(lng),
-                        "scanned": .bool(true),
-                        "timestamp": .string(ISO8601DateFormatter().string(from: Date()))
-                    ]
-                    _ = try? await SupabaseService.shared.client
+                    // Only insert walk_seen_points if not already recorded for this stop
+                    let buildingId = stop.bbl ?? stop.bin ?? stop.id
+                    let existingCount = (try? await SupabaseService.shared.client
                         .from("walk_seen_points")
-                        .insert(seenPayload)
+                        .select("id", head: true, count: .exact)
+                        .eq("walk_id", value: wId)
+                        .eq("building_id", value: buildingId)
                         .execute()
+                        .count) ?? 0
+                    if existingCount == 0 {
+                        let seenPayload: [String: AnyJSON] = [
+                            "walk_id": .string(wId),
+                            "building_id": .string(buildingId),
+                            "lat": .double(lat),
+                            "lng": .double(lng),
+                            "scanned": .bool(true),
+                            "timestamp": .string(ISO8601DateFormatter().string(from: Date()))
+                        ]
+                        _ = try? await SupabaseService.shared.client
+                            .from("walk_seen_points")
+                            .insert(seenPayload)
+                            .execute()
+                    }
                 }
+                // Award XP and record in scans table (handles deduplication)
+                await ProgressService.shared.processScan(userId: userId, match: match)
+                self.verificationSucceeded = true
                 self.verifiedBuildingDetail = match
                 self.showInsights = true
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -294,24 +306,35 @@ final class WalkViewModel {
 
     /// Called when ScanView (used as walk verify screen) returns a match.
     /// Checks if the match corresponds to the current stop and triggers the insights flow.
-    func handleWalkVerification(match: ScanMatch) async {
+    func handleWalkVerification(match: ScanMatch, userId: String) async {
         guard let stop = currentStop else { return }
         if matchesStop(match: match, stop: stop) {
-            if let wId = walkId,
-               let location = locationService.location {
-                let seenPayload: [String: AnyJSON] = [
-                    "walk_id": .string(wId),
-                    "building_id": .string(stop.bbl ?? stop.bin ?? stop.id),
-                    "lat": .double(location.coordinate.latitude),
-                    "lng": .double(location.coordinate.longitude),
-                    "scanned": .bool(true),
-                    "timestamp": .string(ISO8601DateFormatter().string(from: Date()))
-                ]
-                _ = try? await SupabaseService.shared.client
+            if let wId = walkId, let location = locationService.location {
+                let buildingId = stop.bbl ?? stop.bin ?? stop.id
+                let existingCount = (try? await SupabaseService.shared.client
                     .from("walk_seen_points")
-                    .insert(seenPayload)
+                    .select("id", head: true, count: .exact)
+                    .eq("walk_id", value: wId)
+                    .eq("building_id", value: buildingId)
                     .execute()
+                    .count) ?? 0
+                if existingCount == 0 {
+                    let seenPayload: [String: AnyJSON] = [
+                        "walk_id": .string(wId),
+                        "building_id": .string(buildingId),
+                        "lat": .double(location.coordinate.latitude),
+                        "lng": .double(location.coordinate.longitude),
+                        "scanned": .bool(true),
+                        "timestamp": .string(ISO8601DateFormatter().string(from: Date()))
+                    ]
+                    _ = try? await SupabaseService.shared.client
+                        .from("walk_seen_points")
+                        .insert(seenPayload)
+                        .execute()
+                }
             }
+            await ProgressService.shared.processScan(userId: userId, match: match)
+            verificationSucceeded = true
             verifiedBuildingDetail = match
             showInsights = true
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -323,6 +346,7 @@ final class WalkViewModel {
     func visitBuilding() {
         guard let stop = currentStop else { return }
         visitedBuildingIds.insert(stop.id)
+        verificationSucceeded = false
         walkXP += 25
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         advanceBuilding()
@@ -612,32 +636,55 @@ final class WalkViewModel {
                 }
             }
 
-            // Fetch real buildings by proximity, rank by aesthetic, fall back to sample
+            // Fetch real buildings by proximity, rank by aesthetic; expand radius if needed
             let buildingCount = max(3, min(12, durationMinutes / 7))
+            // Walking pace ~80m/min, half duration = one-way range
+            let baseRadius = min(2.0, max(0.3, Double(durationMinutes) * 80.0 / 2.0 / 1000.0))
+            // Max expand to 1.5× the requested walk time — beyond that the result is misleading
+            let maxRadius = min(2.0, Double(durationMinutes) * 80.0 * 1.5 / 1000.0)
+            var expansionRadii = [baseRadius, min(baseRadius * 2, maxRadius)]
+            expansionRadii = expansionRadii.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
             if let coord = locationService.location?.coordinate {
-                let rawStops = await fetchNearbyBuildings(coordinate: coord, count: buildingCount * 3)
                 let userProfile = await fetchUserAestheticProfile(userId: userId) ?? [:]
-                if !rawStops.isEmpty {
+                for radius in expansionRadii {
+                    let rawStops = await fetchNearbyBuildings(coordinate: coord, count: buildingCount * 3, radiusKm: radius)
+                    guard !rawStops.isEmpty else { continue }
                     let eligibleStops = includeVisited ? rawStops : rawStops.filter {
                         let cleanBin = ($0.bin ?? "").replacingOccurrences(of: ".0", with: "")
                         let cleanBbl = ($0.bbl ?? "").replacingOccurrences(of: ".0", with: "")
                         return !pastVisited.contains(cleanBin) && !pastVisited.contains(cleanBbl)
                     }
                     let sortedStops = eligibleStops.isEmpty ? rawStops : eligibleStops
-                    
                     let scoredStops = sortedStops.map { stop -> (BuildingStop, Double) in
                         var mutableStop = stop
                         let score = aestheticScore(stop: &mutableStop, userProfile: userProfile)
                         return (mutableStop, score)
                     }
-                    buildings = scoredStops
-                        .sorted { $0.1 > $1.1 }
-                        .prefix(buildingCount)
-                        .map { $0.0 }
+                    buildings = JourneyArcService.sequence(
+                        candidates: scoredStops,
+                        count: buildingCount,
+                        origin: coord
+                    )
+                    if !buildings.isEmpty { break }
                 }
             }
             if buildings.isEmpty {
-                buildings = sampleNYCRoute()
+                if let coord = locationService.location?.coordinate {
+                    let nearest = await fetchNearbyBuildings(coordinate: coord, count: 1, radiusKm: 2.0)
+                    if let stop = nearest.first {
+                        let distM = coord.distance(to: stop.coordinate)
+                        // Minimum duration where maxRadius (duration×80×1.5/1000) covers this distance
+                        let rawMins = Int((distM / (80.0 * 1.5)).rounded(.up))
+                        let roundedMins = max(5, ((rawMins + 4) / 5) * 5)
+                        errorMessage = "No buildings within range. Try a \(roundedMins)-min jink to reach \(stop.displayName)."
+                    } else {
+                        errorMessage = "No buildings found near you."
+                    }
+                } else {
+                    errorMessage = "No buildings found near you."
+                }
+                isWalkActive = false
+                return
             }
 
             startTrackingLocation()
@@ -764,12 +811,23 @@ final class WalkViewModel {
     }
 
     func cancelWalk() {
+        if let id = walkId {
+            Task {
+                try? await SupabaseService.shared.client
+                    .from("walks")
+                    .update(["ended_at": AnyJSON.string(ISO8601DateFormatter().string(from: Date()))])
+                    .eq("id", value: id)
+                    .execute()
+            }
+        }
         isWalkActive = false
         walkId = nil
         buildings.removeAll()
         visitedBuildingIds.removeAll()
         routeCoordinates.removeAll()
         currentBuildingIndex = 0
+        UserDefaults.standard.removeObject(forKey: "active_walk_id")
+        UserDefaults.standard.removeObject(forKey: "active_walk_user_id")
         stopTrackingLocation()
         WalkLiveActivityService.shared.end()
     }
@@ -855,7 +913,7 @@ final class WalkViewModel {
 
     // MARK: - Fetch nearby buildings from Supabase
 
-    func fetchNearbyBuildings(coordinate: CLLocationCoordinate2D, count: Int) async -> [BuildingStop] {
+    func fetchNearbyBuildings(coordinate: CLLocationCoordinate2D, count: Int, radiusKm: Double = 2.0) async -> [BuildingStop] {
         struct BuildingRow: Decodable {
             let bin: String?
             let bbl: String?
@@ -877,7 +935,7 @@ final class WalkViewModel {
             let params: [String: AnyJSON] = [
                 "lat": .double(lat),
                 "lng": .double(lng),
-                "radius_km": .double(2.0),
+                "radius_km": .double(radiusKm),
                 "max_results": .integer(count)
             ]
             let rows: [BuildingRow] = try await SupabaseService.shared.buildingsClient
@@ -914,22 +972,4 @@ final class WalkViewModel {
         }
     }
 
-    // MARK: - Sample route
-
-    private func sampleNYCRoute() -> [BuildingStop] {
-        [
-            BuildingStop(id: "flatiron", bin: nil, bbl: nil, name: "Flatiron Building",
-                         address: "175 5th Ave, New York, NY", style: nil, description: nil,
-                         primaryAesthetic: nil, secondaryAesthetic: nil, matchedAesthetic: nil, latitude: 40.7411, longitude: -73.9897),
-            BuildingStop(id: "chrysler", bin: nil, bbl: nil, name: "Chrysler Building",
-                         address: "405 Lexington Ave, New York, NY", style: nil, description: nil,
-                         primaryAesthetic: nil, secondaryAesthetic: nil, matchedAesthetic: nil, latitude: 40.7516, longitude: -73.9755),
-            BuildingStop(id: "gc-terminal", bin: nil, bbl: nil, name: "Grand Central Terminal",
-                         address: "89 E 42nd St, New York, NY", style: nil, description: nil,
-                         primaryAesthetic: nil, secondaryAesthetic: nil, matchedAesthetic: nil, latitude: 40.7527, longitude: -73.9772),
-            BuildingStop(id: "ny-public-lib", bin: nil, bbl: nil, name: "New York Public Library",
-                         address: "476 5th Ave, New York, NY", style: nil, description: nil,
-                         primaryAesthetic: nil, secondaryAesthetic: nil, matchedAesthetic: nil, latitude: 40.7532, longitude: -73.9822),
-        ]
-    }
 }

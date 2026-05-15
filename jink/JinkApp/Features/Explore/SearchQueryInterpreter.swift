@@ -1,4 +1,5 @@
 import Foundation
+import MapKit
 
 enum SearchQueryInterpreter {
     struct Interpretation {
@@ -7,6 +8,7 @@ enum SearchQueryInterpreter {
         let buildingTypeKeywords: [String]
         let primaryAesthetic: String?
         let poiQuery: String?
+        let poiCategory: MKPointOfInterestCategory?
         let architecturalQuery: String?
         let materialKeywords: [String]
         let yearFrom: Int?
@@ -26,12 +28,14 @@ enum SearchQueryInterpreter {
         let key = query.lowercased().trimmingCharacters(in: .whitespaces)
         if let cached = cache[key] { return cached }
 
+        let kPOI = keywordPOI(key)
         let fallback = Interpretation(
             aestheticVector: keywordVector(key),
             styleFamily: keywordStyleFamily(key),
             buildingTypeKeywords: keywordTypes(key),
             primaryAesthetic: nil,
-            poiQuery: keywordPOI(key),
+            poiQuery: kPOI,
+            poiCategory: kPOI.flatMap { keywordPOICategory($0) },
             architecturalQuery: query,
             materialKeywords: [],
             yearFrom: nil,
@@ -39,7 +43,7 @@ enum SearchQueryInterpreter {
         )
 
         let prompt = buildPrompt(query)
-        guard let text = await GrokService.generate(prompt: prompt, maxTokens: 300, temperature: 0.1) else {
+        guard let text = await GrokService.generate(prompt: prompt, maxTokens: 300, temperature: 0.1, timeout: 8) else {
             cache[key] = fallback
             return fallback
         }
@@ -89,12 +93,14 @@ enum SearchQueryInterpreter {
         }
         let yearFrom = (parsed["year_from"] as? Int) ?? (parsed["year_from"] as? Double).map { Int($0) }
         let yearTo   = (parsed["year_to"]   as? Int) ?? (parsed["year_to"]   as? Double).map { Int($0) }
+        let parsedPOIQuery = parsed["poi_query"] as? String
         return Interpretation(
             aestheticVector: vector,
             styleFamily: parsed["style_family"] as? String,
             buildingTypeKeywords: parsed["building_types"] as? [String] ?? [],
             primaryAesthetic: parsed["primary_aesthetic"] as? String,
-            poiQuery: parsed["poi_query"] as? String,
+            poiQuery: parsedPOIQuery,
+            poiCategory: parsedPOIQuery.flatMap { keywordPOICategory($0.lowercased()) },
             architecturalQuery: parsed["architectural_query"] as? String,
             materialKeywords: parsed["materials"] as? [String] ?? [],
             yearFrom: yearFrom,
@@ -137,12 +143,30 @@ enum SearchQueryInterpreter {
     }
 
     private static func keywordPOI(_ q: String) -> String? {
-        if q.contains("bar") || q.contains("pub") || q.contains("speakeasy") { return "bar" }
-        if q.contains("cafe") || q.contains("coffee") { return "cafe" }
-        if q.contains("restaurant") || q.contains("diner") { return "restaurant" }
+        if q.contains("bar") || q.contains("pub") || q.contains("speakeasy") || q.contains("tavern") || q.contains("saloon") { return "bar" }
+        if q.contains("cafe") || q.contains("coffee") || q.contains("espresso") { return "cafe" }
+        if q.contains("restaurant") || q.contains("diner") || q.contains("bistro") || q.contains("eatery") { return "restaurant" }
         if q.contains("museum") || q.contains("gallery") { return "museum" }
         if q.contains("park") || q.contains("garden") { return "park" }
         if q.contains("library") { return "library" }
+        if q.contains("hotel") { return "hotel" }
+        if q.contains("theater") || q.contains("theatre") || q.contains("cinema") { return "theater" }
         return nil
+    }
+
+    static func keywordPOICategory(_ q: String) -> MKPointOfInterestCategory? {
+        let lower = q.lowercased()
+        if lower.contains("bar") || lower.contains("pub") || lower.contains("speakeasy") || lower.contains("tavern") || lower.contains("saloon") || lower.contains("nightlife") { return .nightlife }
+        if lower.contains("cafe") || lower.contains("coffee") || lower.contains("espresso") { return .cafe }
+        if lower.contains("restaurant") || lower.contains("diner") || lower.contains("bistro") || lower.contains("eatery") { return .restaurant }
+        if lower.contains("museum") || lower.contains("gallery") { return .museum }
+        if lower.contains("library") { return .library }
+        if lower.contains("hotel") { return .hotel }
+        if lower.contains("theater") || lower.contains("theatre") || lower.contains("cinema") { return .movieTheater }
+        return nil
+    }
+
+    static func needsGrokLiveCard(_ q: String) -> Bool {
+        keywordPOI(q.lowercased()) != nil
     }
 }

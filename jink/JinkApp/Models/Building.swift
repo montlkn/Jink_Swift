@@ -78,11 +78,16 @@ struct Building: Identifiable, Codable {
         self.address = try? container.decodeIfPresent(String.self, forKey: .address)
         self.architect = try? container.decodeIfPresent(String.self, forKey: .architect)
         
-        // Handle yearBuilt being Int or String
+        // Handle yearBuilt being Int, Double, or String
         if let yearInt = try? container.decode(Int.self, forKey: .yearBuilt) {
             self.yearBuilt = String(yearInt)
+        } else if let yearDouble = try? container.decode(Double.self, forKey: .yearBuilt) {
+            self.yearBuilt = String(Int(yearDouble))
+        } else if let yearStr = try? container.decodeIfPresent(String.self, forKey: .yearBuilt) {
+            // Strip ".0" suffix that arrives when DB column is numeric
+            self.yearBuilt = yearStr.replacingOccurrences(of: ".0", with: "")
         } else {
-            self.yearBuilt = try? container.decodeIfPresent(String.self, forKey: .yearBuilt)
+            self.yearBuilt = nil
         }
         
         self.style = try? container.decodeIfPresent(String.self, forKey: .style)
@@ -127,6 +132,18 @@ struct Building: Identifiable, Codable {
         self.secondaryAesthetic = try? container.decodeIfPresent(String.self, forKey: .secondaryAesthetic)
         self.heroImageUrl = try? container.decodeIfPresent(String.self, forKey: .heroImageUrl)
         self.poiName = try? container.decodeIfPresent(String.self, forKey: .poiName)
+    }
+
+    func withName(_ newName: String) -> Building {
+        Building(
+            bin: bin, bbl: bbl, name: newName, address: address,
+            architect: architect, yearBuilt: yearBuilt, style: style,
+            description: description, aestheticProfile: aestheticProfile,
+            latitude: latitude, longitude: longitude, materials: materials,
+            use: use, landmark: landmark, historicDistrict: historicDistrict,
+            borough: borough, primaryAesthetic: primaryAesthetic,
+            secondaryAesthetic: secondaryAesthetic, heroImageUrl: heroImageUrl
+        )
     }
 
     func encode(to encoder: Encoder) throws {

@@ -5,6 +5,7 @@ import GoogleSignIn
 @main
 struct JinkApp: App {
     @State private var appState: AppState
+    @State private var buildingCache = BuildingCacheService.shared
     @State private var deepLinkError: String? = nil
 
     init() {
@@ -56,6 +57,7 @@ struct JinkApp: App {
                 }
             }
             .environment(appState)
+            .environment(buildingCache)
             .onOpenURL { url in
                 if GIDSignIn.sharedInstance.handle(url) {
                     return

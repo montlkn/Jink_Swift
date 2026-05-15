@@ -9,8 +9,17 @@ import ImageIO
 // MARK: - ExploreView
 
 struct ExploreView: View {
+    let focusedBuilding: Building?
+    let initialQuery: String?
+
+    init(focusedBuilding: Building? = nil, initialQuery: String? = nil) {
+        self.focusedBuilding = focusedBuilding
+        self.initialQuery = initialQuery
+    }
+
     @Environment(LocationService.self) private var locationService
     @Environment(AppState.self) private var appState
+    @FocusState private var searchFocused: Bool
     @State private var vm = ExploreViewModel()
     @State private var region = MKCoordinateRegion(
         center: CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840),
@@ -89,7 +98,7 @@ struct ExploreView: View {
         switch item {
         case .single(let b):
             let isSelected = vm.selectedBuilding?.bin == b.bin
-            let isScanned = appState.passportVM.scannedBuildings.contains { $0.bin == b.bin }
+            let isScanned = BuildingCacheService.shared.scannedBuildings.contains { $0.bin == b.bin }
             BuildingCallout(building: b, isSelected: isSelected, isScanned: isScanned)
                 .onTapGesture { vm.selectedBuilding = b }
         case .cluster(let n, _, let d):
@@ -213,7 +222,10 @@ struct ExploreView: View {
                             contributePickedImage = image
                             contributeImageCoord = location
                             showContributeFlow = false
-                            showContributeCompose = true
+                            Task {
+                                try? await Task.sleep(nanoseconds: 400_000_000)
+                                showContributeCompose = true
+                            }
                         },
                         onCancel: { showContributeFlow = false }
                     )
@@ -231,6 +243,8 @@ struct ExploreView: View {
                     let lng = contributeImageCoord?.longitude ?? coord?.longitude ?? 0
                     CommunityPostSheet(image: image, latitude: lat, longitude: lng)
                         .environment(appState)
+                        .presentationDetents([.large])
+                        .presentationDragIndicator(.visible)
                 }
             }
             .navigationBarHidden(true)
@@ -243,6 +257,26 @@ struct ExploreView: View {
                 await vm.load(near: coord, userId: userId)
                 await loadCommunityPosts()
                 recomputeMapItems()
+                if let building = focusedBuilding {
+                    vm.selectedBuilding = building
+                    if let lat = building.latitude, let lng = building.longitude {
+                        withAnimation {
+                            region.center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                            region.span = MKCoordinateSpan(latitudeDelta: 0.003, longitudeDelta: 0.003)
+                        }
+                    }
+                }
+                if let query = initialQuery, !query.isEmpty {
+                    searchText = query
+                    liveSearchText = query
+                    await vm.search(query: query, center: region.center)
+                    if let first = vm.searchResults.first, let lat = first.latitude, let lng = first.longitude {
+                        withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
+                            region.center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                            region.span = MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
+                        }
+                    }
+                }
             }
     }
 
@@ -269,8 +303,8 @@ struct ExploreView: View {
             }
             .zIndex(1)
 
-            // Archetype legend — anchored above the toolbar, never displaced by layer panel
-            if showBuildings {
+            // Archetype legend — hidden during search results
+            if showBuildings && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
                 VStack {
                     Spacer()
                     HStack(alignment: .bottom) {
@@ -286,6 +320,10 @@ struct ExploreView: View {
                 .allowsHitTesting(false)
             }
         }
+        // Fires simultaneously with map gestures — dismisses keyboard on any tap or pan
+        .simultaneousGesture(TapGesture().onEnded {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        })
     }
 
     @ViewBuilder
@@ -302,6 +340,7 @@ struct ExploreView: View {
         .onMapCameraChange { context in
             region = context.region
             updateSearchHereVisibility()
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
         .onMapCameraChange(frequency: .onEnd) { context in
             Task { await loadCommunityPosts() }
@@ -309,6 +348,9 @@ struct ExploreView: View {
                 Task { await vm.loadLoreItems(near: context.region.center) }
             }
         }
+        .simultaneousGesture(TapGesture().onEnded {
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        })
         .onChange(of: region.span.latitudeDelta) { _, _ in recomputeMapItems(); recomputeLoreMapItems() }
         .onChange(of: vm.buildings.count) { _, _ in recomputeMapItems() }
         .onChange(of: vm.searchResults.count) { _, _ in recomputeMapItems() }
@@ -348,10 +390,40 @@ struct ExploreView: View {
         showPinAskMore = true
         Task {
             let location = CLLocation(latitude: lat, longitude: lng)
-            let placemarks = try? await CLGeocoder().reverseGeocodeLocation(location)
+            async let geocodeTask = CLGeocoder().reverseGeocodeLocation(location)
+            async let landmarkTask: [MKMapItem] = {
+                let req = MKLocalSearch.Request()
+                req.pointOfInterestFilter = MKPointOfInterestFilter.includingAll
+                req.region = MKCoordinateRegion(center: coord, latitudinalMeters: 400, longitudinalMeters: 400)
+                req.resultTypes = .pointOfInterest
+                return (try? await MKLocalSearch(request: req).start().mapItems) ?? []
+            }()
+
+            let (placemarks, landmarks) = await (try? geocodeTask, landmarkTask)
+
+            // Build resolved address — prefer named place (park, landmark) over street address
             if let p = placemarks?.first {
-                let parts = [p.subThoroughfare, p.thoroughfare, p.subLocality ?? p.subAdministrativeArea].compactMap { $0 }
-                droppedPinAddress = parts.isEmpty ? nil : parts.joined(separator: " ")
+                let placeName = p.name
+                let streetParts = [p.subThoroughfare, p.thoroughfare].compactMap { $0 }.joined(separator: " ")
+                let neighborhood = p.subLocality ?? p.subAdministrativeArea
+                if let name = placeName, !name.isEmpty, name != streetParts {
+                    // It's a named place (park, transit hub, etc.) — use name + neighborhood
+                    let suffix = neighborhood.map { ", \($0)" } ?? ""
+                    droppedPinAddress = name + suffix
+                } else {
+                    let parts = [streetParts.isEmpty ? nil : streetParts, neighborhood].compactMap { $0 }
+                    droppedPinAddress = parts.isEmpty ? nil : parts.joined(separator: ", ")
+                }
+            }
+
+            // Prepend nearby landmarks to the buildings list so Grok knows what's actually here
+            let landmarkNames = landmarks
+                .compactMap { $0.name }
+                .filter { !$0.isEmpty }
+                .prefix(8)
+                .map { $0 }
+            if !landmarkNames.isEmpty {
+                droppedPinNearby = landmarkNames + droppedPinNearby
             }
         }
     }
@@ -512,14 +584,25 @@ struct ExploreView: View {
 
     @ViewBuilder
     private var bottomAreaView: some View {
-        VStack(spacing: 12) {
-            if !vm.searchResults.isEmpty && !searchText.isEmpty {
+        let hasResults = (!vm.searchResults.isEmpty || !vm.poiOnlyItems.isEmpty) && !searchText.isEmpty
+        let hasGrok = !vm.grokLiveText.isEmpty || vm.grokLiveStreaming
+
+        VStack(spacing: 8) {
+            if hasResults {
                 ExploreSearchResultsView(buildings: vm.searchResults, vm: vm, region: $region)
             }
 
-            layerControlsToolbar
+            if hasResults && hasGrok {
+                GrokLivePanel(text: vm.grokLiveText, isStreaming: vm.grokLiveStreaming)
+                    .padding(.horizontal, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            if !hasResults {
+                layerControlsToolbar
+            }
         }
-        .padding(.bottom, 48)
+        .padding(.bottom, hasResults ? 16 : 48)
     }
 
     private var activeLayerCount: Int {

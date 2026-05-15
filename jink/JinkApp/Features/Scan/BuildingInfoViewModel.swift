@@ -38,10 +38,18 @@ final class BuildingInfoViewModel {
         await MainActor.run { self.userPhotoUrl = url?.contains("/scans/") == true ? nil : url }
     }
 
-    func buildStreetViewUrl(latitude: Double, longitude: Double) {
+    func buildStreetViewUrl(building: Building) {
         guard let key = Bundle.main.infoDictionary?["MAPS_API_KEY"] as? String,
               !key.isEmpty, !key.hasPrefix("$(") else { return }
-        streetViewUrl = "https://maps.googleapis.com/maps/api/streetview?size=800x400&location=\(latitude),\(longitude)&fov=90&pitch=10&key=\(key)"
+        let location: String
+        if let address = building.address, !address.isEmpty {
+            location = "\(address) New York NY"
+                .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+            guard !location.isEmpty else { return }
+        } else if let lat = building.latitude, let lng = building.longitude {
+            location = "\(lat),\(lng)"
+        } else { return }
+        streetViewUrl = "https://maps.googleapis.com/maps/api/streetview?size=800x400&location=\(location)&fov=90&pitch=30&source=outdoor&key=\(key)"
     }
 
     /// Instantly populate building from scan match data (no network)
@@ -61,70 +69,37 @@ final class BuildingInfoViewModel {
         )
     }
 
-    func load(bin: String? = nil, name: String? = nil, latitude: Double? = nil, longitude: Double? = nil, userId: String? = nil) async {
+    func load(bin: String? = nil, name: String? = nil, latitude: Double? = nil, longitude: Double? = nil, userId: String? = nil, preloadedBuilding: Building? = nil) async {
+        if let preloadedBuilding {
+            building = preloadedBuilding
+            await fetchContributedMaterials()
+            if let userId { await fetchLikeState(userId: userId) }
+            return
+        }
+
         let hadPrefetch = building != nil
         if !hadPrefetch { isLoading = true }
         errorMessage = nil
         defer { isLoading = false }
 
-        let table = "buildings_full_merge_scanning"
-        let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, hero_image_url"
+        let fetched = await BuildingCacheService.shared.fetch(
+            bin: bin, name: name, latitude: latitude, longitude: longitude, userId: userId
+        )
 
-        // Priority 1: BIN lookup — run exact and .0-suffix in parallel
-        if let bin, !bin.isEmpty, bin != "unknown" {
-            let binStr = bin.replacingOccurrences(of: ".0", with: "")
-
-            let (exactResults, suffixedResults): ([Building]?, [Building]?) = (
-                (try? await withTimeout(seconds: 3) {
-                    try await SupabaseService.shared.buildingsClient
-                        .from(table).select(fields).eq("bin", value: binStr).limit(1).execute().value
-                }),
-                (try? await withTimeout(seconds: 3) {
-                    try await SupabaseService.shared.buildingsClient
-                        .from(table).select(fields).eq("bin", value: "\(binStr).0").limit(1).execute().value
-                })
-            )
-
-            if let first = exactResults?.first ?? suffixedResults?.first {
-                self.building = first
-                await fetchContributedMaterials()
-                if let userId { await fetchLikeState(userId: userId) }
-                return
-            }
+        if let fetched {
+            // Belt-and-suspenders: if loadFromMatch set a good placeholder name but the
+            // cache returned a record with null name, preserve the placeholder's name.
+            let placeholderName = building?.name
+            let dbNameIsEmpty = fetched.name.map { $0.isEmpty || $0 == "0" } ?? true
+            let hasGoodPlaceholder = placeholderName.map { !$0.isEmpty && $0 != "0" } ?? false
+            building = (dbNameIsEmpty && hasGoodPlaceholder)
+                ? fetched.withName(placeholderName!)
+                : fetched
+            await fetchContributedMaterials()
+            if let userId { await fetchLikeState(userId: userId) }
+        } else {
+            errorMessage = "Building data unavailable"
         }
-
-        // Priority 2: Name lookup (fast indexed eq)
-        if let name, !name.isEmpty {
-            let results: [Building]? = try? await withTimeout(seconds: 3) {
-                try await SupabaseService.shared.buildingsClient
-                    .from(table).select(fields).eq("building_name", value: name).limit(1).execute().value
-            }
-            if let first = results?.first {
-                self.building = first
-                await fetchContributedMaterials()
-                if let userId { await fetchLikeState(userId: userId) }
-                return
-            }
-        }
-
-        // Priority 3: GPS lookup (slowest — only if nothing else matched)
-        if let lat = latitude, let lng = longitude {
-            let results: [Building]? = try? await withTimeout(seconds: 4) {
-                try await SupabaseService.shared.buildingsClient
-                    .from(table).select(fields)
-                    .gte("geocoded_lat", value: lat - 0.0005).lte("geocoded_lat", value: lat + 0.0005)
-                    .gte("geocoded_lng", value: lng - 0.0005).lte("geocoded_lng", value: lng + 0.0005)
-                    .limit(1).execute().value
-            }
-            if let first = results?.first {
-                self.building = first
-                await fetchContributedMaterials()
-                if let userId { await fetchLikeState(userId: userId) }
-                return
-            }
-        }
-
-        errorMessage = "Building data unavailable"
     }
 
     func fetchGrokNarrative() async {
@@ -185,21 +160,6 @@ final class BuildingInfoViewModel {
         }
     }
 
-    private func withTimeout<T>(seconds: TimeInterval, operation: @escaping @Sendable () async throws -> T) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask {
-                try await operation()
-            }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                throw URLError(.timedOut)
-            }
-            let result = try await group.next()!
-            group.cancelAll()
-            return result
-        }
-    }
-    
     func toggleLike(userId: String, appState: AppState) {
         guard let building = building else { return }
         let bbl = (building.bbl ?? building.bin).replacingOccurrences(of: ".0", with: "")

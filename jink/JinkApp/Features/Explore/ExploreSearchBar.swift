@@ -36,6 +36,9 @@ struct ExploreSearchBar: View {
             }
         }
         .onAppear { localText = searchText }
+        .onChange(of: searchText) { _, newValue in
+            if localText != newValue { localText = newValue }
+        }
         .onChange(of: isFocused) { _, focused in
             if focused { onFocus?() }
         }

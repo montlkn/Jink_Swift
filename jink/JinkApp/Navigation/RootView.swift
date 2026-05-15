@@ -3,6 +3,7 @@ import Supabase
 
 struct RootView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.scenePhase) private var scenePhase
     @State private var locationService = LocationService()
     @State private var selectedTab: Tab = .walk
     @State private var showOnboarding = false
@@ -51,6 +52,19 @@ struct RootView: View {
                 default: break
                 }
                 appState.requestedTab = nil
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase == .background,
+                  let walkId = UserDefaults.standard.string(forKey: "active_walk_id") else { return }
+            UserDefaults.standard.removeObject(forKey: "active_walk_id")
+            UserDefaults.standard.removeObject(forKey: "active_walk_user_id")
+            Task.detached {
+                try? await SupabaseService.shared.client
+                    .from("walks")
+                    .update(["ended_at": AnyJSON.string(ISO8601DateFormatter().string(from: Date()))])
+                    .eq("id", value: walkId)
+                    .execute()
             }
         }
         .onAppear { locationService.requestPermission() }

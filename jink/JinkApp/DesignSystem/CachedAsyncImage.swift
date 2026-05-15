@@ -19,6 +19,13 @@ enum RemoteImageCache {
         return UIImage(data: hit.data)
     }
 
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.urlCache = shared
+        config.requestCachePolicy = .returnCacheDataElseLoad
+        return URLSession(configuration: config)
+    }()
+
     /// Loads from cache or network; stores successful responses in `shared`.
     static func loadImage(from url: URL) async -> UIImage? {
         let req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 45)
@@ -26,8 +33,8 @@ enum RemoteImageCache {
             return img
         }
         do {
-            let (data, response) = try await URLSession.shared.data(for: req)
-            guard let http = response as? HTTPURLResponse, (200 ..< 400).contains(http.statusCode) else { return nil }
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else { return nil }
             guard let img = UIImage(data: data), img.size.width > 0 else { return nil }
             shared.storeCachedResponse(CachedURLResponse(response: response, data: data), for: req)
             return img
@@ -50,6 +57,13 @@ struct CachedAsyncImage: View {
 
     @State private var image: UIImage?
 
+    init(url: URL?, contentMode: ContentMode = .fill) {
+        self.url = url
+        self.contentMode = contentMode
+        let hit = url.flatMap { RemoteImageCache.cachedUIImage(for: $0) }
+        _image = State(initialValue: hit)
+    }
+
     var body: some View {
         Group {
             if let image {
@@ -63,12 +77,13 @@ struct CachedAsyncImage: View {
         }
         .task(id: url?.absoluteString ?? "_nil_") {
             guard let url else { image = nil; return }
+            // Don't clear an image already pre-populated from the sync init cache check
+            if image != nil { return }
             if let cached = RemoteImageCache.cachedUIImage(for: url) {
                 image = cached
                 return
             }
-            image = nil
-            image = await withImageTimeout(seconds: 8) {
+            image = await withImageTimeout(seconds: 3) {
                 await RemoteImageCache.loadImage(from: url)
             }
         }
@@ -98,6 +113,16 @@ struct CachedFirstAvailableImage<Placeholder: View>: View {
     @ViewBuilder var placeholder: () -> Placeholder
 
     @State private var image: UIImage?
+    @State private var isLoading: Bool
+
+    init(urls: [URL], contentMode: ContentMode = .fill, @ViewBuilder placeholder: @escaping () -> Placeholder) {
+        self.urls = urls
+        self.contentMode = contentMode
+        self.placeholder = placeholder
+        let hit = urls.lazy.compactMap { RemoteImageCache.cachedUIImage(for: $0) }.first
+        _image = State(initialValue: hit)
+        _isLoading = State(initialValue: hit == nil)
+    }
 
     var body: some View {
         Group {
@@ -105,24 +130,31 @@ struct CachedFirstAvailableImage<Placeholder: View>: View {
                 Image(uiImage: image)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
+            } else if isLoading {
+                Color(.systemGray6)
+                    .overlay { ProgressView().scaleEffect(0.7) }
             } else {
                 placeholder()
             }
         }
         .task(id: urls.map(\.absoluteString).joined(separator: "|")) {
+            // Don't clear an image already pre-populated from the sync init cache check
+            if image != nil { isLoading = false; return }
+            isLoading = true
             for url in urls {
                 if let cached = RemoteImageCache.cachedUIImage(for: url) {
                     image = cached
+                    isLoading = false
                     return
                 }
             }
-            image = nil
-            image = await withImageTimeout(seconds: 8) {
+            image = await withImageTimeout(seconds: 3) {
                 for url in urls {
                     if let loaded = await RemoteImageCache.loadImage(from: url) { return loaded }
                 }
                 return nil
             }
+            isLoading = false
         }
     }
 }

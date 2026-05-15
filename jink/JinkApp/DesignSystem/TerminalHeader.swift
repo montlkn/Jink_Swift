@@ -71,8 +71,31 @@ struct TerminalHeader: View {
     }
 }
 
+private struct SwipeBackEnablerView: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        return view
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {
+        DispatchQueue.main.async {
+            var responder: UIResponder? = uiView
+            while let r = responder {
+                if let nav = r as? UINavigationController {
+                    nav.interactivePopGestureRecognizer?.isEnabled = true
+                    nav.interactivePopGestureRecognizer?.delegate = nil
+                    break
+                }
+                responder = r.next
+            }
+        }
+    }
+}
+
 extension View {
     func terminalHeaderScreenChrome() -> some View {
-        toolbar(.hidden, for: .navigationBar)
+        self
+            .toolbar(.hidden, for: .navigationBar)
+            .background(SwipeBackEnablerView().frame(width: 0, height: 0))
     }
 }
