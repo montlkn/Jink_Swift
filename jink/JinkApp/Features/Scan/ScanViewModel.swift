@@ -32,21 +32,51 @@ final class ScanViewModel {
     /// CLIP perception from the most recent scan — passed to Grok for grounded lore.
     var scanPerception: GrokContext.PerceptionAttributes? = nil
 
+    /// Tap-to-pick (Phase 13). Normalised 0..1 image coords from ARCameraView.
+    /// Cleared after each scan submit so a stale tap doesn't leak into the next.
+    var tapPoint: CGPoint? = nil
+    /// Opacity of the on-screen ring indicator. Toggled by ScanView.
+    var tapRingOpacity: Double = 0
+    /// Pre-computed mask from the segmentation overlay (AR path). When set,
+    /// the shutter-time Vision call is skipped entirely — faster, no timeout.
+    var precomputedTapMask: ScanTapMask? = nil
+
     let locationService: LocationService
 
     init(locationService: LocationService) {
         self.locationService = locationService
     }
 
-    func scan(image: UIImage, userId: String, appState: AppState? = nil, isUltraWide: Bool = false) async {
-        // Phase 10: ask LocationService for the best pose it can produce
-        // within 2s, with BestForNavigation accuracy boost. Falls back
-        // gracefully to the median-smoothed point if the live fix is stale.
-        guard let pose = await locationService.scanReadyLocation() else {
-            errorMessage = "Waiting for GPS…"
-            return
+    func scan(
+        image: UIImage,
+        userId: String,
+        appState: AppState? = nil,
+        isUltraWide: Bool = false,
+        arGeoLocation: CLLocation? = nil,
+        arHeading: Double? = nil
+    ) async {
+        // Phase 12: prefer the ARKit geo-anchored pose when ARScanController
+        // has reached `.localized` (claimed accuracy ~5m in NYC). Falls back
+        // to the Phase 10/11 CoreLocation + median-smoothed chain otherwise.
+        let location: CLLocation
+        let poseSource: String
+        let poseAge: Double
+        let poseHeading: Double
+        if let ar = arGeoLocation {
+            location = ar
+            poseSource = "arkit_geo"
+            poseAge = Date().timeIntervalSince(ar.timestamp)
+            poseHeading = arHeading ?? locationService.compassBearing
+        } else {
+            guard let pose = await locationService.scanReadyLocation() else {
+                errorMessage = "Waiting for GPS…"
+                return
+            }
+            location = pose.location
+            poseSource = pose.source.rawValue
+            poseAge = pose.ageSeconds
+            poseHeading = locationService.compassBearing
         }
-        let location = pose.location
 
         self.scanPhoto = image
         isScanning = true
@@ -58,21 +88,21 @@ final class ScanViewModel {
         pickerMatches = []
         loadingMessage = "Calibrating environmental sensors..."
 
-        let bearing = locationService.compassBearing
+        let bearing = poseHeading
         let pitch = locationService.devicePitch
         let lat = location.coordinate.latitude
         let lng = location.coordinate.longitude
 
         let gpsAccuracy = location.horizontalAccuracy
 
-        // Telemetry: lets us correlate poor real-world accuracy back to
-        // which smoothing branch was used. Read in PostHog as
-        // `scan_location_quality` to track median accuracy over time.
+        // Telemetry: correlate poor real-world accuracy back to which
+        // pose path produced the scan (live / smoothed / smoothed5p /
+        // stale / arkit_geo). Read in PostHog as `scan_location_quality`.
         PostHogService.shared.capture("scan_location_quality", properties: [
             "horizontal_accuracy": gpsAccuracy,
             "heading_accuracy": locationService.headingAccuracy,
-            "fresh_seconds": pose.ageSeconds,
-            "gps_source": pose.source.rawValue,
+            "fresh_seconds": poseAge,
+            "gps_source": poseSource,
             "needs_calibration": locationService.needsCompassCalibration
         ])
 
@@ -95,6 +125,24 @@ final class ScanViewModel {
             await MainActor.run { self.showRetryButton = true }
         }
 
+        // Phase 13 — tap-to-pick: prefer the pre-computed mask from the AR
+        // segmentation overlay (instant). Fall back to shutter-time Vision
+        // with a 1.5s budget for the AVFoundation path.
+        let snappedTap = tapPoint
+        let precomputed = precomputedTapMask
+        tapPoint = nil
+        precomputedTapMask = nil
+        var tapMask: ScanTapMask? = precomputed
+        if tapMask == nil, let tap = snappedTap {
+            let maskTask = Task { await ScanTapMaskService.generateMask(image: image, tapPoint: tap) }
+            let deadline = Task {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                maskTask.cancel()
+            }
+            tapMask = await maskTask.value
+            deadline.cancel()
+        }
+
         do {
             let result = try await ScanAPIService.shared.scan(
                 image: image,
@@ -105,7 +153,9 @@ final class ScanViewModel {
                 gpsAccuracy: gpsAccuracy,
                 headingAccuracy: locationService.headingAccuracy,
                 userId: userId,
-                isUltraWide: isUltraWide
+                isUltraWide: isUltraWide,
+                tapPoint: snappedTap,
+                tapMask: tapMask
             )
 
             immersiveTask.cancel()
@@ -135,7 +185,15 @@ final class ScanViewModel {
                     "method": "api", "building_bin": bin, "confidence": confidence,
                     "total_ms": perf?.totalMs as Any, "clip_ms": perf?.clipMs as Any,
                     "num_candidates": perf?.numCandidates as Any,
-                    "needs_picker": needsPicker
+                    "needs_picker": needsPicker,
+                    // Phase 13: track tap-to-pick adoption + effectiveness so
+                    // we know whether the overlay is actually disambiguating
+                    // anything in practice. `tap_used` = user tapped; `tap_with_mask` =
+                    // we sent a real mask (not just a point); `tap_path` lets us
+                    // tell pre-computed (AR overlay) from shutter-time fallback.
+                    "tap_used": snappedTap != nil,
+                    "tap_with_mask": (tapMask?.maskBytes.isEmpty == false),
+                    "tap_path": precomputed != nil ? "ar_overlay" : (snappedTap != nil ? "shutter_vision" : "none")
                 ])
                 self.scanResult = result
                 self.scanPerception = result.perception

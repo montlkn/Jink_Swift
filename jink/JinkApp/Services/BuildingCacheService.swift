@@ -100,10 +100,10 @@ final class BuildingCacheService {
         let binForR2 = cacheKey.isEmpty ? cleanBIN : cacheKey
         let heroUrl = result.heroImageUrl
         if !binForR2.isEmpty {
+            if let lat = result.latitude, let lng = result.longitude {
+                BuildingImageProvider.shared.prime(bin: binForR2, lat: lat, lng: lng)
+            }
             Task(priority: .utility) {
-                if let r2 = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(binForR2)/0deg_40pitch.jpg") {
-                    await RemoteImageCache.prefetch(url: r2)
-                }
                 if let heroStr = heroUrl, let heroURL = URL(string: heroStr) {
                     await RemoteImageCache.prefetch(url: heroURL)
                 }
@@ -165,12 +165,10 @@ final class BuildingCacheService {
                     }
                 }
 
-                // Warm R2 image cache for all scanned buildings in the background
-                Task(priority: .utility) {
-                    for bin in bins {
-                        if let url = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(bin)/0deg_40pitch.jpg") {
-                            await RemoteImageCache.prefetch(url: url)
-                        }
+                // Warm top-down image cache (Look Around → R2) for scanned buildings
+                for bin in bins {
+                    if let b = infoMap[bin], let lat = b.latitude, let lng = b.longitude {
+                        BuildingImageProvider.shared.prime(bin: bin, lat: lat, lng: lng)
                     }
                 }
             }

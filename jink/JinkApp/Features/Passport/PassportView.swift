@@ -401,19 +401,7 @@ struct ScannedBuildingCard: View {
             return URL(string: urlStr) ?? URL(string: urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
         }()
         let heroUrl: URL? = building.heroImageUrl.flatMap { URL(string: $0) }
-        let streetViewUrl: URL? = {
-            guard let key = Bundle.main.infoDictionary?["MAPS_API_KEY"] as? String,
-                  !key.isEmpty, !key.hasPrefix("$(") else { return nil }
-            let location: String
-            if let address = building.address, !address.isEmpty,
-               let encoded = "\(address) New York NY".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-                location = encoded
-            } else if let lat = building.latitude, let lng = building.longitude {
-                location = "\(lat),\(lng)"
-            } else { return nil }
-            return URL(string: "https://maps.googleapis.com/maps/api/streetview?size=400x400&location=\(location)&fov=90&pitch=20&source=outdoor&key=\(key)")
-        }()
-        let urls = [userUrl, heroUrl, r2Pitch, r2Flat, streetViewUrl].compactMap { $0 }
+        let urls = [userUrl, heroUrl, r2Pitch, r2Flat].compactMap { $0 }
 
         return CachedFirstAvailableImage(urls: urls, contentMode: .fill) {
             Color(.systemGray5)

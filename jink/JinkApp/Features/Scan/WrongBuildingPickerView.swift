@@ -158,9 +158,15 @@ struct WrongBuildingPickerView: View {
 
     @ViewBuilder
     private func matchThumbnail(_ match: ScanMatch) -> some View {
-        let urlStr = match.thumbnailUrl
-            ?? "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(match.bin)/0deg_40pitch.jpg"
-        CachedAsyncImage(url: URL(string: urlStr), contentMode: .fill)
+        if let urlStr = match.thumbnailUrl, let url = URL(string: urlStr) {
+            CachedAsyncImage(url: url, contentMode: .fill)
+        } else {
+            LookAroundThumb(
+                bin: match.bin,
+                lat: match.latitude,
+                lng: match.longitude
+            )
+        }
     }
 
     private func matchMetaLine(_ match: ScanMatch) -> some View {

@@ -7,7 +7,7 @@ import CoreImage.CIFilterBuiltins
 // MARK: - GyroParallaxHeroView
 
 /// Hero image view with gyroscope-driven parallax.
-/// Load priority: R2 aerial photo → Google Street View Static → empty state.
+/// Load priority: R2 aerial photo → empty state. (Google Street View removed.)
 /// Synchronously pre-checks URLCache in init so re-navigation never flashes shimmer.
 /// Image is desaturated + film-grained via Core Image (GPU-backed) on load.
 struct GyroParallaxHeroView: View {
@@ -55,24 +55,10 @@ struct GyroParallaxHeroView: View {
             .compactMap { URL(string: $0) }
     }
 
-    /// Full candidate list: R2 → GSV Static (address-string location preferred over centroid coords).
+    /// R2 candidate list. Apple Look Around is handled top-down by BuildingImageProvider;
+    /// this hero view falls through to R2 aerials only (no Google Street View).
     private var candidateURLs: [URL] {
-        var urls = Self.r2URLs(for: cleanBin)
-        guard let key = Bundle.main.infoDictionary?["MAPS_API_KEY"] as? String, !key.isEmpty else { return urls }
-        let location: String
-        if let address = building.address, !address.isEmpty,
-           let encoded = "\(address) New York NY".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            location = encoded
-        } else if let lat = building.latitude, let lng = building.longitude {
-            location = "\(lat),\(lng)"
-        } else {
-            return urls
-        }
-        let gsv = "https://maps.googleapis.com/maps/api/streetview" +
-                  "?size=800x600&location=\(location)" +
-                  "&pitch=20&fov=80&source=outdoor&key=\(key)"
-        if let u = URL(string: gsv) { urls.append(u) }
-        return urls
+        Self.r2URLs(for: cleanBin)
     }
 
     // MARK: - B&W + Grain processing (Core Image, GPU-backed)
@@ -167,7 +153,7 @@ struct GyroParallaxHeroView: View {
             // Already populated from cache in init — skip network fetch
             if heroImage != nil { return }
 
-            // Check full URL list (incl. GSV) against cache before going to network
+            // Check R2 URLs against cache before going to network
             for url in candidateURLs {
                 if let cached = RemoteImageCache.cachedUIImage(for: url) {
                     let processed = await Task.detached(priority: .userInitiated) {

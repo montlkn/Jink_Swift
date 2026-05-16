@@ -153,8 +153,6 @@ struct BuildingInfoView: View {
             if let match = scanMatch { vm.loadFromMatch(match) }
             let lat = latitude ?? preloadedBuilding?.latitude
             let lng = longitude ?? preloadedBuilding?.longitude
-            // Build Street View URL immediately if we have a preloaded building
-            if let b = preloadedBuilding { vm.buildStreetViewUrl(building: b) }
             let userId = appState.currentUser?.id.uuidString
             async let loadTask: () = vm.load(
                 bin: bin.isEmpty ? nil : bin,
@@ -168,8 +166,6 @@ struct BuildingInfoView: View {
                 }
             }()
             _ = await (loadTask, photoTask)
-            // Build / update Street View URL now that vm.building is populated
-            if let b = vm.building { vm.buildStreetViewUrl(building: b) }
             await vm.fetchGrokNarrative()
             // Show photo banner if this is a scan with a backend scanId
             if fromScan, scanId != nil {
@@ -305,22 +301,19 @@ struct BuildingInfoView: View {
                     .clipped()
             ))
         }
-        // Card 2: Google Street View static image
-        if let svUrl = vm.streetViewUrl, let url = URL(string: svUrl) {
-            cards.append(AnyView(
-                CachedAsyncImage(url: url, contentMode: .fill)
-                    .frame(height: 380)
-                    .clipped()
-            ))
-        }
-        // Card 3: R2 CDN → heroImageUrl → placeholder (always present)
-        let currentBin = vm.building?.bin ?? bin
-        let r2Url = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(currentBin)/0deg_40pitch.jpg")
-        let heroUrl = vm.building?.heroImageUrl.flatMap(URL.init)
+        // Card 2: top-down provider (Look Around → R2 → placeholder)
+        let currentBin = (vm.building?.bin ?? bin).replacingOccurrences(of: ".0", with: "")
+        let lat = vm.building?.latitude ?? latitude
+        let lng = vm.building?.longitude ?? longitude
         cards.append(AnyView(
-            CachedFirstAvailableImage(urls: [r2Url, heroUrl].compactMap { $0 }, contentMode: .fill) {
-                imagePlaceholder
-            }
+            LookAroundThumb(
+                bin: currentBin,
+                lat: lat,
+                lng: lng,
+                contentMode: .fill,
+                snapshotSize: CGSize(width: 1200, height: 760),
+                placeholder: { imagePlaceholder }
+            )
             .frame(height: 380)
             .clipped()
         ))

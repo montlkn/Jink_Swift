@@ -175,12 +175,11 @@ struct ScanMapPickerView: View {
         if let urlStr = match.thumbnailUrl, let url = URL(string: urlStr) {
             CachedAsyncImage(url: url, contentMode: .fill)
         } else {
-            ZStack {
-                Color(.systemGray6)
-                Image(systemName: "building.2")
-                    .font(.title3)
-                    .foregroundStyle(.tertiary)
-            }
+            LookAroundThumb(
+                bin: match.bin,
+                lat: match.latitude,
+                lng: match.longitude
+            )
         }
     }
 

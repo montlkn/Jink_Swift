@@ -13,7 +13,6 @@ final class BuildingInfoViewModel {
     var isDisliked = false
     var contributedMaterials: String? = nil
     var userPhotoUrl: String? = nil
-    var streetViewUrl: String? = nil
     var carouselPage: Int = 0
     var grokNarrative: String? = nil
     var isGeneratingNarrative = false
@@ -38,21 +37,7 @@ final class BuildingInfoViewModel {
         await MainActor.run { self.userPhotoUrl = url?.contains("/scans/") == true ? nil : url }
     }
 
-    func buildStreetViewUrl(building: Building) {
-        guard let key = Bundle.main.infoDictionary?["MAPS_API_KEY"] as? String,
-              !key.isEmpty, !key.hasPrefix("$(") else { return }
-        let location: String
-        if let address = building.address, !address.isEmpty {
-            location = "\(address) New York NY"
-                .addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-            guard !location.isEmpty else { return }
-        } else if let lat = building.latitude, let lng = building.longitude {
-            location = "\(lat),\(lng)"
-        } else { return }
-        streetViewUrl = "https://maps.googleapis.com/maps/api/streetview?size=800x400&location=\(location)&fov=90&pitch=30&source=outdoor&key=\(key)"
-    }
-
-    /// Instantly populate building from scan match data (no network)
+/// Instantly populate building from scan match data (no network)
     func loadFromMatch(_ match: ScanMatch) {
         guard building == nil else { return }
         building = Building.placeholder(

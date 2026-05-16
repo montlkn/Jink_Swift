@@ -5,6 +5,7 @@ import AVFoundation
 import UIKit
 import CoreLocation
 import MapKit
+import ARKit
 
 struct ScanView: View {
     @Environment(AppState.self) private var appState
@@ -18,6 +19,11 @@ struct ScanView: View {
     @State private var showCommunityPost = false
     @State private var cameraPermission: AVAuthorizationStatus = .notDetermined
     @State private var vmConfigured = false
+    /// AR-backed camera, used when ARWorldTrackingConfiguration is supported.
+    /// Falls through to AVFoundation otherwise. The controller exposes a
+    /// geo-tracking status the view-model reads at submit time so we can
+    /// prefer the ARKit pose when `.localized`.
+    @State private var arController = ARScanController()
 
     var showDismissButton: Bool = false
     /// When set, a successful scan match calls this closure instead of navigating to BuildingInfoView.
@@ -58,9 +64,45 @@ struct ScanView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(.black)
                 } else {
-                // Camera preview
-                CameraPreviewView(onCapture: handleCapture, useUltraWide: useUltraWide)
+                // Camera preview — ARKit when available, AVFoundation
+                // fallback otherwise. ARKit gives us a geo-anchored pose
+                // for free; the AVFoundation path still works fine for
+                // users on devices without ARWorldTracking (rare on
+                // current iPhones) or with the AR session failing.
+                if ARWorldTrackingConfiguration.isSupported {
+                    // Segmentation overlay lives inside ARCameraView; ring is
+                    // rendered by the overlay's CAShapeLayer, not SwiftUI.
+                    ARCameraView(
+                        controller: arController,
+                        onCapture: handleCapture,
+                        onTap: handleTap,
+                        onTapMask: { pt, mask in vm.precomputedTapMask = mask }
+                    )
                     .ignoresSafeArea()
+                } else {
+                    // AVFoundation fallback — no segmentation overlay.
+                    // Use a SwiftUI tap gesture for bare-point capture only.
+                    ZStack {
+                        CameraPreviewView(onCapture: handleCapture, useUltraWide: useUltraWide)
+                            .ignoresSafeArea()
+                        GeometryReader { geo in
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .onTapGesture { location in
+                                    let pt = CGPoint(x: location.x / geo.size.width, y: location.y / geo.size.height)
+                                    handleTap(pt)
+                                }
+                            if let tap = vm.tapPoint {
+                                Circle()
+                                    .stroke(Color.white.opacity(0.9), lineWidth: 2)
+                                    .frame(width: 48, height: 48)
+                                    .position(x: tap.x * geo.size.width, y: tap.y * geo.size.height)
+                                    .opacity(vm.tapRingOpacity)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                    }
+                }
 
                 cameraGuide
 
@@ -266,6 +308,7 @@ struct ScanView: View {
             }
             .onDisappear {
                 locationService.startLowPowerUpdating()
+                arController.stop()
             }
         }
     }
@@ -307,6 +350,20 @@ struct ScanView: View {
         NotificationCenter.default.post(name: .capturePhoto, object: nil)
     }
 
+    private func handleTap(_ normalizedPoint: CGPoint) {
+        vm.tapPoint = normalizedPoint
+        // On the AR path the segmentation overlay already flashes the picked
+        // instance's contour, so the SwiftUI ring is a brief secondary cue
+        // (~300ms total). On the AV fallback path it's the only feedback the
+        // user gets, so 600ms there. We don't know which view we're in from
+        // here, so split the difference at 400ms.
+        withAnimation(.easeOut(duration: 0.1)) { vm.tapRingOpacity = 1.0 }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            withAnimation(.easeOut(duration: 0.25)) { vm.tapRingOpacity = 0 }
+        }
+    }
+
     private func handleCapture(_ image: UIImage) {
         capturedImage = image
         if communityMode {
@@ -315,7 +372,18 @@ struct ScanView: View {
             return
         }
         guard let userId = appState.currentUser?.id.uuidString else { return }
-        Task { await vm.scan(image: image, userId: userId, appState: appState, isUltraWide: useUltraWide) }
+        // Snapshot the AR-corrected pose at shutter time. The view-model
+        // prefers it over CoreLocation when present and falls back silently
+        // when ARKit isn't .localized.
+        let arGeo = arController.bestGeoLocation()
+        let arHeading = arController.lastHeadingDegrees
+        Task {
+            await vm.scan(
+                image: image, userId: userId, appState: appState,
+                isUltraWide: useUltraWide,
+                arGeoLocation: arGeo, arHeading: arHeading
+            )
+        }
     }
 
     private var communityToggleButton: some View {
