@@ -166,15 +166,18 @@ struct SearchResultCard: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 0) {
-                let r2Pitch40 = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(building.bin)/0deg_40pitch.jpg")
-                let r2Flat   = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(building.bin)/0deg_0pitch.jpg")
-                let userUrl  = userPhotoUrl.flatMap { URL(string: $0) }
-                let fallbackUrls = [r2Pitch40, r2Flat, userUrl].compactMap { $0 }
-
-                CachedFirstAvailableImage(urls: fallbackUrls, contentMode: .fill) {
-                    Rectangle()
-                        .fill(Color(.systemGray5))
-                        .overlay(Image(systemName: "building.2").foregroundStyle(.secondary.opacity(0.4)))
+                // User photo first when we have one (it's specific to this
+                // user's scan), then fall through to BuildingImageProvider
+                // (Look Around → R2) via LookAroundThumb.
+                let userUrl = userPhotoUrl.flatMap { URL(string: $0) }
+                Group {
+                    if let userUrl {
+                        CachedFirstAvailableImage(urls: [userUrl], contentMode: .fill) {
+                            LookAroundThumb(bin: building.bin, lat: building.latitude, lng: building.longitude)
+                        }
+                    } else {
+                        LookAroundThumb(bin: building.bin, lat: building.latitude, lng: building.longitude)
+                    }
                 }
                 .frame(width: 148, height: 88)
                 .clipShape(RoundedRectangle(cornerRadius: 10))

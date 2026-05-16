@@ -7,9 +7,11 @@ import CoreImage.CIFilterBuiltins
 // MARK: - GyroParallaxHeroView
 
 /// Hero image view with gyroscope-driven parallax.
-/// Load priority: R2 aerial photo → empty state. (Google Street View removed.)
-/// Synchronously pre-checks URLCache in init so re-navigation never flashes shimmer.
-/// Image is desaturated + film-grained via Core Image (GPU-backed) on load.
+/// Pulls bytes through BuildingImageProvider (Apple Look Around → R2). The
+/// CIImage B&W + grain pipeline needs a UIImage, so we use the provider's
+/// `.bytes` path only — Look Around scenes (interactive 3D) aren't compatible
+/// with the static parallax effect. Synchronously pre-checks URLCache in
+/// init so re-navigation never flashes shimmer.
 struct GyroParallaxHeroView: View {
 
     let building: Building
@@ -48,17 +50,13 @@ struct GyroParallaxHeroView: View {
         building.bin.replacingOccurrences(of: ".0", with: "")
     }
 
-    /// R2 URLs computed synchronously (no key/coords needed).
+    /// Synchronous URLCache lookup keys. Matches the R2 paths
+    /// BuildingImageProvider falls through to, so a cache hit here means
+    /// the provider would also hit cache — no network either way.
     private static func r2URLs(for cleanBin: String) -> [URL] {
         let base = "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)"
         return ["\(base)/0deg_40pitch.jpg", "\(base)/0deg_0pitch.jpg"]
             .compactMap { URL(string: $0) }
-    }
-
-    /// R2 candidate list. Apple Look Around is handled top-down by BuildingImageProvider;
-    /// this hero view falls through to R2 aerials only (no Google Street View).
-    private var candidateURLs: [URL] {
-        Self.r2URLs(for: cleanBin)
     }
 
     // MARK: - B&W + Grain processing (Core Image, GPU-backed)
@@ -153,31 +151,24 @@ struct GyroParallaxHeroView: View {
             // Already populated from cache in init — skip network fetch
             if heroImage != nil { return }
 
-            // Check R2 URLs against cache before going to network
-            for url in candidateURLs {
-                if let cached = RemoteImageCache.cachedUIImage(for: url) {
-                    let processed = await Task.detached(priority: .userInitiated) {
-                        Self.processImage(cached)
-                    }.value
-                    heroImage = processed
-                    isLoading = false
-                    appeared  = true
-                    return
-                }
-            }
-
-            // Fetch from network
             isLoading = true
-            for url in candidateURLs {
-                if let img = await RemoteImageCache.loadImage(from: url) {
-                    let processed = await Task.detached(priority: .userInitiated) {
-                        Self.processImage(img)
-                    }.value
-                    heroImage = processed
-                    isLoading = false
-                    withAnimation(.easeOut(duration: 0.4)) { appeared = true }
-                    return
-                }
+            // Route through the provider so this hero shares the cache with
+            // every other building thumbnail in the app. Provider chain:
+            // Look Around → R2 0deg_40pitch → R2 0deg_0pitch → .unavailable.
+            // Only the bytes case applies here (CIImage pipeline needs UIImage).
+            let result = await BuildingImageProvider.shared.image(
+                for: cleanBin,
+                lat: building.latitude,
+                lng: building.longitude
+            )
+            if case .bytes(let img) = result {
+                let processed = await Task.detached(priority: .userInitiated) {
+                    Self.processImage(img)
+                }.value
+                heroImage = processed
+                isLoading = false
+                withAnimation(.easeOut(duration: 0.4)) { appeared = true }
+                return
             }
             isLoading = false
         }

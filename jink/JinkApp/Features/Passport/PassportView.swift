@@ -393,23 +393,25 @@ struct ScannedBuildingCard: View {
 
     private var thumbnailImage: some View {
         let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
-        let r2Pitch = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_40pitch.jpg")
-        let r2Flat = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_0pitch.jpg")
         let userUrl: URL? = {
             guard let urlStr = building.photoUrl,
                   !urlStr.contains("/scans/") else { return nil }
             return URL(string: urlStr) ?? URL(string: urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
         }()
         let heroUrl: URL? = building.heroImageUrl.flatMap { URL(string: $0) }
-        let urls = [userUrl, heroUrl, r2Pitch, r2Flat].compactMap { $0 }
+        let userContentUrls = [userUrl, heroUrl].compactMap { $0 }
 
-        return CachedFirstAvailableImage(urls: urls, contentMode: .fill) {
-            Color(.systemGray5)
-                .overlay {
-                    Image(systemName: "building.2")
-                        .font(.system(size: 22))
-                        .foregroundStyle(.tertiary)
+        // User photo / curated hero take priority. If neither resolves,
+        // fall through to BuildingImageProvider (Apple Look Around → R2),
+        // which dedupes across every thumbnail site in the app.
+        return Group {
+            if !userContentUrls.isEmpty {
+                CachedFirstAvailableImage(urls: userContentUrls, contentMode: .fill) {
+                    LookAroundThumb(bin: cleanBin, lat: building.latitude, lng: building.longitude)
                 }
+            } else {
+                LookAroundThumb(bin: cleanBin, lat: building.latitude, lng: building.longitude)
+            }
         }
         .frame(width: 64, height: 64)
         .clipShape(RoundedRectangle(cornerRadius: 10))

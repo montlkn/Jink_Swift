@@ -81,14 +81,17 @@ struct BuildingDetailSheet: View {
                     }
                     Spacer()
                     
-                    // Thumbnail with Fallback — cached for instant revisit
-                    let r2Pitch40 = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(building.bin)/0deg_40pitch.jpg")
-                    let r2Flat   = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(building.bin)/0deg_0pitch.jpg")
-                    let userUrl  = userPhotoUrl.flatMap { URL(string: $0) }
-                    let fallbackUrls = [r2Pitch40, r2Flat, userUrl].compactMap { $0 }
-
-                    CachedFirstAvailableImage(urls: fallbackUrls, contentMode: .fill) {
-                        Rectangle().fill(Color(.systemGray6)).overlay(Image(systemName: "photo").foregroundStyle(.secondary))
+                    // Thumbnail — user photo first, then BuildingImageProvider
+                    // (Apple Look Around → R2). All cache-deduped session-wide.
+                    let userUrl = userPhotoUrl.flatMap { URL(string: $0) }
+                    Group {
+                        if let userUrl {
+                            CachedFirstAvailableImage(urls: [userUrl], contentMode: .fill) {
+                                LookAroundThumb(bin: building.bin, lat: building.latitude, lng: building.longitude)
+                            }
+                        } else {
+                            LookAroundThumb(bin: building.bin, lat: building.latitude, lng: building.longitude)
+                        }
                     }
                     .frame(width: 65, height: 65)
                     .clipShape(RoundedRectangle(cornerRadius: 12))

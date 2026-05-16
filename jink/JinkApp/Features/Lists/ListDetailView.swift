@@ -204,19 +204,20 @@ struct ListBuildingCard: View {
     @Environment(AppState.self) private var appState
     @State private var userPhotoUrl: String? = nil
 
-    private var imageURL: URL? {
-        let clean = building.bin.replacingOccurrences(of: ".0", with: "")
-        return URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(clean)/0deg_40pitch.jpg")
-    }
-
     var body: some View {
         HStack(spacing: 12) {
-            // Building thumbnail — cached to prevent blanking on list scroll
+            // Building thumbnail — user photo first when available, else
+            // BuildingImageProvider (Look Around → R2).
             let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
-            let r2Url    = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(cleanBin)/0deg_40pitch.jpg")
-            let userUrl  = userPhotoUrl.flatMap { URL(string: $0) }
-            CachedFirstAvailableImage(urls: [r2Url, userUrl].compactMap { $0 }, contentMode: .fill) {
-                Color(.systemGray5).overlay(Image(systemName: "building.2").foregroundStyle(.tertiary))
+            let userUrl = userPhotoUrl.flatMap { URL(string: $0) }
+            Group {
+                if let userUrl {
+                    CachedFirstAvailableImage(urls: [userUrl], contentMode: .fill) {
+                        LookAroundThumb(bin: cleanBin, lat: building.latitude, lng: building.longitude)
+                    }
+                } else {
+                    LookAroundThumb(bin: cleanBin, lat: building.latitude, lng: building.longitude)
+                }
             }
             .frame(width: 56, height: 56)
             .clipShape(RoundedRectangle(cornerRadius: 8))
