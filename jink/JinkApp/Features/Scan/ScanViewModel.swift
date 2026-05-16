@@ -40,6 +40,10 @@ final class ScanViewModel {
     /// Pre-computed mask from the segmentation overlay (AR path). When set,
     /// the shutter-time Vision call is skipped entirely — faster, no timeout.
     var precomputedTapMask: ScanTapMask? = nil
+    /// ARKit-derived metric depth at the tap pixel (metres). Submitted as
+    /// `tap_depth_m` so the backend back-projects the tap to the correct
+    /// real-world distance instead of assuming flat ground at eye height.
+    var tapDepthM: Float? = nil
 
     let locationService: LocationService
 
@@ -130,8 +134,10 @@ final class ScanViewModel {
         // with a 1.5s budget for the AVFoundation path.
         let snappedTap = tapPoint
         let precomputed = precomputedTapMask
+        let snappedDepth = tapDepthM
         tapPoint = nil
         precomputedTapMask = nil
+        tapDepthM = nil
         var tapMask: ScanTapMask? = precomputed
         if tapMask == nil, let tap = snappedTap {
             let maskTask = Task { await ScanTapMaskService.generateMask(image: image, tapPoint: tap) }
@@ -155,7 +161,8 @@ final class ScanViewModel {
                 userId: userId,
                 isUltraWide: isUltraWide,
                 tapPoint: snappedTap,
-                tapMask: tapMask
+                tapMask: tapMask,
+                tapDepthM: snappedDepth
             )
 
             immersiveTask.cancel()

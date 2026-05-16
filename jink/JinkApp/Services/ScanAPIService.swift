@@ -214,14 +214,14 @@ final class ScanAPIService {
         return URL(string: "https://lucienmount--nyc-scan-api-fastapi-app.modal.run")!
     }
 
-    func scan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil) async throws -> ScanAPIResponse {
+    func scan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil, tapDepthM: Float? = nil) async throws -> ScanAPIResponse {
         let delays = [1.0, 2.0, 4.0]
         var attempt = 0
         var lastError: Error?
 
         while attempt < delays.count + 1 {
             do {
-                return try await performScan(image: image, lat: lat, lng: lng, bearing: bearing, pitch: pitch, gpsAccuracy: gpsAccuracy, headingAccuracy: headingAccuracy, userId: userId, isUltraWide: isUltraWide, tapPoint: tapPoint, tapMask: tapMask)
+                return try await performScan(image: image, lat: lat, lng: lng, bearing: bearing, pitch: pitch, gpsAccuracy: gpsAccuracy, headingAccuracy: headingAccuracy, userId: userId, isUltraWide: isUltraWide, tapPoint: tapPoint, tapMask: tapMask, tapDepthM: tapDepthM)
             } catch {
                 lastError = error
                 if attempt < delays.count {
@@ -262,7 +262,7 @@ final class ScanAPIService {
         }
     }
 
-    private func performScan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil) async throws -> ScanAPIResponse {
+    private func performScan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil, tapDepthM: Float? = nil) async throws -> ScanAPIResponse {
         var baseString = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         // If the base URL already ends in /api/scan, don't append it again
         if baseString.hasSuffix("/api/scan") {
@@ -325,6 +325,9 @@ final class ScanAPIService {
             appendField("tap_mask_b64", mask.maskBytes.base64EncodedString())
             appendField("tap_mask_w", "\(Int(mask.downscale.width))")
             appendField("tap_mask_h", "\(Int(mask.downscale.height))")
+        }
+        if let depth = tapDepthM {
+            appendField("tap_depth_m", String(format: "%.3f", depth))
         }
 
         body.append("--\(boundary)--\r\n".data(using: .utf8)!)

@@ -98,6 +98,13 @@ final class ARScanController: NSObject {
     private func runGeo() {
         let cfg = ARGeoTrackingConfiguration()
         cfg.planeDetection = []
+        // Enable sceneDepth so we can query metric distance at tap pixels.
+        // Available on A12+ (iPhone XS onward) — LiDAR just makes it sharper.
+        if type(of: cfg).supportsFrameSemantics(.smoothedSceneDepth) {
+            cfg.frameSemantics.insert(.smoothedSceneDepth)
+        } else if type(of: cfg).supportsFrameSemantics(.sceneDepth) {
+            cfg.frameSemantics.insert(.sceneDepth)
+        }
         session.run(cfg, options: [.removeExistingAnchors, .resetTracking])
         geoStatus = .localizing
     }
@@ -106,6 +113,11 @@ final class ARScanController: NSObject {
         let cfg = ARWorldTrackingConfiguration()
         cfg.planeDetection = []
         cfg.worldAlignment = .gravityAndHeading
+        if type(of: cfg).supportsFrameSemantics(.smoothedSceneDepth) {
+            cfg.frameSemantics.insert(.smoothedSceneDepth)
+        } else if type(of: cfg).supportsFrameSemantics(.sceneDepth) {
+            cfg.frameSemantics.insert(.sceneDepth)
+        }
         session.run(cfg, options: [.removeExistingAnchors, .resetTracking])
     }
 
@@ -142,6 +154,100 @@ final class ARScanController: NSObject {
     func bestGeoLocation() -> CLLocation? {
         guard geoStatus == .localized, let geo = lastGeoLocation else { return nil }
         return geo
+    }
+
+    // MARK: - Depth sampling at tap point
+
+    /// Sample the ARKit depth map at a normalised image point (0..1). Returns
+    /// the metric distance in metres, or `nil` if depth isn't available or
+    /// the sample's confidence is too low. Tries `smoothedSceneDepth` first
+    /// (less noisy), then `sceneDepth`. Falls back to a small raycast against
+    /// an estimated plane when no depth map is available (older devices).
+    func depthAtPoint(_ normalized: CGPoint) -> Float? {
+        guard let frame = session.currentFrame else { return nil }
+        let depthData = frame.smoothedSceneDepth ?? frame.sceneDepth
+        if let depth = depthData {
+            if let value = Self.sampleDepth(buffer: depth.depthMap,
+                                            confidence: depth.confidenceMap,
+                                            at: normalized) {
+                return value
+            }
+        }
+        // Older devices: raycast against any estimated plane.
+        return Self.raycastDepth(session: session, at: normalized, frame: frame)
+    }
+
+    private static func sampleDepth(
+        buffer: CVPixelBuffer,
+        confidence: CVPixelBuffer?,
+        at point: CGPoint
+    ) -> Float? {
+        let w = CVPixelBufferGetWidth(buffer)
+        let h = CVPixelBufferGetHeight(buffer)
+        // ARKit's depth map is in landscape orientation regardless of device
+        // orientation. We rotate the sample point to match — the user's
+        // normalised image-space point (portrait) maps to (1 - y, x) in
+        // the depth buffer's landscape coordinates.
+        let dx = max(0, min(w - 1, Int((1.0 - point.y) * CGFloat(w))))
+        let dy = max(0, min(h - 1, Int(point.x * CGFloat(h))))
+
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        let bpr = CVPixelBufferGetBytesPerRow(buffer)
+        let ptr = base.advanced(by: dy * bpr + dx * MemoryLayout<Float32>.size)
+                      .assumingMemoryBound(to: Float32.self)
+        let value = ptr.pointee
+
+        // Reject implausible values: 0 (sky / no signal), negative, or
+        // beyond 150m (cone-error territory).
+        guard value.isFinite, value > 0.2, value < 150 else { return nil }
+
+        // Optional confidence check (ARConfidenceLevel.{low,medium,high} = 0/1/2).
+        if let conf = confidence {
+            let cw = CVPixelBufferGetWidth(conf)
+            let ch = CVPixelBufferGetHeight(conf)
+            // Confidence map is the same orientation as depth map.
+            let cx = max(0, min(cw - 1, Int((1.0 - point.y) * CGFloat(cw))))
+            let cy = max(0, min(ch - 1, Int(point.x * CGFloat(ch))))
+            CVPixelBufferLockBaseAddress(conf, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(conf, .readOnly) }
+            if let cbase = CVPixelBufferGetBaseAddress(conf) {
+                let cbpr = CVPixelBufferGetBytesPerRow(conf)
+                let cptr = cbase.advanced(by: cy * cbpr + cx)
+                                .assumingMemoryBound(to: UInt8.self)
+                if cptr.pointee == 0 {  // low confidence — reject
+                    return nil
+                }
+            }
+        }
+        return value
+    }
+
+    private static func raycastDepth(
+        session: ARSession,
+        at point: CGPoint,
+        frame: ARFrame
+    ) -> Float? {
+        // Build a ray from the camera through the tap point against any
+        // estimated plane. ARRaycastQuery in image-space coords (portrait
+        // 0..1 normalized).
+        let cgPoint = CGPoint(x: point.x, y: point.y)
+        let query = frame.raycastQuery(
+            from: cgPoint,
+            allowing: .estimatedPlane,
+            alignment: .any
+        )
+        let hits = session.raycast(query)
+        guard let first = hits.first else { return nil }
+        // Distance from camera to hit point.
+        let cam = frame.camera.transform.columns.3
+        let hit = first.worldTransform.columns.3
+        let dx = cam.x - hit.x
+        let dy = cam.y - hit.y
+        let dz = cam.z - hit.z
+        let dist = (dx * dx + dy * dy + dz * dz).squareRoot()
+        return (dist > 0.2 && dist < 150) ? Float(dist) : nil
     }
 
     // MARK: - Tap-intent frame rate gating

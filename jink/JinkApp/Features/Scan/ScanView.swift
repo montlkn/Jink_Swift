@@ -76,7 +76,8 @@ struct ScanView: View {
                         controller: arController,
                         onCapture: handleCapture,
                         onTap: handleTap,
-                        onTapMask: { pt, mask in vm.precomputedTapMask = mask }
+                        onTapMask: { pt, mask in vm.precomputedTapMask = mask },
+                        onTapDepth: { depth in vm.tapDepthM = depth }
                     )
                     .ignoresSafeArea()
                 } else {

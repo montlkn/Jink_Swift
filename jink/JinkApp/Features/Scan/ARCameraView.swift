@@ -20,6 +20,11 @@ struct ARCameraView: UIViewRepresentable {
     /// Receives the pre-computed ScanTapMask for the tapped instance.
     /// ScanViewModel reads this instead of running Vision again at shutter time.
     var onTapMask: ((CGPoint, ScanTapMask) -> Void)? = nil
+    /// Receives the ARKit-derived metric depth at the tap pixel (metres).
+    /// nil when no depth is available (older device + no plane to raycast).
+    /// ScanViewModel forwards this as `tap_depth_m` so the backend can
+    /// project the tap to the right distance regardless of what's underfoot.
+    var onTapDepth: ((Float?) -> Void)? = nil
 
     func makeUIView(context: Context) -> ARSCNView {
         let view = ARSCNView(frame: .zero)
@@ -39,11 +44,17 @@ struct ARCameraView: UIViewRepresentable {
             controller?.boostFrameRate()
             coordinator.onTap?(pt)
             coordinator.onTapMask?(pt, mask)
+            // Sample ARKit depth at the tap pixel. Real-world distance lets
+            // the backend project the tap correctly regardless of the
+            // building's distance from camera — no flat-ground assumption.
+            let depth = controller?.depthAtPoint(pt)
+            coordinator.onTapDepth?(depth)
         }
         view.addSubview(overlay)
         coordinator.segOverlay = overlay
         coordinator.onTap = onTap
         coordinator.onTapMask = onTapMask
+        coordinator.onTapDepth = onTapDepth
 
         // Feed frames to overlay.
         controller.onFrame = { [weak overlay] buf in overlay?.process(pixelBuffer: buf) }
@@ -64,6 +75,7 @@ struct ARCameraView: UIViewRepresentable {
     func updateUIView(_ uiView: ARSCNView, context: Context) {
         context.coordinator.onTap = onTap
         context.coordinator.onTapMask = onTapMask
+        context.coordinator.onTapDepth = onTapDepth
     }
 
     static func dismantleUIView(_ uiView: ARSCNView, coordinator: Coordinator) {
@@ -78,6 +90,7 @@ struct ARCameraView: UIViewRepresentable {
         var captureObserver: Any?
         var onTap: ((CGPoint) -> Void)?
         var onTapMask: ((CGPoint, ScanTapMask) -> Void)?
+        var onTapDepth: ((Float?) -> Void)?
         weak var segOverlay: ScanSegmentationOverlay?
     }
 }
