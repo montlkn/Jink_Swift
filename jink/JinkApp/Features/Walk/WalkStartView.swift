@@ -28,29 +28,14 @@ struct WalkStartView: View {
         _vm = State(initialValue: WalkViewModel(locationService: LocationService()))
     }
 
-    private var xpBonusColor: Color {
+    // Kit-voiced caption responding to time. Placeholder copy — final pass in Phase 5.
+    private var driftCaption: String {
         switch time {
-        case ..<10: return Color(hex: "#9E9E9E") // 1x Gray
-        case ..<15: return Color(hex: "#4FC3F7") // 1.25x Blue
-        case ..<30: return Color(hex: "#66BB6A") // 1.5x Green
-        case ..<40: return Color(hex: "#9E9E9E") // 1x Gray
-        case ..<60: return Color(hex: "#EF5350") // 2x Red
-        case ..<70: return Color(hex: "#4FC3F7") // 1.25x Blue
-        case ..<80: return Color(hex: "#9E9E9E") // 1x Gray
-        default:    return Color(hex: "#EF5350") // 2x Red (80+)
-        }
-    }
-
-    private var xpMultiplierString: String {
-        switch time {
-        case ..<10: return "1X XP"
-        case ..<15: return "1.25X XP"
-        case ..<30: return "1.5X XP"
-        case ..<40: return "1X XP"
-        case ..<60: return "2X XP"
-        case ..<70: return "1.25X XP"
-        case ..<80: return "1X XP"
-        default:    return "2X XP"
+        case ..<15: return "a quick look around"
+        case ..<30: return "enough to find one good thing"
+        case ..<45: return "a real walk"
+        case ..<70: return "you'll cover ground"
+        default:    return "go far"
         }
     }
 
@@ -101,16 +86,12 @@ struct WalkStartView: View {
                     if !searchIsActive {
                         Spacer()
 
-                        // XP multiplier above the number counter
-                        Text(xpMultiplierString)
+                        // Kit caption above the number counter
+                        Text(driftCaption)
                             .font(.appFootnoteBold)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(xpBonusColor))
-                            .shadow(color: xpBonusColor.opacity(0.4), radius: 6, y: 3)
-                            .contentTransition(.numericText())
-                            .animation(.easeOut(duration: 0.15), value: xpMultiplierString)
+                            .foregroundStyle(.secondary)
+                            .contentTransition(.opacity)
+                            .animation(.easeOut(duration: 0.18), value: driftCaption)
                             .padding(.bottom, 8)
 
                         // ── Time row: − number + ──
@@ -126,7 +107,7 @@ struct WalkStartView: View {
 
                             Text("\(Int(time))")
                                 .font(.appHero)
-                                .foregroundStyle(xpBonusColor)
+                                .foregroundStyle(AppColors.accent)
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
                                 .animation(.easeOut(duration: 0.10), value: time)
@@ -151,7 +132,7 @@ struct WalkStartView: View {
 
                         // ── Arc slider with orb centred inside ──
                         ZStack {
-                            ArcTimeSlider(value: $time, min: 5, max: 95, arcColor: xpBonusColor) {}
+                            ArcTimeSlider(value: $time, min: 5, max: 95, arcColor: AppColors.accent) {}
 
                             let orbAesthetic = aestheticProfile ?? AestheticProfile.default
                             ArchetypeOrb(
