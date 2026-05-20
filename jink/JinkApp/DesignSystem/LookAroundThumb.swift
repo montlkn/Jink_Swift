@@ -38,8 +38,6 @@ struct LookAroundThumb<Placeholder: View>: View {
             case .lookAround(let scene):
                 let opts = MKLookAroundSnapshotter.Options()
                 opts.size = snapshotSize
-                // Tilt upward to capture facade rather than street level
-                opts.pointOfView.pitch = 20
                 let snapshotter = MKLookAroundSnapshotter(scene: scene, options: opts)
                 if let snap = try? await snapshotter.snapshot {
                     image = snap.image

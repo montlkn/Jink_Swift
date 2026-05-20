@@ -5,14 +5,14 @@ struct RootView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.scenePhase) private var scenePhase
     @State private var locationService = LocationService()
-    @State private var selectedTab: Tab = .walk
+    @State private var selectedTab: Tab = .map
     @State private var showOnboarding = false
     @State private var showFeedback = false
 
     // DEBUG: set true to force onboarding overlay without signing out
     private let debugForceOnboarding = false
 
-    enum Tab { case scan, walk, passport }
+    enum Tab { case scan, map, passport }
 
     var body: some View {
         ZStack {
@@ -21,9 +21,9 @@ struct RootView: View {
                     .tabItem { Label("Scan", systemImage: "camera.viewfinder") }
                     .tag(Tab.scan)
 
-                WalkStartView()
-                    .tabItem { Label("Jink", systemImage: "figure.walk") }
-                    .tag(Tab.walk)
+                ExploreView()
+                    .tabItem { Label("Map", systemImage: "map") }
+                    .tag(Tab.map)
 
                 PassportView()
                     .tabItem { Label("Passport", systemImage: "book.closed") }
@@ -48,7 +48,8 @@ struct RootView: View {
             if let tab {
                 switch tab {
                 case "scan": selectedTab = .scan
-                case "walk": selectedTab = .walk
+                case "map", "walk": selectedTab = .map
+                case "passport": selectedTab = .passport
                 default: break
                 }
                 appState.requestedTab = nil
