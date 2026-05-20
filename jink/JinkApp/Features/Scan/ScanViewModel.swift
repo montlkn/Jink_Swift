@@ -129,6 +129,16 @@ final class ScanViewModel {
             await MainActor.run { self.showRetryButton = true }
         }
 
+        // Pre-scan POI lookup: MapKit landmark within 30m → strong identity
+        // prior for the backend. 1s deadline so it never blocks the scan.
+        let poiTask = Task { await nearbyPOIName(location: location, radius: 30) }
+        let poiDeadline = Task {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            poiTask.cancel()
+        }
+        let nearestPOI = await poiTask.value
+        poiDeadline.cancel()
+
         // Phase 13 — tap-to-pick: prefer the pre-computed mask from the AR
         // segmentation overlay (instant). Fall back to shutter-time Vision
         // with a 1.5s budget for the AVFoundation path.
@@ -162,7 +172,9 @@ final class ScanViewModel {
                 isUltraWide: isUltraWide,
                 tapPoint: snappedTap,
                 tapMask: tapMask,
-                tapDepthM: snappedDepth
+                tapDepthM: snappedDepth,
+                nearestPOI: nearestPOI,
+                gpsSource: poseSource
             )
 
             immersiveTask.cancel()
@@ -312,6 +324,25 @@ final class ScanViewModel {
         if let name = poi?.name {
             await MainActor.run { self.detectedPOI = name }
         }
+    }
+
+    /// Returns the name of the nearest MapKit POI within `radius` metres, or nil.
+    /// Extracted for pre-scan use (detectNearbyPOI runs post-confirm for UI display).
+    private func nearbyPOIName(location: CLLocation, radius: Double) async -> String? {
+        let req = MKLocalSearch.Request()
+        req.pointOfInterestFilter = .includingAll
+        req.region = MKCoordinateRegion(
+            center: location.coordinate,
+            latitudinalMeters: radius * 2,
+            longitudinalMeters: radius * 2
+        )
+        req.resultTypes = .pointOfInterest
+        guard let results = try? await MKLocalSearch(request: req).start() else { return nil }
+        return results.mapItems.first { item in
+            let poiLoc = CLLocation(latitude: item.placemark.coordinate.latitude,
+                                    longitude: item.placemark.coordinate.longitude)
+            return location.distance(from: poiLoc) <= radius
+        }?.name
     }
 
     /// Check if a building is within the scan cone (±30°, 40m)

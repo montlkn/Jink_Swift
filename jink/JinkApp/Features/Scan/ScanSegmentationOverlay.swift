@@ -190,22 +190,54 @@ final class ScanSegmentationOverlay: UIView {
         layer.lineJoin = .round
         layer.lineCap = .round
 
-        // Intentionally drawing the bbox, not the pixel-accurate silhouette.
-        // Pros: cheap at 3fps, no marching-squares CPU. The bbox is the
-        // visualization only — the mask bytes sent to the backend
-        // footprint-projection are the full binary mask, so match accuracy
-        // is unaffected. Upgrade to a real contour (marching-squares →
-        // UIBezierPath) when flywheel data shows tap-to-pick is the gating
-        // accuracy lever, or a designer review calls out the bbox as ugly.
-        let bb = mask.boundingBox
-        let path = UIBezierPath(roundedRect: CGRect(
-            x: bb.minX * viewSize.width,
-            y: bb.minY * viewSize.height,
-            width: bb.width * viewSize.width,
-            height: bb.height * viewSize.height
-        ), cornerRadius: 6)
-        layer.path = path.cgPath
+        layer.path = silhouettePath(mask: mask, viewSize: viewSize)?.cgPath
         return layer
+    }
+
+    /// Traces a closed polyline from the mask bytes by scanning left/right edges per row.
+    /// O(maskW * maskH) — at the 64×64 cap that's 4096 ops, negligible at 3fps.
+    private func silhouettePath(mask: ScanTapMask, viewSize: CGSize) -> UIBezierPath? {
+        let mw = Int(mask.downscale.width)
+        let mh = Int(mask.downscale.height)
+        guard mw > 0, mh > 0, mask.maskBytes.count == mw * mh else {
+            // Fallback to bbox when mask data is unavailable.
+            let bb = mask.boundingBox
+            return UIBezierPath(roundedRect: CGRect(
+                x: bb.minX * viewSize.width, y: bb.minY * viewSize.height,
+                width: bb.width * viewSize.width, height: bb.height * viewSize.height
+            ), cornerRadius: 6)
+        }
+
+        let bytes = mask.maskBytes
+        let sx = viewSize.width / CGFloat(mw)
+        let sy = viewSize.height / CGFloat(mh)
+
+        // Left-edge points top→bottom, right-edge points top→bottom (reversed later).
+        var leftEdge: [CGPoint] = []
+        var rightEdge: [CGPoint] = []
+
+        for row in 0..<mh {
+            var first = -1, last = -1
+            for col in 0..<mw {
+                if bytes[row * mw + col] >= 128 {
+                    if first < 0 { first = col }
+                    last = col
+                }
+            }
+            guard first >= 0 else { continue }
+            let y = CGFloat(row) * sy + sy * 0.5
+            leftEdge.append(CGPoint(x: CGFloat(first) * sx, y: y))
+            rightEdge.append(CGPoint(x: CGFloat(last) * sx + sx, y: y))
+        }
+
+        guard !leftEdge.isEmpty else { return nil }
+
+        let path = UIBezierPath()
+        path.move(to: leftEdge[0])
+        leftEdge.dropFirst().forEach { path.addLine(to: $0) }
+        rightEdge.reversed().forEach { path.addLine(to: $0) }
+        path.close()
+        return path
     }
 
     // MARK: - ScanTapMask construction

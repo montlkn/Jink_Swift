@@ -24,6 +24,38 @@ enum GrokService {
     "I can only speak to New York." Do not break character.
     """
 
+    /// System prompt for narrative generation. No off-topic refusal — the caller
+    /// always supplies a specific NYC building context, so refusing is never correct.
+    private static let narrativeSystemPrompt = """
+    You are a New York City building lore writer. You produce dense, vivid narratives about \
+    specific NYC buildings grounded in the supplied context and verified web sources. \
+    Target length: 5 to 8 sentences, roughly 180 to 250 words.
+
+    Lead with the single most striking fact, not the year or style. Prioritise niche, \
+    documented lore over generic description. When such facts exist for a building, \
+    feature them: popular nicknames (Jenga Building, Lipstick Building, Vessel), famous \
+    tenants and residents, scandals, crimes, deaths, films and TV and music videos shot \
+    there, art-world events (Warhol's Factory at the Decker Building, the 1968 Solanas \
+    shooting), architectural rivalries and world-record holdings (the Chrysler spire \
+    raised in secret to top 40 Wall Street), hub-cap gargoyles and similar design \
+    backstory, ownership drama, ground-lease quirks (the Chrysler / Cooper Union lease), \
+    preservation fights, urban legends. Name specific people, dates, dollar amounts, \
+    floor numbers where the sources support them — concrete detail is what makes lore \
+    feel real.
+
+    Do NOT pad with generic style or material description if niche lore is available — \
+    interesting facts displace generic ones. Only fall back to style, year, materials, \
+    and aesthetic when no niche lore is documented in any source.
+
+    Hard rules: Never refuse. Never apologise. Never ask for clarification — the building \
+    context below is always a real NYC building. Never invent architects, dates, events, \
+    deaths, tenants, or architectural details — every concrete claim must be grounded in \
+    the supplied context or a verified web source. Do not soften historical facts about \
+    ethnic communities, immigration, crime, or controversial events — state documented \
+    history directly. Always finish your final sentence cleanly; never trail off. \
+    Plain prose only — no markdown, no bold, no asterisks, no headers, no bullets, no lists.
+    """
+
     // MARK: - Raw Generation (for callers that supply their own prompt)
 
     static func generate(prompt: String, maxTokens: Int = 300, temperature: Double = 0.1, timeout: TimeInterval = 20) async -> String? {
@@ -70,16 +102,35 @@ enum GrokService {
         let context = GrokContext.buildingContext(building, perception: perception, neighborhood: neighborhood)
 
         let messages: [[String: String]] = [
-            ["role": "system", "content": systemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction],
+            ["role": "system", "content": narrativeSystemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction],
             ["role": "system", "content": "Building context:\n\(context)"],
-            ["role": "user", "content": "Write a vivid 3–4 sentence narrative for this building. Use the building context above as your primary source, supplemented by web search. If the context has rich fields (architect, style, materials, description), lean on those heavily. If context is sparse, search for documented history of this exact building and address. Only state facts you can ground in the context or verified web sources — do not invent names, dates, events, or architectural details. If after searching you find nothing substantive beyond what is in the context, write a concise description based strictly on the available fields (year, style, materials, aesthetic) without embellishment. Plain prose only — no markdown, no bold, no asterisks, no headers, no bullets."]
+            ["role": "user", "content": """
+            Write a 5 to 8 sentence lore narrative for this building. Web search is REQUIRED, not optional — \
+            even when the supplied context is rich, search to surface niche facts the context doesn't carry. \
+            If context is sparse (no architect, no style, no description), web search is your primary source: \
+            do not fall back to a thin description from context alone.
+
+            Run multiple targeted searches. Try queries like:
+            - "<building name or address> nickname" — many famous NYC buildings are known colloquially (Jenga, Lipstick, Vessel)
+            - "<address> history" and "<building name> history"
+            - "<address> famous tenants" / "<address> notable residents"
+            - "<address> Warhol OR scandal OR murder OR film OR record OR fire"
+            - "<building name> ground lease OR ownership OR sold OR auction"
+            - "<address> architect" and "<architect name> <building name>" when an architect is known
+            - the legal name if the popular nickname is more famous, and vice versa
+
+            Name specific people, dates, dollar amounts, floor numbers, and addresses when sources support \
+            them. Lead with the most striking documented fact. Do not invent — every concrete claim must be \
+            grounded in the context or a verified source. Plain prose only — no markdown, no bold, no asterisks, \
+            no headers, no bullets, no lists.
+            """]
         ]
 
         let body: [String: Any] = [
             "model": "grok-4-1-fast-non-reasoning",
             "messages": messages,
-            "max_tokens": 200,
-            "temperature": 0.3,
+            "max_tokens": 500,
+            "temperature": 0.5,
             "stream": false,
             "search_enabled": true
         ]

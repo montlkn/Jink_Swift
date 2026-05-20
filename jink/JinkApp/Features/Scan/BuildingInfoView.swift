@@ -587,59 +587,6 @@ struct BuildingInfoView: View {
         .overlay(alignment: .top) { Divider() }
     }
 
-    private func cleanStorytelling(_ raw: String) -> String {
-        var text = raw
-
-        // Remove Gemini preamble like "Okay, here are..." up to first real paragraph
-        if let range = text.range(of: "Option 1", options: .caseInsensitive) {
-            let afterOption1 = String(text[range.upperBound...])
-            if let opt2 = afterOption1.range(of: "Option 2", options: .caseInsensitive) {
-                text = String(afterOption1[..<opt2.lowerBound])
-            } else {
-                text = afterOption1
-            }
-        } else if let range = text.range(of: "Okay,", options: .caseInsensitive) {
-            if let newline = text[range.upperBound...].firstIndex(of: "\n") {
-                text = String(text[text.index(after: newline)...])
-            }
-        }
-
-        // Strip markdown formatting
-        text = text.replacingOccurrences(of: "**", with: "")
-        text = text.replacingOccurrences(of: #"\*([^*]+)\*"#, with: "$1", options: .regularExpression) // *italic*
-        text = text.replacingOccurrences(of: #"_([^_]+)_"#, with: "$1", options: .regularExpression)   // _underline_
-        text = text.replacingOccurrences(of: #"^#{1,3}\s+"#, with: "", options: .regularExpression)     // # headings
-        
-        // Strip option headers
-        text = text.replacingOccurrences(of: #"Option \d+[:\s]*"#, with: "", options: .regularExpression)
-        
-        // Strip informal conversational openers
-        let informalPrefixes = [
-            #"^Hold up,?\s*"#,
-            #"^Did you know\s+(that\s+)?"#,
-            #"^Fun fact:?\s*"#,
-            #"^Get this[—:,]?\s*"#,
-            #"^Here'?s the thing[—:,]?\s*"#,
-            #"^So,?\s+"#,
-        ]
-        for pattern in informalPrefixes {
-            text = text.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
-        }
-        
-        // Strip surrounding quotes
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasPrefix("\"") && text.hasSuffix("\"") {
-            text = String(text.dropFirst().dropLast())
-        }
-        
-        // Ensure first character is capitalized after stripping
-        if let first = text.first, first.isLowercase {
-            text = first.uppercased() + text.dropFirst()
-        }
-        
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     /// Title-case a string: capitalize first letter of each word, but preserve known acronyms
     private static func titleCase(_ input: String) -> String {
         let lowercaseWords: Set<String> = ["of", "the", "and", "in", "for", "at", "by", "de", "van", "von", "le", "la"]
@@ -655,19 +602,9 @@ struct BuildingInfoView: View {
     }
 
     private func loreSection(_ building: Building) -> some View {
-        let fallbackRaw = building.description.map { cleanStorytelling($0) }
-        let fallbackCorrupted = fallbackRaw.flatMap { Double($0) } != nil
-        let hasFallback = fallbackRaw != nil && (fallbackRaw?.count ?? 0) > 10 && !fallbackCorrupted
-
-        // Never show Gemini fallback while Grok is in-flight — skeleton instead
-        let displayText: String?
-        if let grok = vm.grokNarrative {
-            displayText = grok
-        } else if !vm.isGeneratingNarrative && hasFallback {
-            displayText = fallbackRaw
-        } else {
-            displayText = nil
-        }
+        // Grok is the single source of truth — no fallback to the stale
+        // `building.description` / `storytelling` column.
+        let displayText: String? = vm.grokNarrative
 
         return VStack(alignment: .leading, spacing: 16) {
             Text("LORE //")
@@ -695,12 +632,10 @@ struct BuildingInfoView: View {
                     .foregroundStyle(.primary)
 
                 HStack(spacing: 4) {
-                    if vm.grokNarrative != nil {
-                        Image(systemName: "sparkles")
-                            .font(.appCaption2)
-                            .foregroundStyle(AppColors.accent.opacity(0.7))
-                    }
-                    Text(vm.grokNarrative != nil ? "AI-researched via Grok" : "Source: NYC Landmarks Preservation Commission")
+                    Image(systemName: "sparkles")
+                        .font(.appCaption2)
+                        .foregroundStyle(AppColors.accent.opacity(0.7))
+                    Text("AI-researched via Grok")
                         .font(.appCaption2)
                         .foregroundStyle(.tertiary)
                 }
@@ -751,7 +686,7 @@ struct BuildingInfoView: View {
             heroImage = UIImage(data: data)
         }
 
-        let card = BuildingShareCard(building: building, heroImage: heroImage)
+        let card = BuildingShareCard(building: building, heroImage: heroImage, narrative: vm.grokNarrative)
         let renderer = ImageRenderer(content: card)
         renderer.scale = UIScreen.main.scale
         guard let img = renderer.uiImage else { return }

@@ -89,11 +89,17 @@ final class ExploreViewModel {
                 let style: String?
                 let storytelling: String?
                 let primary_aesthetic: String?
+                let secondary_aesthetic: String?
                 let geocoded_lat: String?
                 let geocoded_lng: String?
                 let architect: String?
                 let year_built: String?
                 let mat_prim: String?
+                let building_type: String?
+                let landmark: String?
+                let historic_district: String?
+                let borough: String?
+                let hero_image_url: String?
                 let normalized_profile: AnyValue?
             }
             
@@ -110,26 +116,23 @@ final class ExploreViewModel {
                 return Building.placeholder(
                     bin: row.bin ?? "", bbl: row.bbl, name: name,
                     address: row.address ?? "", latitude: bLat, longitude: bLng,
-                    primaryAesthetic: row.primary_aesthetic, secondaryAesthetic: nil,
+                    primaryAesthetic: row.primary_aesthetic, secondaryAesthetic: row.secondary_aesthetic,
                     storytelling: row.storytelling, style: row.style, yearBuilt: row.year_built,
                     architect: row.architect, materials: row.mat_prim,
+                    use: row.building_type, landmark: row.landmark,
+                    historicDistrict: row.historic_district, borough: row.borough,
+                    heroImageUrl: row.hero_image_url,
                     aestheticProfile: buildAestheticProfile(from: row.normalized_profile)
                 )
             }
             
-            // Deduplicate by BIN (primary key) — O(n) via dictionary
-            var seen = [String: Building]()
-            for b in nearby {
-                let key = b.bin
-                if let existing = seen[key] {
-                    if (b.description?.count ?? 0) > (existing.description?.count ?? 0) { seen[key] = b }
-                } else {
-                    seen[key] = b
-                }
-            }
-            let uniqueBuildings = Array(seen.values)
-            
-            print("[ExploreViewModel]  fetched \(uniqueBuildings.count) unique buildings via RPC (from \(nearby.count) raw)")
+            // Collapse junk-named duplicate BIN rows into their real-named sibling (same BBL ≤150m, or
+            // cross-BBL same address ≤150m corroborated by architect/year).
+            let dedup = Building.dedupTwoPass(nearby)
+            let uniqueBuildings = dedup.result
+            for line in dedup.merges { print(line) }
+
+            print("[ExploreViewModel]  fetched \(uniqueBuildings.count) unique buildings via RPC (from \(nearby.count) raw, \(dedup.merges.count) merges)")
             buildings = uniqueBuildings
             GPSGridCacheService.shared.mergeBuildings(uniqueBuildings)
             for b in uniqueBuildings { BuildingCacheService.shared.prime(b) }
@@ -223,7 +226,7 @@ final class ExploreViewModel {
             .limit(6)
             .execute()
             .value else { return }
-        searchSuggestions = results
+        searchSuggestions = results.dedupedByLot()
     }
 
     // MARK: - Search
@@ -325,10 +328,14 @@ final class ExploreViewModel {
         // Await all tracks and merge — arch results rank first
         let (a, b, d) = await (trackA, trackB, trackD)
             print("[ExploreViewModel] tracks: A=\(a.count) B=\(b.count) D=\(d.count)")
+            // Dedup within each track first so the A-track winner locks its lot slot before B/D add siblings.
+            let aDedup = a.dedupedByLot()
+            let bDedup = b.dedupedByLot()
+            let dDedup = d.dedupedByLot()
             var results: [Building] = []
-            var seenBins = Set<String>()
-            for building in a + b + d {
-                if seenBins.insert(building.bin).inserted { results.append(building) }
+            var seenKeys = Set<String>()
+            for building in aDedup + bDedup + dDedup {
+                if seenKeys.insert(building.dedupeKey).inserted { results.append(building) }
             }
             print("[ExploreViewModel] merged \(results.count) unique buildings")
 
@@ -388,12 +395,7 @@ final class ExploreViewModel {
                     .not("geocoded_lat", operator: .is, value: AnyJSON.null)
                     .limit(40).execute().value) ?? []
                 let (cwa, cwi) = await (cwArch, cwIlike)
-                var cwSeen = Set<String>()
-                var cwMerged: [Building] = []
-                for building in cwa + cwi {
-                    if cwSeen.insert(building.bin).inserted { cwMerged.append(building) }
-                }
-                results = cwMerged
+                results = (cwa + cwi).dedupedByLot()
                 print("[ExploreViewModel] Citywide ilike fallback: \(results.count) buildings")
             }
 

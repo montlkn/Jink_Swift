@@ -76,6 +76,11 @@ struct ARCameraView: UIViewRepresentable {
         context.coordinator.onTap = onTap
         context.coordinator.onTapMask = onTapMask
         context.coordinator.onTapDepth = onTapDepth
+        // Restart if the session was paused (e.g. tab switch → onDisappear called stop()).
+        // makeUIView is not called again on re-entry, so this is the only restart path.
+        if !controller.isRunning {
+            controller.start()
+        }
     }
 
     static func dismantleUIView(_ uiView: ARSCNView, coordinator: Coordinator) {

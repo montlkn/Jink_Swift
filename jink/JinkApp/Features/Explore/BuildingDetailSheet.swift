@@ -9,8 +9,8 @@ struct BuildingDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
 
-    @State private var aiOneLiner: String? = nil
-    @State private var loadingOneLiner = false
+    @State private var grokNarrative: String? = nil
+    @State private var loadingNarrative = false
     @State private var showAddToList = false
     @State private var userPhotoUrl: String? = nil
     @State private var redditPosts: [RedditPost] = []
@@ -37,11 +37,6 @@ struct BuildingDetailSheet: View {
         guard let raw = building.yearBuilt, !raw.isEmpty, raw != "0" else { return nil }
         if let d = Double(raw), d > 1000 { return String(Int(d)) }
         return raw
-    }
-
-    private var cleanDescription: String? {
-        guard let d = building.description, !d.isEmpty, Double(d) == nil else { return nil }
-        return d
     }
 
     private var headerTitle: String {
@@ -118,22 +113,39 @@ struct BuildingDetailSheet: View {
                 }
                 .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
 
-                // ── Description / AI one-liner ───────────────────────
-                if let line = aiOneLiner {
-                    Text(line)
-                        .font(.appBody)
-                        .foregroundStyle(.primary.opacity(0.8))
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if let desc = cleanDescription {
-                    Text(desc)
-                        .font(.appBody)
-                        .foregroundStyle(.primary.opacity(0.8))
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if loadingOneLiner {
-                    HStack(spacing: 8) {
-                        ProgressView().scaleEffect(0.75)
-                        Text("Analysing the architecture…")
-                            .font(.appSubheadline)
+                // ── Lore (Grok narrative — single source of truth) ───
+                VStack(alignment: .leading, spacing: 10) {
+                    if loadingNarrative {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(0..<3, id: \.self) { _ in
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(Color.primary.opacity(0.1))
+                                    .frame(height: 14)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(Color.primary.opacity(0.1))
+                                .frame(height: 14)
+                                .frame(maxWidth: UIScreen.main.bounds.width * 0.6, alignment: .leading)
+                        }
+                        .redacted(reason: .placeholder)
+                    } else if let narrative = grokNarrative {
+                        Text(narrative)
+                            .font(.appBody)
+                            .lineSpacing(4)
+                            .foregroundStyle(.primary.opacity(0.85))
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 4) {
+                            Image(systemName: "sparkles")
+                                .font(.appCaption2)
+                                .foregroundStyle(AppColors.accent.opacity(0.7))
+                            Text("AI-researched via Grok")
+                                .font(.appCaption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                    } else {
+                        Text("No historical records found for this building.")
+                            .font(.appBody)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -240,7 +252,7 @@ struct BuildingDetailSheet: View {
                     year: building.yearBuilt,
                     architect: building.architect,
                     style: building.style,
-                    description: building.description
+                    description: grokNarrative
                 ))
 
                 // ── Save to List ─────────────────────────────────────
@@ -292,11 +304,9 @@ struct BuildingDetailSheet: View {
             if let userId = appState.currentUser?.id.uuidString {
                 await fetchUserPhotoUrl(userId: userId)
             }
-            if cleanDescription == nil {
-                loadingOneLiner = true
-                aiOneLiner = await GeminiOneLiner.fetch(for: building)
-                loadingOneLiner = false
-            }
+            loadingNarrative = true
+            grokNarrative = await BuildingNarrativeService.fetch(for: building)
+            loadingNarrative = false
             let hasRealName = building.name.map { !$0.isEmpty && $0 != "0" && $0 != "Building" } ?? false
             if hasRealName {
                 loadingReddit = true
@@ -350,36 +360,4 @@ struct MetaRow: View {
         }.padding(.horizontal, 14).padding(.vertical, 10)
     }
 }
-
-// MARK: - Gemini one-liner
-
-enum GeminiOneLiner {
-    static func fetch(for building: Building) async -> String? {
-        let parts: [String] = [
-            building.address.map { "Address: \($0)" },
-            building.yearBuilt.flatMap { y -> String? in
-                guard let d = Double(y), d > 1000 else { return nil }
-                return "Built: \(Int(d))"
-            },
-            building.architect.map { "Architect: \($0)" },
-            building.style.map { "Style: \($0)" },
-            building.primaryAesthetic.map { "Aesthetic: \($0)" },
-            building.materials.map { "Materials: \($0)" },
-        ].compactMap { $0 }
-        guard !parts.isEmpty else { return nil }
-        let prompt = """
-        Write exactly one punchy, captivating sentence (max 25 words) for an architecture enthusiast about this NYC building.
-        CRITICAL INSTRUCTIONS:
-        - NEVER start with "This building", "Located at", or "Built in".
-        - Maintain a highly knowledgeable, professional, and authoritative architectural tone.
-        - Do NOT use exclamation marks, conversational filler, or overly enthusiastic language.
-        - DO NOT output any markdown (no asterisks or bold text).
-        - Provide ONLY the sentence, no preamble.
-        - Use ONLY the provided Data. Do NOT invent or assume specific physical features (like gargoyles, statues, or window counts) unless they are explicitly listed in the Style or Materials fields.
-        Data: \(parts.joined(separator: ", "))
-        """
-        return await GeminiService.generate(prompt: prompt, maxTokens: 80)
-    }
-}
-
 

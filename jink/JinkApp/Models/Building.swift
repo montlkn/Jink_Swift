@@ -32,6 +32,44 @@ struct Building: Identifiable, Codable {
         return (n.isEmpty || n == "0") ? (address ?? "Unknown Address") : n
     }
 
+    /// True when `name` is a real building name, not empty/"0" and not just a restatement of the address.
+    var hasRealName: Bool {
+        let n = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty, n != "0" else { return false }
+        let normN = n.lowercased().split(separator: " ").joined(separator: " ")
+        let normA = (address ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased().split(separator: " ").joined(separator: " ")
+        return normN != normA
+    }
+
+    /// Count of meaningful non-empty fields. Higher = more complete record.
+    var fieldScore: Int {
+        var s = 0
+        if hasRealName { s += 1 }
+        if let v = architect, !v.isEmpty { s += 1 }
+        if let v = yearBuilt, !v.isEmpty { s += 1 }
+        if let v = style, !v.isEmpty { s += 1 }
+        if let v = description, !v.isEmpty { s += 1 }
+        if let v = materials, !v.isEmpty { s += 1 }
+        if let v = primaryAesthetic, !v.isEmpty { s += 1 }
+        if let v = heroImageUrl, !v.isEmpty { s += 1 }
+        return s
+    }
+
+    /// Grouping key collapsing multiple BIN rows that represent the same physical building.
+    /// Prefers BBL (NYC tax lot); falls back to ~11m coord bucket; finally BIN.
+    var dedupeKey: String {
+        if let b = bbl?.replacingOccurrences(of: ".0", with: ""), !b.isEmpty, b != "0" {
+            return "bbl:\(b)"
+        }
+        if let lat = latitude, let lng = longitude {
+            let la = (lat * 1e4).rounded()
+            let ln = (lng * 1e4).rounded()
+            return "geo:\(Int(la))_\(Int(ln))"
+        }
+        return "bin:\(bin)"
+    }
+
     enum CodingKeys: String, CodingKey {
         case bin, bbl, address, architect, style, landmark, borough
         case name = "building_name"
@@ -134,6 +172,49 @@ struct Building: Identifiable, Codable {
         self.poiName = try? container.decodeIfPresent(String.self, forKey: .poiName)
     }
 
+    /// Returns a copy where any nil/empty field is filled in from `other`. Never overwrites existing values.
+    /// Used by dedup field-merge: when a junk row is absorbed into a real-named row, keep the real row's
+    /// identity (bin/bbl/name) but pick up any data only the junk row carried.
+    nonisolated func mergingMissingFields(from other: Building) -> (merged: Building, filled: [String]) {
+        var filled: [String] = []
+        func pick<T>(_ mine: T?, _ theirs: T?, _ label: String) -> T? where T == String {
+            if let m = mine, !m.isEmpty { return m }
+            if let t = theirs, !t.isEmpty { filled.append(label); return t }
+            return mine
+        }
+        let newArchitect = pick(architect, other.architect, "architect")
+        let newYearBuilt = pick(yearBuilt, other.yearBuilt, "yearBuilt")
+        let newStyle = pick(style, other.style, "style")
+        let newDescription = pick(description, other.description, "description")
+        let newMaterials = pick(materials, other.materials, "materials")
+        let newUse = pick(use, other.use, "use")
+        let newLandmark = pick(landmark, other.landmark, "landmark")
+        let newHistoricDistrict = pick(historicDistrict, other.historicDistrict, "historicDistrict")
+        let newBorough = pick(borough, other.borough, "borough")
+        let newPrimaryAesthetic = pick(primaryAesthetic, other.primaryAesthetic, "primaryAesthetic")
+        let newSecondaryAesthetic = pick(secondaryAesthetic, other.secondaryAesthetic, "secondaryAesthetic")
+        let newHeroImageUrl = pick(heroImageUrl, other.heroImageUrl, "heroImageUrl")
+        let newAesthetic: AestheticProfile?
+        if aestheticProfile != nil {
+            newAesthetic = aestheticProfile
+        } else if other.aestheticProfile != nil {
+            newAesthetic = other.aestheticProfile
+            filled.append("aestheticProfile")
+        } else {
+            newAesthetic = nil
+        }
+        let merged = Building(
+            bin: bin, bbl: bbl, name: name, address: address,
+            architect: newArchitect, yearBuilt: newYearBuilt, style: newStyle,
+            description: newDescription, aestheticProfile: newAesthetic,
+            latitude: latitude, longitude: longitude, materials: newMaterials,
+            use: newUse, landmark: newLandmark, historicDistrict: newHistoricDistrict,
+            borough: newBorough, primaryAesthetic: newPrimaryAesthetic,
+            secondaryAesthetic: newSecondaryAesthetic, heroImageUrl: newHeroImageUrl
+        )
+        return (merged, filled)
+    }
+
     func withName(_ newName: String) -> Building {
         Building(
             bin: bin, bbl: bbl, name: newName, address: address,
@@ -185,6 +266,11 @@ struct Building: Identifiable, Codable {
         yearBuilt: String? = nil,
         architect: String? = nil,
         materials: String? = nil,
+        use: String? = nil,
+        landmark: String? = nil,
+        historicDistrict: String? = nil,
+        borough: String? = nil,
+        heroImageUrl: String? = nil,
         aestheticProfile: AestheticProfile? = nil
     ) -> Building {
         let cleanBin = bin.replacingOccurrences(of: ".0", with: "")
@@ -193,9 +279,10 @@ struct Building: Identifiable, Codable {
             bin: cleanBin, bbl: cleanBbl, name: name, address: address,
             architect: architect, yearBuilt: yearBuilt, style: style, description: storytelling,
             aestheticProfile: aestheticProfile, latitude: latitude, longitude: longitude,
-            materials: materials, use: nil, landmark: nil,
-            historicDistrict: nil, borough: nil, primaryAesthetic: primaryAesthetic, secondaryAesthetic: secondaryAesthetic,
-            heroImageUrl: nil
+            materials: materials, use: use, landmark: landmark,
+            historicDistrict: historicDistrict, borough: borough,
+            primaryAesthetic: primaryAesthetic, secondaryAesthetic: secondaryAesthetic,
+            heroImageUrl: heroImageUrl
         )
     }
 

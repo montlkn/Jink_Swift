@@ -11,6 +11,8 @@ struct FeaturedLandmarkView: View {
     @State private var loadingArchival = true
     @State private var showScanVerify = false
     @State private var xpAwarded = false
+    @State private var grokNarrative: String? = nil
+    @State private var loadingNarrative = false
     
     private var accentColor: Color {
         AppColors.archetypeColor(for: building.primaryAesthetic ?? building.style ?? "")
@@ -188,16 +190,34 @@ struct FeaturedLandmarkView: View {
                             .disabled(xpAwarded)
                         }
 
-                        // Story
-                        if let story = building.description, !story.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("ABOUT")
-                                    .font(.appCaptionBold)
-                                    .foregroundStyle(.secondary)
-                                Text(story)
+                        // Lore (Grok narrative — single source of truth)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("LORE //")
+                                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                                .foregroundStyle(AppColors.accent)
+                            if loadingNarrative {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ForEach(0..<3, id: \.self) { _ in
+                                        RoundedRectangle(cornerRadius: 3)
+                                            .fill(Color.primary.opacity(0.1))
+                                            .frame(height: 14)
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                }
+                                .redacted(reason: .placeholder)
+                            } else if let narrative = grokNarrative {
+                                Text(narrative)
                                     .font(.appCallout)
                                     .lineSpacing(6)
                                     .foregroundStyle(.primary)
+                                HStack(spacing: 4) {
+                                    Image(systemName: "sparkles")
+                                        .font(.appCaption2)
+                                        .foregroundStyle(AppColors.accent.opacity(0.7))
+                                    Text("AI-researched via Grok")
+                                        .font(.appCaption2)
+                                        .foregroundStyle(.tertiary)
+                                }
                             }
                         }
 
@@ -239,6 +259,11 @@ struct FeaturedLandmarkView: View {
         }
         .task {
             await loadArchivalData()
+        }
+        .task(id: building.bin) {
+            loadingNarrative = true
+            grokNarrative = await BuildingNarrativeService.fetch(for: building)
+            loadingNarrative = false
         }
         .sheet(isPresented: $showScanVerify) {
             ScanView(showDismissButton: true)

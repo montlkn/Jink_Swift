@@ -266,12 +266,17 @@ final class BuildingCacheService {
                 latitude:     info?.latitude,
                 longitude:    info?.longitude
             )
-            // Drop if enrichment found a row but it has zero displayable fields
-            if let info {
-                let noName    = building.name?.trimmingCharacters(in: .whitespaces).isEmpty ?? true
-                let noAddress = building.address?.trimmingCharacters(in: .whitespaces).isEmpty ?? true
-                if noName && noAddress && info.style == nil && info.yearBuilt == nil { return nil }
+            // Drop if BIN has no match in buildings DB (bad/noisy scan)
+            guard let info else {
+                #if DEBUG
+                print("[BCS] Dropping scan — BIN \(scan.bin) not found in buildings DB")
+                #endif
+                return nil
             }
+            // Drop if enrichment found a row but it has zero displayable fields
+            let noName    = building.name?.trimmingCharacters(in: .whitespaces).isEmpty ?? true
+            let noAddress = building.address?.trimmingCharacters(in: .whitespaces).isEmpty ?? true
+            if noName && noAddress && info.style == nil && info.yearBuilt == nil { return nil }
             return building
         }
     }

@@ -3,11 +3,12 @@ import SwiftUI
 struct BuildingShareCard: View {
     let building: Building
     let heroImage: UIImage?
+    let narrative: String?
 
     private var bioExcerpt: String? {
-        guard let desc = building.description, !desc.isEmpty else { return nil }
-        if desc.count <= 120 { return desc }
-        return String(desc.prefix(120)) + "…"
+        guard let n = narrative, !n.isEmpty else { return nil }
+        if n.count <= 120 { return n }
+        return String(n.prefix(120)) + "…"
     }
 
     var body: some View {

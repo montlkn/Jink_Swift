@@ -67,11 +67,6 @@ struct GrokContext {
         if let hd = building.historicDistrict, !hd.isEmpty { parts.append("Historic district: \(hd)") }
         if let landmark = building.landmark, !landmark.isEmpty { parts.append("Landmark: \(landmark)") }
 
-        // Source narrative
-        if let desc = building.description, !desc.isEmpty {
-            parts.append("Source material: \(desc)")
-        }
-
         // CLIP visual cues from the scan photo — makes lore reference what's actually visible
         if let p = perception {
             let summary = p.summaryLine
@@ -79,6 +74,14 @@ struct GrokContext {
                 parts.append("Visual cues from scan photo: \(summary)")
             }
         }
+
+        // Nickname-search nudge: many NYC towers are far more findable by their colloquial
+        // name (Jenga Building, Lipstick Building, Vessel) than by their legal / DB name.
+        // Cheap to include; harmless if no nickname exists.
+        parts.append(
+            "Also search the web for any popular nickname or colloquial name for this " +
+            "address or building, and if one exists, prefer it in the narrative."
+        )
 
         return parts.joined(separator: "\n")
     }

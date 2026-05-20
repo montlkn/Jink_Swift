@@ -89,44 +89,9 @@ final class BuildingInfoViewModel {
 
     func fetchGrokNarrative() async {
         guard let building else { return }
-        let bin = building.bin
-
         isGeneratingNarrative = true
         defer { isGeneratingNarrative = false }
-
-        // Check cache first
-        struct NarrativeRow: Decodable {
-            let narrative: String
-        }
-        if let rows: [NarrativeRow] = try? await SupabaseService.shared.client
-            .from("grok_narratives")
-            .select("narrative")
-            .eq("bin", value: bin)
-            .limit(1)
-            .execute()
-            .value,
-           let cached = rows.first {
-            grokNarrative = cached.narrative
-            return
-        }
-
-        // Generate fresh narrative
-        guard let raw = await GrokService.generateBuildingNarrative(for: building) else { return }
-        let narrative = raw
-            .replacingOccurrences(of: #"\*\*([^*]+)\*\*"#, with: "$1", options: .regularExpression)
-            .replacingOccurrences(of: "*", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        grokNarrative = narrative
-
-        // Persist to cache
-        struct NarrativeInsert: Encodable {
-            let bin: String
-            let narrative: String
-        }
-        _ = try? await SupabaseService.shared.client
-            .from("grok_narratives")
-            .upsert(NarrativeInsert(bin: bin, narrative: narrative))
-            .execute()
+        grokNarrative = await BuildingNarrativeService.fetch(for: building)
     }
 
     private func fetchContributedMaterials() async {

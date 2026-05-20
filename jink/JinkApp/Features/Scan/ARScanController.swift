@@ -36,6 +36,7 @@ final class ARScanController: NSObject {
     }
 
     private var configRunning = false
+    var isRunning: Bool { configRunning }
 
     /// Called on a background queue with the raw captured pixel buffer so
     /// the segmentation overlay can run Vision. Default cadence is the
