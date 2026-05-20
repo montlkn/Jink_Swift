@@ -201,6 +201,24 @@ A specific resistance flag named in the conversation: **do not add an algorithmi
 
 ---
 
+## 6.5 Decisions locked in this round (2026-05-20)
+
+- **Orb name:** Kit ✅
+- **Monetization timing:** launch free, monetize later, track metrics from day one ✅
+- **Pre-personalization map:** blend (b) + (c) — landmark base + Kit's editorial canon overlay
+- **Quiz retakeable from Passport** ✅ ("re-tune your lens")
+- **Conversation pull-quotes:** generated on save, cached ✅
+- **Editorial canon:** Lucien has a working list; we'll review and edit for heavier-hitters with strong lore
+- **Beta comms:** pre-merge teaser → at-merge Kit manifesto card
+- **Kit voice prompt:** Claude drafts, Lucien edits
+- **Kit's picks on map:** visible to all users, rendered with a small Kit-signature mark (not gated to pre-personalization)
+- **Search UX upgrade:** Kit badge floats next to search field when active — search feels like *Kit answering*, not a database
+- **Drift availability:** immediately available to new users, same algorithm; Kit gently suggests the quiz first; mood inputs modify the algorithm
+- **Pulling forward from "Held":** three-stage weirding (not two), soft collage in drift mode (tonal warping + annotation drift + suggestive arcs + dimmed district labels). Literal Naked City geometric collage still deferred.
+- **File rename:** ExploreView.swift → MapView.swift (accept the pbxproj plumbing cost)
+- **Onboarding rewrite:** deferred to Phase 5 (voice pass)
+- **Branch:** `reframe/your-city` cut from `test/fix-building-issues` (commit `889ab89`). Master left stale for now; reconcile when reframe is ready to be the new main line.
+
 ## 7. Monetization
 
 Three honest paths, ranked by brand alignment:
@@ -208,6 +226,10 @@ Three honest paths, ranked by brand alignment:
 1. **Editorial subscription** — Jink Plus / Membership, ~$5/mo or $40/year. Gates: drift mode, deep archive (block-zoom uncapped reads), advanced semantic search ("art deco bars with rooftops" compound queries), unlimited saved conversations, full archival photo access, contributions feed. Model: Are.na / The Browser / Letterboxd Pro. Punk but legible. The free → paid line draws at *depth of consumption*, not core features.
 2. **Guided expert drifts** — Partner with architectural historians, writers, neighborhood experts to author drifts. "Vincent Scully's Soho" as a $4 drift, or bundled into subscription. Aligns with deep lore.
 3. **Print / archive products** — User's accumulated archive (saved conversations, scans, contributions) becomes printable: physical passports, photo books, framed personal maps. Benjaminian Arcades in object form. Low margin individually, very on-brand and emotionally resonant. v2/v3 territory.
+4. **Institutional partnerships (B2B layer).** The real moat alongside consumer subscription. Candidates: NYC Landmarks Preservation Commission, Open House New York, Pratt / Cooper Union / Columbia GSAPP, NYC Department of Cultural Affairs, NYC Tourism + Conventions, AIA New York Center for Architecture. Mission-aligned (preservation, education, cultural promotion), brand-positive, revenue-positive. ~$2–5K/yr small institutions, $25–50K flagship partnerships. Realistic add: $50K–$200K ARR on top of consumer line. **Real estate explicitly avoided** — would compromise the brand fast.
+
+### Six-figure / small-team viability
+With ~50K MAU + handful of institutional contracts + decent print conversion, $250K–$500K ARR is a credible 12–24 month target. Six figures with a 5–6 person team is realistic, not guaranteed, and achievable *without* compromising editorial integrity. The path requires patience to scale partnerships and instrument the right metrics from day one.
 
 **Never:** ads, sponsored pins, building promotions, restaurant partnerships at the map level. Any of these collapse the brand. The map's curatorial integrity *is* the product.
 
