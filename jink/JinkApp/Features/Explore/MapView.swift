@@ -34,7 +34,7 @@ struct MapView: View {
     @State private var communityPosts: [CommunityPost] = []
     @State private var selectedPost: CommunityPost? = nil
     @State private var showBuildings = true
-    @State private var showCommunityPosts = true
+    @State private var showCommunityPosts = false  // off by default — opt-in at block zoom
     @State private var selectedLoreItem: LoreItem? = nil
     @State private var selectedLoreEvent: LoreEvent? = nil
     @State private var selectedPlaque: PlaqueMark? = nil
@@ -331,8 +331,10 @@ struct MapView: View {
             }
             .zIndex(1)
 
-            // Archetype legend — hidden during search results
-            if showBuildings && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
+            // Archetype legend — only at block zoom alongside the layer toolbar.
+            // At city zoom the map should breathe; legend returns when archive
+            // view is active.
+            if showBuildings && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty && isBlockZoom {
                 VStack {
                     Spacer()
                     HStack(alignment: .bottom) {
@@ -346,31 +348,34 @@ struct MapView: View {
                 }
                 .zIndex(2)
                 .allowsHitTesting(false)
+                .transition(.opacity)
             }
 
-            // Kit orb — floating overlay above the bottom utility row.
-            // Lives at top-level of the ZStack so its glow can bleed without
-            // shoving any other UI around. Tap routes through pre/post-
-            // personalization gating.
-            VStack {
-                Spacer()
-                HStack {
-                    Spacer()
-                    KitOrbBadge(
-                        aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
-                        action: {
-                            if appState.aestheticProfile == nil {
-                                showKitNudgeSheet = true
-                            } else {
-                                showJinkMoodSheet = true
-                            }
-                        }
-                    )
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 96)  // clears the bottom utility row + tab bar
+        }
+        // Kit orb — anchored to the screen via overlay(alignment:) so it
+        // sits above the bottom utility row regardless of how tall that row
+        // becomes when the layers panel is expanded. The .ignoresSafeArea
+        // false default means trailing/bottom offsets are measured from the
+        // safe-area edge (above the tab bar), which is what we want.
+        // Kit orb — floating overlay anchored to the bottom-trailing corner
+        // of the map view's safe area (above the tab bar). zIndex keeps it
+        // above the layers panel even when expanded. Padding measured from
+        // safe-area edges, so the orb sits in the corner regardless of how
+        // tall the bottom utility row becomes.
+        .overlay(alignment: .bottomTrailing) {
+            KitOrbBadge(
+                aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
+                action: {
+                    if appState.aestheticProfile == nil {
+                        showKitNudgeSheet = true
+                    } else {
+                        showJinkMoodSheet = true
+                    }
                 }
-            }
-            .zIndex(3)
+            )
+            .padding(.trailing, 8)
+            .padding(.bottom, 8)
+            .zIndex(99)
         }
         // Fires simultaneously with map gestures — dismisses keyboard on any tap or pan
         .simultaneousGesture(TapGesture().onEnded {
@@ -632,6 +637,11 @@ struct MapView: View {
         }
     }
 
+    /// Block-zoom threshold: span < this value = tactical register (archive
+    /// view, layer controls available). Span > this value = strategic register
+    /// (clean city-zoom view, Kit's constellation only, no layer noise).
+    private var isBlockZoom: Bool { region.span.latitudeDelta < 0.012 }
+
     @ViewBuilder
     private var bottomAreaView: some View {
         let hasResults = (!vm.searchResults.isEmpty || !vm.poiOnlyItems.isEmpty) && !searchText.isEmpty
@@ -648,11 +658,15 @@ struct MapView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            if !hasResults {
+            // Layer controls only at block zoom (tactical register).
+            // At city zoom the orb owns the bottom; no layer noise.
+            if !hasResults && isBlockZoom {
                 layerControlsToolbar
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
         .padding(.bottom, hasResults ? 16 : 48)
+        .animation(.easeInOut(duration: 0.25), value: isBlockZoom)
     }
 
     private var activeLayerCount: Int {
