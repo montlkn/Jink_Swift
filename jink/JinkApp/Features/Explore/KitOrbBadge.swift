@@ -9,15 +9,13 @@ struct KitOrbBadge: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            ArchetypeOrb(aesthetic: aesthetic, size: 56)
-                .frame(width: 56, height: 56)
-                .background(.regularMaterial, in: Circle())
-                .overlay(Circle().stroke(.white.opacity(0.4), lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.18), radius: 8, x: 0, y: 4)
-                .accessibilityLabel("Kit — start a jink")
-        }
-        .buttonStyle(.plain)
+        // Use ArchetypeOrb's own tap action so the squish + haptic + breathing
+        // animations fire. Don't wrap in a Button or apply a material backing —
+        // both were killing the orb's visual life. The glow layers self-establish
+        // presence on the map; we just let them bleed naturally beyond the
+        // 56pt orb (no .clipShape, no .frame that crops).
+        ArchetypeOrb(aesthetic: aesthetic, size: 56, tapAction: action)
+            .accessibilityLabel("Kit — start a jink")
     }
 }
 
@@ -112,6 +110,74 @@ enum MoodInterpreter {
                 keywordHint: "quiet, intimate, small-scale"
             )
         }
+    }
+}
+
+// MARK: - Kit Pre-Personalization Nudge Sheet
+// Shown when the user taps the orb before completing the quiz / accumulating
+// any aesthetic signal. Kit gently suggests the lens quiz but lets the user
+// continue to pick a mood anyway — drift is available immediately per the
+// reframe spec (the algorithm just gets better as the profile sharpens).
+
+struct KitNudgeSheet: View {
+    let aesthetic: AestheticProfile
+    let onTakeQuiz: () -> Void
+    let onContinue: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 16) {
+                ArchetypeOrb(aesthetic: aesthetic, size: 96)
+                    .frame(width: 96, height: 96)
+
+                // Placeholder copy. Final voice pass in Phase 5.
+                VStack(spacing: 8) {
+                    Text("I don't know you yet.")
+                        .font(.appTitle3)
+                        .multilineTextAlignment(.center)
+                    Text("The quiz tunes my lens to yours. Two minutes. Or pick a mood anyway — I'll learn as we go.")
+                        .font(.appSubheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+            }
+            .padding(.top, 32)
+            .padding(.bottom, 24)
+
+            VStack(spacing: 12) {
+                Button {
+                    onTakeQuiz()
+                    dismiss()
+                } label: {
+                    Text("Take the quiz")
+                        .font(.appHeadline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .background(AppColors.accent, in: RoundedRectangle(cornerRadius: 16))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    onContinue()
+                    dismiss()
+                } label: {
+                    Text("Pick a mood anyway")
+                        .font(.appSubheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 20)
+
+            Spacer(minLength: 24)
+        }
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
     }
 }
 

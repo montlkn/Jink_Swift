@@ -200,6 +200,7 @@ struct WalkStartView: View {
                 if !vm.isWalkActive {
                     vm = WalkViewModel(locationService: locationService)
                 }
+                vm.seededMood = seededMood
                 loadProfile()
             }
             .sheet(isPresented: $showExplore) {

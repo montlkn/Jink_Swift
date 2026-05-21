@@ -54,6 +54,8 @@ struct MapView: View {
     @State private var contributeImageCoord: CLLocationCoordinate2D? = nil
     @State private var showContributeCompose = false
     @State private var showJinkMoodSheet = false
+    @State private var showKitNudgeSheet = false
+    @State private var showQuiz = false
     @State private var pendingJinkMood: JinkMood? = nil
 
     @MapContentBuilder
@@ -248,6 +250,17 @@ struct MapView: View {
                         .presentationDetents([.large])
                         .presentationDragIndicator(.visible)
                 }
+            }
+            .sheet(isPresented: $showKitNudgeSheet) {
+                KitNudgeSheet(
+                    aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
+                    onTakeQuiz: { showQuiz = true },
+                    onContinue: { showJinkMoodSheet = true }
+                )
+            }
+            .sheet(isPresented: $showQuiz) {
+                OnboardingQuizView(isPresented: $showQuiz)
+                    .environment(appState)
             }
             .sheet(isPresented: $showJinkMoodSheet) {
                 JinkMoodSheet(
@@ -785,10 +798,19 @@ struct MapView: View {
 
                 Spacer()
 
-                // Kit orb badge — primary action, opens jink mood sheet
+                // Kit orb badge — primary action.
+                // Pre-personalization (no aesthetic profile yet) shows a gentle
+                // nudge toward the quiz before the mood prompt. Post-quiz, opens
+                // the mood sheet directly.
                 KitOrbBadge(
                     aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
-                    action: { showJinkMoodSheet = true }
+                    action: {
+                        if appState.aestheticProfile == nil {
+                            showKitNudgeSheet = true
+                        } else {
+                            showJinkMoodSheet = true
+                        }
+                    }
                 )
             }
         }

@@ -81,6 +81,12 @@ final class WalkViewModel {
     var showXPSummary = false
     var completionStats: WalkCompletionStats? = nil
     var errorMessage: String? = nil
+
+    /// The mood the user picked from the Kit orb prompt, if any.
+    /// Read by the constellation ranker and Grok prompt builders downstream
+    /// via MoodInterpreter.bias(for:). Nil when the jink was started without
+    /// a mood seed (e.g. internal callers that bypass the orb flow).
+    var seededMood: JinkMood? = nil
     
     // Verification State
     var isVerifying = false
