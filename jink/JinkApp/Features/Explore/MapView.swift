@@ -347,6 +347,30 @@ struct MapView: View {
                 .zIndex(2)
                 .allowsHitTesting(false)
             }
+
+            // Kit orb — floating overlay above the bottom utility row.
+            // Lives at top-level of the ZStack so its glow can bleed without
+            // shoving any other UI around. Tap routes through pre/post-
+            // personalization gating.
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    KitOrbBadge(
+                        aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
+                        action: {
+                            if appState.aestheticProfile == nil {
+                                showKitNudgeSheet = true
+                            } else {
+                                showJinkMoodSheet = true
+                            }
+                        }
+                    )
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 96)  // clears the bottom utility row + tab bar
+                }
+            }
+            .zIndex(3)
         }
         // Fires simultaneously with map gestures — dismisses keyboard on any tap or pan
         .simultaneousGesture(TapGesture().onEnded {
@@ -783,7 +807,9 @@ struct MapView: View {
                     .transition(.scale.combined(with: .opacity))
                 }
 
-                // Location button — demoted to secondary
+                Spacer()
+
+                // Location button — restored to bottom-right of the utility row
                 Button {
                     let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
                     withAnimation { region.center = coord }
@@ -795,23 +821,6 @@ struct MapView: View {
                         .background(.regularMaterial, in: Circle())
                         .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
                 }
-
-                Spacer()
-
-                // Kit orb badge — primary action.
-                // Pre-personalization (no aesthetic profile yet) shows a gentle
-                // nudge toward the quiz before the mood prompt. Post-quiz, opens
-                // the mood sheet directly.
-                KitOrbBadge(
-                    aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
-                    action: {
-                        if appState.aestheticProfile == nil {
-                            showKitNudgeSheet = true
-                        } else {
-                            showJinkMoodSheet = true
-                        }
-                    }
-                )
             }
         }
         .padding(.horizontal, 16)
