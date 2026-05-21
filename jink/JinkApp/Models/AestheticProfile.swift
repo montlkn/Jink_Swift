@@ -99,6 +99,15 @@ struct AestheticProfile: Codable {
         ]
     }
 
+    /// 9-dim score vector ordered to match the buildings DB `aesthetic_vector`
+    /// column (classicist, romantic, stylist, modernist, industrialist,
+    /// visionary, pop_culturalist, vernacularist, austerist). Used by the
+    /// kit_canon_near RPC for archetype-weighted ranking via pgvector.
+    var normalizedVector: [Double] {
+        [classicist, romantic, stylist, modernist, industrialist,
+         visionary, popCulturalist, vernacularist, austerist]
+    }
+
     /// Dominant archetype by score
     var dominant: (name: String, score: Double, color: Color, bio: String)? {
         all.max(by: { $0.score < $1.score })

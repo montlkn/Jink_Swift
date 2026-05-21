@@ -58,6 +58,14 @@ struct MapView: View {
     @State private var showQuiz = false
     @State private var pendingJinkMood: JinkMood? = nil
 
+    // Kit canon state — picks (top jink_score) and ghosts (tourist-fame).
+    // BINs are the lookup key. The three-tier visual treatment in
+    // buildingCalloutView consults these sets to render each building.
+    @State private var kitPicks: Set<String> = []
+    @State private var kitGhosts: Set<String> = []
+    @State private var kitCanonCenter: CLLocationCoordinate2D? = nil  // last fetch center
+    private let kitCanonRefreshMeters: Double = 500  // refresh threshold
+
     @MapContentBuilder
     private var mapAnnotations: some MapContent {
         UserAnnotation()
@@ -97,14 +105,43 @@ struct MapView: View {
         }
     }
 
+    /// Building's role under Kit's editorial register. Drives the three-tier
+    /// visual treatment at city zoom.
+    enum KitRole { case pick, ghost, defaultLandmark }
+
+    private func kitRole(for bin: String) -> KitRole {
+        if kitPicks.contains(bin) { return .pick }
+        if kitGhosts.contains(bin) { return .ghost }
+        return .defaultLandmark
+    }
+
+    /// Interpolation factor across the strategic/tactical zoom threshold.
+    /// 1.0 at city zoom (strategic register dominant) -> 0.0 at block zoom
+    /// (tactical archive dominant). Continuous between the two thresholds.
+    private var registerStrength: Double {
+        let span = region.span.latitudeDelta
+        let cityThreshold = 0.02     // strategic at this span and above
+        let blockThreshold = 0.005   // tactical at this span and below
+        if span >= cityThreshold { return 1.0 }
+        if span <= blockThreshold { return 0.0 }
+        return (span - blockThreshold) / (cityThreshold - blockThreshold)
+    }
+
     @ViewBuilder
     private func buildingCalloutView(for item: MapItem) -> some View {
         switch item {
         case .single(let b):
             let isSelected = vm.selectedBuilding?.bin == b.bin
             let isScanned = BuildingCacheService.shared.scannedBuildings.contains { $0.bin == b.bin }
-            BuildingCallout(building: b, isSelected: isSelected, isScanned: isScanned)
-                .onTapGesture { vm.selectedBuilding = b }
+            let role = kitRole(for: b.bin)
+            BuildingCallout(
+                building: b,
+                isSelected: isSelected,
+                isScanned: isScanned,
+                role: role,
+                registerStrength: registerStrength
+            )
+            .onTapGesture { vm.selectedBuilding = b }
         case .cluster(let n, _, let d):
             ClusterPin(count: n, dominantAesthetic: d)
                 .onTapGesture {
@@ -284,6 +321,7 @@ struct MapView: View {
                 let userId = appState.currentUser?.id.uuidString
                 await vm.load(near: coord, userId: userId)
                 await loadCommunityPosts()
+                await loadKitCanon(near: coord)
                 recomputeMapItems()
                 if let building = focusedBuilding {
                     vm.selectedBuilding = building
@@ -393,6 +431,7 @@ struct MapView: View {
         }
         .onMapCameraChange(frequency: .onEnd) { context in
             Task { await loadCommunityPosts() }
+            Task { await loadKitCanon(near: context.region.center) }
             if vm.showWikipedia || vm.showLoreEvents || vm.showPlaques || vm.showResidentAdvisor {
                 Task { await vm.loadLoreItems(near: context.region.center) }
             }
@@ -652,6 +691,7 @@ struct MapView: View {
 
             // Layer controls only at block zoom (tactical register).
             // At city zoom the orb owns the bottom; no layer noise.
+            // This is the strategic/tactical register from the design notes.
             if !hasResults && isBlockZoom {
                 layerControlsToolbar
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -875,6 +915,29 @@ struct MapView: View {
         else if !drifted && showSearchHere { withAnimation { showSearchHere = false } }
     }
 
+    /// Fetch Kit's canon picks + ghosts near a coordinate. Cached on
+    /// `kitCanonCenter` so we don't refetch on every map gesture — only
+    /// when the user has moved > `kitCanonRefreshMeters`.
+    private func loadKitCanon(near coord: CLLocationCoordinate2D) async {
+        if let last = kitCanonCenter {
+            let dx = (coord.latitude - last.latitude) * 111_000  // m per deg lat
+            let dy = (coord.longitude - last.longitude) * 85_000 // ~m per deg lng at NYC lat
+            let distance = (dx * dx + dy * dy).squareRoot()
+            if distance < kitCanonRefreshMeters { return }
+        }
+        let userVector = appState.aestheticProfile?.normalizedVector
+        guard let result = await KitCanonService.shared.fetchCanon(
+            near: (lat: coord.latitude, lng: coord.longitude),
+            radiusMeters: 4000,
+            limit: 200,
+            userVector: userVector
+        ) else { return }
+
+        kitPicks = result.picks
+        kitGhosts = result.ghosts
+        kitCanonCenter = coord
+    }
+
     private func loadCommunityPosts() async {
         let span = region.span
         let center = region.center
@@ -911,11 +974,35 @@ private struct BuildingCallout: View {
     let building: Building
     let isSelected: Bool
     let isScanned: Bool
+    // Kit role + register interpolation drive the three-tier treatment.
+    // role is the building's category under Kit's editorial register;
+    // registerStrength is 1.0 at city zoom and 0.0 at block zoom.
+    let role: MapView.KitRole
+    let registerStrength: Double
 
     private var color: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
     private var label: String { building.name ?? building.address ?? "Building" }
-    
+
+    // Pick label fully visible at city zoom, fades as user zooms in
+    // (constellation marks lose their distinction as the archive returns).
+    private var pickOpacity: Double { 0.55 + 0.45 * registerStrength }
+    // Ghosts visible only at city zoom — vanish as the archive resolves.
+    private var ghostOpacity: Double { 0.28 * registerStrength }
+    // Default landmarks: faint at city zoom, full strength at block zoom.
+    private var defaultOpacity: Double { 0.18 + 0.82 * (1.0 - registerStrength) }
+
     var body: some View {
+        switch role {
+        case .pick:
+            pickCallout.opacity(pickOpacity)
+        case .ghost:
+            ghostDot.opacity(ghostOpacity)
+        case .defaultLandmark:
+            defaultDot.opacity(defaultOpacity)
+        }
+    }
+
+    private var pickCallout: some View {
         VStack(spacing: 0) {
             Text(label)
                 .font(.appNano)
@@ -938,7 +1025,22 @@ private struct BuildingCallout: View {
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white, lineWidth: isSelected ? 1.5 : 0))
                 .scaleEffect(isSelected ? 1.08 : 1.0)
             Triangle().fill(color).frame(width: 8, height: 6)
-        }.shadow(color: .black.opacity(0.25), radius: 2, x: 0, y: 1).animation(.easeOut(duration: 0.15), value: isSelected)
+        }
+        .shadow(color: .black.opacity(0.25), radius: 2, x: 0, y: 1)
+        .animation(.easeOut(duration: 0.15), value: isSelected)
+    }
+
+    private var ghostDot: some View {
+        Circle()
+            .fill(Color.secondary.opacity(0.5))
+            .frame(width: 6, height: 6)
+    }
+
+    private var defaultDot: some View {
+        Circle()
+            .fill(color.opacity(0.6))
+            .frame(width: 7, height: 7)
+            .overlay(Circle().stroke(.white.opacity(0.5), lineWidth: 0.5))
     }
 }
 
