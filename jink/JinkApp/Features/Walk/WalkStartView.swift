@@ -9,6 +9,8 @@ import Combine
 // MARK: - Walk Start View
 
 struct WalkStartView: View {
+    let seededMood: JinkMood?
+
     @Environment(AppState.self) private var appState
     @Environment(LocationService.self) private var locationService
     @State private var vm: WalkViewModel
@@ -24,7 +26,8 @@ struct WalkStartView: View {
     @State private var showAbandonConfirm = false
     private let instructionTimer = Timer.publish(every: 3.0, on: .main, in: .common).autoconnect()
 
-    init() {
+    init(seededMood: JinkMood? = nil) {
+        self.seededMood = seededMood
         _vm = State(initialValue: WalkViewModel(locationService: LocationService()))
     }
 
@@ -85,6 +88,19 @@ struct WalkStartView: View {
 
                     if !searchIsActive {
                         Spacer()
+
+                        // Seeded mood chip (when arriving from Kit orb)
+                        if let mood = seededMood {
+                            Text(mood.label.lowercased())
+                                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                                .foregroundStyle(AppColors.accent)
+                                .tracking(1)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 5)
+                                .background(AppColors.accent.opacity(0.12), in: Capsule())
+                                .overlay(Capsule().stroke(AppColors.accent.opacity(0.3), lineWidth: 0.5))
+                                .padding(.bottom, 6)
+                        }
 
                         // Kit caption above the number counter
                         Text(jinkCaption)

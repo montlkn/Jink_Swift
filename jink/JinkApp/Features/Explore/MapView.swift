@@ -53,6 +53,8 @@ struct MapView: View {
     @State private var contributePickedImage: UIImage? = nil
     @State private var contributeImageCoord: CLLocationCoordinate2D? = nil
     @State private var showContributeCompose = false
+    @State private var showJinkMoodSheet = false
+    @State private var pendingJinkMood: JinkMood? = nil
 
     @MapContentBuilder
     private var mapAnnotations: some MapContent {
@@ -246,6 +248,19 @@ struct MapView: View {
                         .presentationDetents([.large])
                         .presentationDragIndicator(.visible)
                 }
+            }
+            .sheet(isPresented: $showJinkMoodSheet) {
+                JinkMoodSheet(
+                    aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
+                    onPick: { mood in
+                        pendingJinkMood = mood
+                    }
+                )
+            }
+            .fullScreenCover(item: $pendingJinkMood) { mood in
+                WalkStartView(seededMood: mood)
+                    .environment(locationService)
+                    .environment(appState)
             }
             .navigationBarHidden(true)
             .task {
@@ -755,19 +770,26 @@ struct MapView: View {
                     .transition(.scale.combined(with: .opacity))
                 }
 
-                Spacer()
-                // Location button
+                // Location button — demoted to secondary
                 Button {
                     let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
                     withAnimation { region.center = coord }
                 } label: {
                     Image(systemName: "location.fill")
-                        .font(.appTitle3)
-                        .foregroundStyle(.white)
-                        .frame(width: 48, height: 48)
-                        .background(AppColors.accent, in: Circle())
-                        .shadow(color: AppColors.accent.opacity(0.4), radius: 8, x: 0, y: 4)
+                        .font(.appSubheadlineSemi)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .background(.regularMaterial, in: Circle())
+                        .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
                 }
+
+                Spacer()
+
+                // Kit orb badge — primary action, opens jink mood sheet
+                KitOrbBadge(
+                    aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
+                    action: { showJinkMoodSheet = true }
+                )
             }
         }
         .padding(.horizontal, 16)
