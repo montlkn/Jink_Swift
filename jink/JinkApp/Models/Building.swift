@@ -286,7 +286,7 @@ struct Building: Identifiable, Codable {
         )
     }
 
-    nonisolated private init(bin: String, bbl: String?, name: String?, address: String?, architect: String?, yearBuilt: String?, style: String?, description: String?, aestheticProfile: AestheticProfile?, latitude: Double?, longitude: Double?, materials: String?, use: String?, landmark: String?, historicDistrict: String?, borough: String?, primaryAesthetic: String?, secondaryAesthetic: String?, heroImageUrl: String?) {
+    nonisolated init(bin: String, bbl: String?, name: String?, address: String?, architect: String?, yearBuilt: String?, style: String?, description: String?, aestheticProfile: AestheticProfile?, latitude: Double?, longitude: Double?, materials: String?, use: String?, landmark: String?, historicDistrict: String?, borough: String?, primaryAesthetic: String?, secondaryAesthetic: String?, heroImageUrl: String?) {
         self.bin = bin
         self.bbl = bbl
         self.name = name
