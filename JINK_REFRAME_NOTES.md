@@ -2,6 +2,20 @@
 
 A working document capturing the design dialogue on reframing Jink from a walks-first app to a map-first editorial experience of NYC. Not a spec — a record of the thinking, in the order we worked through it, so anything we decided can be traced back to its reasoning.
 
+## Vocabulary note (2026-05-20)
+
+Earlier sections of this doc use **"drift"** as the user-facing name for what is now called **a jink**. The decision: keep "drift" as *internal design vocabulary* (the Debord-derived theoretical reference) and use **"jink"** in all *user-facing copy and feature names*.
+
+- "Take a jink" / "past jinks" / "jink mode" / "jink complete" — what users see and say
+- "Dérive" / "drift" / "psychogeography" — what informs the design; never surfaces in copy
+
+Rationale: "jink" is already the app's name and is already verb-shaped (a quick swerving movement). It's brand-proprietary, more kinetic than "drift," and naturally psychogeographic without sounding academic. Theory informs design; brand owns the surface.
+
+Where you see "drift" below in feature contexts (e.g. "drift mode," "drift flow"), read it as "jink mode," "jink flow." Theory references to dérive remain as-is.
+
+---
+
+
 ---
 
 ## 0. The provocation
@@ -208,7 +222,7 @@ A specific resistance flag named in the conversation: **do not add an algorithmi
 - **Pre-personalization map:** blend (b) + (c) — landmark base + Kit's editorial canon overlay
 - **Quiz retakeable from Passport** ✅ ("re-tune your lens")
 - **Conversation pull-quotes:** generated on save, cached ✅
-- **Editorial canon:** Lucien has a working list; we'll review and edit for heavier-hitters with strong lore
+- **Editorial canon:** ⚠️ **does not yet exist as a curated list.** Current "featured building" is `LIMIT 30 ORDER BY bin` against landmarks in `buildings_full_merge_scanning` — arbitrary, not curated. Net-new authoring task: ~50–100 buildings with lore notes, stored in a new `featured_pool` table (or column flag on existing buildings table). Slot between Phase 2 and Phase 3. Both the daily-featured Passport card and the Phase 3 map overlay will read from it.
 - **Beta comms:** pre-merge teaser → at-merge Kit manifesto card
 - **Kit voice prompt:** Claude drafts, Lucien edits
 - **Kit's picks on map:** visible to all users, rendered with a small Kit-signature mark (not gated to pre-personalization)

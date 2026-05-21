@@ -193,26 +193,26 @@ final class StampsViewModel {
         default:
             // Style master slugs: art_deco_master, gothic_master, etc.
             if slug.contains("art_deco") { return "Scan 10 Art Deco style buildings to master this architectural movement" }
-            if slug.contains("gothic") { return "Scan 10 Gothic Revival buildings to earn this stamp" }
-            if slug.contains("modern") { return "Scan 10 Modernist buildings to earn this stamp" }
-            if slug.contains("brutalist") { return "Scan 10 Brutalist buildings to earn this stamp" }
-            if slug.contains("beaux") { return "Scan 10 Beaux-Arts buildings to earn this stamp" }
-            if slug.contains("renaissance") { return "Scan 10 Renaissance Revival buildings to earn this stamp" }
-            if slug.contains("colonial") { return "Scan 10 Colonial style buildings to earn this stamp" }
-            if slug.contains("romanesque") { return "Scan 10 Romanesque buildings to earn this stamp" }
-            if slug.contains("neo_classical") || slug.contains("neoclassical") { return "Scan 10 Neo-Classical buildings to earn this stamp" }
-            if slug.contains("tudor") { return "Scan 10 Tudor style buildings to earn this stamp" }
-            if slug.contains("victorian") { return "Scan 10 Victorian buildings to earn this stamp" }
+            if slug.contains("gothic") { return "Scan 10 Gothic Revival buildings to claim this stamp" }
+            if slug.contains("modern") { return "Scan 10 Modernist buildings to claim this stamp" }
+            if slug.contains("brutalist") { return "Scan 10 Brutalist buildings to claim this stamp" }
+            if slug.contains("beaux") { return "Scan 10 Beaux-Arts buildings to claim this stamp" }
+            if slug.contains("renaissance") { return "Scan 10 Renaissance Revival buildings to claim this stamp" }
+            if slug.contains("colonial") { return "Scan 10 Colonial style buildings to claim this stamp" }
+            if slug.contains("romanesque") { return "Scan 10 Romanesque buildings to claim this stamp" }
+            if slug.contains("neo_classical") || slug.contains("neoclassical") { return "Scan 10 Neo-Classical buildings to claim this stamp" }
+            if slug.contains("tudor") { return "Scan 10 Tudor style buildings to claim this stamp" }
+            if slug.contains("victorian") { return "Scan 10 Victorian buildings to claim this stamp" }
             // Generic style master fallback
             if slug.contains("master") {
                 let styleName = slug.replacingOccurrences(of: "_master", with: "")
                     .replacingOccurrences(of: "_", with: " ").capitalized
                 return "Scan 10 \(styleName) style buildings"
             }
-            if slug.contains("walk") { return "Complete a walk to earn this stamp" }
-            if slug.contains("quest") { return "Complete a quest to earn this stamp" }
+            if slug.contains("walk") { return "Complete a jink to claim this stamp" }
+            if slug.contains("quest") { return "Complete a quest to claim this stamp" }
             if slug.contains("streak") { return "Maintain a daily scanning streak" }
-            return description.isEmpty ? "Explore the city to earn this stamp" : description
+            return description.isEmpty ? "Explore the city to claim this stamp" : description
         }
     }
 

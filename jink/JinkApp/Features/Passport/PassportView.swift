@@ -103,10 +103,10 @@ struct PassportView: View {
                         .padding(.top, 24)
                     }
 
-                    // 2. Drifts (renamed walks)
+                    // 2. Past jinks
                     if !vm.walkSummaries.isEmpty {
                         VStack(spacing: 10) {
-                            Text("DRIFTS")
+                            Text("PAST JINKS")
                                 .font(.appMonospacedCaption(size: 10, weight: .black))
                                 .foregroundStyle(.tertiary)
                                 .tracking(1.5)
@@ -122,7 +122,7 @@ struct PassportView: View {
                                 }
                                 if vm.walkSummaries.count > 3 {
                                     Button { } label: {
-                                        Text("See all \(vm.walkSummaries.count) drifts ›")
+                                        Text("See all \(vm.walkSummaries.count) jinks ›")
                                             .font(.appFootnoteBold)
                                             .foregroundStyle(AppColors.accent)
                                             .frame(maxWidth: .infinity, alignment: .leading)

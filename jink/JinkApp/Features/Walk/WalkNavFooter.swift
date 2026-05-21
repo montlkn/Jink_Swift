@@ -117,17 +117,12 @@ struct XPSummarySheet: View {
 
     var body: some View {
         VStack(spacing: 24) {
-            Image(systemName: "star.circle.fill")
+            Image(systemName: "checkmark.circle.fill")
                 .font(.appNumericXL)
                 .foregroundStyle(AppColors.accent)
-                .symbolRenderingMode(.multicolor)
 
-            Text("Walk Complete!")
+            Text("Jink complete")
                 .font(.appLargeTitle.bold())
-
-            Text("+\(xpEarned) XP")
-                .font(.appTitle.bold())
-                .foregroundStyle(AppColors.accent)
 
             Button("Done") { dismiss() }
                 .buttonStyle(.borderedProminent)

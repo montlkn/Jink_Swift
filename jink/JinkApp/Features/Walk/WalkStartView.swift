@@ -28,8 +28,8 @@ struct WalkStartView: View {
         _vm = State(initialValue: WalkViewModel(locationService: LocationService()))
     }
 
-    // Kit-voiced caption responding to time. Placeholder copy — final pass in Phase 5.
-    private var driftCaption: String {
+    // Kit-voiced caption responding to jink duration. Placeholder copy — final pass in Phase 5.
+    private var jinkCaption: String {
         switch time {
         case ..<15: return "a quick look around"
         case ..<30: return "enough to find one good thing"
@@ -87,11 +87,11 @@ struct WalkStartView: View {
                         Spacer()
 
                         // Kit caption above the number counter
-                        Text(driftCaption)
+                        Text(jinkCaption)
                             .font(.appFootnoteBold)
                             .foregroundStyle(.secondary)
                             .contentTransition(.opacity)
-                            .animation(.easeOut(duration: 0.18), value: driftCaption)
+                            .animation(.easeOut(duration: 0.18), value: jinkCaption)
                             .padding(.bottom, 8)
 
                         // ── Time row: − number + ──

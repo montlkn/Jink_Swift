@@ -25,16 +25,11 @@ struct WalkSummaryView: View {
 
                 ScrollView {
                     VStack(spacing: 24) {
-                    // XP Card
+                    // Completion card
                     VStack(spacing: 8) {
-                        Text("+\(stats.xpEarned) XP")
+                        Text("Jink complete")
                             .font(.appDisplayLG)
                             .foregroundStyle(AppColors.accent)
-
-                        Text("JINK COMPLETE")
-                            .font(.appCaptionBold)
-                            .foregroundStyle(.secondary)
-                            .kerning(2)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 32)

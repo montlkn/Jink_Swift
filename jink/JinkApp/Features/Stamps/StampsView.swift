@@ -325,7 +325,7 @@ struct StampDetailSheet: View {
                                 if let earnedAt = stamp.earnedAt {
                                     StatPill(
                                         icon: "calendar",
-                                        label: "EARNED",
+                                        label: "CLAIMED",
                                         value: earnedAt.formatted(date: .abbreviated, time: .omitted),
                                         accentColor: rarityFrameColor
                                     )
@@ -341,9 +341,9 @@ struct StampDetailSheet: View {
                             }
                             .padding(.horizontal, 20)
                         } else {
-                            // HOW TO EARN for locked stamps
+                            // HOW TO CLAIM for locked stamps
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("HOW TO EARN")
+                                Text("HOW TO CLAIM")
                                     .font(.appMonospacedCaption(size: 10, weight: .black))
                                     .foregroundStyle(Color.orange.opacity(0.8))
                                     .tracking(1)
