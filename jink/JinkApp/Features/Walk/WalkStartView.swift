@@ -13,14 +13,11 @@ struct WalkStartView: View {
 
     @Environment(AppState.self) private var appState
     @Environment(LocationService.self) private var locationService
+    @Environment(\.dismiss) private var dismiss
     @State private var vm: WalkViewModel
     @State private var time: Double = 30
     @State private var includeVisited = false
     @State private var navigateToNav = false
-    @State private var showExplore = false
-    @State private var searchIsActive = false
-    @State private var showExploreWithBuilding: Building? = nil
-    @State private var exploreSearchQuery: String? = nil
     @State private var aestheticProfile: AestheticProfile? = nil
     @State private var instructionToggle = false
     @State private var showAbandonConfirm = false
@@ -47,49 +44,31 @@ struct WalkStartView: View {
             ZStack {
                 Color(.systemBackground).ignoresSafeArea()
 
-                if searchIsActive {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        }
-                }
-
                 VStack(spacing: 0) {
-                    // ── Header: search bar + map button ──
-                    HStack(alignment: .center, spacing: 0) {
-                        WalkSearchBar(isActive: $searchIsActive, onSelectBuilding: { building in
-                            showExploreWithBuilding = building
-                        }, onSubmitQuery: { query in
-                            exploreSearchQuery = query
-                        })
-                        .environment(locationService)
-
-                        if !searchIsActive {
-                            Button { showExplore = true } label: {
-                                ZStack {
-                                    Circle()
-                                        .fill(Color(.systemGray5))
-                                        .frame(width: 56, height: 56)
-                                    Image(systemName: "map.fill")
-                                        .font(.appBodyMD)
-                                        .foregroundStyle(AppColors.accent)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.leading, 12)
-                            .transition(.scale(scale: 0.7).combined(with: .opacity))
+                    // ── Header: dismiss only ──
+                    // Jink-start view is a focused entry, not a search re-entry.
+                    // User arrived here from a mood pick on the map.
+                    HStack(alignment: .center) {
+                        Spacer()
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.appCalloutBold)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 44, height: 44)
+                                .background(.regularMaterial, in: Circle())
+                                .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 2)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Cancel jink")
                     }
                     .padding(.horizontal, 24)
                     .padding(.top, 16)
-                    .animation(.spring(response: 0.38, dampingFraction: 0.78), value: searchIsActive)
 
-                    if !searchIsActive {
-                        Spacer()
+                    Spacer()
 
-                        // Seeded mood chip (when arriving from Kit orb)
+                    // Seeded mood chip (when arriving from Kit orb)
                         if let mood = seededMood {
                             Text(mood.label.lowercased())
                                 .font(.appMonospacedCaption(size: 11, weight: .bold))
@@ -182,12 +161,9 @@ struct WalkStartView: View {
 
                         Spacer()
 
-                        // ── NEW/ALL toggle pinned near bottom tab ──
-                        NewAllToggle(includeVisited: $includeVisited)
-                            .padding(.bottom, 28)
-                    } else {
-                        Spacer()
-                    }
+                    // ── NEW/ALL toggle pinned near bottom tab ──
+                    NewAllToggle(includeVisited: $includeVisited)
+                        .padding(.bottom, 28)
                 }
             }
             .navigationBarHidden(true)
@@ -202,24 +178,6 @@ struct WalkStartView: View {
                 }
                 vm.seededMood = seededMood
                 loadProfile()
-            }
-            .sheet(isPresented: $showExplore) {
-                MapView()
-                    .environment(locationService)
-                    .environment(appState)
-            }
-            .sheet(item: $showExploreWithBuilding) { building in
-                MapView(focusedBuilding: building)
-                    .environment(locationService)
-                    .environment(appState)
-            }
-            .sheet(isPresented: Binding(
-                get: { exploreSearchQuery != nil },
-                set: { if !$0 { exploreSearchQuery = nil } }
-            )) {
-                MapView(initialQuery: exploreSearchQuery)
-                    .environment(locationService)
-                    .environment(appState)
             }
             .alert("Error", isPresented: .constant(vm.errorMessage != nil)) {
                 Button("OK") { vm.errorMessage = nil }
