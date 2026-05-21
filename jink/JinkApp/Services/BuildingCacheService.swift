@@ -194,7 +194,11 @@ final class BuildingCacheService {
                 case createdAt = "created_at"
             }
         }
-        let rows: [ScanRow] = try await SupabaseService.shared.buildingsClient
+        // `scans` lives on the main Supabase project (user data), not the
+        // buildings project (which holds buildings_full_merge_scanning).
+        // Previously this query was wrongly hitting buildingsClient and
+        // silently returning 0 rows.
+        let rows: [ScanRow] = try await SupabaseService.shared.client
             .from("scans")
             .select("confirmed_bin, user_photo_url, user_contributed_address, created_at")
             .eq("user_id", value: userId)
