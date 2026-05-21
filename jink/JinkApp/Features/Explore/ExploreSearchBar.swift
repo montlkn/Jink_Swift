@@ -6,23 +6,48 @@ struct ExploreSearchBar: View {
     var onTextChange: ((String) -> Void)? = nil
     var onFocus: (() -> Void)? = nil
     @State private var localText: String = ""
+    @State private var placeholderIndex: Int = 0
     @FocusState private var isFocused: Bool
 
+    // Rotating placeholder hints — suggest the semantic search differentiator.
+    // Placeholder copy; final voice pass in Phase 5.
+    private let placeholders = [
+        "art deco bars near you",
+        "tin ceilings in tribeca",
+        "anything in soho",
+        "a building you saw"
+    ]
+
+    private var currentPlaceholder: String {
+        placeholders[placeholderIndex % placeholders.count]
+    }
+
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
+                .font(.appSubheadline)
                 .foregroundStyle(.secondary)
 
-            TextField("Search buildings, styles, architects...", text: $localText)
-                .submitLabel(.search)
-                .focused($isFocused)
-                .onSubmit {
-                    searchText = localText
-                    onSearch()
+            ZStack(alignment: .leading) {
+                if localText.isEmpty && !isFocused {
+                    Text(currentPlaceholder)
+                        .font(.appSubheadline)
+                        .foregroundStyle(.secondary)
+                        .id(placeholderIndex)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                .autocorrectionDisabled(true)
-                .textInputAutocapitalization(.never)
-            
+                TextField("", text: $localText)
+                    .font(.appSubheadline)
+                    .submitLabel(.search)
+                    .focused($isFocused)
+                    .onSubmit {
+                        searchText = localText
+                        onSearch()
+                    }
+                    .autocorrectionDisabled(true)
+                    .textInputAutocapitalization(.never)
+            }
+
             if !localText.isEmpty {
                 Button(action: {
                     localText = ""
@@ -31,11 +56,16 @@ struct ExploreSearchBar: View {
                     onTextChange?("")
                 }) {
                     Image(systemName: "xmark.circle.fill")
+                        .font(.appSubheadline)
                         .foregroundStyle(.secondary)
                 }
+                .transition(.opacity)
             }
         }
-        .onAppear { localText = searchText }
+        .onAppear {
+            localText = searchText
+            startPlaceholderRotation()
+        }
         .onChange(of: searchText) { _, newValue in
             if localText != newValue { localText = newValue }
         }
@@ -47,13 +77,20 @@ struct ExploreSearchBar: View {
             // This prevents the entire MapView from re-rendering on every keystroke
             onTextChange?(newValue)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
         .padding(.vertical, 12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.primary.opacity(0.1), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.05), radius: 5, y: 2)
+        .background(.ultraThinMaterial, in: Capsule())
+        .animation(.easeInOut(duration: 0.4), value: placeholderIndex)
+        .animation(.easeOut(duration: 0.2), value: localText.isEmpty)
+    }
+
+    private func startPlaceholderRotation() {
+        Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_500_000_000)
+                if isFocused || !localText.isEmpty { continue }
+                placeholderIndex += 1
+            }
+        }
     }
 }

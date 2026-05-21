@@ -192,45 +192,15 @@ struct PassportHeaderView: View {
             Text("Passport")
                 .font(.appLargeTitle)
 
-            if let profile = vm.profile {
-                let progress = getProgressToNextLevel(profile.totalXp)
-                let tierColor = getTierColor(progress.currentTier)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        Text("\(progress.currentTitle.uppercased())  ·  \(progress.currentTier.uppercased()) TIER")
-                            .font(.appMonospacedCaption(size: 11, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .kerning(0.5)
-                            .fixedSize()
-
-                        if profile.streakCount > 0 {
-                            HStack(spacing: 3) {
-                                Image(systemName: "flame.fill")
-                                    .font(.appMicro)
-                                    .foregroundStyle(.orange.opacity(0.8))
-                                Text("\(profile.streakCount)")
-                                    .font(.appMicroBold)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-
-                    // Bar width = intrinsic width of this VStack (driven by rank text above)
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(tierColor.opacity(0.10))
-                                .frame(height: 2)
-                            Capsule()
-                                .fill(tierColor.opacity(0.5))
-                                .frame(width: geo.size.width * CGFloat(progress.progressPercent / 100), height: 2)
-                                .animation(.easeInOut(duration: 0.6), value: progress.progressPercent)
-                        }
-                    }
-                    .frame(height: 2)
+            if let profile = vm.profile, profile.streakCount > 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "flame.fill")
+                        .font(.appMicro)
+                        .foregroundStyle(.orange.opacity(0.8))
+                    Text("\(profile.streakCount) day streak")
+                        .font(.appMonospacedCaption(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
                 }
-                .fixedSize(horizontal: true, vertical: false)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -539,17 +509,6 @@ struct DailyFeaturedCard: View {
                             .lineLimit(2)
                     }
                     Spacer()
-                    HStack(spacing: 4) {
-                        Image(systemName: "bolt.fill")
-                            .font(.appCaption2)
-                        Text("+75 XP")
-                            .font(.appCaptionBold)
-                    }
-                    .foregroundStyle(AppColors.accent)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.black.opacity(0.5), in: Capsule())
-                    .overlay(Capsule().stroke(AppColors.accent.opacity(0.5), lineWidth: 1))
                 }
                 .padding(16)
             }
@@ -678,11 +637,6 @@ struct WalkRichCard: View {
                     if let n = walk.scanCount, n > 0 {
                         StatChip(icon: "building.2", value: "\(n) bldgs")
                     }
-                    if let xp = walk.xpEarned, xp > 0 {
-                        Text("+\(xp) XP")
-                            .font(.appMonospacedCaption(size: 11, weight: .bold))
-                            .foregroundStyle(AppColors.accent)
-                    }
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.appCaption2)
@@ -783,20 +737,6 @@ struct WalkSummaryDetailSheet: View {
                                 WalkStatCell(icon: "figure.walk", label: "Distance", value: "—")
                             }
                             WalkStatCell(icon: "building.2", label: "Buildings", value: walk.scanCount.map { "\($0)" } ?? "—")
-                        }
-
-                        // XP badge
-                        if let xp = walk.xpEarned, xp > 0 {
-                            HStack(spacing: 6) {
-                                Image(systemName: "bolt.fill")
-                                    .foregroundStyle(AppColors.accent)
-                                Text("+\(xp) XP EARNED")
-                                    .font(.appMonospacedCaption(size: 13, weight: .black))
-                                    .foregroundStyle(AppColors.accent)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(AppColors.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
                         }
 
                         // AI walk summary
