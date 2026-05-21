@@ -6,9 +6,9 @@ import PhotosUI
 import UniformTypeIdentifiers
 import ImageIO
 
-// MARK: - ExploreView
+// MARK: - MapView
 
-struct ExploreView: View {
+struct MapView: View {
     let focusedBuilding: Building?
     let initialQuery: String?
 
@@ -285,13 +285,13 @@ struct ExploreView: View {
         ZStack(alignment: .top) {
             mapLayerView
 
-            // Top gradient banner
+            // Top gradient banner — subtle scrim for search-bar legibility on map-as-home
             VStack(spacing: 0) {
                 LinearGradient(
-                    colors: [Color(.systemBackground).opacity(0.72), .clear],
+                    colors: [Color(.systemBackground).opacity(0.28), .clear],
                     startPoint: .top, endPoint: .bottom
                 )
-                .frame(height: 160)
+                .frame(height: 120)
                 .allowsHitTesting(false)
                 Spacer()
             }
@@ -433,7 +433,7 @@ struct ExploreView: View {
     @ViewBuilder
     private var topBarView: some View {
         VStack(spacing: 0) {
-            // Row 1: search bar + dismiss
+            // Row 1: search bar
             HStack(spacing: 10) {
                 ExploreSearchBar(searchText: $searchText, onSearch: {
                     guard !searchText.isEmpty else {
@@ -471,8 +471,6 @@ struct ExploreView: View {
                     searchWarmedUp = true
                     Task { await SearchQueryInterpreter.warmUp() }
                 })
-                DismissButton()
-                    .accessibilityLabel("Close map")
             }
             .padding(.horizontal, 16).padding(.top, 52)
 
@@ -827,23 +825,7 @@ struct ExploreView: View {
                 maxLng: center.longitude + span.longitudeDelta / 2
             )
         } catch {
-            print("[ExploreView] Failed to load community posts: \(error)")
-        }
-    }
-}
-
-// MARK: - Dismiss Button
-
-private struct DismissButton: View {
-    @Environment(\.dismiss) private var dismiss
-    var body: some View {
-        Button { dismiss() } label: {
-            Image(systemName: "xmark")
-                .font(.appCalloutBold)
-                .foregroundStyle(.primary)
-                .frame(width: 44, height: 44)
-                .background(.regularMaterial, in: Circle())
-                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+            print("[MapView] Failed to load community posts: \(error)")
         }
     }
 }

@@ -187,12 +187,12 @@ struct WalkStartView: View {
                 loadProfile()
             }
             .sheet(isPresented: $showExplore) {
-                ExploreView()
+                MapView()
                     .environment(locationService)
                     .environment(appState)
             }
             .sheet(item: $showExploreWithBuilding) { building in
-                ExploreView(focusedBuilding: building)
+                MapView(focusedBuilding: building)
                     .environment(locationService)
                     .environment(appState)
             }
@@ -200,7 +200,7 @@ struct WalkStartView: View {
                 get: { exploreSearchQuery != nil },
                 set: { if !$0 { exploreSearchQuery = nil } }
             )) {
-                ExploreView(initialQuery: exploreSearchQuery)
+                MapView(initialQuery: exploreSearchQuery)
                     .environment(locationService)
                     .environment(appState)
             }

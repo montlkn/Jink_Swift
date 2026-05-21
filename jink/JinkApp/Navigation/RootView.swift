@@ -21,7 +21,7 @@ struct RootView: View {
                     .tabItem { Label("Scan", systemImage: "camera.viewfinder") }
                     .tag(Tab.scan)
 
-                ExploreView()
+                MapView()
                     .tabItem { Label("Map", systemImage: "map") }
                     .tag(Tab.map)
 

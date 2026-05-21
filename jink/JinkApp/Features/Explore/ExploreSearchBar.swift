@@ -44,7 +44,7 @@ struct ExploreSearchBar: View {
         }
         .onChange(of: localText) { _, newValue in
             // Only notify for predictions — do NOT update searchText binding
-            // This prevents the entire ExploreView from re-rendering on every keystroke
+            // This prevents the entire MapView from re-rendering on every keystroke
             onTextChange?(newValue)
         }
         .padding(.horizontal, 16)

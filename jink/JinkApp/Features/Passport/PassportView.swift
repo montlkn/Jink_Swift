@@ -94,7 +94,19 @@ struct PassportView: View {
                         .padding(.top, 16)
                     }
 
-                    // 1. Today — featured building (promoted above stats)
+                    // 1. Stats — quiet row, near the top under the orb
+                    PassportStatRow(
+                        scanCount: vm.scanCount,
+                        stampCount: vm.stampCount,
+                        listCount: vm.listCount,
+                        contributionCount: vm.contributions.count,
+                        conversationCount: vm.conversationCount,
+                        onScanTap: { showScannedBuildings = true },
+                        onContributionsTap: { showContributions = true }
+                    )
+                    .padding(.top, 16)
+
+                    // 2. Today — featured building
                     if let featured = vm.featuredBuilding {
                         DailyFeaturedCard(
                             building: featured,
@@ -103,7 +115,7 @@ struct PassportView: View {
                         .padding(.top, 24)
                     }
 
-                    // 2. Past jinks
+                    // 3. Past jinks
                     if !vm.walkSummaries.isEmpty {
                         VStack(spacing: 10) {
                             Text("PAST JINKS")
@@ -138,18 +150,6 @@ struct PassportView: View {
                                 .environment(appState)
                         }
                     }
-
-                    // 3. Stats — quiet row, demoted below content
-                    PassportStatRow(
-                        scanCount: vm.scanCount,
-                        stampCount: vm.stampCount,
-                        listCount: vm.listCount,
-                        contributionCount: vm.contributions.count,
-                        conversationCount: vm.conversationCount,
-                        onScanTap: { showScannedBuildings = true },
-                        onContributionsTap: { showContributions = true }
-                    )
-                    .padding(.top, 24)
 
                     Spacer(minLength: 16)
                 }
@@ -574,42 +574,40 @@ struct PassportStatRow: View {
     let onContributionsTap: () -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 28) {
-                Button(action: onScanTap) { statItem(value: "\(scanCount)", label: "Scans") }
-                    .buttonStyle(.plain)
-                NavigationLink(destination: SavedConversationsView()) {
-                    statItem(value: "\(conversationCount)", label: "Passages")
-                }
+        HStack(alignment: .top, spacing: 20) {
+            Button(action: onScanTap) { statItem(value: "\(scanCount)", label: "Scans") }
                 .buttonStyle(.plain)
-                Button(action: onContributionsTap) {
-                    statItem(value: "\(contributionCount)", label: "Contributions")
-                }
-                .buttonStyle(.plain)
-                NavigationLink(destination: StampsView()) {
-                    statItem(value: "\(stampCount)", label: "Stamps")
-                }
-                .buttonStyle(.plain)
-                NavigationLink(destination: ListsView()) {
-                    statItem(value: "\(listCount)", label: "Lists")
-                }
-                .buttonStyle(.plain)
+            NavigationLink(destination: SavedConversationsView()) {
+                statItem(value: "\(conversationCount)", label: "Passages")
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.vertical, 8)
+            .buttonStyle(.plain)
+            Button(action: onContributionsTap) {
+                statItem(value: "\(contributionCount)", label: "Contributions")
+            }
+            .buttonStyle(.plain)
+            NavigationLink(destination: StampsView()) {
+                statItem(value: "\(stampCount)", label: "Stamps")
+            }
+            .buttonStyle(.plain)
+            NavigationLink(destination: ListsView()) {
+                statItem(value: "\(listCount)", label: "Lists")
+            }
+            .buttonStyle(.plain)
         }
-        .contentMargins(.horizontal, 20, for: .scrollContent)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 20)
     }
 
     private func statItem(value: String, label: String) -> some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 2) {
             Text(value)
-                .font(.appTitle2.weight(.regular))
-                .foregroundStyle(.primary)
-            Text(label)
-                .font(.appMicro)
+                .font(.appHeadline.weight(.regular))
                 .foregroundStyle(.secondary)
-                .tracking(0.5)
+            Text(label.uppercased())
+                .font(.appMicro)
+                .foregroundStyle(.tertiary)
+                .tracking(0.8)
         }
     }
 }
