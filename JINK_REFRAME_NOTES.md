@@ -233,6 +233,15 @@ A specific resistance flag named in the conversation: **do not add an algorithmi
 - **Onboarding rewrite:** deferred to Phase 5 (voice pass)
 - **Branch:** `reframe/your-city` cut from `test/fix-building-issues` (commit `889ab89`). Master left stale for now; reconcile when reframe is ready to be the new main line.
 
+### Phase 3 scoping decisions (2026-05-20)
+
+- **Data scope:** ship Phase 3 against **landmarks only**. PLUTO bulk enrichment ruled out — most non-landmarked NYC is residential houses with no architectural signal worth surfacing. Non-landmark buildings can be added opportunistically over time (manual additions, user contributions, scans creating tags) but not as a bulk inference workstream.
+- **Constellation ranker:** **Grok-picks-from-pre-filtered-pool**. Two-stage:
+  1. **Local pre-filter + rank** — apply `MoodInterpreter.attributeWeights` to the landmark subset using attributes we already have: `style`, `year_built`, `mat_prim`, `building_type`, archetype scores, PLUTO floor/height. Produces a candidate pool of ~30 ranked buildings.
+  2. **Grok final pick** — given the candidate pool, user archetype, mood narrative prompt, and walking-time budget, Grok selects 5–7 for the constellation with a short rationale per pick (consumed by Kit's voice on the building card).
+- Why this shape: full local ranker can't capture mood nuance, full Grok per-city query is slow + expensive. The hybrid uses each tool where it's strong — structured data for cheap filtering, LLM for editorial selection.
+- Weight matrices: define provisional weights in `MoodInterpreter` against actual building-attribute keys (not the made-up tags I sketched earlier). Iterate from real data.
+
 ## 7. Monetization
 
 Three honest paths, ranked by brand alignment:
@@ -333,10 +342,153 @@ With ~50K MAU + handful of institutional contracts + decent print conversion, $2
 
 - **What Jink is:** Your city, with the noise removed.
 - **What the map does:** Strategic at distance, tactical up close — the user toggles register by pinching.
-- **What the orb is:** An anti-algorithmic flaneur with deep lore, opinions, and memory — not an assistant.
+- **What the orb is:** An anti-algorithmic flaneur with deep lore, opinions, and memory — not an assistant. Named **Kit**.
 - **What the Passport is:** Your accumulated fragments — a Benjaminian Arcades Project for NYC.
-- **What walks became:** Drifts. Invoked from the orb. Mood-led. No XP, no commitment framing.
+- **What walks became:** Jinks (kept the app's proprietary verb; "drift" stays internal-theory only). Invoked from the orb. Mood-led. No XP, no commitment framing.
 - **What we removed:** XP, achievements, the walk tab, the gamification register.
 - **What we kept:** Stamps (reframed), scans, the time dial (stripped), the quiz, the existing semantic search.
-- **What we added:** Map-as-home, orb on map, drift mode (lean), conversation promotion, register-shifting zoom, one-threshold weirding, orb memory, the tagline, the orb's voice rules.
+- **What we added:** Map-as-home, orb on map, jink mode (lean), conversation promotion, register-shifting zoom, one-threshold weirding, orb memory, the tagline, the orb's voice rules.
 - **What's deferred:** Constellation lines, multi-tier weirding, literal collage distortion, Koolhaas section view, subscription, print products.
+
+---
+
+## 11. Implementation log — what's actually shipped on `reframe/your-city`
+
+This section is the ground truth for resuming work in a fresh session. The conceptual sections above describe intent; this section describes the code as it stands.
+
+### Branch
+- **Working branch:** `reframe/your-city`
+- **Cut from:** `test/fix-building-issues` at commit `889ab89`
+- **Master:** left stale on origin (untouched); reconcile when reframe ships
+- **Latest commit:** `ec565bc` (Phase 3.3 — Kit text bubble + orb-row alignment)
+
+### Commits in order
+
+```
+1560638 Phase 1.1  Map-first tab restructure
+aac0524 Phase 1.2  Strip XP capsule + tier colors from time dial
+df292f1 Phase 1.3  Passport reorder + strip achievements
+16faeaa Phase 1.4  Stamps reframe + XP strip + jink vocabulary lock
+0afd4e6 Phase 1.5  Rename ExploreView -> MapView + map UI fixes
+09ab50b Phase 1.6  Strip XP infra from Passport + search bar overhaul
+1594fa2 Phase 2.1  Kit orb on map + jink mood sheet + MoodInterpreter
+0be506a Phase 2.2  Animated orb + mood plumbing + pre-personalization nudge
+c5a0e86 Phase 2.3  Float Kit orb as top-level overlay
+5ff54ee Phase 2.4  Zoom-gated UI — clean city zoom + orb anchored
+099e31d Phase 2.5  Orb gating + black overlay + position polish
+dd1a8a5 Phase 2.6  Simplify jink-start view to focused entry
+64b58d6 Phase 2.6.1 Tighten WalkStartView vertical layout
+34e4fdb Phase 3.1  KitCanonService + kit_canon_near RPC
+d5af97f Phase 3.2  Three-tier visual treatment + register interpolation
+56b846d Phase 3.2.1 Fix: scans hit main client (was wrongly buildingsClient)
+ec565bc Phase 3.3  Kit text bubble + orb-row alignment
+```
+
+### What's visible in the app right now
+
+**Tab bar (RootView):** Scan / Map / Passport, defaults to Map. Walk tab removed; WalkStartView remains as the jink-start screen invoked from Kit's mood pick.
+
+**Map (`Features/Explore/MapView.swift`, was ExploreView):**
+- Top: pill-shaped search bar with rotating semantic-hint placeholders ("art deco bars near you" etc.)
+- Bottom-right: animated Kit orb (`ArchetypeOrb` at size 56 in a `KitOrbBadge` wrapper). Bottom padding 30pt aligns the orb visible-center with the utility row's button-center line.
+- Bottom row at block zoom: layers button, location button, contribute button (when community posts layer active)
+- Bottom row at city zoom: hidden — strategic register shows only orb + search
+- **Three-tier rendering at city zoom** (the substantive Phase 3 work):
+  - Kit picks (top ~30 by jink_score within 4km, optionally archetype-weighted): full colored callout with label
+  - Ghosts (top ~30 by fame, minus picks): small 6pt grey dot, no label, fades out as you zoom in
+  - Default landmarks: small 7pt archetype-tinted dot, opacity grows as you zoom in
+- `registerStrength`: continuous 1.0 (city) → 0.0 (block) across span `0.02` → `0.005`, cross-fades all three tiers
+- **Kit canon refresh:** triggered on `.task` first load and on every map camera-end pan, debounced against `kitCanonCenter` so it only re-queries when user has moved > 500m
+- **Kit bubble**: ephemeral text bubble above the orb (`KitBubble` view inside `KitOrbBadge.swift`). Triggers:
+  - First launch: "Try one of these. We'll get sharper." (6s)
+  - First zoom into block region: "The archive's here if you want it." (5s)
+  - Idle pan: 25% chance per pan-end, throttled to one bubble per 45s. Pulls from 8 provisional one-liners.
+  - All copy provisional; Phase 5 voice pass.
+
+**Kit orb tap behavior:**
+- If `appState.aestheticProfile == nil` → `KitNudgeSheet` ("I don't know you yet. Take the quiz or pick a mood anyway.")
+- Otherwise → `JinkMoodSheet` (Curious / Restless / Contemplative)
+- Mood selected → fullScreenCover `WalkStartView(seededMood: mood)`
+
+**Jink-start view (`WalkStartView.swift`):**
+- Header: X dismiss button only (search bar + map button stripped)
+- Mood chip shows when arrived from Kit orb
+- Kit-voiced time caption ("a quick look around" / "a real walk" / etc.) — placeholder copy
+- Time dial + arc + central ArchetypeOrb to start the jink
+
+**Passport (`PassportView.swift`):**
+- Header: passport number + "Passport" title + streak indicator only (tier/XP infra removed)
+- Section order: orb → quiet stat row (Scans / Passages / Contributions / Stamps / Lists) → featured building → past jinks
+- "Passages" renames Conversations (Benjaminian)
+- Achievements unhooked from UI (data persists in viewmodel)
+- All XP language removed from walk surfaces ("Jink complete" replaces "+X XP")
+- Stamps reframed: "claim" replaces "earn" throughout
+
+### Data layer
+
+**`KitCanonService` (Phase 3.1):**
+- Calls Postgres RPC `kit_canon_near(in_lat, in_lng, in_radius_meters, in_limit, in_user_vector, in_archetype_weight)`
+- Returns `CanonResult { buildings: [Building], picks: Set<BIN>, ghosts: Set<BIN> }`
+- Installed at `supabase/buildings_kit_canon.sql`, deployed to buildings Supabase project
+- Function computes: `merit*1.0 + surprise*0.4 - search_interest*0.5` as base score, optionally adds `archetype_weight * (1 - cosine_distance) * 50` when `in_user_vector` is passed
+- Picks = top 30 by composite, Ghosts = top 30 by `search_interest + pageview` excluding picks
+
+**`MoodInterpreter` (in `KitOrbBadge.swift`):**
+- Maps `JinkMood` → `MoodBias { narrativePrompt, attributeWeights, keywordHint }`
+- Three moods locked: `.curious / .restless / .contemplative`
+- **Not yet consumed** — the bias struct exists, the constellation ranker doesn't call it yet. Phase 3.4 work.
+
+**Building model (`Models/Building.swift`):**
+- Added public memberwise init so `KitCanonService` can construct from `CanonRow`
+- `AestheticProfile.normalizedVector` exposes 9-dim score order matching the buildings DB `aesthetic_vector` column
+
+### Critical bug fixed in 3.2.1
+`BuildingCacheService.fetchRawScans` was wrongly hitting `buildingsClient`. Scans live on the main client. One-line fix.
+
+### What's actually broken / open
+
+- **Block-zoom pin chaos** known issue — colored callout labels overlap at high density. Deferred. Needs cluster + label rendering rework.
+- **Idle bubble copy** is provisional; Phase 5 voice pass should rewrite + ideally swap to Grok-generated area-specific commentary
+- **Mood not yet biasing the constellation algorithmically** — `WalkViewModel.seededMood` is plumbed but unused downstream. Phase 3.4.
+- **Time budget doesn't drive constellation count** — the time dial is decorative for now
+- **`PassportContent` may show stale featured building** — daily cache key may not invalidate on date change; investigate if reported
+- **WalkSearchBar.swift** is now orphan code (deleted from WalkStartView's surface but file still present)
+
+### Phase 3 not yet done (carry forward)
+
+- **3.4 — Mood biasing the constellation.** Update `kit_canon_near` SQL to accept a `mood_bias` jsonb parameter that injects mood-keyed column weights server-side. The MapView call passes `MoodInterpreter.bias(for: activeMood).attributeWeights`. Currently moods affect nothing downstream of the WalkStartView mood chip.
+- **3.5 — Time-budget-aware jink picks.** Once the user starts a jink, run a separate `kit_jink_constellation_near` RPC that returns N buildings sized to walking-time budget (5 for 20min, ~8 for 40min, ~12 for 60min), respecting mood bias. WalkViewModel consumes the result as `buildings: [BuildingStop]` for nav.
+- **3.6 — Grok-generated dwell bubble.** Replace static idle-bubble lines with a Grok call against `(visible region center, user archetype, visible picks)`. Cache per coord-grid-cell. Adds LLM cost; ship after the static version proves it's used.
+- **3.7 — Block-zoom polish.** Flatten callout pills to dot+caption at block zoom with collision avoidance. Separate engineering chunk from the strategic register.
+
+### Data signals confirmed (2026-05-20)
+- `buildings_full_merge_scanning` has ~35k landmarks
+- Population near-100% on: contextual_surprise_norm, pedestrian_activity_norm, neighbor_count_r300, recognition_norm, architectural_merit_norm, num_floors, height, style_family, era, complex_primary, is_iconic, final_score, aesthetic_vector
+- `pageview_score` is 0 across the board — unusable signal
+- `recognition_norm` is uniform 50 for landmark subset — useless as differentiator
+- `search_interest_score` varies (0–1) — works as fame penalty
+- The jink_score query produces a strong Kit canon. Top-30 by `(merit + 0.4*surprise - 0.5*search_interest)` returns Architects' NYC (Jefferson Market Courthouse, Saul Birns Building, Asser Levy Public Baths, Bowling Green Offices, National Arts Club, Stewart & Company, Colony Club, etc.) without manual curation.
+
+### Open data questions
+
+- ~10 rows in jink_score top-30 have `null` building_name — data quality issue. Currently filtered with `building_name != 'null'`. Worth a backfill pass eventually.
+- Mood-bias column weights for the SQL function still need to be authored. Phase 3.4 prerequisite.
+
+### Decisions locked in this round (everything above section 6.5)
+
+All resolved decisions including: orb name Kit, monetization (free launch + later editorial sub + institutional B2B), pre-personalization blend, quiz retakeable, conversation pull-quotes generated on save, three-stage weirding pulled forward, soft collage as tonal warping (not geometric distortion), file rename ExploreView→MapView completed, branch from test/fix-building-issues. See section 6.5 for the full list.
+
+### Strategic / tactical register — confirmed model
+
+- City zoom (span > 0.02): Augé-purified, archetype-weighted lens. All landmarks rendered, three-tier emphasis. Strategic register. Kit picks dominant.
+- Block zoom (span < 0.005): full archive returns. Tactical register. All labels, layer toggles, archetype legend.
+- Transition band (0.02 → 0.005): smooth interpolation via `registerStrength`. All three rendering tiers cross-fade continuously.
+- Kit voice triggers across the threshold one-time.
+
+### Open scoping note for the next session
+
+The Kit canon ranking is now landing well visually but two design conversations are still pending:
+1. **The block-zoom UI mess** — current cluster pins + colored labels need an editorial rendering pass. This was deferred from Phase 2.4 onwards but will surface again the moment you zoom in.
+2. **Mood-into-algorithm wiring** — the three-stage register works but moods are visually shown and have zero algorithmic effect. The user picks a mood and the constellation doesn't change. This is the most user-facing Phase 3.4 gap.
+
+If resuming in a new chat, start with: "we're on `reframe/your-city` at commit `ec565bc`, Phase 3.1–3.3 shipped, see section 11 of JINK_REFRAME_NOTES.md for full context."
