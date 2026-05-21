@@ -66,6 +66,15 @@ struct MapView: View {
     @State private var kitCanonCenter: CLLocationCoordinate2D? = nil  // last fetch center
     private let kitCanonRefreshMeters: Double = 500  // refresh threshold
 
+    // Kit bubble state — ephemeral editorial line floating above the orb.
+    // Cleared after a short window. Triggered by first-launch + random
+    // dwell + zoom-threshold cross. Not on every map gesture.
+    @State private var kitBubbleText: String? = nil
+    @State private var kitBubbleClearTask: Task<Void, Never>? = nil
+    @State private var kitHasGreeted = false
+    @State private var kitHasCrossedThreshold = false
+    @State private var lastBubbleTime: Date = .distantPast
+
     @MapContentBuilder
     private var mapAnnotations: some MapContent {
         UserAnnotation()
@@ -323,6 +332,12 @@ struct MapView: View {
                 await loadCommunityPosts()
                 await loadKitCanon(near: coord)
                 recomputeMapItems()
+                // First-launch greeting from Kit. Locked copy.
+                if !kitHasGreeted {
+                    kitHasGreeted = true
+                    try? await Task.sleep(nanoseconds: 700_000_000)  // let map settle
+                    showKitBubble("Try one of these. We'll get sharper.", duration: 6.0)
+                }
                 if let building = focusedBuilding {
                     vm.selectedBuilding = building
                     if let lat = building.latitude, let lng = building.longitude {
@@ -384,16 +399,14 @@ struct MapView: View {
             }
 
         }
-        // Kit orb — anchored to the screen via overlay(alignment:) so it
-        // sits above the bottom utility row regardless of how tall that row
-        // becomes when the layers panel is expanded. The .ignoresSafeArea
-        // false default means trailing/bottom offsets are measured from the
-        // safe-area edge (above the tab bar), which is what we want.
-        // Kit orb — floating overlay anchored to the bottom-trailing corner
-        // of the map view's safe area (above the tab bar). zIndex keeps it
-        // above the layers panel even when expanded. Padding measured from
-        // safe-area edges, so the orb sits in the corner regardless of how
-        // tall the bottom utility row becomes.
+        // Kit orb — floating overlay anchored to the bottom-trailing corner.
+        // Bottom padding aligns the orb's visible center with the bottom
+        // utility row's button centers at block zoom. The orb's internal
+        // frame is size + 24 = 80pt; visible center sits ~40pt from frame
+        // edge, so a bottom inset of 14pt puts the orb center at ~54pt
+        // from the safe-area edge — matching the 44pt utility buttons
+        // sitting at .padding(.bottom, 48) + 22pt half-height = 70pt.
+        // Tweak by feel.
         .overlay(alignment: .bottomTrailing) {
             KitOrbBadge(
                 aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
@@ -403,8 +416,11 @@ struct MapView: View {
                     } else {
                         showJinkMoodSheet = true
                     }
-                }
+                },
+                bubbleText: kitBubbleText
             )
+            .padding(.trailing, 8)
+            .padding(.bottom, 30)
             .zIndex(99)
         }
         // Fires simultaneously with map gestures — dismisses keyboard on any tap or pan
@@ -435,6 +451,14 @@ struct MapView: View {
             if vm.showWikipedia || vm.showLoreEvents || vm.showPlaques || vm.showResidentAdvisor {
                 Task { await vm.loadLoreItems(near: context.region.center) }
             }
+            // First time the user pinches into the tactical register, Kit
+            // mentions the archive is here. One-time, locked copy.
+            if !kitHasCrossedThreshold && context.region.span.latitudeDelta < 0.012 {
+                kitHasCrossedThreshold = true
+                showKitBubble("The archive's here if you want it.", duration: 5.0)
+            }
+            // Occasional idle commentary as the user pans around.
+            maybeShowIdleBubble()
         }
         .simultaneousGesture(TapGesture().onEnded {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -913,6 +937,43 @@ struct MapView: View {
         let drifted = current.distance(from: loaded) > 300
         if drifted && !showSearchHere { withAnimation { showSearchHere = true } }
         else if !drifted && showSearchHere { withAnimation { showSearchHere = false } }
+    }
+
+    /// Display a Kit bubble for ~5s, then clear. Calls cancel any pending
+    /// clear task so back-to-back bubbles don't dismiss each other early.
+    /// Provisional copy throughout — final voice pass in Phase 5.
+    private func showKitBubble(_ text: String, duration: TimeInterval = 5.0) {
+        kitBubbleClearTask?.cancel()
+        kitBubbleText = text
+        lastBubbleTime = Date()
+        kitBubbleClearTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            kitBubbleText = nil
+        }
+    }
+
+    /// Random idle bubble — only fires if enough time has passed since the
+    /// last bubble + with a low probability per call site. Keeps Kit's
+    /// commentary ephemeral and surprising rather than constant.
+    private func maybeShowIdleBubble() {
+        // Throttle: never more than one bubble per 45s.
+        guard Date().timeIntervalSince(lastBubbleTime) > 45 else { return }
+        // ~25% chance per eligible trigger.
+        guard Double.random(in: 0..<1) < 0.25 else { return }
+        // Provisional Kit-voiced one-liners. Phase 5 will rewrite + add Grok
+        // generation against the visible area.
+        let lines = [
+            "There's a Beaux-Arts banking hall worth a detour from here.",
+            "The cornices on this block are why I keep coming back.",
+            "Mostly chains here. Don't let them steal the view.",
+            "Look up. The good stuff is two floors above the awnings.",
+            "Two blocks east — a courtyard nobody photographs.",
+            "I'd avoid this strip. Try one street over.",
+            "Cast iron, if you stand on the south side of the street.",
+            "Quieter than it looks on paper."
+        ]
+        showKitBubble(lines.randomElement() ?? lines[0])
     }
 
     /// Fetch Kit's canon picks + ghosts near a coordinate. Cached on

@@ -7,6 +7,9 @@ import SwiftUI
 struct KitOrbBadge: View {
     let aesthetic: AestheticProfile
     let action: () -> Void
+    /// Optional bubble text that floats above the orb. Nil = no bubble.
+    /// Caller controls when the bubble appears and clears.
+    var bubbleText: String? = nil
 
     // ArchetypeOrb has an internal frame of (size + 80) for its outer glow
     // layers. When anchored to a corner, that buffer pushes the visible orb
@@ -16,9 +19,47 @@ struct KitOrbBadge: View {
     private let orbSize: CGFloat = 56
 
     var body: some View {
-        ArchetypeOrb(aesthetic: aesthetic, size: orbSize, tapAction: action)
-            .frame(width: orbSize + 24, height: orbSize + 24)
-            .accessibilityLabel("Kit — start a jink")
+        ZStack(alignment: .bottomTrailing) {
+            // Bubble floats above + to the left of the orb. Anchored so the
+            // bubble grows up-and-left without shifting the orb position.
+            if let text = bubbleText, !text.isEmpty {
+                KitBubble(text: text)
+                    .offset(x: -16, y: -(orbSize + 18))
+                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottomTrailing)))
+            }
+
+            ArchetypeOrb(aesthetic: aesthetic, size: orbSize, tapAction: action)
+                .frame(width: orbSize + 24, height: orbSize + 24)
+                .accessibilityLabel("Kit — start a jink")
+        }
+        .animation(.easeOut(duration: 0.35), value: bubbleText)
+    }
+}
+
+// MARK: - Kit Bubble
+// Speech-bubble surface for Kit's editorial commentary. Appears ephemerally
+// above the orb. Hand-set kerning + serif italic gives a quieter, more
+// editorial register than a system tooltip.
+
+private struct KitBubble: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.appCallout.italic())
+            .foregroundStyle(.primary)
+            .multilineTextAlignment(.trailing)
+            .lineSpacing(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 220, alignment: .trailing)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+            )
+            .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
     }
 }
 
