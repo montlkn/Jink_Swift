@@ -313,16 +313,10 @@ struct MapView: View {
         ZStack(alignment: .top) {
             mapLayerView
 
-            // Top gradient banner — subtle scrim for search-bar legibility on map-as-home
-            VStack(spacing: 0) {
-                LinearGradient(
-                    colors: [Color(.systemBackground).opacity(0.28), .clear],
-                    startPoint: .top, endPoint: .bottom
-                )
-                .frame(height: 120)
-                .allowsHitTesting(false)
-                Spacer()
-            }
+            // Top scrim removed — the search bar's own material backing
+            // provides sufficient legibility against the map. The previous
+            // gradient was reading as a black/grey overlay band at the top
+            // of the screen in dark or auto color mode.
 
             VStack(spacing: 0) {
                 topBarView
@@ -373,8 +367,6 @@ struct MapView: View {
                     }
                 }
             )
-            .padding(.trailing, 8)
-            .padding(.bottom, 8)
             .zIndex(99)
         }
         // Fires simultaneously with map gestures — dismisses keyboard on any tap or pan
@@ -529,7 +521,7 @@ struct MapView: View {
                     Task { await SearchQueryInterpreter.warmUp() }
                 })
             }
-            .padding(.horizontal, 16).padding(.top, 52)
+            .padding(.horizontal, 16).padding(.top, 8)
 
             if liveSearchText.isEmpty {
                 Text("Drop a pin and ask anything")
@@ -821,9 +813,9 @@ struct MapView: View {
                     .transition(.scale.combined(with: .opacity))
                 }
 
-                Spacer()
-
-                // Location button — restored to bottom-right of the utility row
+                // Location button — kept on the LEFT side so it doesn't
+                // collide with the bottom-right Kit orb anchor. Sits next to
+                // the layers button.
                 Button {
                     let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
                     withAnimation { region.center = coord }
@@ -835,6 +827,8 @@ struct MapView: View {
                         .background(.regularMaterial, in: Circle())
                         .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
                 }
+
+                Spacer()
             }
         }
         .padding(.horizontal, 16)

@@ -8,13 +8,16 @@ struct KitOrbBadge: View {
     let aesthetic: AestheticProfile
     let action: () -> Void
 
+    // ArchetypeOrb has an internal frame of (size + 80) for its outer glow
+    // layers. When anchored to a corner, that buffer pushes the visible orb
+    // center too far from the edge. Constrain the badge to a tighter frame
+    // (size + 24) so the orb sits closer to the corner while still letting
+    // some glow bleed.
+    private let orbSize: CGFloat = 56
+
     var body: some View {
-        // Use ArchetypeOrb's own tap action so the squish + haptic + breathing
-        // animations fire. Don't wrap in a Button or apply a material backing —
-        // both were killing the orb's visual life. The glow layers self-establish
-        // presence on the map; we just let them bleed naturally beyond the
-        // 56pt orb (no .clipShape, no .frame that crops).
-        ArchetypeOrb(aesthetic: aesthetic, size: 56, tapAction: action)
+        ArchetypeOrb(aesthetic: aesthetic, size: orbSize, tapAction: action)
+            .frame(width: orbSize + 24, height: orbSize + 24)
             .accessibilityLabel("Kit — start a jink")
     }
 }

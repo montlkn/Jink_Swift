@@ -45,10 +45,18 @@ final class AppState {
                 case .signedOut:
                     self.currentUser = nil
                     self.isLoggedIn = false
+                    self.aestheticProfile = nil
                     PostHogService.shared.reset()
                 default:
                     break
                 }
+            }
+            // Whenever the auth state changes to a logged-in user, refresh
+            // the aesthetic profile so downstream UI (Kit orb gating, archetype
+            // ranking) has accurate state on app launch and not just after
+            // a scan or quiz event.
+            if isLoggedIn && currentUser != nil {
+                await refreshAestheticProfile()
             }
         }
     }
