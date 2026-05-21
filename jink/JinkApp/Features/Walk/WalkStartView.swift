@@ -64,30 +64,31 @@ struct WalkStartView: View {
                         .accessibilityLabel("Cancel jink")
                     }
                     .padding(.horizontal, 24)
-                    .padding(.top, 16)
-
-                    Spacer()
+                    .padding(.top, 8)
 
                     // Seeded mood chip (when arriving from Kit orb)
-                        if let mood = seededMood {
-                            Text(mood.label.lowercased())
-                                .font(.appMonospacedCaption(size: 11, weight: .bold))
-                                .foregroundStyle(AppColors.accent)
-                                .tracking(1)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
-                                .background(AppColors.accent.opacity(0.12), in: Capsule())
-                                .overlay(Capsule().stroke(AppColors.accent.opacity(0.3), lineWidth: 0.5))
-                                .padding(.bottom, 6)
-                        }
+                    if let mood = seededMood {
+                        Text(mood.label.lowercased())
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            .foregroundStyle(AppColors.accent)
+                            .tracking(1)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(AppColors.accent.opacity(0.12), in: Capsule())
+                            .overlay(Capsule().stroke(AppColors.accent.opacity(0.3), lineWidth: 0.5))
+                            .padding(.top, 24)
+                            .padding(.bottom, 6)
+                    } else {
+                        Spacer().frame(height: 24)
+                    }
 
-                        // Kit caption above the number counter
-                        Text(jinkCaption)
-                            .font(.appFootnoteBold)
-                            .foregroundStyle(.secondary)
-                            .contentTransition(.opacity)
-                            .animation(.easeOut(duration: 0.18), value: jinkCaption)
-                            .padding(.bottom, 8)
+                    // Kit caption above the number counter
+                    Text(jinkCaption)
+                        .font(.appFootnoteBold)
+                        .foregroundStyle(.secondary)
+                        .contentTransition(.opacity)
+                        .animation(.easeOut(duration: 0.18), value: jinkCaption)
+                        .padding(.bottom, 8)
 
                         // ── Time row: − number + ──
                         HStack(alignment: .center, spacing: 0) {
@@ -159,7 +160,7 @@ struct WalkStartView: View {
                             }
                         }
 
-                        Spacer()
+                    Spacer()
 
                     // ── NEW/ALL toggle pinned near bottom tab ──
                     NewAllToggle(includeVisited: $includeVisited)
