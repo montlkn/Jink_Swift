@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import CoreLocation
 
 struct ScanAPIRequest: Encodable, Sendable {
     let lat: Double
@@ -229,14 +230,14 @@ final class ScanAPIService {
         return URL(string: "https://nyc-scanning.onrender.com")!
     }
 
-    func scan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil, tapDepthM: Float? = nil, nearestPOI: String? = nil, gpsSource: String? = nil, ocrHints: [String] = [], tapRay: ARScanController.TapRay? = nil) async throws -> ScanAPIResponse {
+    func scan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil, tapDepthM: Float? = nil, nearestPOI: String? = nil, gpsSource: String? = nil, ocrHints: [String] = [], tapRay: ARScanController.TapRay? = nil, ocrPOIMatch: ScanPOIService.OCRPOIMatch? = nil) async throws -> ScanAPIResponse {
         let delays = [1.0, 2.0, 4.0]
         var attempt = 0
         var lastError: Error?
 
         while attempt < delays.count + 1 {
             do {
-                return try await performScan(image: image, lat: lat, lng: lng, bearing: bearing, pitch: pitch, gpsAccuracy: gpsAccuracy, headingAccuracy: headingAccuracy, userId: userId, isUltraWide: isUltraWide, tapPoint: tapPoint, tapMask: tapMask, tapDepthM: tapDepthM, nearestPOI: nearestPOI, gpsSource: gpsSource, ocrHints: ocrHints, tapRay: tapRay)
+                return try await performScan(image: image, lat: lat, lng: lng, bearing: bearing, pitch: pitch, gpsAccuracy: gpsAccuracy, headingAccuracy: headingAccuracy, userId: userId, isUltraWide: isUltraWide, tapPoint: tapPoint, tapMask: tapMask, tapDepthM: tapDepthM, nearestPOI: nearestPOI, gpsSource: gpsSource, ocrHints: ocrHints, tapRay: tapRay, ocrPOIMatch: ocrPOIMatch)
             } catch {
                 lastError = error
                 if attempt < delays.count {
@@ -277,7 +278,7 @@ final class ScanAPIService {
         }
     }
 
-    private func performScan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil, tapDepthM: Float? = nil, nearestPOI: String? = nil, gpsSource: String? = nil, ocrHints: [String] = [], tapRay: ARScanController.TapRay? = nil) async throws -> ScanAPIResponse {
+    private func performScan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil, tapDepthM: Float? = nil, nearestPOI: String? = nil, gpsSource: String? = nil, ocrHints: [String] = [], tapRay: ARScanController.TapRay? = nil, ocrPOIMatch: ScanPOIService.OCRPOIMatch? = nil) async throws -> ScanAPIResponse {
         var baseString = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         // If the base URL already ends in /api/scan, don't append it again
         if baseString.hasSuffix("/api/scan") {
@@ -365,6 +366,14 @@ final class ScanAPIService {
             appendField("tap_ray_hit_lat", String(format: "%.7f", r.hitLat))
             appendField("tap_ray_hit_lng", String(format: "%.7f", r.hitLng))
             appendField("tap_ray_distance_m", String(format: "%.2f", r.distanceM))
+        }
+        if let poi = ocrPOIMatch {
+            // Tenant POI lookup: iOS resolved an OCR phrase against
+            // MapKit and got a real lat/lng. Backend runs ST_Contains
+            // against building_footprints to find the host building.
+            appendField("ocr_poi_name", poi.name)
+            appendField("ocr_poi_lat", String(format: "%.7f", poi.coordinate.latitude))
+            appendField("ocr_poi_lng", String(format: "%.7f", poi.coordinate.longitude))
         }
 
         body.append("--\(boundary)--\r\n".data(using: .utf8)!)

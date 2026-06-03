@@ -164,6 +164,7 @@
 		LL001008AA001008AA001008 /* LoreEventSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001008BB001008BB001008 /* LoreEventSheet.swift */; };
 		PH001001PH001001PH001001 /* PostHogService.swift in Sources */ = {isa = PBXBuildFile; fileRef = PH001002PH001002PH001002 /* PostHogService.swift */; };
 		OCR001001OCR001001OC /* ScanOCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = OCR001002OCR001002OC /* ScanOCRService.swift */; };
+		POI001001POI001001PO /* ScanPOIService.swift in Sources */ = {isa = PBXBuildFile; fileRef = POI001002POI001002PO /* ScanPOIService.swift */; };
 		RA001001AA001001AA001001 /* RAService.swift in Sources */ = {isa = PBXBuildFile; fileRef = RA001001BB001001BB001001 /* RAService.swift */; };
 		RA002001AA002001AA002001 /* RAEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = RA002001BB002001BB002001 /* RAEvent.swift */; };
 		RA003001AA003001AA003001 /* RAEventPin.swift in Sources */ = {isa = PBXBuildFile; fileRef = RA003001BB003001BB003001 /* RAEventPin.swift */; };
@@ -396,6 +397,7 @@
 		LL001008BB001008BB001008 /* LoreEventSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEventSheet.swift; sourceTree = "<group>"; };
 		PH001002PH001002PH001002 /* PostHogService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostHogService.swift; sourceTree = "<group>"; };
 		OCR001002OCR001002OC /* ScanOCRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanOCRService.swift; sourceTree = "<group>"; };
+		POI001002POI001002PO /* ScanPOIService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanPOIService.swift; sourceTree = "<group>"; };
 		RA001001BB001001BB001001 /* RAService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RAService.swift; sourceTree = "<group>"; };
 		RA002001BB002001BB002001 /* RAEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RAEvent.swift; sourceTree = "<group>"; };
 		RA003001BB003001BB003001 /* RAEventPin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RAEventPin.swift; sourceTree = "<group>"; };
@@ -683,6 +685,7 @@
 				BB001001CC001001CC001001 /* JourneyArcService.swift */,
 				PH001002PH001002PH001002 /* PostHogService.swift */,
 				OCR001002OCR001002OC /* ScanOCRService.swift */,
+				POI001002POI001002PO /* ScanPOIService.swift */,
 				AA001003BB001003BB001003 /* ListStorageService.swift */,
 				AA001004BB001004BB001004 /* ListingsService.swift */,
 				AE398129521FE1E061166289 /* GPSGridCacheService.swift */,
@@ -988,6 +991,7 @@
 				5592A82D2F4D4ADF006AD44E /* SupabaseService.swift in Sources */,
 				PH001001PH001001PH001001 /* PostHogService.swift in Sources */,
 				OCR001001OCR001001OC /* ScanOCRService.swift in Sources */,
+				POI001001POI001001PO /* ScanPOIService.swift in Sources */,
 				5592A82E2F4D4ADF006AD44E /* PassportView.swift in Sources */,
 				FL001001FL001001FL001001 /* FeaturedLandmarkView.swift in Sources */,
 				5592A82F2F4D4ADF006AD44E /* AppState.swift in Sources */,

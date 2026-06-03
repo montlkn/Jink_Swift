@@ -164,6 +164,18 @@ final class ScanViewModel {
             print("[ScanViewModel] OCR extracted \(ocrHints.count) string(s): \(ocrHints.prefix(8))")
         }
 
+        // Tenant POI lookup: feed OCR phrases through MapKit. When a
+        // multi-word phrase resolves to exactly one POI within 40m, we
+        // know which tenant the user is pointing at — backend then finds
+        // the building whose footprint contains that pin. 1s hard deadline.
+        let ocrPOIMatch: ScanPOIService.OCRPOIMatch? = await ScanPOIService.matchOCRTenants(
+            ocrHints: ocrHints,
+            near: location
+        )
+        if let m = ocrPOIMatch {
+            print("[ScanViewModel] OCR-POI match: \(m.name) at \(m.distanceFromUserM.rounded())m")
+        }
+
         // Phase 13 — tap-to-pick: prefer the pre-computed mask from the AR
         // segmentation overlay (instant). Fall back to shutter-time Vision
         // with a 1.5s budget for the AVFoundation path.
@@ -201,7 +213,8 @@ final class ScanViewModel {
                 nearestPOI: nearestPOI,
                 gpsSource: poseSource,
                 ocrHints: ocrHints,
-                tapRay: tapRay
+                tapRay: tapRay,
+                ocrPOIMatch: ocrPOIMatch
             )
 
             immersiveTask.cancel()
@@ -276,7 +289,9 @@ final class ScanViewModel {
                     // building selection — present when ARKit was .localized
                     // at shutter and the raycast hit something.
                     "tap_ray_sent": tapRay != nil,
-                    "tap_ray_distance_m": tapRay?.distanceM as Any
+                    "tap_ray_distance_m": tapRay?.distanceM as Any,
+                    "ocr_poi_sent": ocrPOIMatch != nil,
+                    "ocr_poi_name": ocrPOIMatch?.name as Any
                 ])
                 self.scanResult = result
                 self.scanPerception = result.perception
