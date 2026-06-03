@@ -223,8 +223,10 @@ final class ScanAPIService {
     private init() {}
 
     private var apiURL: URL {
-        // Force the correct production URL to fix the "hostname not found" error
-        return URL(string: "https://lucienmount--nyc-scan-api-fastapi-app.modal.run")!
+        // Render-hosted FastAPI. Modal was retired 2026-06-03; if scan
+        // requests start returning 404s again, check the Render dashboard
+        // for a service rename before assuming the backend is dead.
+        return URL(string: "https://nyc-scanning.onrender.com")!
     }
 
     func scan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil, tapDepthM: Float? = nil, nearestPOI: String? = nil, gpsSource: String? = nil, ocrHints: [String] = [], tapRay: ARScanController.TapRay? = nil) async throws -> ScanAPIResponse {
