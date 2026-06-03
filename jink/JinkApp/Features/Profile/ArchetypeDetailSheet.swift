@@ -9,152 +9,176 @@ struct ArchetypeDetailSheet: View {
     @State private var loadingBio = false
 
     var body: some View {
-        VStack(spacing: 12) {
-            Divider()
+        VStack(spacing: 0) {
+
+            // ── HEADER ──────────────────────────────────────────
+            VStack(spacing: 0) {
+                Divider()
+                HStack(alignment: .bottom) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(info.tagline.uppercased())
+                            .font(.appCaptionBold)
+                            .foregroundStyle(.secondary)
+                            .kerning(2)
+                        Text(info.name.uppercased())
+                            .font(.system(size: 30, weight: .black))
+                            .tracking(-0.5)
+                    }
+                    Spacer()
+                    Text(String(format: "%.0f%%", info.score * 100))
+                        .font(.system(size: 42, weight: .black, design: .monospaced))
+                        .foregroundStyle(info.color)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                Divider()
+            }
 
             ScrollView {
                 VStack(spacing: 0) {
-                    VStack(spacing: 24) {
-                        // Hero summary card
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(info.tagline.uppercased())
+
+                    // ── VIBE TAGS ────────────────────────────────
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(info.vibes, id: \.self) { vibe in
+                                Text(vibe.uppercased())
+                                    .font(.appCaptionBold)
+                                    .kerning(1.2)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .overlay(
+                                        Rectangle()
+                                            .stroke(info.color, lineWidth: 1)
+                                    )
+                                    .foregroundStyle(info.color)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 16)
+                    }
+                    Divider()
+
+                    // ── AFFINITY BAR ─────────────────────────────
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("AFFINITY")
                                 .font(.appCaptionBold)
-                                .foregroundStyle(info.color.opacity(0.8))
-                                .tracking(1.5)
-                            Text(info.name)
-                                .font(.appLargeTitle.bold())
-                            Text(String(format: "%.0f%% affinity", info.score * 100))
-                                .font(.appSubheadline)
+                                .kerning(2)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(String(format: "%.0f / 100", info.score * 100))
+                                .font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                        .background(info.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14)
-                                .stroke(info.color.opacity(0.25), lineWidth: 1)
-                        )
-                        .padding(.horizontal)
-                        .padding(.top, 16)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
 
-                        // Vibe tags
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(info.vibes, id: \.self) { vibe in
-                                    Text(vibe)
-                                        .font(.appCaptionBold)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(info.color.opacity(0.15), in: Capsule())
-                                        .foregroundStyle(info.color)
-                                }
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Rectangle()
+                                    .fill(Color(.systemFill))
+                                    .frame(height: 3)
+                                Rectangle()
+                                    .fill(info.color)
+                                    .frame(width: geo.size.width * info.score, height: 3)
                             }
-                            .padding(.horizontal)
                         }
-                        .padding(.top, 20)
+                        .frame(height: 3)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 16)
+                    }
+                    Divider()
 
-                        // Core concept
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Core Concept")
-                                .font(.appHeadline)
-                            Text(info.coreConcept)
+                    // ── CORE CONCEPT ─────────────────────────────
+                    RawSection(label: "01 — CORE CONCEPT") {
+                        Text(info.coreConcept)
+                            .font(.appBody)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Divider()
+
+                    // ── YOUR PROFILE ─────────────────────────────
+                    RawSection(label: "02 — YOUR PROFILE") {
+                        if let bio = personalBio {
+                            Text(bio)
                                 .font(.appBody)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.primary)
                                 .fixedSize(horizontal: false, vertical: true)
+                        } else if loadingBio {
+                            Text("—")
+                                .font(.system(.body, design: .monospaced))
+                                .foregroundStyle(.quaternary)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal)
+                    }
+                    Divider()
 
-                        // Personal bio (Gemini-generated)
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Your Profile")
-                                .font(.appHeadline)
-                            if let bio = personalBio {
-                                Text(bio)
-                                    .font(.appBody)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            } else if loadingBio {
-                                HStack(spacing: 8) {
-                                    ProgressView().scaleEffect(0.75)
-                                    Text("Generating your profile…")
-                                        .font(.appSubheadline)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal)
-
-                        // Score bar
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Your Affinity")
+                    // ── CORE QUALITIES ───────────────────────────
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("03 — CORE QUALITIES")
                                 .font(.appCaptionBold)
+                                .kerning(2)
                                 .foregroundStyle(.secondary)
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(info.color.opacity(0.2))
-                                    Capsule().fill(info.color)
-                                        .frame(width: geo.size.width * info.score)
-                                }
-                                .frame(height: 8)
-                            }
-                            .frame(height: 8)
+                            Spacer()
                         }
-                        .padding(.horizontal)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 20)
+                        .padding(.bottom, 14)
 
-                        // Core qualities
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Core Qualities")
-                                .font(.appHeadline)
-                                .padding(.horizontal)
+                        VStack(spacing: 0) {
                             ForEach(info.coreQualities.indices, id: \.self) { i in
                                 let q = info.coreQualities[i]
-                                HStack(alignment: .top, spacing: 12) {
-                                    Circle()
-                                        .fill(info.color)
-                                        .frame(width: 6, height: 6)
-                                        .padding(.top, 5)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(q.title).font(.appSubheadlineBold)
-                                        Text(q.description).font(.appCaption).foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 8) {
+                                        Text(String(format: "%02d", i + 1))
+                                            .font(.system(.caption, design: .monospaced))
+                                            .foregroundStyle(.tertiary)
+                                        Text(q.title.uppercased())
+                                            .font(.appCaptionBold)
+                                            .kerning(1)
                                     }
-                                }
-                                .padding(.horizontal)
-                            }
-                        }
-
-                        // Related movements
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Related Movements")
-                                .font(.appHeadline)
-                                .padding(.horizontal)
-                            FlowLayout(spacing: 8) {
-                                ForEach(info.movements, id: \.self) { m in
-                                    Text(m)
+                                    Text(q.description)
                                         .font(.appCaption)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Color(.secondarySystemBackground), in: Capsule())
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .padding(.leading, 26)
+                                }
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 12)
+                                if i < info.coreQualities.count - 1 {
+                                    Divider().padding(.leading, 20)
                                 }
                             }
-                            .padding(.horizontal)
                         }
-
-                        // Urban expression
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Urban Expression")
-                                .font(.appHeadline)
-                            Text(info.urbanExpression)
-                                .font(.appBody)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal)
-                        .padding(.bottom, 32)
+                        .padding(.bottom, 16)
                     }
+                    Divider()
+
+                    // ── MOVEMENTS ────────────────────────────────
+                    RawSection(label: "04 — MOVEMENTS") {
+                        FlowLayout(spacing: 6) {
+                            ForEach(info.movements, id: \.self) { m in
+                                Text(m)
+                                    .font(.appCaption)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color(.secondarySystemBackground))
+                                    .foregroundStyle(.primary)
+                            }
+                        }
+                    }
+                    Divider()
+
+                    // ── URBAN EXPRESSION ─────────────────────────
+                    RawSection(label: "05 — URBAN EXPRESSION") {
+                        Text(info.urbanExpression)
+                            .font(.appBody)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer().frame(height: 48)
                 }
             }
         }
@@ -173,3 +197,22 @@ struct ArchetypeDetailSheet: View {
     }
 }
 
+// MARK: - Raw Section Container
+
+private struct RawSection<Content: View>: View {
+    let label: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(label)
+                .font(.appCaptionBold)
+                .kerning(2)
+                .foregroundStyle(.secondary)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 20)
+    }
+}

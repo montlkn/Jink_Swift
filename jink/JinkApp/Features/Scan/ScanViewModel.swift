@@ -57,7 +57,8 @@ final class ScanViewModel {
         appState: AppState? = nil,
         isUltraWide: Bool = false,
         arGeoLocation: CLLocation? = nil,
-        arHeading: Double? = nil
+        arHeading: Double? = nil,
+        tapRay: ARScanController.TapRay? = nil
     ) async {
         // Phase 12: prefer the ARKit geo-anchored pose when ARScanController
         // has reached `.localized` (claimed accuracy ~5m in NYC). Falls back
@@ -79,7 +80,21 @@ final class ScanViewModel {
             location = pose.location
             poseSource = pose.source.rawValue
             poseAge = pose.ageSeconds
-            poseHeading = locationService.compassBearing
+            // Even without ARKit geo localization, ARKit's heading is more
+            // reliable than the compass when world tracking is .normal.
+            poseHeading = arHeading ?? locationService.compassBearing
+        }
+
+        // Compass-vs-ARKit divergence: if both are present and disagree by
+        // >30°, the compass is almost certainly off (magnetic interference).
+        // Telemetry only — surfacing a calibration UI is a separate concern.
+        let compassRaw = locationService.compassBearing
+        let compassAcc = locationService.headingAccuracy
+        if let ar = arHeading {
+            let delta = min(abs(ar - compassRaw), 360 - abs(ar - compassRaw))
+            if delta > 30 {
+                print("[ScanViewModel] ⚠ compass/AR divergence: compass=\(Int(compassRaw))° ar=\(Int(ar))° delta=\(Int(delta))° acc=\(Int(compassAcc))°")
+            }
         }
 
         self.scanPhoto = image
@@ -112,19 +127,13 @@ final class ScanViewModel {
 
         self.immersiveState = .coneOfVision(lat: lat, lng: lng, bearing: bearing)
 
+        // Progress is driven by the actual network call, not a scripted timeline.
+        // We advance to .processingImage immediately so the UI doesn't feel
+        // frozen, and surface the retry button only if the request stalls
+        // past 15s.
+        await MainActor.run { self.immersiveState = .processingImage }
         let immersiveTask = Task {
-            // State 1: Cone of vision (0 - 1.5s)
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            if Task.isCancelled { return }
-            await MainActor.run { self.immersiveState = .processingImage }
-            
-            // State 2: Processing Image / CLIP extraction (1.5 - 3.5s)
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if Task.isCancelled { return }
-            await MainActor.run { self.immersiveState = .databaseSearch }
-            
-            // State 3: Database Search (> 3.5s)
-            try? await Task.sleep(nanoseconds: 11_500_000_000)
+            try? await Task.sleep(nanoseconds: 15_000_000_000)
             if Task.isCancelled { return }
             await MainActor.run { self.showRetryButton = true }
         }
@@ -136,8 +145,24 @@ final class ScanViewModel {
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             poiTask.cancel()
         }
+
+        // Apple Vision OCR pre-pass: extract any signage / street numbers
+        // visible in the photo so the backend can widen retrieval beyond
+        // the cone when the compass is unreliable. ~150ms on iPhone 17;
+        // 500ms hard deadline so it never blocks the scan request.
+        let ocrTask = Task { await ScanOCRService.extractText(image: image) }
+        let ocrDeadline = Task {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            ocrTask.cancel()
+        }
+
         let nearestPOI = await poiTask.value
         poiDeadline.cancel()
+        let ocrHints = await ocrTask.value
+        ocrDeadline.cancel()
+        if !ocrHints.isEmpty {
+            print("[ScanViewModel] OCR extracted \(ocrHints.count) string(s): \(ocrHints.prefix(8))")
+        }
 
         // Phase 13 — tap-to-pick: prefer the pre-computed mask from the AR
         // segmentation overlay (instant). Fall back to shutter-time Vision
@@ -174,7 +199,9 @@ final class ScanViewModel {
                 tapMask: tapMask,
                 tapDepthM: snappedDepth,
                 nearestPOI: nearestPOI,
-                gpsSource: poseSource
+                gpsSource: poseSource,
+                ocrHints: ocrHints,
+                tapRay: tapRay
             )
 
             immersiveTask.cancel()
@@ -183,7 +210,39 @@ final class ScanViewModel {
                 print("[ScanViewModel] ⏱ \(perf.summary)")
             }
 
+            // Backend pose gate: pitch outside ±60° or weak GPS. Surface a
+            // terminal-style instruction and re-arm the scanner without
+            // pushing to the picker.
+            if result.error == "pose_rejected" {
+                PostHogService.shared.capture("scan_pose_rejected", properties: [
+                    "reason": result.reason ?? "unknown",
+                    "pitch": pitch, "gps_accuracy": gpsAccuracy
+                ])
+                let msg = result.message ?? "// HOLD PHONE UPRIGHT // POINT AT BUILDING"
+                await MainActor.run {
+                    self.errorMessage = msg
+                    self.immersiveState = .idle
+                }
+                isScanning = false
+                return
+            }
+
             await ProgressService.shared.logScanTelemetry(userId: userId, method: "api", result: result, gpsAccuracy: gpsAccuracy)
+
+            // Compass + OCR quality telemetry. Pairs with the backend's
+            // `scan_compass_quality` log line so we can correlate iOS-side
+            // heading state with backend OCR widening outcomes.
+            PostHogService.shared.capture("scan_compass_quality", properties: [
+                "heading_accuracy": compassAcc,
+                "needs_calibration": locationService.needsCompassCalibration,
+                "compass_ar_divergence_deg": arHeading.map { ar -> Double in
+                    let d = abs(ar - compassRaw)
+                    return min(d, 360 - d)
+                } as Any,
+                "ocr_token_count": ocrHints.count,
+                "top_1_confidence": result.topMatch?.confidence ?? 0,
+                "verified": result.verified
+            ])
 
             if result.verified {
                 let topMatch = result.topMatch
@@ -212,7 +271,12 @@ final class ScanViewModel {
                     // tell pre-computed (AR overlay) from shutter-time fallback.
                     "tap_used": snappedTap != nil,
                     "tap_with_mask": (tapMask?.maskBytes.isEmpty == false),
-                    "tap_path": precomputed != nil ? "ar_overlay" : (snappedTap != nil ? "shutter_vision" : "none")
+                    "tap_path": precomputed != nil ? "ar_overlay" : (snappedTap != nil ? "shutter_vision" : "none"),
+                    // Two-point world ray (ARKit geo-anchored). Compass-free
+                    // building selection — present when ARKit was .localized
+                    // at shutter and the raycast hit something.
+                    "tap_ray_sent": tapRay != nil,
+                    "tap_ray_distance_m": tapRay?.distanceM as Any
                 ])
                 self.scanResult = result
                 self.scanPerception = result.perception

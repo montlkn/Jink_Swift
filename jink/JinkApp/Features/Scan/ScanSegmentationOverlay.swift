@@ -43,6 +43,7 @@ final class ScanSegmentationOverlay: UIView {
         backgroundColor = .clear
         isUserInteractionEnabled = true
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        tap.cancelsTouchesInView = false
         addGestureRecognizer(tap)
     }
 

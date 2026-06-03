@@ -43,6 +43,18 @@ def get_supabase_creds() -> tuple[str, str]:
     return url, key
 
 
-def get_gemini_key() -> str:
+def get_grok_key() -> str:
+    """Grok / xAI API key — used by the LoreInserter quality gate and Jink-voice rewrite."""
     secrets = load_secrets()
-    return os.environ.get("GEMINI_API_KEY") or secrets.get("GEMINI_API_KEY", "")
+    return (
+        os.environ.get("GROK_API_KEY")
+        or os.environ.get("XAI_API_KEY")
+        or secrets.get("GROK_API_KEY", "")
+    )
+
+
+# Back-compat shim: the lore pipeline migrated from Gemini to Grok.
+# Existing seed scripts call get_gemini_key() and pass it as `gemini_key=` —
+# both surfaces now resolve to the Grok key without touching every script.
+def get_gemini_key() -> str:
+    return get_grok_key()

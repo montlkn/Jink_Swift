@@ -206,17 +206,13 @@ struct FeaturedLandmarkView: View {
                                 }
                                 .redacted(reason: .placeholder)
                             } else if let narrative = grokNarrative {
-                                Text(narrative)
+                                let parts = NarrativeParser.split(narrative)
+                                Text(parts.prose)
                                     .font(.appCallout)
                                     .lineSpacing(6)
                                     .foregroundStyle(.primary)
-                                HStack(spacing: 4) {
-                                    Image(systemName: "sparkles")
-                                        .font(.appCaption2)
-                                        .foregroundStyle(AppColors.accent.opacity(0.7))
-                                    Text("AI-researched via Grok")
-                                        .font(.appCaption2)
-                                        .foregroundStyle(.tertiary)
+                                if !parts.sources.isEmpty {
+                                    SourcesDisclosure(sources: parts.sources)
                                 }
                             }
                         }

@@ -39,14 +39,27 @@ Secrets live in `jink/Secrets.xcconfig` (not committed). Required keys: `SUPABAS
 **BBL** follows the same pattern. Strip `.0` when constructing URLs or Supabase queries against string columns.
 
 **Two Supabase projects:**
-- Main (`client`): `profiles`, `scans`, `user_stamps`, `user_achievements`, `walk_summaries`, `community_posts`
-- Buildings (`buildingsClient`): `buildings_full_merge_scanning` — primary table for all building lookups
+- Main (`client`): `profiles`, `user_stamps`, `user_achievements`, `walk_summaries`, `community_posts`, `user_aesthetic_profiles`, `walks`
+- Buildings (`buildingsClient`): `buildings_full_merge_scanning`, **`scans`** — primary table for all building lookups AND scan history
+
+**`scans` lives on the BUILDINGS project, not the main one.** The intuitive "main = user data, buildings = building data" split does NOT hold for `scans`. The backend (Modal-hosted FastAPI) writes scan rows to the buildings project alongside `buildings_full_merge_scanning`. Schema: `confirmed_bin character varying`, `user_contributed_address text`, plus all the GPS/CLIP/timing columns. The main project has an empty stub `scans` table with a different schema (`confirmed_bbl bigint`) — do NOT read or write to it. Commit `56b846d` made this mistake and blanked out every user's passport.
 
 **YOU DO NOT HAVE ACESS TO THE BUILDINGS DB AND HAVE TO GIVE ME SQL TO RUN ANYTHING IN THAT DB. YOU DO HAVE MAIN DB ACCESS AND CAN RUN THOSE COMMANDS YOURSELF**
 
 **Aesthetic profile:** A 9-archetype normalized score vector (Classicist, Romantic, Stylist, Modernist, Industrialist, Visionary, Pop Culturalist, Vernacularist, Austerist). Stored as JSON in `user_aesthetic_profiles.normalized_scores`. `AestheticProfile.dominant` returns the highest-scoring archetype.
 
 **AppState cache for daily featured building:** `appState.featuredBuilding` + `appState.featuredBuildingDate` cache today's featured building so it doesn't re-randomise on tab switches. `PassportViewModel.fetchFeaturedBuilding` checks `isDateInToday` before fetching.
+
+## Map render model — four tiers
+
+The map renders buildings in four tiers, decided by the `kit_canon_near` RPC + a per-cell dominance pass in `Features/Explore/ExploreHelpers.swift::computeMapItems`. See the header comment in `Features/Explore/MapView.swift` for the full doc. Quick reference:
+
+- **`.pick`** — full archetype pill with building name. At most one per ~500m cell at city zoom. Always tappable.
+- **`.demotedPick`** — 11pt archetype dot, white ring. A Kit pick that lost the cell contest to a higher-jink-score neighbor. Tappable.
+- **`.ghost`** — 8pt grey dot. Famous but not editorially endorsed. Tappable at block zoom only.
+- **`.defaultLandmark`** — 6pt faint archetype dot. Background texture. Tappable at block zoom only.
+
+Canon is fetched centered on `region.center` (NOT user GPS) with radius from viewport half-diagonal, clamped 800–4000m. Refetches debounce at 800m of center drift. Component scores (merit/surprise/fame) flow through to `BuildingDetailSheet` and render a deterministic "Kit's read —" one-liner above the Grok narrative. No LLM call, no hallucination — provable from data the user can see.
 
 ## Design System
 

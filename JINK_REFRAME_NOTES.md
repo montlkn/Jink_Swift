@@ -360,7 +360,7 @@ This section is the ground truth for resuming work in a fresh session. The conce
 - **Working branch:** `reframe/your-city`
 - **Cut from:** `test/fix-building-issues` at commit `889ab89`
 - **Master:** left stale on origin (untouched); reconcile when reframe ships
-- **Latest commit:** `ec565bc` (Phase 3.3 — Kit text bubble + orb-row alignment)
+- **Latest commit:** Phase 3.3.x in progress — clustering overhaul, viewport-bound canon, four-tier render, architect carried through canon. SQL drop+recreate of `kit_canon_near` required on buildings DB (see `supabase/buildings_kit_canon.sql`).
 
 ### Commits in order
 
@@ -382,6 +382,11 @@ dd1a8a5 Phase 2.6  Simplify jink-start view to focused entry
 d5af97f Phase 3.2  Three-tier visual treatment + register interpolation
 56b846d Phase 3.2.1 Fix: scans hit main client (was wrongly buildingsClient)
 ec565bc Phase 3.3  Kit text bubble + orb-row alignment
+ab50445 docs    Bring reframe notes up to date through Phase 3.3
+[wip]   Phase 3.3.x Clustering overhaul + viewport-bound canon + four-tier render + architect carried through canon
+[wip]   Phase 3.3.y Kit's read deterministic reasoning + Grok full-names + title-cased fields + smoother pan + community-post race fix
+[wip]   Phase 3.2.2 Revert: scans actually DO live on the buildings client — restore. 214 rows, 7 users intact.
+[wip]   Phase 3.3.z Regression sweep — pin-pill render fix, fallback canon, debug HUD, name-fast-path search, Grok grounding (refuses to deny + searches for renovations), source-citation envelope rendered across all narrative surfaces, Kit's read variety, Kit bubble pool, complex pin dedup, Wikipedia radius 1500m, hyphen-aware title case
 ```
 
 ### What's visible in the app right now
@@ -393,12 +398,14 @@ ec565bc Phase 3.3  Kit text bubble + orb-row alignment
 - Bottom-right: animated Kit orb (`ArchetypeOrb` at size 56 in a `KitOrbBadge` wrapper). Bottom padding 30pt aligns the orb visible-center with the utility row's button-center line.
 - Bottom row at block zoom: layers button, location button, contribute button (when community posts layer active)
 - Bottom row at city zoom: hidden — strategic register shows only orb + search
-- **Three-tier rendering at city zoom** (the substantive Phase 3 work):
-  - Kit picks (top ~30 by jink_score within 4km, optionally archetype-weighted): full colored callout with label
-  - Ghosts (top ~30 by fame, minus picks): small 6pt grey dot, no label, fades out as you zoom in
-  - Default landmarks: small 7pt archetype-tinted dot, opacity grows as you zoom in
-- `registerStrength`: continuous 1.0 (city) → 0.0 (block) across span `0.02` → `0.005`, cross-fades all three tiers
-- **Kit canon refresh:** triggered on `.task` first load and on every map camera-end pan, debounced against `kitCanonCenter` so it only re-queries when user has moved > 500m
+- **Four-tier rendering** (clustering-aware as of Phase 3.3.x):
+  - **Pick (dominant in cell)**: full colored archetype pill with label. At most ONE pick pill per ~500m neighborhood at city zoom — the highest-jink_score pick in the cell wins.
+  - **Demoted pick**: archetype-colored dot ringed in white. "Kit chose this too, just wasn't the headliner here." Still tappable. Result of the per-cell dominant pass in `computeMapItems`.
+  - **Ghost** (top ~30 by fame minus picks): small grey 8pt dot, no archetype color. Reads as "tourists go here, Kit doesn't endorse."
+  - **Default landmark**: faint archetype-tinted 6pt dot. Background texture; brightens at block zoom.
+- `registerStrength`: continuous 1.0 (city) → 0.0 (block) across span `0.02` → `0.005`, drives default-tier opacity. Picks/demoted-picks/ghosts are mostly flat-opacity now (they read consistently across zooms).
+- **Per-cell dominant pick**: at city zoom (span > 0.005), `computeMapItems` divides buildings into ~500m cells and elects the highest-scoring pick per cell as the headliner pill. Other picks in the same cell demote to dots. This eliminates the vertical-strip pill stacking and stops cluster pin flicker. At block zoom the demote step turns off — every building renders at full visual weight.
+- **Kit canon refresh:** centered on `region.center` (NOT user GPS) with radius derived from viewport half-diagonal, clamped to 800m–4000m. Refetched on `.task` and on every camera-end pan, debounced against `kitCanonCenter` so it only re-queries when the center has moved > 500m. Means: user in Sunnyside no longer sees Manhattan picks across the river.
 - **Kit bubble**: ephemeral text bubble above the orb (`KitBubble` view inside `KitOrbBadge.swift`). Triggers:
   - First launch: "Try one of these. We'll get sharper." (6s)
   - First zoom into block region: "The archive's here if you want it." (5s)
@@ -442,20 +449,75 @@ ec565bc Phase 3.3  Kit text bubble + orb-row alignment
 - Added public memberwise init so `KitCanonService` can construct from `CanonRow`
 - `AestheticProfile.normalizedVector` exposes 9-dim score order matching the buildings DB `aesthetic_vector` column
 
-### Critical bug fixed in 3.2.1
-`BuildingCacheService.fetchRawScans` was wrongly hitting `buildingsClient`. Scans live on the main client. One-line fix.
+### Critical bug rolled-back from 3.2.1 (Phase 3.2.2)
+`BuildingCacheService.fetchRawScans` was correctly hitting `buildingsClient` before 3.2.1. The 3.2.1 commit assumed `scans` lived on the main project — WRONG. Main project has an empty `scans` stub with a different schema (`confirmed_bbl bigint`). Real scans live on the buildings project (`confirmed_bin character varying`, 214 rows, 7 users as of 2026-05-21). Reverted in 3.2.2 and CLAUDE.md updated to record the gotcha.
+
+### Phase 3.3.y — Kit's read + polish (current wip, on top of 3.3.x)
+
+- **Kit's read deterministic line.** Each canon pick now carries three component scores (`merit_score`, `surprise_score`, `fame_score`) from the SQL function. `KitCanonService.ScoreComponents.kitReadLine` maps these to a one-line reason ("An architect's building, hiding in plain sight", "Out of place here. In a good way.", "Famous, and deservedly so."). Rendered above the Grok narrative in `BuildingDetailSheet`. No LLM. **Requires the same SQL drop+recreate as 3.3.x — file has been updated, run `supabase/buildings_kit_canon.sql` once.**
+- **Grok full architect names.** `GrokService.generateBuildingNarrative` max_tokens raised from 500 → 900. Prompt explicitly requires "Philip Johnson and John Burgee" full on first mention, not abbreviation. Fixes the "Johnson/Burgee" surname-only artifact.
+- **Title-cased structured fields.** `BuildingDetailSheet::MetaRow` pipes value through new `String.titleCasedFact()` helper. Borough codes expand (`MN` → `Manhattan`). Codes like `LPC_LANDMARK` pass through untouched (uppercase + underscore guard).
+- **Smoother canon swap on pan.** `kitCanonRefreshMeters` bumped 500 → 800. Pick/ghost mutations wrapped in `withAnimation(.easeOut(duration: 0.25))` so the constellation eases in.
+- **Phantom community-post dots fixed.** `loadCommunityPosts` now stores its `Task` in `communityPostsTask` and cancels in-flight fetches before starting a new one. Stops a slow fetch from a prior viewport overwriting fresh data — the brown dot cluster that "refused to leave" Sunnyside.
+- **Docs.** Header comment block at top of `MapView.swift` explaining the four tiers + signals + render flow. `CLAUDE.md` mirrors a quick reference. `JINK_REFRAME_NOTES.md` carries the same.
+
+### Phase 3.3.z — regression sweep + lore quality (current wip, on top of 3.3.y)
+
+The walk-around-Midtown regression test (2026-05-22) surfaced a stack of issues; this section is the post-mortem and the fixes.
+
+**Map render regression (root cause).** The `kit_canon_near` function had a name collision: `fame_score` appeared as both an output column and a CTE column, so Postgres rejected the query with `42702 ambiguous column reference`. Result: every call returned empty, the map fell back to the "all defaults" texture, no pick pills rendered. Fixed by renaming the CTE column to `fame_raw` and aliasing it at the final SELECT — `supabase/buildings_kit_canon.sql` updated, **requires DROP + recreate on the buildings DB**. The Swift side also gained: a loud `❌` log on RPC failure (no more silent miss), a top-10-by-jink-score fallback when the RPC returns rows but `is_pick` is all empty, and a DEBUG HUD in the top-right showing `picks/ghosts/items/demoted/span` so future canon regressions are diagnosable in seconds.
+
+**Four-tier visual tune.** Default opacity floor dropped 0.45 → 0.30 at city zoom so picks/ghosts/demoted pop against the default texture. Demoted picks: 13pt → 16pt, archetype-color glow shadow, white 2pt ring; ghosts: dark fill (`Color.black.opacity(0.55)`) at 13pt with their own shadow — previously they read identical to the default tint in light mode. All three dot tiers wrap a 44pt transparent hit area (`.contentShape(Circle())`) so the tap target meets iOS guidelines without bloating the visual size. Per-cell rule allows **up to 2 labeled picks per ~500m cell** (was 1) — Manhattan grid density was hiding obvious headliners.
+
+**Complex pin dedup.** Architectural complexes (Wilson Court, Madison North, Phipps Garden Apartments, Sunnyside Gardens) share `building_name` across dozens of BINs. New `dedupComplexes` in `ExploreHelpers.swift` collapses same-name buildings within a ~25m cell to one representative chosen by tier priority (pick > ghost > other) then canon rank. Unnamed BINs pass through untouched.
+
+**Fast name-search path.** Plain-name queries (≤5 tokens, no semantic keywords) now short-circuit through an indexed `ILIKE` on `building_name`/`address` and render immediately while the semantic interpreter still runs in parallel. Add `supabase/buildings_name_index.sql` (pg_trgm GIN) on the buildings DB if not already present.
+
+**Title-case regression.** `titleCasedFact()` now splits on hyphens too (`free-standing` → `Free-Standing`); the header pill ("ROMANTIC") runs through it so `italianate` → `Italianate`. Helper still lives in `BuildingDetailSheet.swift` (move to its own file is deferred until it grows another caller).
+
+**Grok grounding — refuses to deny, searches for additions.** The narrative + dropped-pin system prompts now mandate searching for "renovation/extension/addition/annex/expansion" before answering, name the Morgan Library / Renzo Piano case explicitly as the canonical failure mode, and forbid denying a building based only on landmark records. The off-topic refusal was loosened from the literal `"I can only speak to New York"` to `"That's outside what I can help with — try asking me about a building, neighborhood, or street"` and tightened to only fire when zero NYC entities surface. `BuildingNarrativeService.isUsable` updated to drop the new refusal string too.
+
+**Lore quality.** Narrative prompt: search list expanded to cover punk/hardcore/no-wave/hip-hop/jazz/film/scandal/overdose; explicit instruction to **name individuals** when sources support, with the "transient musicians" paraphrase called out by name as the failure mode. Hardcoded name lists (Warhol, Sid Vicious, Cro-Mags, GG Allin) were tried and then removed in the same session — let names surface from search rather than priming Grok with a list.
+
+**Kit's read variety.** `ScoreComponents.kitReadLine(for: Building)` now picks from 3–4 variants per bucket and threads architect name + year-era (pre-war / postwar / recent) into the copy. BIN-seeded so each building always lands on the same line. ~25 distinct lines instead of the universal "A footnote everyone walks past".
+
+**Kit bubble variety.** New `KitBubbleCopy` helper in `MapView.swift`: ~11 generic + 3 architect-aware + 1 era-aware lines, BIN-hashed with a minute salt so the same pick produces different bubbles across longer sessions. Both the post-canon arrival fire and the idle-pan bubble route through this helper. Throttle held at 30s, fire probability 40%.
+
+**Sources / citations.** Narrative prompt now requests a trailing `SOURCES:` block of up to 3 URLs (Grok writes them only when web search ran). When the narrative names an architect, the firm's own project page must be the first source — no hardcoded firm-URL list, Grok runs a `<architect> <building name>` search and links what surfaces. `NarrativeParser` + `SourcesDisclosure` were extracted into `JinkApp/DesignSystem/NarrativeSources.swift` so all three narrative surfaces share them: BuildingDetailSheet (map), BuildingInfoView (scan), FeaturedLandmarkView (passport "Today" card). All three strip the SOURCES tail from prose; all three render a small disclosure when sources are present. Old cached narratives have no envelope → disclosure stays hidden, prose still renders.
+
+**Wikipedia coverage.** `LoreService.fetchWikipedia` radius bumped 600m → 1500m so single-block Midtown landmarks (Millinery Center Synagogue etc.) actually reach the map.
+
+**Narrative cache purge.** Old cached narratives (from before the SOURCES + lore-quality + naming changes) need to be cleared for users to see the improvement on already-opened buildings. `supabase/purge_grok_narratives.sql` truncates `grok_narratives` on the main project. Lazy alternative (commented in the file) caps age at 7 days instead.
+
+**Required ops to ship 3.3.z:**
+1. Run `supabase/buildings_kit_canon.sql` on the buildings DB (the `fame_score` ambiguity fix is in there).
+2. Run `supabase/purge_grok_narratives.sql` on the main DB (or wait for organic re-views).
+3. Optional: pg_trgm index on `building_name` per `supabase/buildings_name_index.sql` for the fast-name-search path to be index-backed.
+
+### Phase 3.3.x — clustering + canon + tiers
+- **Clustering overhaul.** `computeMapItems` now does per-cell dominant-pick selection at city zoom. New `MapItemsResult` return type carries `demotedPickBins` so the renderer can demote non-headliner picks to dots without losing them. Cell size ~500m via `clusterZoomBucket(span) / 4.0`. Block zoom (span ≤ 0.005) bypasses the demote step.
+- **Viewport-bound canon.** `loadKitCanon()` now centers on `region.center` with radius derived from viewport half-diagonal (clamped 800–4000m). No more cross-river bleed from a fixed 4km GPS-centered radius. Debounce still 500m.
+- **Four-tier render.** `BuildingCallout` switches on `pick / demotedPick / ghost / defaultLandmark`. Visual treatments tuned for legibility:
+  - pick: archetype pill + label, opacity 0.95
+  - demotedPick: archetype dot, white ring, 11pt, opacity 0.85
+  - ghost: grey 8pt dot, opacity 0.6
+  - default: archetype-tinted 6pt dot, opacity 0.45 at city zoom → 0.8 at block zoom
+- **Architect carried through canon path.** `KitCanonService.CanonRow` now includes `architect`. `toBuilding()` passes it instead of nil. **REQUIRES SQL DROP+RECREATE on the buildings DB** — `supabase/buildings_kit_canon.sql` updated; user must run it.
+- **Ghosts now merged into the map.** `kitGhostBuildings` mirrors `kitPickBuildings` — full Building objects from canon are injected into the map when not in `nearby_buildings`. Without this, fame-only landmarks vanish from the viewport.
 
 ### What's actually broken / open
 
-- **Block-zoom pin chaos** known issue — colored callout labels overlap at high density. Deferred. Needs cluster + label rendering rework.
+- **AT&T HQ has no architect in DB** — symptom of broader data gaps. Fix path: Phase 3.3.y Grok write-back enrichment (next).
 - **Idle bubble copy** is provisional; Phase 5 voice pass should rewrite + ideally swap to Grok-generated area-specific commentary
 - **Mood not yet biasing the constellation algorithmically** — `WalkViewModel.seededMood` is plumbed but unused downstream. Phase 3.4.
 - **Time budget doesn't drive constellation count** — the time dial is decorative for now
 - **`PassportContent` may show stale featured building** — daily cache key may not invalidate on date change; investigate if reported
 - **WalkSearchBar.swift** is now orphan code (deleted from WalkStartView's surface but file still present)
+- **Gemini still active in 4 places** (WalkViewModel L431, PassportViewModel L364, ArchetypeDetailSheet L170, MapView L338 warmup) despite intent to consolidate on Grok. Separate cleanup branch.
 
 ### Phase 3 not yet done (carry forward)
 
+- **3.3.y — Grok-driven DB enrichment.** When `GrokService.generateBuildingNarrative` surfaces structured facts (architect, year built, materials) via web search, write them back to `buildings_full_merge_scanning` via a new `enrich_building_facts` RPC. Provenance via `enriched_by` / `enriched_at` columns. COALESCE semantics — only fill nulls. Detail-sheet open is the trigger; rate-limit globally.
 - **3.4 — Mood biasing the constellation.** Update `kit_canon_near` SQL to accept a `mood_bias` jsonb parameter that injects mood-keyed column weights server-side. The MapView call passes `MoodInterpreter.bias(for: activeMood).attributeWeights`. Currently moods affect nothing downstream of the WalkStartView mood chip.
 - **3.5 — Time-budget-aware jink picks.** Once the user starts a jink, run a separate `kit_jink_constellation_near` RPC that returns N buildings sized to walking-time budget (5 for 20min, ~8 for 40min, ~12 for 60min), respecting mood bias. WalkViewModel consumes the result as `buildings: [BuildingStop]` for nav.
 - **3.6 — Grok-generated dwell bubble.** Replace static idle-bubble lines with a Grok call against `(visible region center, user archetype, visible picks)`. Cache per coord-grid-cell. Adds LLM cost; ship after the static version proves it's used.

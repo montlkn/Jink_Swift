@@ -2,11 +2,18 @@
 *.xcworkspace/xcuserdata/
 *.xcodeproj/xcuserdata/
 *.xcodeproj/project.xcworkspace/xcuserdata/
+*.xcuserstate
+xcuserdata/
+xcschememanagement.plist
 build/
 DerivedData/
 *.ipa
 *.dSYM.zip
 *.dSYM
+
+## Python
+__pycache__/
+*.pyc
 
 ## Swift Package Manager
 .build/

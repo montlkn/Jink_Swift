@@ -70,8 +70,6 @@ struct ScanView: View {
                 // users on devices without ARWorldTracking (rare on
                 // current iPhones) or with the AR session failing.
                 if ARWorldTrackingConfiguration.isSupported {
-                    // Segmentation overlay lives inside ARCameraView; ring is
-                    // rendered by the overlay's CAShapeLayer, not SwiftUI.
                     ARCameraView(
                         controller: arController,
                         onCapture: handleCapture,
@@ -82,25 +80,26 @@ struct ScanView: View {
                     .ignoresSafeArea()
                 } else {
                     // AVFoundation fallback — no segmentation overlay.
-                    // Use a SwiftUI tap gesture for bare-point capture only.
-                    ZStack {
-                        CameraPreviewView(onCapture: handleCapture, useUltraWide: useUltraWide)
-                            .ignoresSafeArea()
-                        GeometryReader { geo in
-                            Color.clear
-                                .contentShape(Rectangle())
-                                .onTapGesture { location in
-                                    let pt = CGPoint(x: location.x / geo.size.width, y: location.y / geo.size.height)
-                                    handleTap(pt)
-                                }
-                            if let tap = vm.tapPoint {
-                                Circle()
-                                    .stroke(Color.white.opacity(0.9), lineWidth: 2)
-                                    .frame(width: 48, height: 48)
-                                    .position(x: tap.x * geo.size.width, y: tap.y * geo.size.height)
-                                    .opacity(vm.tapRingOpacity)
-                                    .allowsHitTesting(false)
-                            }
+                    // Tap is handled inside CameraUIView via
+                    // AVCaptureVideoPreviewLayer.captureDevicePointConverted,
+                    // which gives us a true 0..1 image-space coordinate
+                    // regardless of aspect-fill, FOV, or zoom lens.
+                    CameraPreviewView(
+                        onCapture: handleCapture,
+                        useUltraWide: useUltraWide,
+                        onTap: { pt in handleTap(pt) }
+                    )
+                    .ignoresSafeArea()
+                }
+
+                // Focus reticle — shown on both AR and AVFoundation paths
+                if vm.tapPoint != nil {
+                    GeometryReader { geo in
+                        if let tap = vm.tapPoint {
+                            FocusReticleView()
+                                .position(x: tap.x * geo.size.width, y: tap.y * geo.size.height)
+                                .opacity(vm.tapRingOpacity)
+                                .allowsHitTesting(false)
                         }
                     }
                 }
@@ -203,6 +202,11 @@ struct ScanView: View {
                         }
                     }
                 }
+
+                // Compass calibration: when accuracy is bad, iOS itself
+                // shows the official figure-8 HUD via the
+                // locationManagerShouldDisplayHeadingCalibration delegate
+                // in LocationService. No custom UI needed here.
 
                 // Error toast
                 if let err = vm.errorMessage, !vm.isScanning {
@@ -377,12 +381,26 @@ struct ScanView: View {
         // prefers it over CoreLocation when present and falls back silently
         // when ARKit isn't .localized.
         let arGeo = arController.bestGeoLocation()
-        let arHeading = arController.lastHeadingDegrees
+        // Prefer ARKit's visual-inertial heading whenever world tracking is
+        // .normal — it's drift-free and immune to the magnetic interference
+        // that wrecks compass in midtown. Falls back to compass in
+        // ScanViewModel if nil.
+        let arHeading = arController.trustworthyHeadingDegrees
+        // Two-point world ray: ARKit camera origin + raycast hit, both
+        // converted to lat/lng via session.getGeoLocation. Lets the backend
+        // intersect the ray against building footprints with zero compass
+        // dependency. Resolved at shutter so it uses the current frame.
+        let pendingTap = vm.tapPoint
         Task {
+            let tapRay: ARScanController.TapRay? = await {
+                guard let pt = pendingTap else { return nil }
+                return await arController.tapRay(at: pt)
+            }()
             await vm.scan(
                 image: image, userId: userId, appState: appState,
                 isUltraWide: useUltraWide,
-                arGeoLocation: arGeo, arHeading: arHeading
+                arGeoLocation: arGeo, arHeading: arHeading,
+                tapRay: tapRay
             )
         }
     }
@@ -658,7 +676,7 @@ struct CommunityPostSheet: View {
             return
         }
         let resized = image.resizedToFit(maxDimension: 1920)
-        guard let imageData = resized.jpegData(compressionQuality: 0.8) else {
+        guard let imageData = resized.jpegData(compressionQuality: 0.75) else {
             errorMessage = "Image error"
             return
         }
@@ -715,20 +733,27 @@ struct CameraPreviewView: UIViewRepresentable {
     var captureNotificationName: Notification.Name = .capturePhoto
     var onCapture: (UIImage) -> Void
     var useUltraWide: Bool = false
+    /// Receives normalized (0..1) tap coordinates in capture-device space.
+    /// Computed via AVCaptureVideoPreviewLayer so aspect-fill, ultrawide vs
+    /// wide FOV, and orientation are all handled correctly.
+    var onTap: ((CGPoint) -> Void)? = nil
 
     func makeUIView(context: Context) -> CameraUIView {
         let view = CameraUIView(captureNotificationName: captureNotificationName)
         view.onCapture = onCapture
+        view.onTap = onTap
         return view
     }
 
     func updateUIView(_ uiView: CameraUIView, context: Context) {
         uiView.switchCamera(ultraWide: useUltraWide)
+        uiView.onTap = onTap
     }
 }
 
 final class CameraUIView: UIView {
     var onCapture: ((UIImage) -> Void)?
+    var onTap: ((CGPoint) -> Void)?
 
     private let session = AVCaptureSession()
     private var photoOutput = AVCapturePhotoOutput()
@@ -736,7 +761,7 @@ final class CameraUIView: UIView {
     private var captureObserver: Any?
     private let captureNotificationName: Notification.Name
     private var currentInput: AVCaptureDeviceInput?
-    private var isUltraWide = false
+    private let sessionQueue = DispatchQueue(label: "scan.camera.session")
 
     init(frame: CGRect = .zero, captureNotificationName: Notification.Name) {
         self.captureNotificationName = captureNotificationName
@@ -757,13 +782,16 @@ final class CameraUIView: UIView {
     }
 
     func switchCamera(ultraWide: Bool) {
-        guard ultraWide != isUltraWide else { return }
-        isUltraWide = ultraWide
-        let deviceType: AVCaptureDevice.DeviceType = ultraWide ? .builtInUltraWideCamera : .builtInWideAngleCamera
-        guard let device = AVCaptureDevice.default(deviceType, for: .video, position: .back),
-              let newInput = try? AVCaptureDeviceInput(device: device) else { return }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        // Compare against the LIVE device, not a mirror flag — SwiftUI's
+        // updateUIView fires often and a stale-flag guard can race with an
+        // in-flight swap. Serialize on sessionQueue so concurrent toggles
+        // settle in order.
+        let desired: AVCaptureDevice.DeviceType = ultraWide ? .builtInUltraWideCamera : .builtInWideAngleCamera
+        sessionQueue.async { [weak self] in
             guard let self else { return }
+            if self.currentInput?.device.deviceType == desired { return }
+            guard let device = AVCaptureDevice.default(desired, for: .video, position: .back),
+                  let newInput = try? AVCaptureDeviceInput(device: device) else { return }
             self.session.beginConfiguration()
             if let old = self.currentInput { self.session.removeInput(old) }
             if self.session.canAddInput(newInput) {
@@ -833,6 +861,10 @@ final class CameraUIView: UIView {
         }
         device.unlockForConfiguration()
         showFocusIndicator(at: point)
+        // Forward the same point in normalized capture-device coords (0..1)
+        // — same conversion AVFoundation uses, so it survives aspect-fill,
+        // FOV changes between wide/ultrawide, and orientation.
+        onTap?(cameraPoint)
     }
 
     private func showFocusIndicator(at point: CGPoint) {
@@ -877,8 +909,46 @@ private extension UIImage {
         guard longest > maxDimension else { return self }
         let scale = maxDimension / longest
         let newSize = CGSize(width: size.width * scale, height: size.height * scale)
-        return UIGraphicsImageRenderer(size: newSize).image { _ in
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        return UIGraphicsImageRenderer(size: newSize, format: format).image { _ in
             draw(in: CGRect(origin: .zero, size: newSize))
         }
+    }
+}
+
+// MARK: - Focus Reticle
+
+private struct FocusReticleView: View {
+    @State private var scale: CGFloat = 1.2
+    private let size: CGFloat = 64
+    private let tickLen: CGFloat = 12
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 3)
+                .stroke(Color.white.opacity(0.6), lineWidth: 1)
+                .frame(width: size, height: size)
+            // Four corner L-ticks
+            cornerTick(xSign: -1, ySign: -1)
+            cornerTick(xSign:  1, ySign: -1)
+            cornerTick(xSign:  1, ySign:  1)
+            cornerTick(xSign: -1, ySign:  1)
+        }
+        .scaleEffect(scale)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.15)) { scale = 1.0 }
+        }
+    }
+
+    private func cornerTick(xSign: CGFloat, ySign: CGFloat) -> some View {
+        let half = size / 2
+        return Path { p in
+            p.move(to: CGPoint(x: xSign * half, y: ySign * (half - tickLen)))
+            p.addLine(to: CGPoint(x: xSign * half, y: ySign * half))
+            p.addLine(to: CGPoint(x: xSign * (half - tickLen), y: ySign * half))
+        }
+        .stroke(Color.white, lineWidth: 2)
+        .frame(width: size, height: size)
     }
 }

@@ -86,16 +86,25 @@ struct ScanMapPickerView: View {
 
     private var candidateStrip: some View {
         VStack(spacing: 12) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(matches, id: \.bin) { match in
-                        candidateCard(match)
-                            .onTapGesture { selectedBin = match.bin }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(matches, id: \.bin) { match in
+                            candidateCard(match)
+                                .id(match.bin)
+                                .onTapGesture { selectedBin = match.bin }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .frame(height: 96)
+                .onChange(of: selectedBin) { _, newBin in
+                    guard let bin = newBin else { return }
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        proxy.scrollTo(bin, anchor: .center)
                     }
                 }
-                .padding(.horizontal, 16)
             }
-            .frame(height: 96)
 
             HStack(spacing: 12) {
                 Button {

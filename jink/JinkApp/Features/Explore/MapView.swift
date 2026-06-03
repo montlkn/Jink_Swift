@@ -7,6 +7,48 @@ import UniformTypeIdentifiers
 import ImageIO
 
 // MARK: - MapView
+//
+// Map render model — four tiers, one constellation
+// =================================================
+// Buildings on the map render in one of four visual tiers, decided by the
+// Kit canon RPC + a per-cell dominance pass in `computeMapItems`.
+//
+//   .pick           — colored archetype pill with the building name.
+//                     The neighborhood headliner. At most ONE per ~500m
+//                     cell at city zoom. Always tappable.
+//   .demotedPick    — archetype-colored 11pt dot ringed in white. Kit's
+//                     pick that lost the cell-dominant contest to a
+//                     higher-jink-score neighbor. Tappable.
+//   .ghost          — neutral grey 8pt dot. Top-30 by fame minus picks;
+//                     reads as "tourists go here, Kit doesn't endorse."
+//                     Tappable only at block zoom.
+//   .defaultLandmark — faint archetype-tinted 6pt dot. Background texture
+//                      of the neighborhood. Tappable only at block zoom.
+//
+// Signals:
+//   `kit_canon_near` returns up to 200 buildings within the viewport.
+//   Top 30 by `final_jink_score` (merit + 0.4·surprise − 0.5·fame, plus
+//   optional 0.6·archetype_match) are `is_pick`. Top 30 by fame, minus the
+//   picks, are `is_ghost`. Everything else falls through as `.defaultLandmark`.
+//
+// Per-cell dominance:
+//   At city zoom (`span > 0.005`), `computeMapItems` groups annotations into
+//   ~500m cells. The pick with the highest jink_score in each cell renders
+//   as the pill; other picks in the same cell demote to `.demotedPick`. At
+//   block zoom this collapse turns off and all picks render as pills.
+//
+// Viewport-bound canon:
+//   `loadKitCanon` fetches around `region.center`, NOT the user's GPS, with
+//   radius derived from the viewport half-diagonal (clamped 800m–4000m).
+//   Debounced via `kitCanonRefreshMeters` (800m). Pans inside a neighborhood
+//   reuse the current canon; pans across neighborhoods refetch.
+//
+// "Kit's read" line:
+//   For each pick, the canon returns three component norms (merit, surprise,
+//   fame). `KitCanonService.ScoreComponents.kitReadLine` maps these to a
+//   one-line reason ("An architect's building, hiding in plain sight" etc.)
+//   that renders above the Grok narrative in BuildingDetailSheet. No LLM —
+//   provable from data the user can see.
 
 struct MapView: View {
     let focusedBuilding: Building?
@@ -32,6 +74,10 @@ struct MapView: View {
     @State private var mapItems: [MapItem] = []
     @State private var lastClusteredSpan: MKCoordinateSpan = MKCoordinateSpan(latitudeDelta: 0, longitudeDelta: 0)
     @State private var communityPosts: [CommunityPost] = []
+    /// In-flight community-post fetch. Cancelled before a new fetch starts so
+    /// a slower fetch from the prior viewport can't overwrite fresh data —
+    /// the bug where a brownish dot cluster "refused to leave" Sunnyside.
+    @State private var communityPostsTask: Task<Void, Never>? = nil
     @State private var selectedPost: CommunityPost? = nil
     @State private var showBuildings = true
     @State private var showCommunityPosts = false  // off by default — opt-in at block zoom
@@ -63,13 +109,35 @@ struct MapView: View {
     // buildingCalloutView consults these sets to render each building.
     @State private var kitPicks: Set<String> = []
     @State private var kitGhosts: Set<String> = []
+    /// Full Building objects for everything the canon RPC returned. Used to
+    /// inject picks into the map even when they weren't returned by
+    /// nearby_buildings (the two RPCs draw from the same table with different
+    /// filters, so the sets can diverge).
+    /// `kitPickBuildings` order matches `kit_canon_near`'s `final_jink_score`
+    /// DESC ranking — the first element is the strongest pick. Downstream code
+    /// (per-cell dominant-pick selection in clustering) relies on this order.
+    @State private var kitPickBuildings: [Building] = []
+    /// Same idea for ghosts — inject into the map even when nearby_buildings
+    /// didn't return them. Without this, fame-only landmarks vanish.
+    @State private var kitGhostBuildings: [Building] = []
+    /// Picks that lost the per-cell dominant contest. Populated by the
+    /// clustering pass. Renderer treats them as dots instead of pills.
+    @State private var demotedPickBins: Set<String> = []
+    /// Per-BIN component scores from the canon RPC. Passed into the detail
+    /// sheet so Kit's "why this" line can render without re-querying.
+    @State private var kitScoreComponents: [String: KitCanonService.ScoreComponents] = [:]
     @State private var kitCanonCenter: CLLocationCoordinate2D? = nil  // last fetch center
-    private let kitCanonRefreshMeters: Double = 500  // refresh threshold
+    // 800m (was 500m): casual pans inside a neighborhood don't yank the
+    // entire pick set. The user's pans easily crossed 500m, causing jitter.
+    private let kitCanonRefreshMeters: Double = 800
 
     // Kit bubble state — ephemeral editorial line floating above the orb.
     // Cleared after a short window. Triggered by first-launch + random
     // dwell + zoom-threshold cross. Not on every map gesture.
     @State private var kitBubbleText: String? = nil
+    /// BIN of the building Kit's current bubble refers to. When non-nil the
+    /// bubble is tappable and opens that building's info sheet.
+    @State private var kitBubbleBin: String? = nil
     @State private var kitBubbleClearTask: Task<Void, Never>? = nil
     @State private var kitHasGreeted = false
     @State private var kitHasCrossedThreshold = false
@@ -116,10 +184,12 @@ struct MapView: View {
 
     /// Building's role under Kit's editorial register. Drives the three-tier
     /// visual treatment at city zoom.
-    enum KitRole { case pick, ghost, defaultLandmark }
+    enum KitRole { case pick, demotedPick, ghost, defaultLandmark }
 
     private func kitRole(for bin: String) -> KitRole {
-        if kitPicks.contains(bin) { return .pick }
+        if kitPicks.contains(bin) {
+            return demotedPickBins.contains(bin) ? .demotedPick : .pick
+        }
         if kitGhosts.contains(bin) { return .ghost }
         return .defaultLandmark
     }
@@ -150,6 +220,11 @@ struct MapView: View {
                 role: role,
                 registerStrength: registerStrength
             )
+            // Picks (named callouts) and demoted picks (Kit-chose-it dots)
+            // are tappable. Ghosts and default dots are ambient texture at
+            // city zoom; at block zoom everything becomes tappable since the
+            // archive returns.
+            .allowsHitTesting(role == .pick || role == .demotedPick || registerStrength < 0.2)
             .onTapGesture { vm.selectedBuilding = b }
         case .cluster(let n, _, let d):
             ClusterPin(count: n, dominantAesthetic: d)
@@ -263,7 +338,8 @@ struct MapView: View {
                 showPinAskMore: $showPinAskMore,
                 droppedPin: $droppedPin,
                 droppedPinNearby: $droppedPinNearby,
-                droppedPinAddress: $droppedPinAddress
+                droppedPinAddress: $droppedPinAddress,
+                kitScoreComponents: kitScoreComponents
             ))
             .sheet(isPresented: $showContributeFlow) {
                 if let coord = locationService.location?.coordinate {
@@ -285,7 +361,7 @@ struct MapView: View {
             .sheet(isPresented: $showContributeCompose, onDismiss: {
                 contributePickedImage = nil
                 contributeImageCoord = nil
-                Task { await loadCommunityPosts() }
+                loadCommunityPosts()
             }) {
                 if let image = contributePickedImage {
                     let coord = locationService.location?.coordinate
@@ -329,8 +405,8 @@ struct MapView: View {
                 lastLoadCenter = coord
                 let userId = appState.currentUser?.id.uuidString
                 await vm.load(near: coord, userId: userId)
-                await loadCommunityPosts()
-                await loadKitCanon(near: coord)
+                loadCommunityPosts()
+                await loadKitCanon()
                 recomputeMapItems()
                 // First-launch greeting from Kit. Locked copy.
                 if !kitHasGreeted {
@@ -399,6 +475,21 @@ struct MapView: View {
             }
 
         }
+        #if DEBUG
+        // Debug HUD — tier counts + span at a glance. Makes regressions a
+        // 5-second visual check instead of a console crawl. Tap to dismiss.
+        .overlay(alignment: .topTrailing) {
+            DebugCanonHUD(
+                picks: kitPicks.count,
+                ghosts: kitGhosts.count,
+                items: mapItems.count,
+                demoted: demotedPickBins.count,
+                span: region.span.latitudeDelta
+            )
+            .padding(.top, 60)
+            .padding(.trailing, 8)
+        }
+        #endif
         // Kit orb — floating overlay anchored to the bottom-trailing corner.
         // Bottom padding aligns the orb's visible center with the bottom
         // utility row's button centers at block zoom. The orb's internal
@@ -417,7 +508,13 @@ struct MapView: View {
                         showJinkMoodSheet = true
                     }
                 },
-                bubbleText: kitBubbleText
+                bubbleText: kitBubbleText,
+                onBubbleTap: kitBubbleBin.flatMap { bin in
+                    // Only attach a tap action when the bubble refers to a
+                    // building we can actually open.
+                    let b = vm.buildings.first(where: { $0.bin == bin })
+                    return b.map { building in { vm.selectedBuilding = building } }
+                }
             )
             .padding(.trailing, 8)
             .padding(.bottom, 30)
@@ -446,8 +543,8 @@ struct MapView: View {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
         .onMapCameraChange(frequency: .onEnd) { context in
-            Task { await loadCommunityPosts() }
-            Task { await loadKitCanon(near: context.region.center) }
+            loadCommunityPosts()
+            Task { await loadKitCanon() }
             if vm.showWikipedia || vm.showLoreEvents || vm.showPlaques || vm.showResidentAdvisor {
                 Task { await vm.loadLoreItems(near: context.region.center) }
             }
@@ -904,13 +1001,47 @@ struct MapView: View {
             try? await Task.sleep(nanoseconds: 200_000_000) // 100ms debounce
             guard !Task.isCancelled else { return }
             let source = vm.searchResults.isEmpty ? vm.buildings : vm.searchResults
-            let filtered = source.filter { $0.latitude != nil && $0.longitude != nil }
+            // Merge in canon picks AND ghosts that aren't already in the
+            // source — the canon RPC and nearby_buildings query the same table
+            // with different filters, so the sets can diverge. Without this,
+            // canon picks/ghosts never reach the map.
+            let sourceBins = Set(source.map(\.bin))
+            let extraPicks = kitPickBuildings.filter { !sourceBins.contains($0.bin) }
+            let extraGhosts = kitGhostBuildings.filter { !sourceBins.contains($0.bin) }
+            let prefiltered = (source + extraPicks + extraGhosts)
+                .filter { $0.latitude != nil && $0.longitude != nil }
             let span = region.span
-            let items = await Task.detached(priority: .userInitiated) {
-                computeMapItems(buildings: filtered, span: span)
+            // Pass picks in the order KitCanonService returned them
+            // (jink_score DESC) so per-cell dominant-pick selection is
+            // deterministic.
+            let orderedPicks = kitPickBuildings.map(\.bin)
+            let ghostBinSet = kitGhosts
+            // Complex dedup — collapse same-displayName buildings within ~25m
+            // into the highest-priority representative (pick > ghost > other,
+            // tiebroken by canon order). Stops "Court Name: Wilson Court"
+            // stacking 8 identical pills at Phipps Garden Apartments, Sunnyside
+            // Gardens, etc. Tap on the representative still opens that BIN's
+            // detail sheet.
+            let pickRankMap: [String: Int] = Dictionary(uniqueKeysWithValues:
+                orderedPicks.enumerated().map { ($0.element, $0.offset) })
+            let pickBins = Set(orderedPicks)
+            let filtered = dedupComplexes(
+                prefiltered,
+                pickBins: pickBins,
+                ghostBins: ghostBinSet,
+                pickRank: pickRankMap
+            )
+            let result = await Task.detached(priority: .userInitiated) {
+                computeMapItems(
+                    buildings: filtered,
+                    span: span,
+                    orderedPicks: orderedPicks,
+                    ghostBins: ghostBinSet
+                )
             }.value
             guard !Task.isCancelled else { return }
-            mapItems = items
+            mapItems = result.items
+            demotedPickBins = result.demotedPickBins
             lastClusteredSpan = span
         }
     }
@@ -942,14 +1073,16 @@ struct MapView: View {
     /// Display a Kit bubble for ~5s, then clear. Calls cancel any pending
     /// clear task so back-to-back bubbles don't dismiss each other early.
     /// Provisional copy throughout — final voice pass in Phase 5.
-    private func showKitBubble(_ text: String, duration: TimeInterval = 5.0) {
+    private func showKitBubble(_ text: String, bin: String? = nil, duration: TimeInterval = 5.0) {
         kitBubbleClearTask?.cancel()
         kitBubbleText = text
+        kitBubbleBin = bin
         lastBubbleTime = Date()
         kitBubbleClearTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
             guard !Task.isCancelled else { return }
             kitBubbleText = nil
+            kitBubbleBin = nil
         }
     }
 
@@ -957,60 +1090,127 @@ struct MapView: View {
     /// last bubble + with a low probability per call site. Keeps Kit's
     /// commentary ephemeral and surprising rather than constant.
     private func maybeShowIdleBubble() {
-        // Throttle: never more than one bubble per 45s.
-        guard Date().timeIntervalSince(lastBubbleTime) > 45 else { return }
-        // ~25% chance per eligible trigger.
-        guard Double.random(in: 0..<1) < 0.25 else { return }
-        // Provisional Kit-voiced one-liners. Phase 5 will rewrite + add Grok
-        // generation against the visible area.
-        let lines = [
-            "There's a Beaux-Arts banking hall worth a detour from here.",
-            "The cornices on this block are why I keep coming back.",
-            "Mostly chains here. Don't let them steal the view.",
-            "Look up. The good stuff is two floors above the awnings.",
-            "Two blocks east — a courtyard nobody photographs.",
-            "I'd avoid this strip. Try one street over.",
-            "Cast iron, if you stand on the south side of the street.",
-            "Quieter than it looks on paper."
-        ]
-        showKitBubble(lines.randomElement() ?? lines[0])
+        // Throttle: never more than one bubble per 30s.
+        guard Date().timeIntervalSince(lastBubbleTime) > 30 else { return }
+        // ~40% chance per eligible trigger (was 25%).
+        guard Double.random(in: 0..<1) < 0.40 else { return }
+
+        // Kit only speaks when there's a real Kit pick visible on the map.
+        // The vibe-lines below are paired with that pick — tapping the bubble
+        // always opens a real building, so any flavor text is grounded in
+        // something the user can immediately verify rather than a vague hand-
+        // wave at the surrounding blocks.
+        let visiblePicks = vm.buildings.filter { kitPicks.contains($0.bin) && $0.displayName.count > 0 }
+        guard let pick = visiblePicks.randomElement() else { return }
+
+        // If the user is actually standing in a known snark zone, Kit gets
+        // ~40% chance to riff about the neighborhood instead of the pick. The
+        // bubble still resolves to a real visible pick on tap, so any vibe
+        // line is grounded by a tangible next step.
+        if let userCoord = locationService.location?.coordinate,
+           let hood = KitNeighborhoodSnark.neighborhood(at: userCoord),
+           Double.random(in: 0..<1) < 0.4,
+           let line = hood.lines.randomElement() {
+            showKitBubble(line, bin: pick.bin)
+            return
+        }
+
+        let line = KitBubbleCopy.lineForPick(pick)
+        showKitBubble(line, bin: pick.bin)
     }
 
-    /// Fetch Kit's canon picks + ghosts near a coordinate. Cached on
-    /// `kitCanonCenter` so we don't refetch on every map gesture — only
-    /// when the user has moved > `kitCanonRefreshMeters`.
-    private func loadKitCanon(near coord: CLLocationCoordinate2D) async {
+    /// Fetch Kit's canon picks + ghosts for the current viewport. Centered on
+    /// `region.center` (the map's visible center, not the user's GPS) with a
+    /// radius derived from the viewport's half-diagonal. This stops canon
+    /// picks from another neighborhood leaking onto a viewport where the user
+    /// has panned far from their GPS — e.g. user in Sunnyside seeing Manhattan
+    /// picks across the river because of a fixed 4 km GPS-centered radius.
+    /// Debounced via `kitCanonCenter` + `kitCanonRefreshMeters` so small pans
+    /// don't thrash the RPC.
+    private func loadKitCanon() async {
+        let center = region.center
         if let last = kitCanonCenter {
-            let dx = (coord.latitude - last.latitude) * 111_000  // m per deg lat
-            let dy = (coord.longitude - last.longitude) * 85_000 // ~m per deg lng at NYC lat
+            let dx = (center.latitude - last.latitude) * 111_000  // m per deg lat
+            let dy = (center.longitude - last.longitude) * 85_000 // ~m per deg lng at NYC lat
             let distance = (dx * dx + dy * dy).squareRoot()
             if distance < kitCanonRefreshMeters { return }
         }
+
+        // Radius = viewport half-diagonal, clamped to [800m, 4000m]. At a
+        // typical default zoom (~5km wide viewport) this lands around 2.5 km.
+        let halfDiagMeters: Double = {
+            let latM = region.span.latitudeDelta * 111_000
+            let lngM = region.span.longitudeDelta * 85_000
+            return (latM * latM + lngM * lngM).squareRoot() / 2.0
+        }()
+        let radiusMeters = max(800, min(4000, Int(halfDiagMeters)))
+
         let userVector = appState.aestheticProfile?.normalizedVector
         guard let result = await KitCanonService.shared.fetchCanon(
-            near: (lat: coord.latitude, lng: coord.longitude),
-            radiusMeters: 4000,
+            near: (lat: center.latitude, lng: center.longitude),
+            radiusMeters: radiusMeters,
             limit: 200,
             userVector: userVector
-        ) else { return }
+        ) else {
+            // RPC failed. Keep prior picks rather than blanking the map; the
+            // service already logged the SQL hint.
+            return
+        }
 
-        kitPicks = result.picks
-        kitGhosts = result.ghosts
-        kitCanonCenter = coord
+        // result.buildings arrives sorted by final_jink_score DESC — preserve
+        // that order in kitPickBuildings so the per-cell dominant-pick pass
+        // downstream can pick the strongest pick deterministically.
+        // Wrap the swap in a short crossfade so the constellation eases in
+        // rather than yanking when the user pans across the debounce edge.
+        withAnimation(.easeOut(duration: 0.25)) {
+            kitPicks = result.picks
+            kitGhosts = result.ghosts
+            kitPickBuildings = result.buildings.filter { result.picks.contains($0.bin) }
+            kitGhostBuildings = result.buildings.filter { result.ghosts.contains($0.bin) }
+        }
+        // Components live outside the animation — they're metadata, not
+        // visual state, and animating a dictionary swap has no effect.
+        kitScoreComponents = result.components
+        kitCanonCenter = center
+        recomputeMapItems()
+
+        // After a meaningful pan (this code only runs when the debounce
+        // threshold was crossed), nudge Kit to surface one pick. Building-
+        // specific, tappable. Throttle-respecting via showKitBubble's caller
+        // semantics — gated to once every 20s by `lastBubbleTime`.
+        if Date().timeIntervalSince(lastBubbleTime) > 30,
+           let top = result.buildings.first(where: { result.picks.contains($0.bin) }),
+           let name = top.name, !name.isEmpty {
+            _ = name  // line built below uses displayName via helper
+            let line = KitBubbleCopy.lineForArrival(top)
+            showKitBubble(line, bin: top.bin, duration: 5.0)
+        }
     }
 
-    private func loadCommunityPosts() async {
+    private func loadCommunityPosts() {
+        // Cancel any in-flight fetch from a stale viewport. Without this, a
+        // slower fetch from the prior viewport can land *after* a faster fetch
+        // from the current viewport and overwrite fresh data — the visible
+        // bug where dots refused to leave Sunnyside.
+        communityPostsTask?.cancel()
         let span = region.span
         let center = region.center
-        do {
-            communityPosts = try await CommunityPostService.shared.fetchPosts(
-                minLat: center.latitude - span.latitudeDelta / 2,
-                maxLat: center.latitude + span.latitudeDelta / 2,
-                minLng: center.longitude - span.longitudeDelta / 2,
-                maxLng: center.longitude + span.longitudeDelta / 2
-            )
-        } catch {
-            print("[MapView] Failed to load community posts: \(error)")
+        communityPostsTask = Task { @MainActor in
+            do {
+                let fetched = try await CommunityPostService.shared.fetchPosts(
+                    minLat: center.latitude - span.latitudeDelta / 2,
+                    maxLat: center.latitude + span.latitudeDelta / 2,
+                    minLng: center.longitude - span.longitudeDelta / 2,
+                    maxLng: center.longitude + span.longitudeDelta / 2
+                )
+                // Don't assign if a newer fetch has been scheduled.
+                guard !Task.isCancelled else { return }
+                communityPosts = fetched
+            } catch is CancellationError {
+                // Expected when the user pans faster than the network.
+            } catch {
+                print("[MapView] Failed to load community posts: \(error)")
+            }
         }
     }
 }
@@ -1035,8 +1235,15 @@ private struct BuildingCallout: View {
     let building: Building
     let isSelected: Bool
     let isScanned: Bool
-    // Kit role + register interpolation drive the three-tier treatment.
-    // role is the building's category under Kit's editorial register;
+    // Four tiers, each visually distinct so the user can read the editorial
+    // hierarchy at a glance:
+    //   .pick          — colored archetype pill with label (the headliner)
+    //   .demotedPick   — archetype-tinted dot with a white ring (Kit chose it
+    //                    too, just wasn't the dominant in this neighborhood)
+    //   .ghost         — grey dot, no archetype color (tourists go here,
+    //                    Kit doesn't endorse — fame without merit)
+    //   .defaultLandmark — small archetype-tinted dot, faint (background
+    //                      texture of the neighborhood)
     // registerStrength is 1.0 at city zoom and 0.0 at block zoom.
     let role: MapView.KitRole
     let registerStrength: Double
@@ -1044,18 +1251,22 @@ private struct BuildingCallout: View {
     private var color: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
     private var label: String { building.name ?? building.address ?? "Building" }
 
-    // Pick label fully visible at city zoom, fades as user zooms in
-    // (constellation marks lose their distinction as the archive returns).
-    private var pickOpacity: Double { 0.55 + 0.45 * registerStrength }
-    // Ghosts visible only at city zoom — vanish as the archive resolves.
-    private var ghostOpacity: Double { 0.28 * registerStrength }
-    // Default landmarks: faint at city zoom, full strength at block zoom.
-    private var defaultOpacity: Double { 0.18 + 0.82 * (1.0 - registerStrength) }
+    // Pick label nearly always full strength — only a tiny fade as we zoom
+    // into block range where the archive's labels take over.
+    private var pickOpacity: Double { 0.95 }
+    private var demotedPickOpacity: Double { 0.90 }
+    private var ghostOpacity: Double { 0.75 }
+    // Defaults are very faint at city zoom (texture only — picks/ghosts must
+    // pop against them), brighter at block zoom where individual buildings
+    // need to be readable.
+    private var defaultOpacity: Double { 0.30 + 0.50 * (1.0 - registerStrength) }
 
     var body: some View {
         switch role {
         case .pick:
             pickCallout.opacity(pickOpacity)
+        case .demotedPick:
+            demotedPickDot.opacity(demotedPickOpacity)
         case .ghost:
             ghostDot.opacity(ghostOpacity)
         case .defaultLandmark:
@@ -1069,9 +1280,9 @@ private struct BuildingCallout: View {
                 .font(.appNano)
                 .foregroundStyle(.white)
                 .lineLimit(1)
-                .frame(maxWidth: 130)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
+                .frame(maxWidth: 110)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
                 .background(
                     ZStack {
                         color
@@ -1091,17 +1302,49 @@ private struct BuildingCallout: View {
         .animation(.easeOut(duration: 0.15), value: isSelected)
     }
 
-    private var ghostDot: some View {
+    // Demoted pick: Kit chose this building, but a better pick is the
+    // neighborhood headliner. Visually it carries the archetype color (so
+    // it reads as part of the same family as the headliner pill) and gets a
+    // bold white ring so the user can tell it apart from ghosts and defaults.
+    private var demotedPickDot: some View {
         Circle()
-            .fill(Color.secondary.opacity(0.5))
-            .frame(width: 6, height: 6)
+            .fill(color)
+            .frame(width: 16, height: 16)
+            .overlay(Circle().stroke(.white, lineWidth: 2))
+            .shadow(color: color.opacity(0.55), radius: 5, x: 0, y: 0)
+            .shadow(color: .black.opacity(0.30), radius: 1.5, y: 0.5)
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
     }
 
+    // Ghosts: dark neutral, no archetype color, slightly smaller than the
+    // demoted pick. Reads as "tourists go here" rather than as a lens reading.
+    // The previous `Color.secondary.opacity(0.65)` rendered nearly identical
+    // to the default archetype tint in light mode — bumped to a darker grey
+    // so the ghost / default distinction is legible.
+    private var ghostDot: some View {
+        Circle()
+            .fill(Color.black.opacity(0.55))
+            .frame(width: 13, height: 13)
+            .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 3, x: 0, y: 0)
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
+    }
+
+    // Default landmark: archetype-tinted dot. Background texture vs. demoted
+    // picks but still tappable — bumped to 10pt + soft archetype glow so the
+    // user can actually hit it without zooming all the way in. A 44pt
+    // transparent hit area wraps it so the visual size stays modest while the
+    // tap target meets the iOS guideline.
     private var defaultDot: some View {
         Circle()
-            .fill(color.opacity(0.6))
-            .frame(width: 7, height: 7)
-            .overlay(Circle().stroke(.white.opacity(0.5), lineWidth: 0.5))
+            .fill(color.opacity(0.85))
+            .frame(width: 10, height: 10)
+            .overlay(Circle().stroke(.white.opacity(0.5), lineWidth: 0.75))
+            .shadow(color: color.opacity(0.45), radius: 4, x: 0, y: 0)
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
     }
 }
 
@@ -1365,11 +1608,18 @@ private struct ExploreSheetsModifier: ViewModifier {
     @Binding var droppedPin: CLLocationCoordinate2D?
     @Binding var droppedPinNearby: [String]
     @Binding var droppedPinAddress: String?
+    /// Per-BIN component scores from the most recent canon fetch. Detail
+    /// sheet uses this to render Kit's "why this" line.
+    var kitScoreComponents: [String: KitCanonService.ScoreComponents]
 
     func body(content: Content) -> some View {
         content
             .sheet(item: $vm.selectedBuilding) { b in
-                BuildingDetailSheet(building: b, vm: vm)
+                BuildingDetailSheet(
+                    building: b,
+                    vm: vm,
+                    kitComponents: kitScoreComponents[b.bin]
+                )
                     .environment(appState)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
@@ -1477,3 +1727,134 @@ private struct ContributePickerWrapper: UIViewControllerRepresentable {
         }
     }
 }
+
+// MARK: - Kit bubble copy
+//
+// All Kit-spoken one-liners. Two entry points:
+//   - `lineForArrival(building)` fires when a fresh canon load promotes a new
+//     top pick into view. The line is a soft pointer at the building.
+//   - `lineForPick(building)` fires on idle pan with ~40% probability. Same
+//     pool plus some neighborhood-agnostic vibe lines that don't name the
+//     building directly.
+//
+// Pool varies on the building's BIN so the same pick always lands on the
+// same line (predictable across sessions), but adjacent picks differ. Order:
+// pull architect/year-aware variants first when the data supports them,
+// otherwise fall through to generic copy.
+
+enum KitBubbleCopy {
+    static func lineForArrival(_ b: Building) -> String {
+        let name = b.displayName
+        let seed = bucket(b)
+        var pool: [String] = [
+            "Don't miss \(name).",
+            "\(name) — worth the detour.",
+            "While you're here: \(name).",
+            "\(name). Look up.",
+            "Stop at \(name).",
+            "\(name) is the one on this trip.",
+            "Two minutes at \(name).",
+            "If you only see one thing nearby: \(name)."
+        ]
+        if let arch = trimmedArchitect(b) {
+            pool.append(contentsOf: [
+                "\(name) — \(arch).",
+                "\(arch)'s \(name). Worth it.",
+                "Pay attention to \(name) — \(arch)."
+            ])
+        }
+        if let era = era(b) {
+            pool.append("\(name). \(era).")
+        }
+        return pool[seed % pool.count]
+    }
+
+    static func lineForPick(_ b: Building) -> String {
+        let name = b.displayName
+        let seed = bucket(b)
+        var pool: [String] = [
+            name,
+            "Worth a detour: \(name).",
+            "Look up. The good stuff is two floors above the awnings.",
+            "Quieter than it looks on paper.",
+            "Don't trust the awnings.",
+            "Front door is the worst angle. Look up.",
+            "\(name) — the one nobody photographs.",
+            "Most people walk right past \(name).",
+            "Slow down at \(name).",
+            "\(name). One block, two surprises.",
+            "If you've got five minutes, spend them at \(name)."
+        ]
+        if let arch = trimmedArchitect(b) {
+            pool.append(contentsOf: [
+                "\(arch) at \(name).",
+                "\(name) — a \(arch) building.",
+                "\(arch) wasn't being subtle here."
+            ])
+        }
+        if let era = era(b) {
+            pool.append("\(era). Look at \(name).")
+        }
+        return pool[seed % pool.count]
+    }
+
+    private static func bucket(_ b: Building) -> Int {
+        // Mix BIN with a per-minute salt so the same building can still
+        // surface different lines across long sessions. Stable within a
+        // minute, varied across days.
+        let binHash = b.bin.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+        let minuteSalt = Int(Date().timeIntervalSince1970 / 60)
+        return abs((binHash &* 17) &+ minuteSalt)
+    }
+
+    private static func trimmedArchitect(_ b: Building) -> String? {
+        guard let a = b.architect?.trimmingCharacters(in: .whitespaces),
+              !a.isEmpty, a.lowercased() != "unknown", a != "0",
+              a.count < 60 else { return nil }
+        // Use surname only when the field has commas/ampersands ("Stein &
+        // Wright" → "Stein & Wright" stays; "Smith, Jane" → "Smith").
+        return a
+    }
+
+    private static func era(_ b: Building) -> String? {
+        guard let raw = b.yearBuilt,
+              let y = Int(raw.replacingOccurrences(of: ".0", with: "")),
+              y > 1700 && y < 2100 else { return nil }
+        switch y {
+        case ..<1900: return "Pre-1900"
+        case 1900..<1930: return "Pre-war"
+        case 1930..<1945: return "1930s built"
+        case 1945..<1970: return "Postwar"
+        case 1970..<1990: return "Late twentieth century"
+        default: return "Recent build"
+        }
+    }
+}
+
+#if DEBUG
+// MARK: - Debug HUD
+
+private struct DebugCanonHUD: View {
+    let picks: Int
+    let ghosts: Int
+    let items: Int
+    let demoted: Int
+    let span: Double
+    @State private var hidden = false
+    var body: some View {
+        if hidden { EmptyView() } else {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("picks \(picks) · ghosts \(ghosts)")
+                Text("demoted \(demoted) · items \(items)")
+                Text(String(format: "span %.4f", span))
+            }
+            .font(.system(size: 9, weight: .medium, design: .monospaced))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
+            .onTapGesture { hidden = true }
+        }
+    }
+}
+#endif

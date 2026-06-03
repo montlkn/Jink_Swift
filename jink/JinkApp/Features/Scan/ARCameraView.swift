@@ -37,11 +37,16 @@ struct ARCameraView: UIViewRepresentable {
         let overlay = ScanSegmentationOverlay(frame: view.bounds)
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         let coordinator = context.coordinator
-        overlay.onInstanceTapped = { [weak controller] pt, mask in
+        overlay.onInstanceTapped = { [weak controller, weak overlay] pt, mask in
             // Tap intent → boost frame rate to 3fps for ~10s so the overlay
             // tracks fluidly while the user adjusts framing. Drops to idle
             // (0.5fps) afterwards to save battery.
             controller?.boostFrameRate()
+            // Immediately re-process the current frame so the contour outline
+            // updates at tap time rather than waiting for the next idle tick.
+            if let buf = controller?.session.currentFrame?.capturedImage {
+                overlay?.process(pixelBuffer: buf)
+            }
             coordinator.onTap?(pt)
             coordinator.onTapMask?(pt, mask)
             // Sample ARKit depth at the tap pixel. Real-world distance lets
@@ -51,6 +56,9 @@ struct ARCameraView: UIViewRepresentable {
             coordinator.onTapDepth?(depth)
         }
         view.addSubview(overlay)
+        // Disable ARSCNView's built-in gesture recognizers so they don't
+        // consume taps before the segmentation overlay's recognizer fires.
+        view.gestureRecognizers?.forEach { $0.isEnabled = false }
         coordinator.segOverlay = overlay
         coordinator.onTap = onTap
         coordinator.onTapMask = onTapMask

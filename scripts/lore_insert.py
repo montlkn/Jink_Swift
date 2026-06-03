@@ -7,7 +7,7 @@ doing their own Supabase inserts. Enforces three dedup layers + quality gate.
 Usage:
     from lore_insert import LoreInserter
 
-    async with LoreInserter(client, supabase_url, supabase_key, gemini_key, source="epa") as inserter:
+    async with LoreInserter(client, supabase_url, supabase_key, grok_key, source="epa") as inserter:
         result = await inserter.insert(events)
         print(result)
 """
@@ -34,13 +34,18 @@ SOURCE_PRIORITY = [
     "nypl",
     "nypd_archive",
     "chronicling_america",
+    "manual",  # hand-curated entries win merges over scraped sources
 ]
 
 VALID_CATEGORIES = {"crime", "popcult", "history", "weird", "disaster", "supernatural", "industrial"}
 
-GEO_MERGE_METERS = 50   # entries within this distance are considered duplicates
-QUALITY_MIN      = 6    # Gemini quality score threshold (0–10)
+GEO_MERGE_METERS  = 50   # entries within this distance are considered duplicates
+QUALITY_MIN       = 6    # Grok quality score threshold (0–10)
 SUMMARY_MIN_CHARS = 80
+SUMMARY_MAX_CHARS = 400  # Jink-voice rewrite target ceiling
+
+GROK_URL   = "https://api.x.ai/v1/chat/completions"
+GROK_MODEL = "grok-3-mini"
 
 
 # ── Types ──────────────────────────────────────────────────────────────────────
@@ -104,7 +109,7 @@ def _fields_score(event: dict) -> int:
     return score
 
 
-# ── Quality gate ───────────────────────────────────────────────────────────────
+# ── Quality gate (Grok) ────────────────────────────────────────────────────────
 
 QUALITY_PROMPT = """Rate this NYC lore entry on a scale of 0–10 for how compelling and specific it is.
 A 10 is a vivid, specific NYC event/place that most people don't know.
@@ -120,27 +125,149 @@ Reply with ONLY a JSON object: {{"score": <int 0-10>, "reason": "<one sentence>"
 Title: {title}
 Summary: {summary}"""
 
+REWRITE_PROMPT = """Rewrite this NYC lore entry in Jink voice for a map pin.
+
+Jink voice rules:
+- Vivid, specific, present or historical tense — no dry encyclopedia prose
+- Name people, dates, addresses, dollar amounts where the source supports it
+- No "notable residents include" / "is a neighborhood in" filler
+- {max_chars} characters MAX (hard limit), 80 minimum
+- Plain prose only, no markdown, no headers, no bullets
+- Do not invent facts not present in the source summary
+
+Reply with ONLY a JSON object: {{"summary": "<rewritten summary>"}}
+
+Title: {title}
+Source summary: {summary}"""
+
+
+async def _grok_json(
+    client: httpx.AsyncClient,
+    grok_key: str,
+    prompt: str,
+    max_tokens: int = 200,
+) -> Optional[dict]:
+    """POST to Grok, return parsed JSON dict from the response content. None on any failure."""
+    payload = {
+        "model": GROK_MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": max_tokens,
+        "temperature": 0.1,
+    }
+    headers = {
+        "Authorization": f"Bearer {grok_key}",
+        "Content-Type": "application/json",
+    }
+    try:
+        r = await client.post(GROK_URL, json=payload, headers=headers, timeout=20)
+        text = r.json()["choices"][0]["message"]["content"].strip()
+        text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+        return json.loads(text)
+    except Exception:
+        return None
+
 
 async def _quality_score(
     client: httpx.AsyncClient,
-    gemini_url: str,
+    grok_key: str,
     title: str,
     summary: str,
 ) -> tuple[int, str]:
-    prompt = QUALITY_PROMPT.format(title=title, summary=summary[:500])
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 80},
-    }
+    data = await _grok_json(
+        client, grok_key,
+        QUALITY_PROMPT.format(title=title, summary=summary[:500]),
+        max_tokens=80,
+    )
+    if not data:
+        return 5, "grok_error"  # benefit of the doubt on transport failure
     try:
-        r = await client.post(gemini_url, json=payload, timeout=15)
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-        text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-        data = json.loads(text)
-        return int(data.get("score", 0)), data.get("reason", "")
+        return int(data.get("score", 0)), str(data.get("reason", ""))
     except Exception:
-        # On Gemini failure, give benefit of the doubt (5 = borderline pass)
-        return 5, "gemini_error"
+        return 5, "grok_parse_error"
+
+
+async def _rewrite_jink_voice(
+    client: httpx.AsyncClient,
+    grok_key: str,
+    title: str,
+    summary: str,
+) -> Optional[str]:
+    """Returns rewritten summary, or None on failure (caller should keep original)."""
+    data = await _grok_json(
+        client, grok_key,
+        REWRITE_PROMPT.format(title=title, summary=summary[:800], max_chars=SUMMARY_MAX_CHARS),
+        max_tokens=300,
+    )
+    if not data:
+        return None
+    rewritten = str(data.get("summary", "")).strip()
+    if len(rewritten) < SUMMARY_MIN_CHARS:
+        return None
+    return rewritten[:SUMMARY_MAX_CHARS]
+
+
+# ── URL verification ───────────────────────────────────────────────────────────
+
+WIKIPEDIA_SOFT_404 = "Wikipedia does not have an article"
+
+# Many sites (Wikipedia, NYT, archive.org) reject the default httpx UA with 403.
+# Use a real browser UA for URL liveness checks.
+_VERIFY_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+
+async def _url_alive(client: httpx.AsyncClient, url: str) -> bool:
+    """True if URL returns <400 and final body doesn't look like a soft-404."""
+    if not url or not url.startswith(("http://", "https://")):
+        return False
+    try:
+        # HEAD first (cheap), fall back to GET if server rejects HEAD
+        r = await client.head(url, follow_redirects=True, timeout=5, headers=_VERIFY_HEADERS)
+        if r.status_code == 405 or r.status_code >= 400:
+            r = await client.get(url, follow_redirects=True, timeout=8, headers=_VERIFY_HEADERS)
+        if r.status_code >= 400:
+            return False
+        # Wikipedia soft-404 check on missing articles
+        if "wikipedia.org" in str(r.url) and r.status_code == 200:
+            try:
+                body = (await client.get(
+                    url, follow_redirects=True, timeout=8, headers=_VERIFY_HEADERS,
+                )).text
+                if WIKIPEDIA_SOFT_404 in body:
+                    return False
+            except Exception:
+                pass
+        return True
+    except Exception:
+        return False
+
+
+async def _verify_urls(
+    client: httpx.AsyncClient,
+    events: list[dict],
+) -> None:
+    """Null out dead source_url / image_url fields in-place. Run concurrently."""
+    tasks = []
+    keyed: list[tuple[dict, str]] = []
+    for ev in events:
+        for field_name in ("source_url", "image_url"):
+            url = ev.get(field_name)
+            if url:
+                tasks.append(_url_alive(client, url))
+                keyed.append((ev, field_name))
+    if not tasks:
+        return
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    for (ev, field_name), alive in zip(keyed, results):
+        if alive is not True:
+            print(f"  [dead_url] {ev.get('title', '?')[:40]} → {field_name}")
+            ev[field_name] = None
 
 
 # ── Main class ─────────────────────────────────────────────────────────────────
@@ -149,7 +276,7 @@ class LoreInserter:
     """
     Context manager that pre-loads existing entries and provides `insert()`.
 
-    async with LoreInserter(client, url, key, gemini_key, source="epa") as ins:
+    async with LoreInserter(client, url, key, grok_key, source="epa") as ins:
         result = await ins.insert(events)
     """
 
@@ -158,19 +285,27 @@ class LoreInserter:
         client: httpx.AsyncClient,
         supabase_url: str,
         supabase_key: str,
-        gemini_key: str,
-        source: str,
+        grok_key: str = "",
+        source: str = "",
         skip_quality_gate: bool = False,
+        skip_rewrite: bool = False,
+        skip_url_verify: bool = False,
+        gemini_key: str = "",  # back-compat: existing seeds pass this; treated as the Grok key
     ):
-        self._client      = client
-        self._url         = supabase_url.rstrip("/")
-        self._key         = supabase_key
-        self._gemini_url  = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={gemini_key}"
-        self._source      = source
+        if not grok_key:
+            grok_key = gemini_key
+        self._client       = client
+        self._url          = supabase_url.rstrip("/")
+        self._key          = supabase_key
+        self._grok_key     = grok_key
+        self._source       = source
         self._skip_quality = skip_quality_gate
+        # Hand-curated entries are already in Jink voice; default skip rewrite for source="manual"
+        self._skip_rewrite = skip_rewrite or source == "manual"
+        self._skip_url_verify = skip_url_verify
         self._fingerprints: set[str] = set()
         self._geo_index: list[_GeoEntry] = []
-        self._gemini_calls = 0
+        self._grok_calls = 0
 
     async def __aenter__(self):
         await self._load_existing()
@@ -269,11 +404,25 @@ class LoreInserter:
         )
         return r.status_code in (200, 204)
 
+    # ── Grok rate-limit wrapper ───────────────────────────────────────────────
+
+    async def _rate_limited_grok(self, fn, *args):
+        """Throttle: brief pause every 100 Grok calls. Auto-passes self._client and grok_key."""
+        if self._grok_calls > 0 and self._grok_calls % 100 == 0:
+            print("  [lore_insert] grok throttle pause 10s")
+            await asyncio.sleep(10)
+        return await fn(self._client, self._grok_key, *args)
+
     # ── Insert ────────────────────────────────────────────────────────────────
 
     async def insert(self, events: list[dict]) -> InsertResult:
         result = InsertResult()
         to_insert: list[dict] = []
+
+        # Pre-pass: verify URLs concurrently, null out dead ones.
+        # Entries that lose source_url AND have no other provenance are dropped below.
+        if not self._skip_url_verify:
+            await _verify_urls(self._client, events)
 
         for ev in events:
             title   = (ev.get("title") or "").strip()
@@ -291,6 +440,13 @@ class LoreInserter:
                 continue
             if ev.get("category") not in VALID_CATEGORIES:
                 print(f"  [reject:category] {title} → {ev.get('category')}")
+                result.rejected += 1
+                continue
+
+            # Scraped entries must retain a working source_url after URL verify.
+            # Manual entries may stand on the curator's authority alone.
+            if self._source != "manual" and not ev.get("source_url"):
+                print(f"  [reject:no_source] {title}")
                 result.rejected += 1
                 continue
 
@@ -312,14 +468,22 @@ class LoreInserter:
                     result.rejected += 1
                 continue
 
+            # ── Jink-voice rewrite (skipped for source="manual") ──────
+            if not self._skip_rewrite:
+                rewritten = await self._rate_limited_grok(
+                    _rewrite_jink_voice, title, summary,
+                )
+                self._grok_calls += 1
+                if rewritten:
+                    summary = rewritten
+                    ev["summary"] = rewritten
+
             # ── Quality gate ──────────────────────────────────────────
             if not self._skip_quality:
-                # Rate limit: ~55 Gemini calls per 65s
-                if self._gemini_calls > 0 and self._gemini_calls % 55 == 0:
-                    print("  [lore_insert] rate limit pause 65s")
-                    await asyncio.sleep(65)
-                score, reason = await _quality_score(self._client, self._gemini_url, title, summary)
-                self._gemini_calls += 1
+                score, reason = await self._rate_limited_grok(
+                    _quality_score, title, summary,
+                )
+                self._grok_calls += 1
                 if score < QUALITY_MIN:
                     print(f"  [reject:quality={score}] {title} — {reason}")
                     result.rejected += 1

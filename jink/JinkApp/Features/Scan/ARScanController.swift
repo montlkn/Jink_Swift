@@ -26,6 +26,18 @@ final class ARScanController: NSObject {
     /// Heading derived from ARKit world-frame orientation. Falls back to
     /// CoreLocation in the view-model if `nil`.
     private(set) var lastHeadingDegrees: Double?
+    /// True when `camera.trackingState == .normal`. ARKit's heading is
+    /// drift-free under .normal and unreliable otherwise (initializing,
+    /// excessive motion, insufficient features, relocalizing).
+    private(set) var worldTrackingNormal: Bool = false
+
+    /// Use ARKit heading when world tracking is .normal AND we have a value.
+    /// Compass is the fallback. ARKit's visual-inertial fusion is immune to
+    /// the magnetic interference that wrecks compass in midtown.
+    var trustworthyHeadingDegrees: Double? {
+        guard worldTrackingNormal else { return nil }
+        return lastHeadingDegrees
+    }
 
     let session = ARSession()
 
@@ -155,6 +167,78 @@ final class ARScanController: NSObject {
     func bestGeoLocation() -> CLLocation? {
         guard geoStatus == .localized, let geo = lastGeoLocation else { return nil }
         return geo
+    }
+
+    // MARK: - Two-point world ray at tap
+
+    /// A geo-anchored ray from the camera through a tapped pixel into the
+    /// world. Both endpoints are real lat/lng/alt — the backend draws the
+    /// line on the plan and picks the first building footprint it pierces.
+    /// No compass involved: once ARKit is .localized, the world→geo transform
+    /// is locked by visual landmarks.
+    struct TapRay {
+        let originLat: Double
+        let originLng: Double
+        let originAlt: Double
+        let hitLat: Double
+        let hitLng: Double
+        let hitAlt: Double
+        /// Camera-to-hit distance in metres. Useful for the backend's
+        /// "extend the ray N metres past the hit" heuristic.
+        let distanceM: Float
+    }
+
+    /// Build a geo-anchored ray from the current ARFrame through `normalized`
+    /// (0..1 image-space, portrait top-left origin). Returns `nil` unless
+    /// geo tracking is `.localized` AND world tracking is `.normal` — in
+    /// either-not case, the lat/lng conversion can't be trusted and the
+    /// caller should fall back to the compass-based tap path.
+    func tapRay(at normalized: CGPoint) async -> TapRay? {
+        guard geoStatus == .localized,
+              worldTrackingNormal,
+              let frame = session.currentFrame else { return nil }
+
+        // Origin: camera world position from the transform's translation column.
+        let cam = frame.camera.transform.columns.3
+        let originWorld = SIMD3<Float>(cam.x, cam.y, cam.z)
+
+        // Hit: raycast against estimated planes (works for facades + ground).
+        // .any alignment so we catch vertical walls AND ground-plane hits.
+        let query = frame.raycastQuery(
+            from: normalized,
+            allowing: .estimatedPlane,
+            alignment: .any
+        )
+        let hits = session.raycast(query)
+        guard let first = hits.first else { return nil }
+        let h = first.worldTransform.columns.3
+        let hitWorld = SIMD3<Float>(h.x, h.y, h.z)
+
+        // Convert both world positions to geo. session.getGeoLocation is the
+        // documented inverse of ARGeoAnchor's place-by-geo flow.
+        let session = self.session
+        let origin: (CLLocationCoordinate2D, CLLocationDistance)? = await withCheckedContinuation { cont in
+            session.getGeoLocation(forPoint: originWorld) { coord, alt, err in
+                cont.resume(returning: err == nil ? (coord, alt) : nil)
+            }
+        }
+        guard let origin else { return nil }
+
+        let hit: (CLLocationCoordinate2D, CLLocationDistance)? = await withCheckedContinuation { cont in
+            session.getGeoLocation(forPoint: hitWorld) { coord, alt, err in
+                cont.resume(returning: err == nil ? (coord, alt) : nil)
+            }
+        }
+        guard let hit else { return nil }
+
+        let d = simd_distance(originWorld, hitWorld)
+        guard d > 0.2, d < 200 else { return nil }
+
+        return TapRay(
+            originLat: origin.0.latitude, originLng: origin.0.longitude, originAlt: origin.1,
+            hitLat: hit.0.latitude, hitLng: hit.0.longitude, hitAlt: hit.1,
+            distanceM: d
+        )
     }
 
     // MARK: - Depth sampling at tap point
@@ -315,8 +399,14 @@ extension ARScanController: ARSessionDelegate {
         }
         _ = geoLoc  // silence unused warning; published via the completion handler
 
-        Task { @MainActor [headingDeg, geoTrackingState] in
+        let trackingNormal: Bool = {
+            if case .normal = frame.camera.trackingState { return true }
+            return false
+        }()
+
+        Task { @MainActor [headingDeg, geoTrackingState, trackingNormal] in
             self.lastHeadingDegrees = headingDeg
+            self.worldTrackingNormal = trackingNormal
             switch geoTrackingState {
             case .localized: self.geoStatus = .localized
             case .localizing: if self.geoStatus != .localized { self.geoStatus = .localizing }

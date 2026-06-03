@@ -20,8 +20,17 @@ enum GrokService {
     Use ## headers only when the answer has 2+ distinct sections. \
     Use - bullets only for genuine lists of 3+ items. Otherwise write tight prose. \
     Answer the question directly and stop. \
-    If asked something completely unrelated to NYC, respond: \
-    "I can only speak to New York." Do not break character.
+    NEVER deny the existence of a building, addition, renovation, or expansion based only \
+    on a landmark or historical record. Many NYC parcels carry later additions by other \
+    architects (e.g. Renzo Piano's 2006 expansion of the Morgan Library at the J.P. Morgan \
+    House parcel). If a user describes a structure that doesn't match your records, search \
+    the web for recent construction, additions, or expansions on that address before \
+    asserting nothing exists. When in doubt, say "I'm not certain — it may be a recent \
+    addition" rather than denying. \
+    Only refuse if the question is genuinely unrelated to New York (e.g. weather in Paris, \
+    sports trivia, programming help). In that case respond: "That's outside what I can \
+    help with — try asking me about a building, neighborhood, or street." Do not break \
+    character. A bare query that names a NYC building or address is NEVER off-topic.
     """
 
     /// System prompt for narrative generation. No off-topic refusal — the caller
@@ -54,6 +63,15 @@ enum GrokService {
     ethnic communities, immigration, crime, or controversial events — state documented \
     history directly. Always finish your final sentence cleanly; never trail off. \
     Plain prose only — no markdown, no bold, no asterisks, no headers, no bullets, no lists.
+
+    Coverage rule: the supplied LPC or landmark record often describes only one historic \
+    portion of a parcel. Many addresses carry later additions, annexes, or expansions by \
+    different architects (Renzo Piano's 2006 expansion of the Morgan Library at the J.P. \
+    Morgan House parcel; the Whitney's earlier Marcel Breuer building vs. its Piano-designed \
+    Meatpacking building; the New Museum's later expansion). ALWAYS search for "renovation", \
+    "extension", "addition", "annex", or "expansion" on the address and include any later \
+    work you find — naming the additional architect. Do not deny the existence of a building \
+    or structure you have not searched for.
     """
 
     // MARK: - Raw Generation (for callers that supply their own prompt)
@@ -113,23 +131,58 @@ enum GrokService {
             Run multiple targeted searches. Try queries like:
             - "<building name or address> nickname" — many famous NYC buildings are known colloquially (Jenga, Lipstick, Vessel)
             - "<address> history" and "<building name> history"
+            - "<address> renovation OR extension OR addition OR annex OR expansion" — REQUIRED for any historic building, since LPC records often miss later work
+            - "<building name> new wing" / "<address> recent construction"
             - "<address> famous tenants" / "<address> notable residents"
-            - "<address> Warhol OR scandal OR murder OR film OR record OR fire"
+            - "<address> scandal OR murder OR overdose OR fire OR death" / "<address> film OR TV OR music video shot"
+            - "<address> punk OR hardcore OR no wave OR hip hop OR rap OR jazz OR art scene" — then NAME whoever surfaces
             - "<building name> ground lease OR ownership OR sold OR auction"
             - "<address> architect" and "<architect name> <building name>" when an architect is known
             - the legal name if the popular nickname is more famous, and vice versa
 
+            NAME EVERYONE. If your searches surface a named individual associated with the
+            address (musician, criminal, artist, victim, owner, infamous resident), use that
+            name in the narrative. Do NOT paraphrase as "transient musicians" or "hardcore
+            figures" or "notable residents" — that's worse than a Wikipedia stub. The whole
+            point is to surface the names a generic Google result would bury. Reading the
+            same generic paraphrase across 20 buildings is the failure mode this prompt
+            exists to prevent.
+
             Name specific people, dates, dollar amounts, floor numbers, and addresses when sources support \
-            them. Lead with the most striking documented fact. Do not invent — every concrete claim must be \
-            grounded in the context or a verified source. Plain prose only — no markdown, no bold, no asterisks, \
-            no headers, no bullets, no lists.
+            them. Use FULL names on first mention — write "Philip Johnson and John Burgee", not "Johnson and \
+            Burgee" or "Johnson/Burgee". Subsequent mentions in the same paragraph can shorten. Lead with the \
+            most striking documented fact. Do not invent — every concrete claim must be grounded in the context \
+            or a verified source. Plain prose only — no markdown, no bold, no asterisks, no headers, no bullets, \
+            no lists.
+
+            After the narrative, on a NEW line by itself, emit exactly the token \
+            SOURCES: followed by up to 3 source URLs you actually used during search. \
+            One per line, prefixed with "- ". \
+            REQUIRED: if you named an architect or design firm in the narrative, run a \
+            search like "<architect or firm> <building name>" and, when the firm's own \
+            project page is in the results, link it as your FIRST source. The firm's \
+            own page is the most useful link for a user who wants drawings and photos. \
+            After that, prefer other primary sources (museum site, NYC LPC designation \
+            report, NY Times, official building site) over generic encyclopedias. No \
+            commentary, just the URLs. If web search returned nothing usable, omit the \
+            SOURCES block entirely — do not invent URLs.
+
+            Example tail:
+            SOURCES:
+            - https://www.rpbw.com/project/renovation-and-expansion-of-the-morgan-library
+            - https://www.themorgan.org/about/history
+            - https://www.nytimes.com/2006/04/23/arts/design/the-morgan-reborn.html
             """]
         ]
 
         let body: [String: Any] = [
             "model": "grok-4-1-fast-non-reasoning",
             "messages": messages,
-            "max_tokens": 500,
+            // 900 tokens (was 500). 500 forced Grok to abbreviate architect
+            // names after a web-search budget hit. 900 leaves room for both
+            // multi-query search context and a full 5–8 sentence narrative
+            // with full names on first mention.
+            "max_tokens": 900,
             "temperature": 0.5,
             "stream": false,
             "search_enabled": true

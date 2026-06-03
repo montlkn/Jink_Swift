@@ -626,19 +626,15 @@ struct BuildingInfoView: View {
                 }
                 .redacted(reason: .placeholder)
             } else if let text = displayText {
-                Text(text)
+                let parts = NarrativeParser.split(text)
+                Text(parts.prose)
                     .font(.appBody)
                     .lineSpacing(6)
                     .foregroundStyle(.primary)
-
-                HStack(spacing: 4) {
-                    Image(systemName: "sparkles")
-                        .font(.appCaption2)
-                        .foregroundStyle(AppColors.accent.opacity(0.7))
-                    Text("AI-researched via Grok")
-                        .font(.appCaption2)
-                        .foregroundStyle(.tertiary)
+                if !parts.sources.isEmpty {
+                    SourcesDisclosure(sources: parts.sources)
                 }
+
             } else {
                 Text("No historical records found for this building.")
                     .font(.appBody)
@@ -686,7 +682,8 @@ struct BuildingInfoView: View {
             heroImage = UIImage(data: data)
         }
 
-        let card = BuildingShareCard(building: building, heroImage: heroImage, narrative: vm.grokNarrative)
+        let narrativeForShare = vm.grokNarrative.map { NarrativeParser.split($0).prose }
+        let card = BuildingShareCard(building: building, heroImage: heroImage, narrative: narrativeForShare)
         let renderer = ImageRenderer(content: card)
         renderer.scale = UIScreen.main.scale
         guard let img = renderer.uiImage else { return }

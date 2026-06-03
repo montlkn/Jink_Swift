@@ -12,13 +12,13 @@ struct ProfileDetailView: View {
     @State private var showSignOutConfirm = false
 
     var sortedArchetypes: [(name: String, score: Double, color: Color, bio: String)] {
-        let all = aestheticProfile.all
-        let sorted = all.sorted { $0.score > $1.score }
-        return sorted
+        aestheticProfile.all.sorted { $0.score > $1.score }
     }
 
     private var summaryText: String {
-        guard let dom = sortedArchetypes.first else { return "Your architectural sensibility is taking shape — scan buildings and take the quiz to refine it." }
+        guard let dom = sortedArchetypes.first else {
+            return "Your architectural sensibility is taking shape — scan buildings and take the quiz to refine it."
+        }
         return dom.bio
     }
 
@@ -30,129 +30,196 @@ struct ProfileDetailView: View {
                 backAction: { dismiss() },
                 context: .screen
             )
+            Divider()
 
             ScrollView {
-                VStack(spacing: 24) {
-                    // Orb
-                    ArchetypeOrb(aesthetic: aestheticProfile)
-                        .padding(.top, 8)
+                VStack(spacing: 0) {
 
-                    // AI Summary (top 3)
-                    VStack(alignment: .leading, spacing: 12) {
+                    // ── ORB ──────────────────────────────────────
+                    ArchetypeOrb(aesthetic: aestheticProfile)
+                        .padding(.vertical, 28)
+                        .padding(.horizontal, 20)
+                    Divider()
+
+                    // ── SUMMARY ──────────────────────────────────
+                    VStack(alignment: .leading, spacing: 10) {
                         Text("AESTHETIC ESSENCE")
                             .font(.appCaptionBold)
+                            .kerning(2)
                             .foregroundStyle(.secondary)
-                            .kerning(1.5)
-
                         Text(summaryText)
-                            .font(.appBodySM)
-                            .lineSpacing(6)
+                            .font(.appBody)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.horizontal, 24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 20)
+                    Divider()
 
-                    // Top 3 archetype cards
-                    ForEach(sortedArchetypes.prefix(3).indices, id: \.self) { idx in
-                        let arch = sortedArchetypes[idx]
-                        let info = ArchetypeInfo.all[arch.name]
-                        ArchetypeCardView(
-                            name: arch.name,
-                            tagline: info?.tagline ?? "",
-                            vibes: info?.vibes ?? [],
-                            color: arch.color,
-                            score: arch.score,
-                            bio: arch.bio
-                        )
-                        .onTapGesture {
-                            if let info = info {
-                                selectedArchetype = ArchetypeInfo(
-                                    name: arch.name, color: arch.color, score: arch.score,
-                                    tagline: info.tagline, vibes: info.vibes,
-                                    coreConcept: info.coreConcept, coreQualities: info.coreQualities,
-                                    movements: info.movements, urbanExpression: info.urbanExpression
+                    // ── TOP 3 ─────────────────────────────────────
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("PRIMARY AFFINITIES")
+                                .font(.appCaptionBold)
+                                .kerning(2)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 20)
+                        .padding(.bottom, 4)
+
+                        ForEach(sortedArchetypes.prefix(3).indices, id: \.self) { idx in
+                            let arch = sortedArchetypes[idx]
+                            let info = ArchetypeInfo.all[arch.name]
+                            Button {
+                                if let info = info {
+                                    selectedArchetype = ArchetypeInfo(
+                                        name: arch.name, color: arch.color, score: arch.score,
+                                        tagline: info.tagline, vibes: info.vibes,
+                                        coreConcept: info.coreConcept, coreQualities: info.coreQualities,
+                                        movements: info.movements, urbanExpression: info.urbanExpression
+                                    )
+                                }
+                            } label: {
+                                PrimaryArchetypeRow(
+                                    rank: idx + 1,
+                                    name: arch.name,
+                                    tagline: info?.tagline ?? "",
+                                    score: arch.score,
+                                    color: arch.color,
+                                    bio: arch.bio
                                 )
                             }
+                            .buttonStyle(.plain)
+                            Divider()
                         }
                     }
+                    .padding(.bottom, 4)
+                    Divider()
 
-                    // Full list
-                    VStack(spacing: 12) {
-                        Text("All Archetypes")
-                            .font(.appHeadline)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal)
+                    // ── FULL LIST ─────────────────────────────────
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text("ALL ARCHETYPES")
+                                .font(.appCaptionBold)
+                                .kerning(2)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(sortedArchetypes.count)")
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 20)
+                        .padding(.bottom, 4)
 
-                        VStack(spacing: 8) {
-                            ForEach(sortedArchetypes.indices, id: \.self) { idx in
-                                let arch = sortedArchetypes[idx]
-                                Button {
-                                    if let info = ArchetypeInfo.all[arch.name] {
-                                        selectedArchetype = ArchetypeInfo(
-                                            name: arch.name, color: arch.color, score: arch.score,
-                                            tagline: info.tagline, vibes: info.vibes,
-                                            coreConcept: info.coreConcept, coreQualities: info.coreQualities,
-                                            movements: info.movements, urbanExpression: info.urbanExpression
-                                        )
-                                    }
-                                } label: {
-                                    ArchetypeRowView(name: arch.name, score: arch.score, color: arch.color)
+                        ForEach(sortedArchetypes.indices, id: \.self) { idx in
+                            let arch = sortedArchetypes[idx]
+                            Button {
+                                if let info = ArchetypeInfo.all[arch.name] {
+                                    selectedArchetype = ArchetypeInfo(
+                                        name: arch.name, color: arch.color, score: arch.score,
+                                        tagline: info.tagline, vibes: info.vibes,
+                                        coreConcept: info.coreConcept, coreQualities: info.coreQualities,
+                                        movements: info.movements, urbanExpression: info.urbanExpression
+                                    )
                                 }
-                                .buttonStyle(.plain)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text(String(format: "%02d", idx + 1))
+                                        .font(.system(.caption, design: .monospaced))
+                                        .foregroundStyle(.tertiary)
+                                        .frame(width: 24, alignment: .leading)
+                                    Text(arch.name)
+                                        .font(.appSubheadlineBold)
+                                    Spacer()
+                                    // inline score bar
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Rectangle()
+                                                .fill(Color(.systemFill))
+                                                .frame(height: 2)
+                                            Rectangle()
+                                                .fill(arch.color)
+                                                .frame(width: geo.size.width * arch.score, height: 2)
+                                        }
+                                        .frame(maxHeight: .infinity)
+                                    }
+                                    .frame(width: 60, height: 16)
+                                    Text(String(format: "%.0f%%", arch.score * 100))
+                                        .font(.system(.caption, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 34, alignment: .trailing)
+                                }
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            if idx < sortedArchetypes.count - 1 {
+                                Divider().padding(.leading, 20)
                             }
                         }
-                        .padding(.horizontal)
+                        .padding(.bottom, 4)
                     }
+                    Divider()
 
-                    Divider().padding(.horizontal)
-
-                    // Ask More — aesthetic profile chat
+                    // ── EXPLORE ───────────────────────────────────
                     VStack(alignment: .leading, spacing: 12) {
                         Text("EXPLORE YOUR TASTE")
                             .font(.appCaptionBold)
+                            .kerning(2)
                             .foregroundStyle(.secondary)
-                            .kerning(1.5)
-                            .padding(.horizontal, 24)
-
                         AskMoreButton(context: .aestheticProfile(profile: aestheticProfile))
-                            .padding(.horizontal, 24)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 20)
+                    Divider()
+
+                    // ── ACTIONS ───────────────────────────────────
+                    VStack(spacing: 0) {
+                        Button {
+                            showQuiz = true
+                        } label: {
+                            HStack {
+                                Text("Ask more questions")
+                                    .font(.appSubheadlineBold)
+                                Spacer()
+                                Image(systemName: "plus.bubble")
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 16)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        Divider()
+
+                        Button(role: .destructive) {
+                            showSignOutConfirm = true
+                        } label: {
+                            HStack {
+                                Text("Sign Out")
+                                    .font(.appSubheadlineBold)
+                                    .foregroundStyle(.red)
+                                Spacer()
+                                Image(systemName: "rectangle.portrait.and.arrow.right")
+                                    .foregroundStyle(.red)
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 16)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .confirmationDialog("Sign Out?", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
+                            Button("Sign Out", role: .destructive) { Task { try? await appState.signOut() } }
+                            Button("Cancel", role: .cancel) { }
+                        }
                     }
 
-                    Divider().padding(.horizontal)
-
-                    // Retake quiz
-                    Button {
-                        showQuiz = true
-                    } label: {
-                        Label("Ask more questions", systemImage: "plus.bubble")
-                            .font(.appSubheadlineBold)
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal)
-
-                    Divider().padding(.horizontal)
-
-                    Button(role: .destructive) {
-                        showSignOutConfirm = true
-                    } label: {
-                        Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
-                            .font(.appSubheadlineBold)
-                            .foregroundStyle(.red)
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal)
-                    .padding(.bottom, 32)
-                    .confirmationDialog("Sign Out?", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
-                        Button("Sign Out", role: .destructive) { Task { try? await appState.signOut() } }
-                        Button("Cancel", role: .cancel) { }
-                    }
+                    Spacer().frame(height: 48)
                 }
-                .padding(.vertical, 16)
             }
         }
         .background(Color.clear)
@@ -165,5 +232,61 @@ struct ProfileDetailView: View {
         .sheet(isPresented: $showQuiz) {
             OnboardingQuizView(isPresented: $showQuiz)
         }
-    }}
+    }
+}
 
+// MARK: - Primary Archetype Row (top 3)
+
+private struct PrimaryArchetypeRow: View {
+    let rank: Int
+    let name: String
+    let tagline: String
+    let score: Double
+    let color: Color
+    let bio: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(String(format: "%02d", rank))
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name.uppercased())
+                        .font(.appSubheadlineBold)
+                        .kerning(0.5)
+                    Text(tagline)
+                        .font(.appCaption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(String(format: "%.0f%%", score * 100))
+                    .font(.system(size: 22, weight: .black, design: .monospaced))
+                    .foregroundStyle(color)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+
+            if !bio.isEmpty {
+                Text(bio)
+                    .font(.appCaption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+            }
+
+            // score bar
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(Color(.systemFill))
+                    Rectangle().fill(color).frame(width: geo.size.width * score)
+                }
+            }
+            .frame(height: 2)
+            .padding(.top, 14)
+        }
+        .padding(.bottom, 16)
+        .contentShape(Rectangle())
+    }
+}

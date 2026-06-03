@@ -139,11 +139,13 @@ final class LocationService: NSObject {
         )
     }
 
-    /// True when the compass is reporting accuracy worse than ~30° or is
+    /// True when the compass is reporting accuracy worse than ~20° or is
     /// invalid (-1). Surface a "calibrate compass" toast when this fires.
+    /// 20° is the iOS default for "reliable" — anything above and the cone
+    /// retrieval starts pointing at the wrong block of buildings.
     var needsCompassCalibration: Bool {
         let acc = headingAccuracy
-        return acc < 0 || acc > 30
+        return acc < 0 || acc > 20
     }
 
     private let locationManager = CLLocationManager()
@@ -227,7 +229,10 @@ final class LocationService: NSObject {
             let y = data.acceleration.y
             let z = data.acceleration.z
             
-            self?.devicePitch = atan2(y, sqrt(x * x + z * z)) * 180 / .pi
+            // Pitch = angle of camera optical axis (-z in device coords) above horizontal.
+            // Phone upright pointing forward → 0°. Flat screen-up (camera down) → -90°. Screen-down → +90°.
+            // Accelerometer reports gravity unit-vector; clamp asin domain to avoid NaN near ±1.
+            self?.devicePitch = asin(max(-1.0, min(1.0, z))) * 180 / .pi
             self?.deviceRoll = atan2(x, sqrt(y * y + z * z)) * 180 / .pi
         }
     }
@@ -289,6 +294,14 @@ extension LocationService: CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         print("[LocationService] Error: \(error.localizedDescription)")
+    }
+
+    /// Let iOS display its built-in compass calibration HUD when our
+    /// heading accuracy is bad. Apple's HUD shows the spinning figure-8
+    /// instruction and actually triggers magnetometer recalibration —
+    /// strictly better than a text banner.
+    func locationManagerShouldDisplayHeadingCalibration(_ manager: CLLocationManager) -> Bool {
+        needsCompassCalibration
     }
 }
 

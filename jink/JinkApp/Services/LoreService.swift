@@ -197,7 +197,11 @@ final class LoreService {
             URLQueryItem(name: "source", value: "wikipedia"),
             URLQueryItem(name: "lat", value: String(coord.latitude)),
             URLQueryItem(name: "lng", value: String(coord.longitude)),
-            URLQueryItem(name: "radius", value: "600")
+            // 1500m (was 600) — Midtown grid density is fine, but at 600m a
+            // viewport centered on one block could miss the synagogue, theater,
+            // or landmark two blocks over. 1500m covers a typical block-zoom
+            // viewport without flooding the map.
+            URLQueryItem(name: "radius", value: "1500")
         ]
         guard let url = comps.url else { return [] }
         let items = await fetchLoreItems(from: url)

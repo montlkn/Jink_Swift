@@ -1,4 +1,11 @@
 -- Kit canon ranking function.
+-- NOTE: when modifying the RETURNS TABLE shape, you MUST DROP the prior
+-- definition before CREATE OR REPLACE — Postgres rejects in-place changes to
+-- the returned column set. The DROP at the top handles this.
+
+DROP FUNCTION IF EXISTS kit_canon_near(double precision, double precision, integer, integer, vector, double precision);
+
+
 -- Returns the top N landmark buildings within a radius of (lat, lng), scored by
 -- a Jink-flavored composite (architectural merit + contextual surprise, with a
 -- search-interest penalty so tourist-bait sinks). Optionally biased by an
@@ -20,6 +27,7 @@ RETURNS TABLE (
   bbl text,
   building_name text,
   address text,
+  architect text,
   style text,
   year_built text,
   primary_aesthetic text,
@@ -31,6 +39,9 @@ RETURNS TABLE (
   landmark text,
   borough text,
   jink_score double precision,
+  merit_score double precision,
+  surprise_score double precision,
+  fame_score double precision,
   is_pick boolean,
   is_ghost boolean
 )
@@ -46,6 +57,7 @@ BEGIN
       b.bbl,
       b.building_name,
       b.address,
+      b.architect,
       b.style,
       b.year_built,
       b.primary_aesthetic,
@@ -56,6 +68,12 @@ BEGIN
       b.normalized_profile,
       b.landmark,
       b.borough,
+      -- Component norms surfaced so Swift can render "Kit's read" lines
+      -- ("An architect's building", "Out of place here") without another
+      -- round trip. These are the raw inputs; the composite below is what
+      -- ranks the canon.
+      COALESCE(NULLIF(b.architectural_merit_norm, '')::double precision, 0) AS merit_norm,
+      COALESCE(NULLIF(b.contextual_surprise_norm, '')::double precision, 0) AS surprise_norm,
       -- merit + surprise composite, minus search-interest fame penalty.
       (
         COALESCE(NULLIF(b.architectural_merit_norm, '')::double precision, 0) * 1.0
@@ -66,7 +84,7 @@ BEGIN
       (
         COALESCE(NULLIF(b.search_interest_score, '')::double precision, 0)
         + COALESCE(NULLIF(b.pageview_score, '')::double precision, 0)
-      ) AS fame_score,
+      ) AS fame_raw,
       b.aesthetic_vector,
       ST_Distance(
         b.geog,
@@ -100,15 +118,18 @@ BEGIN
     SELECT
       *,
       ROW_NUMBER() OVER (ORDER BY final_jink_score DESC) AS pick_rank,
-      ROW_NUMBER() OVER (ORDER BY fame_score DESC) AS fame_rank
+      ROW_NUMBER() OVER (ORDER BY fame_raw DESC) AS fame_rank
     FROM scored
   )
   SELECT
-    r.bin, r.bbl, r.building_name, r.address, r.style, r.year_built,
+    r.bin, r.bbl, r.building_name, r.address, r.architect, r.style, r.year_built,
     r.primary_aesthetic, r.secondary_aesthetic,
     r.geocoded_lat, r.geocoded_lng, r.hero_image_url, r.normalized_profile,
     r.landmark, r.borough,
     r.final_jink_score AS jink_score,
+    r.merit_norm     AS merit_score,
+    r.surprise_norm  AS surprise_score,
+    r.fame_raw       AS fame_score,
     -- Top 30 by jink_score within the visible radius are Kit's picks.
     (r.pick_rank <= 30) AS is_pick,
     -- Top 30 by fame, excluding anything already in Kit's picks, become ghosts.

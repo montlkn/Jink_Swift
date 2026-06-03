@@ -125,10 +125,64 @@ enum MapItem: Identifiable {
 
 // MARK: - Clustering
 
-nonisolated func computeMapItems(buildings: [Building], span: MKCoordinateSpan) -> [MapItem] {
-    let cellSize = span.latitudeDelta / 12.0
-    guard cellSize > 0 else { return buildings.map { .single($0) } }
+/// Snap a continuous zoom span to a discrete bucket so the cluster grid only
+/// changes when the user crosses a real zoom threshold — not on every camera
+/// frame. Without this, panning at a borderline zoom causes clusters to
+/// constantly reshuffle as `cellSize` drifts continuously.
+nonisolated func clusterZoomBucket(_ latitudeDelta: Double) -> Double {
+    let base = 0.001
+    let raw = max(latitudeDelta / base, 1.0)
+    let bucket = pow(2.0, (log2(raw)).rounded(.down))
+    return bucket * base
+}
 
+/// Result of the clustering pass. `items` is what to render on the map.
+/// `demotedPickBins` is the set of pick BINs that lost the dominant-in-cell
+/// contest and should render as small dots instead of labeled pills — the
+/// renderer consults this set when deciding tier visuals.
+struct MapItemsResult: Sendable {
+    let items: [MapItem]
+    let demotedPickBins: Set<String>
+}
+
+/// Per-cell dominant-pick clustering.
+///
+/// At city zoom (`registerStrength > 0.2`), the editorial framing is: at most
+/// ONE labeled pick per ~500m neighborhood. Other picks in the cell render as
+/// dots so the user can still see them and tap through, but only the headliner
+/// gets the pill. Ghosts and defaults always render as dots, and at city zoom
+/// only one default per cell survives (so empty-cell defaults don't crowd).
+///
+/// At block zoom (`registerStrength < 0.2`), bypass the demote step — everything
+/// renders at full visual weight. Block zoom is the tactical archive; pill
+/// collision becomes a non-issue because the user can read individual
+/// buildings.
+///
+/// `orderedPicks` must be sorted by jink_score DESC — the first pick in a cell
+/// wins. `ghostBins` and (implicitly) the rest of `buildings` are dots.
+nonisolated func computeMapItems(
+    buildings: [Building],
+    span: MKCoordinateSpan,
+    orderedPicks: [String] = [],
+    ghostBins: Set<String> = []
+) -> MapItemsResult {
+    // Cell size: aim for ~500m at city zoom, shrinks at block zoom so the
+    // per-cell dominant rule effectively turns off at high zoom.
+    let cellSize = clusterZoomBucket(span.latitudeDelta) / 4.0
+    guard cellSize > 0 else {
+        return MapItemsResult(items: buildings.map { .single($0) }, demotedPickBins: [])
+    }
+
+    // Decide register mode (city vs block) the same way registerStrength does
+    // in MapView, but as a hard threshold: at block zoom we skip the demote
+    // pass so every annotation renders at full weight.
+    let isBlockZoom = span.latitudeDelta <= 0.005
+
+    let pickRank: [String: Int] = Dictionary(uniqueKeysWithValues:
+        orderedPicks.enumerated().map { ($0.element, $0.offset) })
+    let pickBins = Set(orderedPicks)
+
+    // Bucket every building into a cell so we can pick a per-cell headliner.
     var cells: [CellKey: [Building]] = [:]
     for b in buildings {
         guard let lat = b.latitude, let lng = b.longitude else { continue }
@@ -136,24 +190,153 @@ nonisolated func computeMapItems(buildings: [Building], span: MKCoordinateSpan) 
         cells[key, default: []].append(b)
     }
 
-    return cells.values.flatMap { group -> [MapItem] in
-        if group.count == 1 {
-            return [.single(group[0])]
+    var items: [MapItem] = []
+    var demoted: Set<String> = []
+
+    for group in cells.values {
+        if isBlockZoom {
+            // Block zoom: render every building as a single, no demotion.
+            // The renderer still consults role (pick/ghost/default) for visual
+            // treatment, but nothing is hidden or downgraded.
+            for b in group { items.append(.single(b)) }
+            continue
         }
-        let lat = group.compactMap(\.latitude).reduce(0, +) / Double(group.count)
-        let lng = group.compactMap(\.longitude).reduce(0, +) / Double(group.count)
-        let counts = group.compactMap { $0.primaryAesthetic?.lowercased() ?? $0.style?.lowercased() }
-            .reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
-        return [.cluster(count: group.count,
-                         coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng),
-                         dominantAesthetic: counts.max(by: { $0.value < $1.value })?.key)]
+
+        // City zoom: per-cell dominant pick. Sort the cell's picks by their
+        // global jink_score rank; the first is the headliner, the rest get
+        // demoted to dot-style. Non-pick buildings in a cell that contains
+        // a pick get rendered as dots (the pick is the headliner of the
+        // neighborhood). Cells with no pick get their highest-priority
+        // building rendered as a single — ghost beats default beats nothing.
+
+        let picksInCell = group
+            .filter { pickBins.contains($0.bin) }
+            .sorted { (pickRank[$0.bin] ?? .max) < (pickRank[$1.bin] ?? .max) }
+
+        if !picksInCell.isEmpty {
+            // Up to TWO labeled picks per ~500m cell. Manhattan grid density
+            // means the 1-per-cell rule was hiding obvious headliners (Grand
+            // Central + Chrysler, Morgan Library + Empire State, etc.) under
+            // a single pill. Two labels reads as editorial density, not noise.
+            let headliners = picksInCell.prefix(2)
+            for h in headliners { items.append(.single(h)) }
+            // Remaining picks in the cell render as dots; mark them demoted.
+            for p in picksInCell.dropFirst(2) {
+                items.append(.single(p))
+                demoted.insert(p.bin)
+            }
+            // Ghosts and defaults in this cell still render — they're already
+            // dots, they don't compete with the pill visually. Skip nothing.
+            for b in group where !pickBins.contains(b.bin) {
+                items.append(.single(b))
+            }
+            continue
+        }
+
+        // No pick in cell — let ghosts (if any) render, then defaults.
+        let ghostsInCell = group.filter { ghostBins.contains($0.bin) }
+        if !ghostsInCell.isEmpty {
+            for b in ghostsInCell { items.append(.single(b)) }
+            // Defaults in a cell that has ghosts: render to keep the texture,
+            // but they remain small dots so no crowding.
+            for b in group where !ghostBins.contains(b.bin) && !pickBins.contains(b.bin) {
+                items.append(.single(b))
+            }
+            continue
+        }
+
+        // Only defaults in this cell. Render all — they're already dots.
+        for b in group { items.append(.single(b)) }
     }
+
+    return MapItemsResult(items: items, demotedPickBins: demoted)
 }
 
 private struct CellKey: Hashable, Sendable {
     let row: Int; let col: Int
     nonisolated func hash(into hasher: inout Hasher) { hasher.combine(row); hasher.combine(col) }
     nonisolated static func == (lhs: CellKey, rhs: CellKey) -> Bool { lhs.row == rhs.row && lhs.col == rhs.col }
+}
+
+// MARK: - Complex dedup
+//
+// Many NYC architectural complexes (Phipps Garden Apartments, Sunnyside
+// Gardens, Stuyvesant Town, Knickerbocker Village, etc.) share a single
+// `building_name` across dozens of BINs, one per address. Without dedup
+// the map stacks 8–30 identical labelled pills directly on top of each
+// other. This pass collapses any group of buildings that share the same
+// normalized displayName and sit within ~25m of each other into a single
+// representative — picked by tier priority (pick > ghost > other), then
+// canon rank.
+
+private struct ComplexCluster {
+    let key: String
+    var members: [Building] = []
+}
+
+nonisolated func dedupComplexes(
+    _ buildings: [Building],
+    pickBins: Set<String>,
+    ghostBins: Set<String>,
+    pickRank: [String: Int]
+) -> [Building] {
+    // Cluster size: ~25m. Lat 0.00023 deg ≈ 25m; we use a coarser grid that
+    // catches near-neighbors without merging across-the-street pairs.
+    let cellDeg: Double = 0.0003
+    var clusters: [String: ComplexCluster] = [:]
+
+    for b in buildings {
+        guard let lat = b.latitude, let lng = b.longitude else { continue }
+        let displayName = (b.name?.trimmingCharacters(in: .whitespaces).lowercased()) ?? ""
+        // Only collapse rows that carry a non-empty name — unnamed BINs would
+        // all share the empty-string key and incorrectly merge.
+        guard !displayName.isEmpty, displayName != "0", displayName != "building" else {
+            continue
+        }
+        let row = Int(floor(lat / cellDeg))
+        let col = Int(floor(lng / cellDeg))
+        let key = "\(displayName)|\(row)|\(col)"
+        clusters[key, default: ComplexCluster(key: key)].members.append(b)
+    }
+
+    // Build the survivor set. Named rows that got clustered keep one
+    // representative each; named rows that were singletons in their cell pass
+    // through unchanged; unnamed rows always pass through.
+    var keptBins = Set<String>()
+    var representatives: [Building] = []
+    for cluster in clusters.values {
+        let best = cluster.members.max { lhs, rhs in
+            tierPriority(lhs, pickBins: pickBins, ghostBins: ghostBins, pickRank: pickRank)
+                < tierPriority(rhs, pickBins: pickBins, ghostBins: ghostBins, pickRank: pickRank)
+        }
+        if let best { representatives.append(best); keptBins.insert(best.bin) }
+        for m in cluster.members where m.bin != best?.bin { keptBins.insert(m.bin) }
+    }
+
+    return buildings.filter { b in
+        guard let _ = b.latitude, let _ = b.longitude else { return false }
+        let displayName = (b.name?.trimmingCharacters(in: .whitespaces).lowercased()) ?? ""
+        if displayName.isEmpty || displayName == "0" || displayName == "building" {
+            return true  // unnamed pass-through
+        }
+        // Keep only representatives among the named/clustered rows.
+        return representatives.contains(where: { $0.bin == b.bin })
+    }
+}
+
+// Higher = better representative for the cluster.
+private nonisolated func tierPriority(
+    _ b: Building,
+    pickBins: Set<String>,
+    ghostBins: Set<String>,
+    pickRank: [String: Int]
+) -> Int {
+    if pickBins.contains(b.bin) {
+        // Picks: 10000 - rank, so the highest-jink-score pick wins.
+        return 10_000 - (pickRank[b.bin] ?? 9999)
+    }
+    if ghostBins.contains(b.bin) { return 100 }
+    return 0
 }
 
 // MARK: - LoreMapItem
@@ -180,7 +363,7 @@ enum LoreMapItem: Identifiable {
 }
 
 nonisolated func computeLoreMapItems(events: [LoreEvent], span: MKCoordinateSpan) -> [LoreMapItem] {
-    let cellSize = span.latitudeDelta / 12.0
+    let cellSize = clusterZoomBucket(span.latitudeDelta) / 12.0
     guard cellSize > 0 else { return events.map { .single($0) } }
 
     var cells: [CellKey: [LoreEvent]] = [:]

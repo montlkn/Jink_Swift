@@ -274,6 +274,38 @@ final class ExploreViewModel {
         let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile"
         let table = "buildings_full_merge_scanning"
 
+        // Fast path — plain-name lookups ("morgan library", "chrysler building",
+        // "grand central terminal") should snap, not wait on the semantic
+        // interpreter. Tries an indexed ILIKE against building_name first; if
+        // it returns ≥3 hits, render those immediately. The slower semantic
+        // tracks below still run and replace if they produce a better answer
+        // within their own time. Heuristic for "plain name": ≤5 tokens, no
+        // sentence punctuation, no obvious style/material keyword.
+        let looksLikePlainName: Bool = {
+            let tokens = cleanQuery.split(whereSeparator: { $0.isWhitespace })
+            guard tokens.count <= 5, !cleanQuery.contains("?"), !cleanQuery.contains(",") else { return false }
+            let semanticKeywords = ["near", "with", "in ", "art deco", "modern", "gothic", "best", "rooftop", "where"]
+            let l = cleanQuery.lowercased()
+            return !semanticKeywords.contains(where: { l.contains($0) })
+        }()
+        if looksLikePlainName {
+            let pName = "%\(cleanQuery)%"
+            let fast: [Building] = (try? await SupabaseService.shared.buildingsClient
+                .from(table).select(fields)
+                .or("building_name.ilike.\(pName),address.ilike.\(pName)")
+                .not("geocoded_lat", operator: .is, value: AnyJSON.null)
+                .limit(20).execute().value) ?? []
+            if fast.count >= 3 {
+                let deduped = fast.dedupedByLot()
+                buildings = deduped
+                searchResults = Array(deduped.prefix(20))
+                for b in deduped { BuildingCacheService.shared.prime(b) }
+                print("[ExploreViewModel] fast-path name search returned \(deduped.count) — slower tracks may refine")
+                // Don't return — fall through so the semantic interpreter can
+                // enrich (e.g. POI matching for "morgan library cafe").
+            }
+        }
+
         // 1. Grok interpretation + raw ilike fire simultaneously
         let p = "%\(cleanQuery)%"
         async let interpretFetch = SearchQueryInterpreter.interpret(cleanQuery)

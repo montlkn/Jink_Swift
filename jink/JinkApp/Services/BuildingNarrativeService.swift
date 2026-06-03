@@ -61,9 +61,10 @@ enum BuildingNarrativeService {
             of: #"[[:punct:]]"#, with: "", options: .regularExpression
         )
         if normalised.contains("i can only speak to new york") { return false }
+        if normalised.contains("thats outside what i can help with") { return false }
         if lower.hasPrefix("i cannot") || lower.hasPrefix("i can't")
             || lower.hasPrefix("i can only") || lower.hasPrefix("i'm sorry")
-            || lower.hasPrefix("sorry,") {
+            || lower.hasPrefix("sorry,") || lower.hasPrefix("that's outside") {
             return false
         }
         return true

@@ -63,6 +63,12 @@ struct ScanAPIResponse: Decodable {
     let performance: ScanPerformance?
     /// CLIP zero-shot visual attributes extracted from the scan photo.
     let perception: GrokContext.PerceptionAttributes?
+    /// Structured error code from the backend ("pose_rejected", "no_candidates", etc.).
+    let error: String?
+    /// Sub-reason for `error` ("bad_pitch", "bad_gps").
+    let reason: String?
+    /// Human-readable message to show the user when `error` is set.
+    let message: String?
 
     /// Best match = first match (highest confidence)
     var topMatch: ScanMatch? { matches.first }
@@ -77,7 +83,8 @@ struct ScanAPIResponse: Decodable {
     init(scanId: String? = nil, matches: [ScanMatch], showPicker: Bool? = false,
          bail: Bool? = false, canContribute: Bool? = true, verificationMethod: String? = nil,
          processingTimeMs: Int? = nil, performance: ScanPerformance? = nil,
-         perception: GrokContext.PerceptionAttributes? = nil) {
+         perception: GrokContext.PerceptionAttributes? = nil,
+         error: String? = nil, reason: String? = nil, message: String? = nil) {
         self.scanId = scanId
         self.matches = matches
         self.showPicker = showPicker
@@ -87,6 +94,9 @@ struct ScanAPIResponse: Decodable {
         self.processingTimeMs = processingTimeMs
         self.performance = performance
         self.perception = perception
+        self.error = error
+        self.reason = reason
+        self.message = message
     }
 
     enum CodingKeys: String, CodingKey {
@@ -99,6 +109,9 @@ struct ScanAPIResponse: Decodable {
         case processingTimeMs = "processing_time_ms"
         case performance
         case perception
+        case error
+        case reason
+        case message
     }
 }
 
@@ -214,14 +227,14 @@ final class ScanAPIService {
         return URL(string: "https://lucienmount--nyc-scan-api-fastapi-app.modal.run")!
     }
 
-    func scan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil, tapDepthM: Float? = nil, nearestPOI: String? = nil, gpsSource: String? = nil) async throws -> ScanAPIResponse {
+    func scan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil, tapDepthM: Float? = nil, nearestPOI: String? = nil, gpsSource: String? = nil, ocrHints: [String] = [], tapRay: ARScanController.TapRay? = nil) async throws -> ScanAPIResponse {
         let delays = [1.0, 2.0, 4.0]
         var attempt = 0
         var lastError: Error?
 
         while attempt < delays.count + 1 {
             do {
-                return try await performScan(image: image, lat: lat, lng: lng, bearing: bearing, pitch: pitch, gpsAccuracy: gpsAccuracy, headingAccuracy: headingAccuracy, userId: userId, isUltraWide: isUltraWide, tapPoint: tapPoint, tapMask: tapMask, tapDepthM: tapDepthM, nearestPOI: nearestPOI, gpsSource: gpsSource)
+                return try await performScan(image: image, lat: lat, lng: lng, bearing: bearing, pitch: pitch, gpsAccuracy: gpsAccuracy, headingAccuracy: headingAccuracy, userId: userId, isUltraWide: isUltraWide, tapPoint: tapPoint, tapMask: tapMask, tapDepthM: tapDepthM, nearestPOI: nearestPOI, gpsSource: gpsSource, ocrHints: ocrHints, tapRay: tapRay)
             } catch {
                 lastError = error
                 if attempt < delays.count {
@@ -262,7 +275,7 @@ final class ScanAPIService {
         }
     }
 
-    private func performScan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil, tapDepthM: Float? = nil, nearestPOI: String? = nil, gpsSource: String? = nil) async throws -> ScanAPIResponse {
+    private func performScan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil, tapDepthM: Float? = nil, nearestPOI: String? = nil, gpsSource: String? = nil, ocrHints: [String] = [], tapRay: ARScanController.TapRay? = nil) async throws -> ScanAPIResponse {
         var baseString = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         // If the base URL already ends in /api/scan, don't append it again
         if baseString.hasSuffix("/api/scan") {
@@ -332,8 +345,24 @@ final class ScanAPIService {
         if let poi = nearestPOI, !poi.isEmpty {
             appendField("nearest_poi", poi)
         }
+        if !ocrHints.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: ocrHints, options: []),
+           let json = String(data: data, encoding: .utf8) {
+            appendField("ocr_hints", json)
+        }
         if let src = gpsSource {
             appendField("gps_source", src)
+        }
+        if let r = tapRay {
+            // Two-point world ray from ARKit. Backend intersects the line
+            // (origin → hit) against building footprints in plan view to pick
+            // the building with zero compass dependency. Altitude is dropped —
+            // footprints are 2D polygons.
+            appendField("tap_ray_origin_lat", String(format: "%.7f", r.originLat))
+            appendField("tap_ray_origin_lng", String(format: "%.7f", r.originLng))
+            appendField("tap_ray_hit_lat", String(format: "%.7f", r.hitLat))
+            appendField("tap_ray_hit_lng", String(format: "%.7f", r.hitLng))
+            appendField("tap_ray_distance_m", String(format: "%.2f", r.distanceM))
         }
 
         body.append("--\(boundary)--\r\n".data(using: .utf8)!)
@@ -353,7 +382,26 @@ final class ScanAPIService {
         let result = try decoder.decode(ScanAPIResponse.self, from: data)
         let modalMs = result.performance?.totalMs ?? 0
         print("[ScanAPI] ◀ RTT \(rttMs)ms | Modal exec \(modalMs)ms | Network+coldstart \(rttMs - modalMs)ms")
-        return result
+        // Belt-and-braces: drop any candidate the picker can't render.
+        // Backend now filters these too, but old/cached deploys might still
+        // return BIN-only stubs.
+        let renderable = result.matches.filter { m in
+            let hasLabel = !(m.name?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+                || !(m.address?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+            let hasCoords = m.latitude != nil && m.longitude != nil
+            return hasLabel && hasCoords
+        }
+        if renderable.count == result.matches.count {
+            return result
+        }
+        return ScanAPIResponse(
+            scanId: result.scanId, matches: renderable, showPicker: result.showPicker,
+            bail: result.bail, canContribute: result.canContribute,
+            verificationMethod: result.verificationMethod,
+            processingTimeMs: result.processingTimeMs,
+            performance: result.performance, perception: result.perception,
+            error: result.error, reason: result.reason, message: result.message
+        )
     }
 }
 

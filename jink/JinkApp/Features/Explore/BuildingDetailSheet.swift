@@ -6,6 +6,10 @@ import Supabase
 struct BuildingDetailSheet: View {
     let building: Building
     let vm: ExploreViewModel
+    /// Kit's per-pick component scores (merit / surprise / fame). Present
+    /// when this building was opened from a Kit canon pick; nil otherwise.
+    /// Drives the "Kit's read" line above the narrative.
+    var kitComponents: KitCanonService.ScoreComponents? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
 
@@ -53,7 +57,7 @@ struct BuildingDetailSheet: View {
                 HStack {
                     HStack(spacing: 6) {
                         Circle().fill(accentColor).frame(width: 8, height: 8)
-                        Text(headerTitle.uppercased())
+                        Text(headerTitle.titleCasedFact().uppercased())
                             .font(.appMonospacedCaption(size: 11, weight: .bold))
                             .foregroundStyle(accentColor)
                     }
@@ -94,24 +98,49 @@ struct BuildingDetailSheet: View {
                 }
 
                 // ── Meta grid ────────────────────────────────────────
+                let facts: [(String, String)] = [
+                    ("BUILT", cleanYear),
+                    ("ARCHITECT", building.architect),
+                    ("STYLE", building.style ?? building.secondaryAesthetic),
+                    ("MATERIALS", building.materials),
+                    ("USE", building.use),
+                    ("BOROUGH", building.borough),
+                    ("LANDMARK", building.landmark),
+                    ("HISTORIC DISTRICT", building.historicDistrict),
+                ].compactMap { label, val -> (String, String)? in
+                    guard let v = val else { return nil }
+                    let trimmed = v.trimmingCharacters(in: .whitespaces)
+                    let lower = trimmed.lowercased()
+                    if trimmed.isEmpty || lower == "0" || lower == "unknown" || lower == "nd"
+                        || lower == "not determined" || lower == "n/a" || lower == "none" {
+                        return nil
+                    }
+                    return (label, trimmed)
+                }
+
                 VStack(spacing: 0) {
-                    if let year = cleanYear {
-                        MetaRow(label: "BUILT", value: year)
-                        Divider().opacity(0.2)
-                    }
-                    if let arch = building.architect, !arch.isEmpty && arch != "0" {
-                        MetaRow(label: "ARCHITECT", value: arch)
-                        Divider().opacity(0.2)
-                    }
-                    if let style = building.style ?? building.secondaryAesthetic, !style.isEmpty && style != "0" {
-                        MetaRow(label: "STYLE", value: style)
-                        Divider().opacity(0.2)
-                    }
-                    if let mat = building.materials, !mat.isEmpty && mat != "0" && mat.lowercased() != "unknown" {
-                        MetaRow(label: "MATERIALS", value: mat)
+                    ForEach(Array(facts.enumerated()), id: \.offset) { i, fact in
+                        MetaRow(label: fact.0, value: fact.1)
+                        if i < facts.count - 1 { Divider().opacity(0.2) }
                     }
                 }
                 .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
+
+                // ── Kit's read (deterministic, no LLM) ──────────────────
+                // Only shown for canon picks. Drives off component norms
+                // returned by kit_canon_near.
+                if let comps = kitComponents {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("Kit's read —")
+                            .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text(comps.kitReadLine(for: building))
+                            .font(.appCallout.italic())
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 2)
+                }
 
                 // ── Lore (Grok narrative — single source of truth) ───
                 VStack(alignment: .leading, spacing: 10) {
@@ -130,18 +159,14 @@ struct BuildingDetailSheet: View {
                         }
                         .redacted(reason: .placeholder)
                     } else if let narrative = grokNarrative {
-                        Text(narrative)
+                        let parts = NarrativeParser.split(narrative)
+                        Text(parts.prose)
                             .font(.appBody)
                             .lineSpacing(4)
                             .foregroundStyle(.primary.opacity(0.85))
                             .fixedSize(horizontal: false, vertical: true)
-                        HStack(spacing: 4) {
-                            Image(systemName: "sparkles")
-                                .font(.appCaption2)
-                                .foregroundStyle(AppColors.accent.opacity(0.7))
-                            Text("AI-researched via Grok")
-                                .font(.appCaption2)
-                                .foregroundStyle(.tertiary)
+                        if !parts.sources.isEmpty {
+                            SourcesDisclosure(sources: parts.sources)
                         }
                     } else {
                         Text("No historical records found for this building.")
@@ -355,9 +380,60 @@ struct MetaRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Text(label).font(.appMonospacedCaption(size: 10, weight: .semibold)).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
-            Text(value).font(.appFootnoteMedium).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+            Text(value.titleCasedFact()).font(.appFootnoteMedium).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }.padding(.horizontal, 14).padding(.vertical, 10)
     }
 }
+
+// MARK: - Title casing for structured fields
+//
+// Building-DB values arrive in mixed conventions ("postmodern", "LIMESTONE",
+// "MN", "LPC_LANDMARK") because the source table mixes scraped corpora.
+// `titleCasedFact()` normalises them for display while leaving acronyms and
+// codes alone. Used by MetaRow above and any other surface that renders
+// raw building fields. Add new exception strings here as they come up.
+
+extension String {
+    /// Borough codes get expanded to full names so the user reads
+    /// "Manhattan" instead of "MN" in the detail sheet.
+    private static let boroughCodeMap: [String: String] = [
+        "MN": "Manhattan",
+        "BK": "Brooklyn",
+        "BX": "Bronx",
+        "QN": "Queens",
+        "SI": "Staten Island"
+    ]
+    /// Values that should pass through untouched (acronyms / codes).
+    private static let titleCaseExceptions: Set<String> = [
+        "NYC", "USA", "NRHP", "LPC_LANDMARK", "NYC_LPC"
+    ]
+
+    func titleCasedFact() -> String {
+        let trimmed = self.trimmingCharacters(in: .whitespaces)
+        let upper = trimmed.uppercased()
+
+        if let expanded = Self.boroughCodeMap[upper] { return expanded }
+        if Self.titleCaseExceptions.contains(upper) { return trimmed }
+        // All-caps + underscore looks like a code (e.g. LPC_LANDMARK).
+        if trimmed.contains("_") && trimmed == upper { return trimmed }
+
+        // Capitalise each whitespace-separated word, then each hyphen-separated
+        // sub-segment within a word, so `free-standing house` becomes
+        // `Free-Standing House` rather than `Free-standing house`.
+        return trimmed
+            .split(whereSeparator: { $0.isWhitespace })
+            .map { word -> String in
+                word.split(separator: "-", omittingEmptySubsequences: false)
+                    .map { seg -> String in
+                        let lower = seg.lowercased()
+                        guard let f = lower.first else { return String(lower) }
+                        return String(f).uppercased() + lower.dropFirst()
+                    }
+                    .joined(separator: "-")
+            }
+            .joined(separator: " ")
+    }
+}
+
 
