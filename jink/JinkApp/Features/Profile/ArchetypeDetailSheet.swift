@@ -191,7 +191,7 @@ struct ArchetypeDetailSheet: View {
             for \(info.name) architecture. Be personal and specific — mention the \(info.vibes.prefix(3).joined(separator: ", ")) qualities \
             they're drawn to. Speak directly to them ("You are drawn to…").
             """
-            personalBio = await GeminiService.generate(prompt: prompt, maxTokens: 100, temperature: 0.75)
+            personalBio = await GrokService.generate(prompt: prompt, maxTokens: 100, temperature: 0.75)
             loadingBio = false
         }
     }

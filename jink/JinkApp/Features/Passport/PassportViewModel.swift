@@ -361,6 +361,6 @@ final class PassportViewModel {
 
         Rules: authoritative tone, no exclamation marks, no markdown, no invented facts. Open with the architectural character of the walk, close with what made it distinctive.
         """
-        return await GeminiService.generate(prompt: prompt, maxTokens: 120)
+        return await GrokService.generate(prompt: prompt, maxTokens: 120, temperature: 0.5)
     }
 }
