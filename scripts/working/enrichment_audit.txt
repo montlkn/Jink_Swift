@@ -1,0 +1,189 @@
+Enrichment audit — 52 entries
+
+### Vander Ende-Onderdonk House
+  geocode-drift: 824m  (40.7180,-73.9170) -> (40.7110,-73.9200)
+  extra: https://www.atlasobscura.com/itineraries/secrets-of-new-york-city-five-boroughs
+
+### Arbitration Rock
+  extra: https://www.nytimes.com/2002/05/16/nyregion/it-s-boulder-all-right-but-was-it-once-border-marker-lost-history-found-maybe.html
+
+### All Faiths (Lutheran) Cemetery
+  geocode-drift: 713m  (40.7065,-73.8920) -> (40.7125,-73.8890)
+  SPARSE: no extras found
+
+### Knockdown Center
+  extra: https://www.atlasobscura.com/places/knockdown-center
+
+### Ridgewood Reservoir
+  geocode-drift: 414m  (40.6862,-73.8830) -> (40.6872,-73.8877)
+  SPARSE: no extras found
+
+### Ridgewood Grove Arena
+  SPARSE: no extras found
+
+### Ridgewood Theatre
+  geocode-drift: 459m  (40.7042,-73.9070) -> (40.7001,-73.9075)
+  SPARSE: no extras found
+
+### Ridgewood Historic District (NRHP)
+  SPARSE: no extras found
+
+### Forest Park bandshell — Seuffert Band concerts
+  geocode-drift: 767m  (40.6940,-73.8530) -> (40.7007,-73.8510)
+  SPARSE: no extras found
+
+### Ridgewood-Queens borough identity vote
+  geocode-drift: 621m  (40.7050,-73.9080) -> (40.7081,-73.9142)
+  SPARSE: no extras found
+
+### Gottscheer Hall
+  geocode-drift: 179m  (40.7065,-73.9036) -> (40.7068,-73.9057)
+  SPARSE: no extras found
+
+### Genesis P-Orridge's Pandrogeny loft
+  geocode-drift: 621m  (40.7050,-73.9080) -> (40.7081,-73.9142)
+  SPARSE: no extras found
+
+### Silent Barn (original Ridgewood location)
+  SPARSE: no extras found
+
+### Todd P's Ridgewood/Bushwick DIY circuit
+  SPARSE: no extras found
+
+### Machpelah Cemetery — Houdini's grave
+  SPARSE: no extras found
+
+### Vito Lopez & the Ridgewood-Bushwick Senior Citizens Council
+  geocode-drift: 317m  (40.7000,-73.9180) -> (40.7022,-73.9156)
+  SPARSE: no extras found
+
+### Mount Carmel Cemetery
+  geocode-drift: 2249m  (40.7180,-73.8770) -> (40.7028,-73.8946)
+  SPARSE: no extras found
+
+### General Slocum mass grave (All Faiths)
+  SPARSE: no extras found
+
+### Polish Glendale-Ridgewood corridor
+  SPARSE: no extras found
+
+### Onderdonk House 1975 arson
+  geocode-drift: 824m  (40.7180,-73.9170) -> (40.7110,-73.9200)
+  SPARSE: no extras found
+
+### Linden Hill Methodist Cemetery
+  geocode-drift: 365m  (40.7110,-73.9100) -> (40.7100,-73.9141)
+  SPARSE: no extras found
+
+### Gottscheer Hall — Miss Gottschee pageant
+  geocode-drift: 179m  (40.7065,-73.9036) -> (40.7068,-73.9057)
+  SPARSE: no extras found
+
+### Market Hotel
+  geocode-drift: 828m  (40.6975,-73.9248) -> (40.6969,-73.9346)
+  SPARSE: no extras found
+
+### Nowadays
+  geocode-drift: 1668m  (40.7060,-73.9100) -> (40.6924,-73.9015)
+  SPARSE: no extras found
+
+### Central Ridgewood Historic District — Kreischer brick
+  SPARSE: no extras found
+
+### Krolewskie Jadlo (Polish 'Royal Cuisine')
+  geocode-drift: 237m  (40.7100,-73.8960) -> (40.7084,-73.8978)
+  SPARSE: no extras found
+
+### Saint Matthias R.C. Church
+  geocode-drift: 426m  (40.7060,-73.9036) -> (40.7022,-73.9028)
+  SPARSE: no extras found
+
+### Morscher's Pork Store (1957–2024)
+  geocode-drift: 486m  (40.7060,-73.9040) -> (40.7021,-73.9014)
+  SPARSE: no extras found
+
+### St. Pancras Roman Catholic Church (Glendale-Ridgewood Polish parish)
+  geocode-drift: 1177m  (40.7100,-73.8920) -> (40.7014,-73.8838)
+  SPARSE: no extras found
+
+### Ridgewood named #1 NYC neighborhood for 2025
+  geocode-drift: 621m  (40.7050,-73.9080) -> (40.7081,-73.9142)
+  SPARSE: no extras found
+
+### Maria Hernandez Park
+  geocode-drift: 267m  (40.7000,-73.9255) -> (40.7020,-73.9238)
+  SPARSE: no extras found
+
+### William Ulmer Brewery
+  SPARSE: no extras found
+
+### Bushwick during the 1977 blackout
+  SPARSE: no extras found
+
+### Rheingold Brewery (S. Liebmann's Sons)
+  SPARSE: no extras found
+
+### House of Yes
+  geocode-drift: 102m  (40.7066,-73.9224) -> (40.7068,-73.9236)
+  SPARSE: no extras found
+
+### The Bushwick Collective
+  SPARSE: no extras found
+
+### Market Hotel (Bushwick side)
+  geocode-drift: 828m  (40.6975,-73.9248) -> (40.6969,-73.9346)
+  SPARSE: no extras found
+
+### Bushwick, Brooklyn (Dutch colonial origins)
+  geocode-drift: 215m  (40.6943,-73.9213) -> (40.6943,-73.9187)
+  SPARSE: no extras found
+
+### Knickerbocker Avenue station (M train)
+  geocode-drift: 170m  (40.6982,-73.9201) -> (40.6989,-73.9183)
+  SPARSE: no extras found
+
+### Roberta's
+  SPARSE: no extras found
+
+### Bossa Nova Civic Club
+  geocode-drift: 296m  (40.6975,-73.9245) -> (40.6980,-73.9280)
+  SPARSE: no extras found
+
+### Rash NYC — the arson attack
+  geocode-drift: 745m  (40.7005,-73.9220) -> (40.6943,-73.9187)
+  SPARSE: no extras found
+
+### Catland Books
+  geocode-drift: 1079m  (40.7060,-73.9210) -> (40.7031,-73.9332)
+  SPARSE: no extras found
+
+### RKO Bushwick Theatre (ghost)
+  geocode-drift: 368m  (40.6890,-73.9165) -> (40.6885,-73.9208)
+  SPARSE: no extras found
+
+### Hittleman Brewery (ghost)
+  geocode-drift: 934m  (40.7045,-73.9265) -> (40.7008,-73.9364)
+  SPARSE: no extras found
+
+### Loew's Gates Theatre (ghost)
+  SPARSE: no extras found
+
+### Eastern District High School (the original)
+  geocode-drift: 1515m  (40.6985,-73.9468) -> (40.7107,-73.9389)
+  SPARSE: no extras found
+
+### Bushwick Inlet (the vanished waterway)
+  SPARSE: no extras found
+
+### The Brewer's Row corridor (1880s peak)
+  SPARSE: no extras found
+
+### Knickerbocker Avenue — 'The Well' (1980s heroin trade)
+  SPARSE: no extras found
+
+### St. Barbara's R.C. Church
+  geocode-drift: 240m  (40.6940,-73.9220) -> (40.6957,-73.9203)
+  SPARSE: no extras found
+
+### Knockdown Center floor program (Mister Saturday Night)
+  SPARSE: no extras found
