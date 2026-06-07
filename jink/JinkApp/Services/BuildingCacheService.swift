@@ -48,7 +48,8 @@ final class BuildingCacheService {
         let table  = "buildings_full_merge_scanning"
         let fields = "bin, bbl, building_name, address, architect, year_built, style, " +
                      "storytelling, landmark, mat_prim, building_type, geocoded_lat, " +
-                     "geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, hero_image_url"
+                     "geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, " +
+                     "hero_image_url, colloquial_names"
 
         var fetched: Building?
 
@@ -101,7 +102,7 @@ final class BuildingCacheService {
         let heroUrl = result.heroImageUrl
         if !binForR2.isEmpty {
             if let lat = result.latitude, let lng = result.longitude {
-                BuildingImageProvider.shared.prime(bin: binForR2, lat: lat, lng: lng)
+                BuildingImageProvider.shared.prime(bin: binForR2, name: result.name, address: result.address, borough: result.borough, lat: lat, lng: lng)
             }
             Task(priority: .utility) {
                 if let heroStr = heroUrl, let heroURL = URL(string: heroStr) {
@@ -165,10 +166,10 @@ final class BuildingCacheService {
                     }
                 }
 
-                // Warm top-down image cache (Look Around → R2) for scanned buildings
+                // Warm façade image cache (Wikimedia → Archives → Look Around → R2)
                 for bin in bins {
                     if let b = infoMap[bin], let lat = b.latitude, let lng = b.longitude {
-                        BuildingImageProvider.shared.prime(bin: bin, lat: lat, lng: lng)
+                        BuildingImageProvider.shared.prime(bin: bin, name: b.name, address: b.address, borough: b.borough, lat: lat, lng: lng)
                     }
                 }
             }
@@ -227,7 +228,7 @@ final class BuildingCacheService {
         let fields = "bin, bbl, building_name, address, architect, year_built, style, " +
                      "storytelling, landmark, mat_prim, building_type, geocoded_lat, " +
                      "geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, " +
-                     "hero_image_url, borough, historic_district"
+                     "hero_image_url, borough, historic_district, colloquial_names"
 
         // Query both raw and .0-suffixed BINs in one round-trip
         let allBins = bins + bins.map { "\($0).0" }

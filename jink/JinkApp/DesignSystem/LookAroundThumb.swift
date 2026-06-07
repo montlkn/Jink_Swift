@@ -10,6 +10,9 @@ import UIKit
 // One call site, one cache. Callers stop building URL chains.
 struct LookAroundThumb<Placeholder: View>: View {
     let bin: String
+    var name: String? = nil
+    let address: String?
+    let borough: String?
     let lat: Double?
     let lng: Double?
     var contentMode: ContentMode = .fill
@@ -33,7 +36,7 @@ struct LookAroundThumb<Placeholder: View>: View {
             }
         }
         .task(id: "\(bin)|\(lat ?? 0)|\(lng ?? 0)") {
-            let result = await BuildingImageProvider.shared.image(for: bin, lat: lat, lng: lng)
+            let result = await BuildingImageProvider.shared.image(for: bin, name: name, address: address, borough: borough, lat: lat, lng: lng)
             switch result {
             case .lookAround(let scene):
                 let opts = MKLookAroundSnapshotter.Options()
@@ -53,8 +56,11 @@ struct LookAroundThumb<Placeholder: View>: View {
 }
 
 extension LookAroundThumb where Placeholder == AnyView {
-    init(bin: String, lat: Double?, lng: Double?, contentMode: ContentMode = .fill, snapshotSize: CGSize = CGSize(width: 800, height: 600)) {
+    init(bin: String, name: String? = nil, address: String? = nil, borough: String? = nil, lat: Double?, lng: Double?, contentMode: ContentMode = .fill, snapshotSize: CGSize = CGSize(width: 800, height: 600)) {
         self.bin = bin
+        self.name = name
+        self.address = address
+        self.borough = borough
         self.lat = lat
         self.lng = lng
         self.contentMode = contentMode

@@ -258,7 +258,10 @@ struct FeaturedLandmarkView: View {
         }
         .task(id: building.bin) {
             loadingNarrative = true
-            grokNarrative = await BuildingNarrativeService.fetch(for: building)
+            grokNarrative = await BuildingNarrativeService.fetch(
+                for: building,
+                userId: appState.currentUser?.id.uuidString
+            )
             loadingNarrative = false
         }
         .sheet(isPresented: $showScanVerify) {

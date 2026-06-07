@@ -173,10 +173,10 @@ struct SearchResultCard: View {
                 Group {
                     if let userUrl {
                         CachedFirstAvailableImage(urls: [userUrl], contentMode: .fill) {
-                            LookAroundThumb(bin: building.bin, lat: building.latitude, lng: building.longitude)
+                            LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude)
                         }
                     } else {
-                        LookAroundThumb(bin: building.bin, lat: building.latitude, lng: building.longitude)
+                        LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude)
                     }
                 }
                 .frame(width: 148, height: 88)

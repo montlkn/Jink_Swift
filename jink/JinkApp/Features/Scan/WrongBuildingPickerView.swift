@@ -163,6 +163,8 @@ struct WrongBuildingPickerView: View {
         } else {
             LookAroundThumb(
                 bin: match.bin,
+                name: match.name,
+                address: match.address,
                 lat: match.latitude,
                 lng: match.longitude
             )

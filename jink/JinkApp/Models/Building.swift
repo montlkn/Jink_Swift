@@ -22,6 +22,13 @@ struct Building: Identifiable, Codable {
     let primaryAesthetic: String?
     let secondaryAesthetic: String?
     let heroImageUrl: String?
+    /// Curated nicknames / colloquial names for this building (e.g.
+    /// "Jenga Tower", "NYT Building"). Populated from the buildings DB
+    /// `colloquial_names` text[] column. Decode-only; never set by client-
+    /// side mutations or merge helpers — searches still match through the
+    /// generated `colloquial_names_text` column so we don't lose anything
+    /// by leaving it nil after `withName` / `mergingMissingFields`.
+    let colloquialNames: [String]?
     var poiName: String?   // set client-side when building matched via a POI search; never stored in DB
 
     var id: String { bin }
@@ -84,6 +91,7 @@ struct Building: Identifiable, Codable {
         case primaryAesthetic = "primary_aesthetic"
         case secondaryAesthetic = "secondary_aesthetic"
         case heroImageUrl = "hero_image_url"
+        case colloquialNames = "colloquial_names"
         case poiName = "poi_name"
     }
 
@@ -169,6 +177,7 @@ struct Building: Identifiable, Codable {
         self.primaryAesthetic = try? container.decodeIfPresent(String.self, forKey: .primaryAesthetic)
         self.secondaryAesthetic = try? container.decodeIfPresent(String.self, forKey: .secondaryAesthetic)
         self.heroImageUrl = try? container.decodeIfPresent(String.self, forKey: .heroImageUrl)
+        self.colloquialNames = try? container.decodeIfPresent([String].self, forKey: .colloquialNames)
         self.poiName = try? container.decodeIfPresent(String.self, forKey: .poiName)
     }
 
@@ -203,6 +212,16 @@ struct Building: Identifiable, Codable {
         } else {
             newAesthetic = nil
         }
+        // Aliases come from the DB only; merge by taking the non-empty one
+        // (mirrors the field rules above — never overwrite if we already have).
+        let newColloquial: [String]? = {
+            if let mine = colloquialNames, !mine.isEmpty { return mine }
+            if let theirs = other.colloquialNames, !theirs.isEmpty {
+                filled.append("colloquialNames")
+                return theirs
+            }
+            return colloquialNames
+        }()
         let merged = Building(
             bin: bin, bbl: bbl, name: name, address: address,
             architect: newArchitect, yearBuilt: newYearBuilt, style: newStyle,
@@ -210,7 +229,8 @@ struct Building: Identifiable, Codable {
             latitude: latitude, longitude: longitude, materials: newMaterials,
             use: newUse, landmark: newLandmark, historicDistrict: newHistoricDistrict,
             borough: newBorough, primaryAesthetic: newPrimaryAesthetic,
-            secondaryAesthetic: newSecondaryAesthetic, heroImageUrl: newHeroImageUrl
+            secondaryAesthetic: newSecondaryAesthetic, heroImageUrl: newHeroImageUrl,
+            colloquialNames: newColloquial
         )
         return (merged, filled)
     }
@@ -223,7 +243,8 @@ struct Building: Identifiable, Codable {
             latitude: latitude, longitude: longitude, materials: materials,
             use: use, landmark: landmark, historicDistrict: historicDistrict,
             borough: borough, primaryAesthetic: primaryAesthetic,
-            secondaryAesthetic: secondaryAesthetic, heroImageUrl: heroImageUrl
+            secondaryAesthetic: secondaryAesthetic, heroImageUrl: heroImageUrl,
+            colloquialNames: colloquialNames
         )
     }
 
@@ -248,6 +269,7 @@ struct Building: Identifiable, Codable {
         try c.encodeIfPresent(primaryAesthetic, forKey: .primaryAesthetic)
         try c.encodeIfPresent(secondaryAesthetic, forKey: .secondaryAesthetic)
         try c.encodeIfPresent(heroImageUrl, forKey: .heroImageUrl)
+        try c.encodeIfPresent(colloquialNames, forKey: .colloquialNames)
         try c.encodeIfPresent(poiName, forKey: .poiName)
     }
 
@@ -286,7 +308,7 @@ struct Building: Identifiable, Codable {
         )
     }
 
-    nonisolated init(bin: String, bbl: String?, name: String?, address: String?, architect: String?, yearBuilt: String?, style: String?, description: String?, aestheticProfile: AestheticProfile?, latitude: Double?, longitude: Double?, materials: String?, use: String?, landmark: String?, historicDistrict: String?, borough: String?, primaryAesthetic: String?, secondaryAesthetic: String?, heroImageUrl: String?) {
+    nonisolated init(bin: String, bbl: String?, name: String?, address: String?, architect: String?, yearBuilt: String?, style: String?, description: String?, aestheticProfile: AestheticProfile?, latitude: Double?, longitude: Double?, materials: String?, use: String?, landmark: String?, historicDistrict: String?, borough: String?, primaryAesthetic: String?, secondaryAesthetic: String?, heroImageUrl: String?, colloquialNames: [String]? = nil) {
         self.bin = bin
         self.bbl = bbl
         self.name = name
@@ -306,6 +328,7 @@ struct Building: Identifiable, Codable {
         self.primaryAesthetic = primaryAesthetic
         self.secondaryAesthetic = secondaryAesthetic
         self.heroImageUrl = heroImageUrl
+        self.colloquialNames = colloquialNames
         self.poiName = nil
     }
 }

@@ -379,10 +379,10 @@ struct ScannedBuildingCard: View {
         return Group {
             if !userContentUrls.isEmpty {
                 CachedFirstAvailableImage(urls: userContentUrls, contentMode: .fill) {
-                    LookAroundThumb(bin: cleanBin, lat: building.latitude, lng: building.longitude)
+                    LookAroundThumb(bin: cleanBin, address: building.address, lat: building.latitude, lng: building.longitude)
                 }
             } else {
-                LookAroundThumb(bin: cleanBin, lat: building.latitude, lng: building.longitude)
+                LookAroundThumb(bin: cleanBin, address: building.address, lat: building.latitude, lng: building.longitude)
             }
         }
         .frame(width: 64, height: 64)

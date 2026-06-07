@@ -87,11 +87,11 @@ final class BuildingInfoViewModel {
         }
     }
 
-    func fetchGrokNarrative() async {
+    func fetchGrokNarrative(userId: String? = nil) async {
         guard let building else { return }
         isGeneratingNarrative = true
         defer { isGeneratingNarrative = false }
-        grokNarrative = await BuildingNarrativeService.fetch(for: building)
+        grokNarrative = await BuildingNarrativeService.fetch(for: building, userId: userId)
     }
 
     private func fetchContributedMaterials() async {

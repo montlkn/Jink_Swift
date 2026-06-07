@@ -154,10 +154,13 @@ struct GyroParallaxHeroView: View {
             isLoading = true
             // Route through the provider so this hero shares the cache with
             // every other building thumbnail in the app. Provider chain:
-            // Look Around → R2 0deg_40pitch → R2 0deg_0pitch → .unavailable.
+            // Wikimedia → NYC Archives → Look Around → R2 aerial → .unavailable.
             // Only the bytes case applies here (CIImage pipeline needs UIImage).
             let result = await BuildingImageProvider.shared.image(
                 for: cleanBin,
+                name: building.name,
+                address: building.address,
+                borough: building.borough,
                 lat: building.latitude,
                 lng: building.longitude
             )

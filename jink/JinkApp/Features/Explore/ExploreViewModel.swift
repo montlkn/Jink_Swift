@@ -221,7 +221,7 @@ final class ExploreViewModel {
         guard let results: [Building] = try? await SupabaseService.shared.buildingsClient!
             .from("buildings_full_merge_scanning")
             .select("bin, building_name, address, geocoded_lat, geocoded_lng, primary_aesthetic, style")
-            .or("building_name.ilike.\(pattern),address.ilike.\(pattern),architect.ilike.\(pattern),style.ilike.\(pattern)")
+            .or("building_name.ilike.\(pattern),address.ilike.\(pattern),architect.ilike.\(pattern),style.ilike.\(pattern),colloquial_names_text.ilike.\(pattern)")
             .not("geocoded_lat", operator: .is, value: AnyJSON.null)
             .limit(6)
             .execute()
@@ -252,7 +252,7 @@ final class ExploreViewModel {
         let terms = archQuery.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let orClauses = terms.flatMap { term -> [String] in
             let p = "%\(term)%"
-            return ["architect.ilike.\(p)", "style.ilike.\(p)", "building_name.ilike.\(p)"]
+            return ["architect.ilike.\(p)", "style.ilike.\(p)", "building_name.ilike.\(p)", "colloquial_names_text.ilike.\(p)"]
         }.joined(separator: ",")
         return (try? await SupabaseService.shared.buildingsClient
             .from(table).select(fields)
@@ -271,7 +271,7 @@ final class ExploreViewModel {
         let cleanQuery = query.trimmingCharacters(in: .whitespaces)
         let queryLower = cleanQuery.lowercased()
 
-        let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile"
+        let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, colloquial_names"
         let table = "buildings_full_merge_scanning"
 
         // Fast path — plain-name lookups ("morgan library", "chrysler building",
@@ -292,7 +292,7 @@ final class ExploreViewModel {
             let pName = "%\(cleanQuery)%"
             let fast: [Building] = (try? await SupabaseService.shared.buildingsClient
                 .from(table).select(fields)
-                .or("building_name.ilike.\(pName),address.ilike.\(pName)")
+                .or("building_name.ilike.\(pName),address.ilike.\(pName),colloquial_names_text.ilike.\(pName)")
                 .not("geocoded_lat", operator: .is, value: AnyJSON.null)
                 .limit(20).execute().value) ?? []
             if fast.count >= 3 {
@@ -311,7 +311,7 @@ final class ExploreViewModel {
         async let interpretFetch = SearchQueryInterpreter.interpret(cleanQuery)
         async let trackD: [Building] = (try? await SupabaseService.shared.buildingsClient
             .from(table).select(fields)
-            .or("building_name.ilike.\(p),address.ilike.\(p),architect.ilike.\(p),style.ilike.\(p),mat_prim.ilike.\(p)")
+            .or("building_name.ilike.\(p),address.ilike.\(p),architect.ilike.\(p),style.ilike.\(p),mat_prim.ilike.\(p),colloquial_names_text.ilike.\(p)")
             .not("geocoded_lat", operator: .is, value: AnyJSON.null)
             .limit(40).execute().value) ?? []
 
@@ -423,12 +423,47 @@ final class ExploreViewModel {
                 }()
                 async let cwIlike: [Building] = (try? await SupabaseService.shared.buildingsClient
                     .from(table).select(fields)
-                    .or("building_name.ilike.\(p),architect.ilike.\(p),style.ilike.\(p)")
+                    .or("building_name.ilike.\(p),architect.ilike.\(p),style.ilike.\(p),colloquial_names_text.ilike.\(p)")
                     .not("geocoded_lat", operator: .is, value: AnyJSON.null)
                     .limit(40).execute().value) ?? []
                 let (cwa, cwi) = await (cwArch, cwIlike)
                 results = (cwa + cwi).dedupedByLot()
                 print("[ExploreViewModel] Citywide ilike fallback: \(results.count) buildings")
+            }
+
+            // 3c. Colloquial-name Grok fallback. Fires when every ilike track
+            // has come up empty — likely a famous building the user knows
+            // by nickname (NYT Tower, Jenga, Lipstick, Vessel) that isn't
+            // covered by the curated colloquial_names column yet. Ask Grok
+            // to translate the nickname into canonical architect + address
+            // + name, then re-run the ilike against those terms. Best-
+            // effort: if Grok returns nothing usable, results stay empty
+            // and the regular zero-state UI shows.
+            if results.isEmpty, let expansion = await expandColloquialName(query: cleanQuery) {
+                print("[ExploreViewModel] Grok colloquial expansion → name=\(expansion.canonicalName ?? "-") arch=\(expansion.architect ?? "-") addr=\(expansion.address ?? "-")")
+                var orParts: [String] = []
+                if let n = expansion.canonicalName, !n.isEmpty {
+                    let p = "%\(n)%"
+                    orParts.append("building_name.ilike.\(p)")
+                    orParts.append("colloquial_names_text.ilike.\(p)")
+                }
+                if let a = expansion.address, !a.isEmpty {
+                    let p = "%\(a)%"
+                    orParts.append("address.ilike.\(p)")
+                }
+                if let ar = expansion.architect, !ar.isEmpty {
+                    let p = "%\(ar)%"
+                    orParts.append("architect.ilike.\(p)")
+                }
+                if !orParts.isEmpty {
+                    let expanded: [Building] = (try? await SupabaseService.shared.buildingsClient
+                        .from(table).select(fields)
+                        .or(orParts.joined(separator: ","))
+                        .not("geocoded_lat", operator: .is, value: AnyJSON.null)
+                        .limit(20).execute().value) ?? []
+                    results = expanded.dedupedByLot()
+                    print("[ExploreViewModel] Grok fallback returned \(results.count) buildings")
+                }
             }
 
             // 4. POI filter — one area-wide MapKit search, match each POI to its nearest building.
@@ -612,5 +647,67 @@ final class ExploreViewModel {
             .compactMap { $0 }
             .filter { !$0.isEmpty }
         return parts.isEmpty ? "New York City" : parts.joined(separator: ", ")
+    }
+
+    // MARK: - Colloquial-name expansion (Grok fallback)
+
+    /// Parsed expansion of a colloquial NYC-building query. Any subset of
+    /// the three fields may be nil; the caller composes an OR-clause from
+    /// whatever is present.
+    private struct ColloquialExpansion {
+        let canonicalName: String?
+        let architect: String?
+        let address: String?
+    }
+
+    /// Best-effort: ask Grok to translate a colloquial NYC-building name
+    /// ("NYT Tower", "Jenga Building", "Vessel") into the building's
+    /// canonical name + architect + address. Returns nil if Grok answers
+    /// "NONE" or fails to produce parseable JSON.
+    ///
+    /// Kept cheap: a single non-streaming call, web search ON, ~150
+    /// tokens. Only fires when every ilike track has come up empty, so
+    /// it never adds latency to successful searches.
+    private func expandColloquialName(query: String) async -> ColloquialExpansion? {
+        let prompt = """
+        The user searched for a NYC building: "\(query)". They may have used \
+        a colloquial nickname, abbreviation, or tenant name rather than the \
+        building's official name. Use web search to identify the building.
+
+        Return ONLY a single JSON object on one line, no markdown, no \
+        commentary, with these keys:
+          { "name": "<canonical building name>", "architect": "<primary \
+        architect or firm>", "address": "<street address with number>" }
+
+        Rules:
+        - If you can't confidently identify a single NYC building, return \
+          exactly {"name":"NONE"}.
+        - "name" must be the canonical building name, not the user's query.
+        - "address" should be the street address only (no city, no state).
+        - "architect" should be the lead architect or firm — one name, not \
+          a list.
+        - Any field you can't verify, omit (don't guess).
+        """
+        guard let raw = await GrokService.colloquialExpansionSearch(prompt: prompt) else { return nil }
+
+        // Strip code fences / surrounding noise, then parse the first {…}.
+        guard let openIdx = raw.firstIndex(of: "{"),
+              let closeIdx = raw.lastIndex(of: "}"),
+              openIdx < closeIdx else { return nil }
+        let jsonStr = String(raw[openIdx...closeIdx])
+        guard let data = jsonStr.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+
+        func clean(_ v: Any?) -> String? {
+            guard let s = v as? String else { return nil }
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty || trimmed.uppercased() == "NONE" ? nil : trimmed
+        }
+        let name = clean(obj["name"])
+        let architect = clean(obj["architect"])
+        let address = clean(obj["address"])
+        if name == nil && architect == nil && address == nil { return nil }
+        return ColloquialExpansion(canonicalName: name, architect: architect, address: address)
     }
 }

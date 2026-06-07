@@ -19,7 +19,7 @@ final class GPSGridCacheService {
         guard shouldRefresh(lat: lat, lng: lng) else { return }
 
         do {
-            let fields = "bin, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile"
+            let fields = "bin, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, colloquial_names"
             var results: [Building] = []
             
             let params: [String: AnyJSON] = [

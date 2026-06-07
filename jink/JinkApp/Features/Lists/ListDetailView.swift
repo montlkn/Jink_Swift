@@ -213,10 +213,10 @@ struct ListBuildingCard: View {
             Group {
                 if let userUrl {
                     CachedFirstAvailableImage(urls: [userUrl], contentMode: .fill) {
-                        LookAroundThumb(bin: cleanBin, lat: building.latitude, lng: building.longitude)
+                        LookAroundThumb(bin: cleanBin, address: building.address, lat: building.latitude, lng: building.longitude)
                     }
                 } else {
-                    LookAroundThumb(bin: cleanBin, lat: building.latitude, lng: building.longitude)
+                    LookAroundThumb(bin: cleanBin, address: building.address, lat: building.latitude, lng: building.longitude)
                 }
             }
             .frame(width: 56, height: 56)

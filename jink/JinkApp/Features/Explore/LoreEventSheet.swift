@@ -48,12 +48,12 @@ struct LoreEventSheet: View {
                 // ── Hero image (if available) ────────────────────────
                 if let imgURL = event.imageUrl.flatMap({ URL(string: $0) }) {
                     CachedAsyncImage(url: imgURL, contentMode: .fill)
-                        .frame(maxWidth: .infinity)
                         .frame(height: 200)
+                        .containerRelativeFrame(.horizontal) { w, _ in w - 40 }
                         .clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .padding(.horizontal, 20)
                         .padding(.top, 20)
+                        .padding(.horizontal, 20)
                 }
 
                 VStack(alignment: .leading, spacing: 14) {
