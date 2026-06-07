@@ -15,6 +15,11 @@ struct KitOrbBadge: View {
     /// the bubble renders as a button (with a small affordance) so the user
     /// can act on Kit's suggestion. Nil = decorative bubble only.
     var onBubbleTap: (() -> Void)? = nil
+    /// Currently active mood, if any. Renders a small pill to the left of
+    /// the orb showing the label with an × to clear. Nil = no pill.
+    var activeMood: JinkMood? = nil
+    /// Invoked when the user taps the × on the active-mood pill.
+    var onClearMood: (() -> Void)? = nil
 
     // ArchetypeOrb has an internal frame of (size + 80) for its outer glow
     // layers. When anchored to a corner, that buffer pushes the visible orb
@@ -45,8 +50,49 @@ struct KitOrbBadge: View {
             ArchetypeOrb(aesthetic: aesthetic, size: orbSize, tapAction: action)
                 .frame(width: orbSize + 24, height: orbSize + 24)
                 .accessibilityLabel("Kit — start a jink")
+
+            // Active-mood pill — sits left of the orb so the user always has
+            // a way to clear a sticky mood. Without this, picking "curious"
+            // once and never starting a jink leaves the canon tinted forever.
+            if let mood = activeMood {
+                MoodPill(label: mood.label, onClear: onClearMood ?? {})
+                    .offset(x: -(orbSize + 12), y: -(orbSize / 2 - 14))
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+            }
         }
         .animation(.easeOut(duration: 0.35), value: bubbleText)
+        .animation(.easeOut(duration: 0.25), value: activeMood)
+    }
+}
+
+// MARK: - Mood Pill
+// Small dismissable indicator that surfaces the active mood and lets the
+// user clear it. Lives next to the Kit orb in the map overlay.
+
+private struct MoodPill: View {
+    let label: String
+    let onClear: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(label.lowercased())
+                .font(.appFootnote.italic())
+                .foregroundStyle(.primary)
+            Button(action: onClear) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Clear mood")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
     }
 }
 
@@ -136,6 +182,15 @@ struct MoodBias {
     /// needs a one-line bias hint (e.g. semantic search query augmentation)
     /// without the full narrative prompt.
     let keywordHint: String
+
+    /// 9-dim vector over the archetype basis. ORDER MUST MATCH
+    /// `AestheticProfile.normalizedVector`:
+    ///   [classicist, romantic, stylist, modernist, industrialist,
+    ///    visionary, popCulturalist, vernacularist, austerist]
+    /// Blended with the user's aesthetic vector in `MoodInterpreter.blend`
+    /// before being sent to the kit_canon_near RPC. Values roughly [0, 1] —
+    /// the blend output is L2-normalized.
+    let aestheticVector: [Double]
 }
 
 enum MoodInterpreter {
@@ -150,7 +205,10 @@ enum MoodInterpreter {
                     "lore_density": 0.8,
                     "landmark_canonical": -0.4
                 ],
-                keywordHint: "unusual, lesser-known, surprising"
+                keywordHint: "unusual, lesser-known, surprising",
+                // Visionary + Vernacularist + Romantic — surprise, weirdness,
+                // the buildings people walk past without noticing.
+                aestheticVector: [0.10, 0.70, 0.40, 0.30, 0.50, 0.90, 0.40, 0.60, 0.20]
             )
         case .restless:
             return MoodBias(
@@ -162,7 +220,10 @@ enum MoodInterpreter {
                     "intimate": -0.6,
                     "residential_quiet": -0.4
                 ],
-                keywordHint: "kinetic, lively, dense"
+                keywordHint: "kinetic, lively, dense",
+                // Modernist + Industrialist + Pop Culturalist — kinetic, dense,
+                // commercial, scaled-up.
+                aestheticVector: [0.20, 0.30, 0.50, 0.80, 0.90, 0.40, 0.70, 0.30, 0.10]
             )
         case .contemplative:
             return MoodBias(
@@ -175,9 +236,48 @@ enum MoodInterpreter {
                     "commercial": -0.4,
                     "scale_large": -0.4
                 ],
-                keywordHint: "quiet, intimate, small-scale"
+                keywordHint: "quiet, intimate, small-scale",
+                // Classicist + Austerist + Vernacularist — refined, restrained,
+                // rooted in the local.
+                aestheticVector: [0.80, 0.50, 0.30, 0.20, 0.10, 0.20, 0.10, 0.70, 0.90]
             )
         }
+    }
+
+    /// α controls how strongly mood pulls the canon away from the user's
+    /// archetype. 0.4 is the starting point — too low and mood is invisible,
+    /// too high and the user's archetype disappears. Tune by feel.
+    static let moodBlendAlpha: Double = 0.4
+
+    /// Blend a user aesthetic vector with a mood vector. Result is L2-normalized
+    /// so cosine-distance ranking stays comparable to the unblended path.
+    /// Returns nil only when both inputs are nil (no signal to send the RPC).
+    static func blend(
+        userVector: [Double]?,
+        mood: JinkMood?,
+        alpha: Double = moodBlendAlpha
+    ) -> [Double]? {
+        let moodVec = mood.map { bias(for: $0).aestheticVector }
+        switch (userVector, moodVec) {
+        case (nil, nil):
+            return nil
+        case (let u?, nil):
+            return u
+        case (nil, let mv?):
+            return l2normalize(mv)
+        case (let u?, let mv?):
+            // Mismatched lengths would be a programming error; fall back to user
+            // vector rather than producing a silently wrong blend.
+            guard u.count == mv.count else { return u }
+            let blended = zip(u, mv).map { $0 * (1.0 - alpha) + $1 * alpha }
+            return l2normalize(blended)
+        }
+    }
+
+    private static func l2normalize(_ v: [Double]) -> [Double] {
+        let norm = v.reduce(0.0) { $0 + $1 * $1 }.squareRoot()
+        guard norm > 0 else { return v }
+        return v.map { $0 / norm }
     }
 }
 

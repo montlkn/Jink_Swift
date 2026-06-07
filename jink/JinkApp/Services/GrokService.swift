@@ -107,9 +107,13 @@ enum GrokService {
     // MARK: - Building Narratives
 
     /// Generate a building narrative (non-streaming). Returns nil on failure.
+    /// `mood`, when non-nil, prepends Kit's mood-specific framing to the
+    /// system prompt so the prose tone matches the active register.
     static func generateBuildingNarrative(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes? = nil
+        perception: GrokContext.PerceptionAttributes? = nil,
+        mood: JinkMood? = nil,
+        memoryMessage: String? = nil
     ) async -> String? {
         guard !apiKey.isEmpty else { return nil }
         guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return nil }
@@ -119,10 +123,21 @@ enum GrokService {
         )
         let context = GrokContext.buildingContext(building, perception: perception, neighborhood: neighborhood)
 
-        let messages: [[String: String]] = [
-            ["role": "system", "content": narrativeSystemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction],
-            ["role": "system", "content": "Building context:\n\(context)"],
-            ["role": "user", "content": """
+        // Mood prefix steers the narrative tone without disrupting the
+        // grounding rules below. The MoodBias.narrativePrompt was authored
+        // for exactly this insertion point.
+        let moodPrefix: String = mood.map { MoodInterpreter.bias(for: $0).narrativePrompt + "\n\n" } ?? ""
+
+        var messages: [[String: String]] = [
+            ["role": "system", "content": moodPrefix + narrativeSystemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction],
+            ["role": "system", "content": "Building context:\n\(context)"]
+        ]
+        // Phase 4.3 — orb memory. Optional system message sits after the
+        // structured facts so Grok reads it as commentary, not ground truth.
+        if let mem = memoryMessage {
+            messages.append(["role": "system", "content": mem])
+        }
+        messages.append(["role": "user", "content": """
             Write a 5 to 8 sentence lore narrative for this building. Web search is REQUIRED, not optional — \
             even when the supplied context is rich, search to surface niche facts the context doesn't carry. \
             If context is sparse (no architect, no style, no description), web search is your primary source: \
@@ -172,8 +187,23 @@ enum GrokService {
             - https://www.rpbw.com/project/renovation-and-expansion-of-the-morgan-library
             - https://www.themorgan.org/about/history
             - https://www.nytimes.com/2006/04/23/arts/design/the-morgan-reborn.html
-            """]
-        ]
+
+            AFTER the SOURCES block, on a NEW line by itself, emit exactly the \
+            token FACTS: followed by a single-line JSON object with the keys \
+            "architect", "year_built", and "mat_prim". Fill ONLY the values \
+            you have strong evidence for from the supplied context or your web \
+            searches. Use empty string "" for values you don't know — never \
+            invent. `architect` is the full design firm or architect name(s) \
+            as they would appear in a credit line (e.g. "Philip Johnson and \
+            John Burgee"). `year_built` is a 4-digit completion year as a \
+            string. `mat_prim` is the dominant facade material in lowercase \
+            (e.g. "brick", "limestone", "steel and glass", "cast iron"). This \
+            block is used to backfill our database; omit it if you would only \
+            be guessing across all three fields.
+
+            Example facts tail:
+            FACTS: {"architect":"Philip Johnson and John Burgee","year_built":"1984","mat_prim":"pink granite"}
+            """])
 
         let body: [String: Any] = [
             "model": "grok-4-1-fast-non-reasoning",
@@ -204,7 +234,112 @@ enum GrokService {
               let text = message["content"] as? String
         else { return nil }
 
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Post-hoc citation enrichment. The narrative prompt asks for an
+        // architect-firm URL when an architect is named, but Grok often
+        // returns only encyclopedia links. If we have an architect on the
+        // building and the parsed SOURCES block doesn't already include a
+        // firm-looking URL, fire one cheap targeted search to surface it
+        // and splice it into the SOURCES block. Best-effort — if the search
+        // returns nothing usable the narrative is returned unchanged.
+        if let architect = building.architect?.trimmingCharacters(in: .whitespaces),
+           !architect.isEmpty, architect.lowercased() != "unknown", architect != "0" {
+            return await enrichWithFirmURL(narrative: raw, building: building, architect: architect)
+        }
+        return raw
+    }
+
+    /// Web-search-enabled one-shot call used by the colloquial-name search
+    /// fallback. Returns the raw model output (caller parses).
+    static func colloquialExpansionSearch(prompt: String) async -> String? {
+        return await searchOneShot(prompt: prompt, maxTokens: 160)
+    }
+
+    /// One-shot Grok call with web search enabled. Returns a trimmed string
+    /// or nil. Used by post-hoc citation enrichment — keep cheap and quick.
+    private static func searchOneURL(prompt: String) async -> String? {
+        return await searchOneShot(prompt: prompt, maxTokens: 80)
+    }
+
+    /// Shared web-search one-shot. Tight timeouts, deterministic temp.
+    private static func searchOneShot(prompt: String, maxTokens: Int) async -> String? {
+        guard !apiKey.isEmpty else { return nil }
+        guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return nil }
+        let body: [String: Any] = [
+            "model": "grok-4-1-fast-non-reasoning",
+            "messages": [["role": "user", "content": prompt]],
+            "max_tokens": maxTokens,
+            "temperature": 0.0,
+            "stream": false,
+            "search_enabled": true
+        ]
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 20
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+        req.httpBody = data
+        guard let (respData, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any],
+              let text = message["content"] as? String
+        else { return nil }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Best-effort firm-page fetcher. Asks Grok for a single URL matching
+    /// "<architect> <building name> site:" — heavy filtering on the
+    /// response so we never inject a hallucinated link.
+    private static func enrichWithFirmURL(narrative: String, building: Building, architect: String) async -> String {
+        // Skip if SOURCES already contains a non-encyclopedia URL — likely
+        // the firm page or another primary source.
+        let parts = NarrativeParser.split(narrative)
+        let encyclopediaHosts: Set<String> = [
+            "wikipedia.org", "en.wikipedia.org", "m.wikipedia.org",
+            "britannica.com"
+        ]
+        let hasPrimary = parts.sources.contains { src in
+            guard let host = src.url.host?.replacingOccurrences(of: "www.", with: "") else { return false }
+            return !encyclopediaHosts.contains(host)
+        }
+        if hasPrimary { return narrative }
+
+        let name = building.name?.trimmingCharacters(in: .whitespaces) ?? ""
+        let address = building.address?.trimmingCharacters(in: .whitespaces) ?? ""
+        let subject = !name.isEmpty ? name : address
+        guard !subject.isEmpty else { return narrative }
+
+        let query = """
+        Find the official project page on the architect's own firm website for this NYC \
+        building. Architect: \(architect). Building: \(subject). Use web search. Return \
+        ONLY one line: the single best matching URL on the firm's own domain, or the word \
+        NONE if nothing matches. No prose, no markdown, no commentary. The URL must be a \
+        deep link to the project page (not the firm's homepage). Do not invent URLs.
+        """
+        guard let response = await searchOneURL(prompt: query),
+              !response.isEmpty,
+              response.uppercased() != "NONE",
+              let url = URL(string: response),
+              let host = url.host,
+              host.contains(".")
+        else { return narrative }
+
+        // Don't trust the URL until it actually resolves.
+        guard await SourceLivenessCache.shared.isLive(url) else { return narrative }
+
+        // Splice into the SOURCES block. If the narrative already has one,
+        // prepend the firm URL as the FIRST source. Otherwise create one.
+        if let range = narrative.range(of: "SOURCES:", options: [.caseInsensitive]) {
+            let head = narrative[..<range.upperBound]
+            let tail = narrative[range.upperBound...]
+            return "\(head)\n- \(url.absoluteString)\(tail)"
+        } else {
+            return "\(narrative)\n\nSOURCES:\n- \(url.absoluteString)"
+        }
     }
 
     /// Stream a chat completion response chunk by chunk.
@@ -217,6 +352,8 @@ enum GrokService {
     static func streamResponse(
         messages: [[String: String]],
         contextMessage: String? = nil,
+        memoryMessage: String? = nil,
+        personalizationMessage: String? = nil,
         injectGeographicGrounding: Bool = false,
         maxTokens: Int = 350,
         onChunk: @escaping @Sendable (String) -> Void,
@@ -238,6 +375,20 @@ enum GrokService {
         ]
         if let ctx = contextMessage {
             systemMessages.append(["role": "system", "content": ctx])
+        }
+        // Phase 4.3 — orb memory. Sits after building context so Grok reads
+        // the structured facts before the memory excerpt and treats the
+        // excerpt as commentary rather than ground truth.
+        if let mem = memoryMessage {
+            systemMessages.append(["role": "system", "content": mem])
+        }
+        // Personalization (archetype + lore taste) sits LAST so the model has
+        // already absorbed the factual context. The message itself contains
+        // an explicit "selection bias, not invention bias" clause — Kit must
+        // never invent crime/film/supernatural lore just because the user
+        // selected those categories. If the building has none, pivot.
+        if let pers = personalizationMessage {
+            systemMessages.append(["role": "system", "content": pers])
         }
         let allMessages = systemMessages + messages
 
