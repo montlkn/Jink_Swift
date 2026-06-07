@@ -166,7 +166,7 @@ struct BuildingInfoView: View {
                 }
             }()
             _ = await (loadTask, photoTask)
-            await vm.fetchGrokNarrative()
+            await vm.fetchGrokNarrative(userId: userId)
             // Show photo banner if this is a scan with a backend scanId
             if fromScan, scanId != nil {
                 withAnimation { showPhotoBanner = true }
@@ -308,6 +308,9 @@ struct BuildingInfoView: View {
         cards.append(AnyView(
             LookAroundThumb(
                 bin: currentBin,
+                name: vm.building?.name,
+                address: vm.building?.address,
+                borough: vm.building?.borough,
                 lat: lat,
                 lng: lng,
                 contentMode: .fill,
@@ -411,6 +414,21 @@ struct BuildingInfoView: View {
                         .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel(vm.isDisliked ? "Remove dislike" : "Dislike")
+
+                let wishBin = (vm.building?.bin ?? bin).replacingOccurrences(of: ".0", with: "")
+                let isWishlisted = WishlistService.shared.wishlistedBins.contains(wishBin)
+                Button(action: {
+                    guard let userId = appState.currentUser?.id.uuidString,
+                          let b = vm.building else { return }
+                    Task { await WishlistService.shared.toggle(building: b, userId: userId) }
+                }) {
+                    Image(systemName: isWishlisted ? "star.fill" : "star")
+                        .font(.appSubheadline)
+                        .foregroundStyle(isWishlisted ? AppColors.accent : .primary)
+                        .frame(width: 36, height: 36)
+                }
+                .accessibilityLabel(isWishlisted ? "Remove from To-See list" : "Add to To-See list")
+                .disabled(vm.building == nil)
 
                 if fromScan {
                     Button(action: { showWrongBuildingAlert = true }) {

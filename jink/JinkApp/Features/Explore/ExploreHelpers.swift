@@ -138,11 +138,17 @@ nonisolated func clusterZoomBucket(_ latitudeDelta: Double) -> Double {
 
 /// Result of the clustering pass. `items` is what to render on the map.
 /// `demotedPickBins` is the set of pick BINs that lost the dominant-in-cell
-/// contest and should render as small dots instead of labeled pills — the
-/// renderer consults this set when deciding tier visuals.
+/// contest at city zoom and should render as small dots instead of labeled
+/// pills.
+/// `labeledBins` is consulted at block zoom: it caps captions to ~3 per ~80m
+/// cell so the tactical-register screen doesn't become a wall of overlapping
+/// text. BINs not in this set still render their tier visual but skip the
+/// caption. (At city zoom the set is empty — every pick renders with its
+/// pill label as before.)
 struct MapItemsResult: Sendable {
     let items: [MapItem]
     let demotedPickBins: Set<String>
+    let labeledBins: Set<String>
 }
 
 /// Per-cell dominant-pick clustering.
@@ -170,7 +176,7 @@ nonisolated func computeMapItems(
     // per-cell dominant rule effectively turns off at high zoom.
     let cellSize = clusterZoomBucket(span.latitudeDelta) / 4.0
     guard cellSize > 0 else {
-        return MapItemsResult(items: buildings.map { .single($0) }, demotedPickBins: [])
+        return MapItemsResult(items: buildings.map { .single($0) }, demotedPickBins: [], labeledBins: [])
     }
 
     // Decide register mode (city vs block) the same way registerStrength does
@@ -192,23 +198,47 @@ nonisolated func computeMapItems(
 
     var items: [MapItem] = []
     var demoted: Set<String> = []
+    var labeled: Set<String> = []
 
-    for group in cells.values {
-        if isBlockZoom {
-            // Block zoom: render every building as a single, no demotion.
-            // The renderer still consults role (pick/ghost/default) for visual
-            // treatment, but nothing is hidden or downgraded.
-            for b in group { items.append(.single(b)) }
-            continue
+    // Block-zoom label budget: run a finer ~80m grid and let at most N picks
+    // (then demoted picks) carry a caption per cell. Ghosts and defaults
+    // never caption at block zoom — their identity comes from the tap. This
+    // caps the ~150–400 marks-per-viewport problem to ~30–60 labels max
+    // without hiding any annotation.
+    if isBlockZoom {
+        let labelCellSize = cellSize / 6.0  // ≈ 80m given 500m city cell
+        let maxLabelsPerCell = 3
+        var labelCells: [CellKey: [Building]] = [:]
+        for b in buildings {
+            guard let lat = b.latitude, let lng = b.longitude else { continue }
+            let key = CellKey(row: Int(floor(lat / labelCellSize)), col: Int(floor(lng / labelCellSize)))
+            labelCells[key, default: []].append(b)
         }
+        for group in labelCells.values {
+            // Priority: picks (by jink_score rank) first, then unranked picks,
+            // then everything else stays uncaptioned. Demoted-pick logic only
+            // applies at city zoom, so at block zoom every pick is equally
+            // eligible to caption.
+            let sorted = group.sorted { lhs, rhs in
+                let lp = pickBins.contains(lhs.bin)
+                let rp = pickBins.contains(rhs.bin)
+                if lp != rp { return lp }  // picks first
+                return (pickRank[lhs.bin] ?? .max) < (pickRank[rhs.bin] ?? .max)
+            }
+            for b in sorted.prefix(maxLabelsPerCell) where pickBins.contains(b.bin) {
+                labeled.insert(b.bin)
+            }
+        }
+        for b in buildings { items.append(.single(b)) }
+        return MapItemsResult(items: items, demotedPickBins: demoted, labeledBins: labeled)
+    }
 
-        // City zoom: per-cell dominant pick. Sort the cell's picks by their
-        // global jink_score rank; the first is the headliner, the rest get
-        // demoted to dot-style. Non-pick buildings in a cell that contains
-        // a pick get rendered as dots (the pick is the headliner of the
-        // neighborhood). Cells with no pick get their highest-priority
-        // building rendered as a single — ghost beats default beats nothing.
-
+    // City zoom: per-cell dominant pick. Sort each cell's picks by their
+    // global jink_score rank; the first is the headliner, the rest get
+    // demoted to dot-style. Non-pick buildings in a cell that contains a
+    // pick get rendered as dots. Cells with no pick get their highest-
+    // priority building rendered as a single — ghost beats default.
+    for group in cells.values {
         let picksInCell = group
             .filter { pickBins.contains($0.bin) }
             .sorted { (pickRank[$0.bin] ?? .max) < (pickRank[$1.bin] ?? .max) }
@@ -249,7 +279,7 @@ nonisolated func computeMapItems(
         for b in group { items.append(.single(b)) }
     }
 
-    return MapItemsResult(items: items, demotedPickBins: demoted)
+    return MapItemsResult(items: items, demotedPickBins: demoted, labeledBins: labeled)
 }
 
 private struct CellKey: Hashable, Sendable {
@@ -278,7 +308,8 @@ nonisolated func dedupComplexes(
     _ buildings: [Building],
     pickBins: Set<String>,
     ghostBins: Set<String>,
-    pickRank: [String: Int]
+    pickRank: [String: Int],
+    wishlistBins: Set<String> = []
 ) -> [Building] {
     // Cluster size: ~25m. Lat 0.00023 deg ≈ 25m; we use a coarser grid that
     // catches near-neighbors without merging across-the-street pairs.
@@ -315,6 +346,9 @@ nonisolated func dedupComplexes(
 
     return buildings.filter { b in
         guard let _ = b.latitude, let _ = b.longitude else { return false }
+        // Wishlist always survives dedup — user's personal pin must never
+        // be collapsed under a same-named neighbor.
+        if wishlistBins.contains(b.bin) { return true }
         let displayName = (b.name?.trimmingCharacters(in: .whitespaces).lowercased()) ?? ""
         if displayName.isEmpty || displayName == "0" || displayName == "building" {
             return true  // unnamed pass-through
