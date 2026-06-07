@@ -206,7 +206,33 @@ struct ScanView: View {
                 // Compass calibration: when accuracy is bad, iOS itself
                 // shows the official figure-8 HUD via the
                 // locationManagerShouldDisplayHeadingCalibration delegate
-                // in LocationService. No custom UI needed here.
+                // in LocationService. We also surface a lightweight
+                // top-of-screen hint when either:
+                //   - headingAccuracy > 15° (our tighter threshold than Apple's
+                //     20° "reliable" line), so the user knows to recalibrate
+                //     before scanning instead of getting a wrong-block result
+                //   - ARKit override is active (compass and ARKit disagree by
+                //     >30°). This is the *strongest* signal a compass is bad
+                //     — it survives the headingAccuracy lie that caused the
+                //     LIC courthouse scan to fail.
+                if !vm.isScanning && vm.errorMessage == nil {
+                    let compassBad = locationService.needsCompassCalibration
+                    let overrideOn = locationService.compassDisagreesWithARKit
+                    if compassBad || overrideOn {
+                        VStack {
+                            Text(overrideOn
+                                ? "// COMPASS ADJUSTED — STEEL NEARBY"
+                                : "// MOVE PHONE IN FIGURE-8 TO CALIBRATE")
+                                .font(.appCaption)
+                                .foregroundStyle(.white)
+                                .padding(10)
+                                .background(.black.opacity(0.7), in: Capsule())
+                                .padding(.top, 60)
+                            Spacer()
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
 
                 // Error toast
                 if let err = vm.errorMessage, !vm.isScanning {
@@ -295,6 +321,15 @@ struct ScanView: View {
                 if !vmConfigured {
                     vm = ScanViewModel(locationService: locationService)
                     vmConfigured = true
+                }
+                // Wire ARKit's per-frame heading into LocationService so the
+                // compass can be silently overridden when ARKit (visual-
+                // inertial, immune to magnetic interference) and the compass
+                // disagree by >30°. Apple's headingAccuracy measures
+                // uncertainty, not bias — this is the only signal that
+                // catches the 50°-off Queens scenario.
+                arController.onTrustworthyHeading = { arHeading in
+                    locationService.updateARKitHeading(arHeading)
                 }
                 cameraPermission = AVCaptureDevice.authorizationStatus(for: .video)
                 if cameraPermission == .notDetermined {

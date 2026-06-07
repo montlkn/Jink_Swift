@@ -39,6 +39,13 @@ final class ARScanController: NSObject {
         return lastHeadingDegrees
     }
 
+    /// Called on the main actor every frame where we have a trustworthy AR
+    /// heading. LocationService uses this to decide whether to override the
+    /// compass (silent override when ARKit and compass disagree >30°). Wire
+    /// in ARCameraView/ScanView. Passes nil when world tracking isn't .normal
+    /// so LocationService can clear any stale override.
+    @MainActor var onTrustworthyHeading: ((Double?) -> Void)?
+
     let session = ARSession()
 
     /// True only when geo-tracking is supported on this device AND geo
@@ -194,9 +201,23 @@ final class ARScanController: NSObject {
     /// either-not case, the lat/lng conversion can't be trusted and the
     /// caller should fall back to the compass-based tap path.
     func tapRay(at normalized: CGPoint) async -> TapRay? {
-        guard geoStatus == .localized,
-              worldTrackingNormal,
-              let frame = session.currentFrame else { return nil }
+        // Telemetry: print every gate failure so we can correlate
+        // `tap_ray_winner=none` in backend logs with the iOS-side cause.
+        // Apple's VPS coverage is Manhattan-skewed; in Queens or rooftop
+        // scans the .localized gate often blocks. The print is cheap and
+        // the data is what tells us whether to invest in a workaround.
+        guard geoStatus == .localized else {
+            print("[tapRay] gate=geo_not_localized status=\(geoStatus.rawValue)")
+            return nil
+        }
+        guard worldTrackingNormal else {
+            print("[tapRay] gate=world_tracking_not_normal")
+            return nil
+        }
+        guard let frame = session.currentFrame else {
+            print("[tapRay] gate=no_current_frame")
+            return nil
+        }
 
         // Origin: camera world position from the transform's translation column.
         let cam = frame.camera.transform.columns.3
@@ -210,7 +231,10 @@ final class ARScanController: NSObject {
             alignment: .any
         )
         let hits = session.raycast(query)
-        guard let first = hits.first else { return nil }
+        guard let first = hits.first else {
+            print("[tapRay] gate=raycast_no_hits at=(\(normalized.x), \(normalized.y))")
+            return nil
+        }
         let h = first.worldTransform.columns.3
         let hitWorld = SIMD3<Float>(h.x, h.y, h.z)
 
@@ -222,18 +246,28 @@ final class ARScanController: NSObject {
                 cont.resume(returning: err == nil ? (coord, alt) : nil)
             }
         }
-        guard let origin else { return nil }
+        guard let origin else {
+            print("[tapRay] gate=geo_lookup_failed_origin")
+            return nil
+        }
 
         let hit: (CLLocationCoordinate2D, CLLocationDistance)? = await withCheckedContinuation { cont in
             session.getGeoLocation(forPoint: hitWorld) { coord, alt, err in
                 cont.resume(returning: err == nil ? (coord, alt) : nil)
             }
         }
-        guard let hit else { return nil }
+        guard let hit else {
+            print("[tapRay] gate=geo_lookup_failed_hit")
+            return nil
+        }
 
         let d = simd_distance(originWorld, hitWorld)
-        guard d > 0.2, d < 200 else { return nil }
+        guard d > 0.2, d < 200 else {
+            print("[tapRay] gate=distance_out_of_range d=\(d)")
+            return nil
+        }
 
+        print("[tapRay] success d=\(d)m origin=(\(origin.0.latitude), \(origin.0.longitude)) hit=(\(hit.0.latitude), \(hit.0.longitude))")
         return TapRay(
             originLat: origin.0.latitude, originLng: origin.0.longitude, originAlt: origin.1,
             hitLat: hit.0.latitude, hitLng: hit.0.longitude, hitAlt: hit.1,
@@ -406,7 +440,14 @@ extension ARScanController: ARSessionDelegate {
 
         Task { @MainActor [headingDeg, geoTrackingState, trackingNormal] in
             self.lastHeadingDegrees = headingDeg
+            // Log world-tracking transitions so we can tell whether ARKit
+            // ever reached .normal in time for the scan (the heading-override
+            // gate depends on it).
+            if trackingNormal != self.worldTrackingNormal {
+                print("[ARState] worldTracking=\(trackingNormal ? "normal" : "not_normal") arkitHeading=\(String(format: "%.1f", headingDeg))°")
+            }
             self.worldTrackingNormal = trackingNormal
+            let previousGeoStatus = self.geoStatus
             switch geoTrackingState {
             case .localized: self.geoStatus = .localized
             case .localizing: if self.geoStatus != .localized { self.geoStatus = .localizing }
@@ -415,6 +456,16 @@ extension ARScanController: ARSessionDelegate {
             case .none: break
             @unknown default: break
             }
+            // Log geo-tracking transitions — critical for understanding whether
+            // ARGeoTracking ever localizes in this neighbourhood (Queens VPS
+            // coverage is suspected weak).
+            if previousGeoStatus != self.geoStatus {
+                print("[ARState] geoTracking=\(self.geoStatus.rawValue) (was \(previousGeoStatus.rawValue))")
+            }
+            // Forward to LocationService so it can decide whether to override
+            // the compass. nil when tracking isn't .normal — LocationService
+            // clears any stale override and falls back to compass.
+            self.onTrustworthyHeading?(self.trustworthyHeadingDegrees)
         }
     }
 

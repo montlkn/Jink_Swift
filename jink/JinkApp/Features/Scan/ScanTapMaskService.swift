@@ -12,143 +12,154 @@ struct ScanTapMask: Sendable {
     let downscale: CGSize
 }
 
+/// Tap-to-building selection. The user taps a building in the AR
+/// preview; this service returns the binary mask of the building shape
+/// under the tap so the backend can match it against PLUTO footprints.
+///
+/// **Why not VNGenerateForegroundInstanceMaskRequest:** that API is
+/// designed for *foreground subjects* (people, pets, the closest car).
+/// It treats buildings as background. On the LIC courthouse / Bank of
+/// the Metropolis / Century Building field tests, this meant the tap
+/// either returned nothing or returned the person/car in front of the
+/// target building — never the building itself.
+///
+/// **What this does instead:** runs DeepLabV3 semantic segmentation,
+/// treats `person, car, bus, motorbike, bicycle, pottedPlant, chair,
+/// diningTable, sofa` as foreground (to be excluded), then flood-fills
+/// the connected region of non-foreground pixels around the tap as the
+/// building blob. If the tap landed on foreground (user tapped a person
+/// in front of the building), the seed pixel is snapped straight up
+/// until it leaves foreground — picking the building behind.
+///
+/// **Bundle requirement:** `DeepLabV3.mlmodel` (or compatible) must be
+/// in the app bundle. See ForegroundSegmenter.swift for setup notes.
+/// Without the model, this service returns nil and the backend falls
+/// back to point-in-polygon scoring.
 enum ScanTapMaskService {
-    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
-    private static let maskTargetMaxDim: CGFloat = 64
+    private static let maskTargetMaxDim: Int = 64
 
-    /// Run VNGenerateForegroundInstanceMaskRequest on `image`, keep the instance
-    /// containing `tapPoint` (normalised 0..1, top-left origin), and return a
-    /// downscaled mask + normalised bounding box. Returns nil on Vision failure
-    /// or no instance hit.
     static func generateMask(image: UIImage, tapPoint: CGPoint) async -> ScanTapMask? {
-        guard let cgImage = image.cgImage else { return nil }
-
-        let request = VNGenerateForegroundInstanceMaskRequest()
-        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
-
-        do {
-            try await Task.detached(priority: .userInitiated) {
-                try handler.perform([request])
-            }.value
-        } catch {
-            print("[ScanTapMaskService] Vision request failed: \(error)")
+        guard let segmentation = await ForegroundSegmenter.segment(image: image) else {
+            // Model unavailable or inference failed. Return nil; backend
+            // falls through to in-poly scoring with no mask. The new
+            // tap-bearing fallback (backend 5ad3619) still uses tap_x/y.
             return nil
         }
 
-        guard let observation = request.results?.first as? VNInstanceMaskObservation else {
-            return nil
-        }
+        let mw = segmentation.width
+        let mh = segmentation.height
+        let buildingMask = segmentation.buildingMask
 
-        // Pick the instance under the tap point. Vision returns `allInstances`
-        // as IndexSet; we generate a per-instance mask buffer and check the
-        // pixel at the tap point. Falls back to all instances if no hit.
-        let instances = observation.allInstances
-        var chosen: IndexSet = instances
+        let col0 = max(0, min(mw - 1, Int(tapPoint.x * CGFloat(mw))))
+        let row0 = max(0, min(mh - 1, Int(tapPoint.y * CGFloat(mh))))
 
-        let imgW = CGFloat(cgImage.width)
-        let imgH = CGFloat(cgImage.height)
-        let pxX = Int(tapPoint.x * imgW)
-        let pxY = Int(tapPoint.y * imgH)
-
-        for idx in instances {
-            let single = IndexSet(integer: idx)
-            guard let buffer = try? observation.generateScaledMaskForImage(
-                forInstances: single,
-                from: handler
-            ) else { continue }
-            if pixelLit(in: buffer, x: pxX, y: pxY) {
-                chosen = single
-                break
+        // Snap upward if the tap landed on foreground. Walk the column
+        // upward (toward sky/top of frame) until we find a building
+        // pixel, capped at 30% of frame height so we don't snap off the
+        // top edge into nowhere.
+        var seedRow = row0
+        let seedCol = col0
+        if !isBuilding(buildingMask, col: seedCol, row: row0, width: mw) {
+            let maxStep = mh * 30 / 100
+            var found = false
+            for row in stride(from: row0 - 1, through: max(0, row0 - maxStep), by: -1) {
+                if isBuilding(buildingMask, col: seedCol, row: row, width: mw) {
+                    seedRow = row
+                    found = true
+                    break
+                }
+            }
+            if !found {
+                // Entire column above the tap is foreground (user tapped
+                // the middle of a wall of people / dense traffic). No
+                // building visible along this ray.
+                return nil
             }
         }
 
-        guard let maskPixelBuffer = try? observation.generateScaledMaskForImage(
-            forInstances: chosen,
-            from: handler
-        ) else {
-            return nil
+        // Flood-fill the connected region of building pixels around the
+        // seed. BFS on a row-major byte buffer. The result is a binary
+        // mask the same dimensions as the input (mw × mh).
+        var blob = [UInt8](repeating: 0, count: mw * mh)
+        var queue: [(Int, Int)] = [(seedCol, seedRow)]
+        var head = 0
+        blob[seedRow * mw + seedCol] = 255
+        var minX = seedCol, maxX = seedCol, minY = seedRow, maxY = seedRow
+
+        while head < queue.count {
+            let (cx, cy) = queue[head]
+            head += 1
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let nx = cx + dx
+                let ny = cy + dy
+                guard nx >= 0, nx < mw, ny >= 0, ny < mh else { continue }
+                let nidx = ny * mw + nx
+                if blob[nidx] != 0 { continue }
+                if !isBuilding(buildingMask, col: nx, row: ny, width: mw) { continue }
+                blob[nidx] = 255
+                queue.append((nx, ny))
+                if nx < minX { minX = nx }
+                if nx > maxX { maxX = nx }
+                if ny < minY { minY = ny }
+                if ny > maxY { maxY = ny }
+            }
         }
 
-        let ciMask = CIImage(cvPixelBuffer: maskPixelBuffer)
+        // Downsample to the existing ≤64×64 contract. Use nearest-neighbour
+        // since the mask is binary — averaging would blur the edge.
+        let blobW = maxX - minX + 1
+        let blobH = maxY - minY + 1
+        let maxDim = max(blobW, blobH)
+        let scale: Double
+        if maxDim > maskTargetMaxDim {
+            scale = Double(maskTargetMaxDim) / Double(maxDim)
+        } else {
+            scale = 1.0
+        }
+        let outW = max(1, Int((Double(mw) * scale).rounded()))
+        let outH = max(1, Int((Double(mh) * scale).rounded()))
 
-        let maskW = CGFloat(CVPixelBufferGetWidth(maskPixelBuffer))
-        let maskH = CGFloat(CVPixelBufferGetHeight(maskPixelBuffer))
-        let maxDim = max(maskW, maskH)
-        let scale = min(1.0, maskTargetMaxDim / maxDim)
-        let targetW = Int((maskW * scale).rounded())
-        let targetH = Int((maskH * scale).rounded())
-        guard targetW > 0, targetH > 0 else { return nil }
-
-        let scaled = ciMask.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        guard let outCG = ciContext.createCGImage(
-            scaled,
-            from: CGRect(x: 0, y: 0, width: targetW, height: targetH)
-        ) else {
-            return nil
+        var outBytes = [UInt8](repeating: 0, count: outW * outH)
+        for oy in 0..<outH {
+            let srcY = min(mh - 1, Int(Double(oy) / Double(outH) * Double(mh)))
+            for ox in 0..<outW {
+                let srcX = min(mw - 1, Int(Double(ox) / Double(outW) * Double(mw)))
+                outBytes[oy * outW + ox] = blob[srcY * mw + srcX]
+            }
         }
 
-        // Render to a single-channel byte buffer.
-        var bytes = [UInt8](repeating: 0, count: targetW * targetH)
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.linearGray),
-              let ctx = CGContext(
-                  data: &bytes, width: targetW, height: targetH,
-                  bitsPerComponent: 8, bytesPerRow: targetW,
-                  space: colorSpace, bitmapInfo: CGImageAlphaInfo.none.rawValue
-              )
-        else { return nil }
-        ctx.draw(outCG, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
-
-        // Binarise + compute bounding box in normalised image coords.
-        var minX = targetW, minY = targetH, maxX = -1, maxY = -1
-        for y in 0..<targetH {
-            for x in 0..<targetW {
-                let v = bytes[y * targetW + x]
-                if v >= 128 {
-                    bytes[y * targetW + x] = 255
-                    if x < minX { minX = x }
-                    if x > maxX { maxX = x }
-                    if y < minY { minY = y }
-                    if y > maxY { maxY = y }
-                } else {
-                    bytes[y * targetW + x] = 0
+        // Recompute bounding box in the downsampled buffer so it
+        // matches the bytes the backend will read.
+        var outMinX = outW, outMinY = outH, outMaxX = -1, outMaxY = -1
+        for y in 0..<outH {
+            for x in 0..<outW {
+                if outBytes[y * outW + x] >= 128 {
+                    if x < outMinX { outMinX = x }
+                    if x > outMaxX { outMaxX = x }
+                    if y < outMinY { outMinY = y }
+                    if y > outMaxY { outMaxY = y }
                 }
             }
         }
-        if maxX < 0 { return nil }
+        if outMaxX < 0 { return nil }
 
         let bbox = CGRect(
-            x: CGFloat(minX) / CGFloat(targetW),
-            y: CGFloat(minY) / CGFloat(targetH),
-            width: CGFloat(maxX - minX + 1) / CGFloat(targetW),
-            height: CGFloat(maxY - minY + 1) / CGFloat(targetH)
+            x: CGFloat(outMinX) / CGFloat(outW),
+            y: CGFloat(outMinY) / CGFloat(outH),
+            width: CGFloat(outMaxX - outMinX + 1) / CGFloat(outW),
+            height: CGFloat(outMaxY - outMinY + 1) / CGFloat(outH)
         )
 
         return ScanTapMask(
             boundingBox: bbox,
-            maskBytes: Data(bytes),
-            downscale: CGSize(width: targetW, height: targetH)
+            maskBytes: Data(outBytes),
+            downscale: CGSize(width: outW, height: outH)
         )
     }
 
-    private static func pixelLit(in buffer: CVPixelBuffer, x: Int, y: Int) -> Bool {
-        let w = CVPixelBufferGetWidth(buffer)
-        let h = CVPixelBufferGetHeight(buffer)
-        guard x >= 0, y >= 0, x < w, y < h else { return false }
-        CVPixelBufferLockBaseAddress(buffer, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return false }
-        let bpr = CVPixelBufferGetBytesPerRow(buffer)
-        let fmt = CVPixelBufferGetPixelFormatType(buffer)
-        // Common formats Vision returns: kCVPixelFormatType_OneComponent8
-        if fmt == kCVPixelFormatType_OneComponent8 {
-            let p = base.advanced(by: y * bpr + x).assumingMemoryBound(to: UInt8.self)
-            return p.pointee >= 128
-        }
-        // OneComponent32Float fallback.
-        if fmt == kCVPixelFormatType_OneComponent32Float {
-            let p = base.advanced(by: y * bpr + x * 4).assumingMemoryBound(to: Float.self)
-            return p.pointee >= 0.5
-        }
-        return false
+    private static func isBuilding(_ mask: Data, col: Int, row: Int, width: Int) -> Bool {
+        let idx = row * width + col
+        guard idx >= 0, idx < mask.count else { return false }
+        return mask[idx] >= 128
     }
 }

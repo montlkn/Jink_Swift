@@ -139,13 +139,27 @@ final class LocationService: NSObject {
         )
     }
 
-    /// True when the compass is reporting accuracy worse than ~20° or is
+    /// True when the compass is reporting accuracy worse than ~15° or is
     /// invalid (-1). Surface a "calibrate compass" toast when this fires.
-    /// 20° is the iOS default for "reliable" — anything above and the cone
-    /// retrieval starts pointing at the wrong block of buildings.
+    /// We use 15° (tighter than Apple's 20° "reliable" line) because the LIC
+    /// courthouse scan reported headingAccuracy=13.2° while the actual error
+    /// was ~50° — Apple's value measures uncertainty around the *reported*
+    /// heading, not bias, so steel-frame buildings can produce confident
+    /// wrong readings just below the 20° line.
     var needsCompassCalibration: Bool {
         let acc = headingAccuracy
-        return acc < 0 || acc > 20
+        return acc < 0 || acc > 15
+    }
+
+    /// True when ARKit has produced a heading that disagrees with the
+    /// magnetic compass by more than 30°. This is the strongest available
+    /// signal that the compass is unreliable — it survives the headingAccuracy
+    /// lie because ARKit uses visual-inertial odometry, independent of the
+    /// magnetometer. When true, the silent override has already kicked in;
+    /// the UI should still tell the user so they can recalibrate before the
+    /// override stops working (e.g. if ARKit loses tracking mid-scan).
+    var compassDisagreesWithARKit: Bool {
+        arKitHeadingOverride != nil
     }
 
     private let locationManager = CLLocationManager()
@@ -250,6 +264,62 @@ final class LocationService: NSObject {
     /// CLHeading.headingAccuracy in degrees (-1 if invalid).
     /// Passed to the scan API so the backend can widen the cone appropriately.
     var headingAccuracy: Double { heading?.headingAccuracy ?? -1 }
+
+    /// ARKit-provided heading override, set by ARScanController per frame when
+    /// world tracking is .normal AND it diverges from the compass by >30°.
+    /// Apple's `headingAccuracy` measures uncertainty around the *reported*
+    /// heading, not bias — in urban Queens (rebar, subway grates) the compass
+    /// can be confidently wrong, and ARKit's visual-inertial heading is the
+    /// only signal that catches it.
+    private(set) var arKitHeadingOverride: Double? = nil
+
+    /// True when ARKit is currently overriding the compass. Source label for
+    /// telemetry; doesn't change UI.
+    var effectiveHeadingSource: String {
+        arKitHeadingOverride != nil ? "arkit_override" : "compass"
+    }
+
+    /// The bearing we should actually use for cone retrieval — ARKit's value
+    /// when it diverges from compass and is trustworthy, otherwise smoothed
+    /// compass. Wired into ScanAPIService as `compass_bearing` so the backend
+    /// sees the corrected value transparently.
+    var effectiveHeading: Double {
+        arKitHeadingOverride ?? smoothedHeading
+    }
+
+    /// Called by ARScanController on every frame where it has trustworthy AR
+    /// heading. Sets or clears the override based on circular delta vs compass.
+    /// Threshold 30° is a deliberate trade-off: low enough to catch the LIC
+    /// 50°-off case, high enough not to flicker on normal 10-15° magnetic jitter.
+    private var lastHeadingLogTime: Date = .distantPast
+
+    func updateARKitHeading(_ arHeading: Double?) {
+        guard let arHeading else {
+            if arKitHeadingOverride != nil {
+                print("[heading] arkit lost — clearing override (compass=\(String(format: "%.1f", smoothedHeading))°)")
+            }
+            arKitHeadingOverride = nil
+            return
+        }
+        let compass = smoothedHeading
+        var delta = abs(arHeading - compass)
+        if delta > 180 { delta = 360 - delta }
+        let shouldOverride = delta > 30
+        let wasOverriding = arKitHeadingOverride != nil
+
+        // Log on every state transition, plus throttled steady-state pulse so
+        // we can see what was sent at scan time. Throttle to 1 Hz.
+        let now = Date()
+        if shouldOverride != wasOverriding || now.timeIntervalSince(lastHeadingLogTime) >= 1.0 {
+            print(String(
+                format: "[heading] compass=%.1f° arkit=%.1f° delta=%.1f° override=%@",
+                compass, arHeading, delta, shouldOverride ? "on" : "off"
+            ))
+            lastHeadingLogTime = now
+        }
+
+        arKitHeadingOverride = shouldOverride ? arHeading : nil
+    }
 
     /// Apply exponential moving average with angular interpolation
     private func updateSmoothedHeading(raw: Double) {

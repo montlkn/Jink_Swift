@@ -71,7 +71,12 @@ final class ScanViewModel {
             location = ar
             poseSource = "arkit_geo"
             poseAge = Date().timeIntervalSince(ar.timestamp)
-            poseHeading = arHeading ?? locationService.compassBearing
+            // effectiveHeading == compass by default, but is silently swapped
+            // for ARKit's heading when LocationService sees a >30° divergence
+            // (worldTrackingNormal-gated). Falls back to compass when ARKit
+            // isn't trustworthy. Either way the value we send to the backend
+            // is the most-correct heading available at scan time.
+            poseHeading = arHeading ?? locationService.effectiveHeading
         } else {
             guard let pose = await locationService.scanReadyLocation() else {
                 errorMessage = "Waiting for GPS…"
@@ -82,7 +87,12 @@ final class ScanViewModel {
             poseAge = pose.ageSeconds
             // Even without ARKit geo localization, ARKit's heading is more
             // reliable than the compass when world tracking is .normal.
-            poseHeading = arHeading ?? locationService.compassBearing
+            // effectiveHeading == compass by default, but is silently swapped
+            // for ARKit's heading when LocationService sees a >30° divergence
+            // (worldTrackingNormal-gated). Falls back to compass when ARKit
+            // isn't trustworthy. Either way the value we send to the backend
+            // is the most-correct heading available at scan time.
+            poseHeading = arHeading ?? locationService.effectiveHeading
         }
 
         // Compass-vs-ARKit divergence: if both are present and disagree by
@@ -106,6 +116,14 @@ final class ScanViewModel {
         showMapPicker = false
         pickerMatches = []
         loadingMessage = "Calibrating environmental sensors..."
+
+        // Latency telemetry. The user reports scans "taking minutes" —
+        // unclear whether that's network (Render free-tier cold start
+        // adds 10-30s) or client. Print one [scan_timing] line per scan
+        // with absolute durations at each major phase.
+        let scanStart = Date()
+        let timingLog = ScanTimingLog(start: scanStart)
+        defer { timingLog.emit() }
 
         let bearing = poseHeading
         let pitch = locationService.devicePitch
@@ -160,6 +178,7 @@ final class ScanViewModel {
         poiDeadline.cancel()
         let ocrHints = await ocrTask.value
         ocrDeadline.cancel()
+        timingLog.mark("ocr_poi_done")
         if !ocrHints.isEmpty {
             print("[ScanViewModel] OCR extracted \(ocrHints.count) string(s): \(ocrHints.prefix(8))")
         }
@@ -176,27 +195,50 @@ final class ScanViewModel {
             print("[ScanViewModel] OCR-POI match: \(m.name) at \(m.distanceFromUserM.rounded())m")
         }
 
-        // Phase 13 — tap-to-pick: prefer the pre-computed mask from the AR
-        // segmentation overlay (instant). Fall back to shutter-time Vision
-        // with a 1.5s budget for the AVFoundation path.
+        // Phase 13 — tap-to-pick. Two paths:
+        //   1. AR overlay precomputed mask: user tapped on a Vision-
+        //      detected foreground silhouette in the AR view. This is the
+        //      old "VNGenerateForegroundInstanceMaskRequest" path; it
+        //      isolates people/cars/etc but does NOT detect buildings.
+        //   2. Shutter-time ScanTapMaskService: uses DeepLabV3 to produce
+        //      a real building mask under the tap (snapping upward past
+        //      foreground if needed). This is the path that actually
+        //      identifies buildings.
+        //
+        // We now ALWAYS prefer the shutter-time DeepLabV3 path because
+        // path 1 by definition can't detect buildings — it returns when
+        // the user tapped a person/car *in front of* their target
+        // building, which is the opposite of what the backend needs.
+        // The precomputed mask is kept only as a fallback when
+        // DeepLabV3 is unavailable (model not bundled).
         let snappedTap = tapPoint
         let precomputed = precomputedTapMask
         let snappedDepth = tapDepthM
         tapPoint = nil
         precomputedTapMask = nil
         tapDepthM = nil
-        var tapMask: ScanTapMask? = precomputed
-        if tapMask == nil, let tap = snappedTap {
+        var tapMask: ScanTapMask? = nil
+        if let tap = snappedTap {
             let maskTask = Task { await ScanTapMaskService.generateMask(image: image, tapPoint: tap) }
             let deadline = Task {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
                 maskTask.cancel()
             }
             tapMask = await maskTask.value
             deadline.cancel()
         }
+        // Fallback to the AR-overlay precomputed mask only if DeepLabV3
+        // didn't return one (model missing, inference failure, or
+        // entire column above tap was foreground). The precomputed mask
+        // gives the backend *some* shape to work with even if it's the
+        // wrong subject.
+        if tapMask == nil {
+            tapMask = precomputed
+        }
+        timingLog.mark("mask_done")
 
         do {
+            timingLog.mark("network_start")
             let result = try await ScanAPIService.shared.scan(
                 image: image,
                 lat: lat,
@@ -216,6 +258,7 @@ final class ScanViewModel {
                 tapRay: tapRay,
                 ocrPOIMatch: ocrPOIMatch
             )
+            timingLog.mark("network_done")
 
             immersiveTask.cancel()
 
@@ -252,23 +295,35 @@ final class ScanViewModel {
                     let d = abs(ar - compassRaw)
                     return min(d, 360 - d)
                 } as Any,
+                // Tells us how often the silent ARKit override actually
+                // fires. "arkit_override" means the compass would have
+                // pointed at the wrong block of buildings.
+                "effective_heading_source": locationService.effectiveHeadingSource,
                 "ocr_token_count": ocrHints.count,
                 "top_1_confidence": result.topMatch?.confidence ?? 0,
                 "verified": result.verified
             ])
 
-            if result.verified {
+            // Treat "we got candidates back" as the entry condition, not
+            // "backend pre-classified the top match as verified". A scan can
+            // be ambiguous (55% top-1) and still have the right building in
+            // the picker — gating on verified hid those from the user as
+            // "no building found", which happened on the LIC courthouse scan
+            // (cb73020d-...) where 2 valid candidates came back but verified
+            // flipped false on low confidence.
+            let usableMatches = result.matches.filter { !$0.bin.isEmpty }
+            if !usableMatches.isEmpty {
                 let topMatch = result.topMatch
                 // Backend returns confidence on a 0–100 scale (e.g. 60.4 for an
                 // auto-confirm). Default 100 here so a missing topMatch doesn't
                 // accidentally trip the picker.
                 let confidence = topMatch?.confidence ?? 100
                 // Picker is the primary disambig UX, not a fallback. Show it
-                // whenever the server flags it OR top-1 confidence < 70, so the
-                // user can tap the right building on the map rather than getting
-                // a maybe-wrong auto-confirm. (Server-side bail uses 20 as a
-                // floor; this 70 ceiling is the "let the user decide" line.)
-                let needsPicker = result.showPicker == true || confidence < 70.0
+                // whenever the server flags it, top-1 confidence < 70, or we
+                // simply have multiple candidates and the user should choose.
+                let needsPicker = result.showPicker == true
+                    || confidence < 70.0
+                    || usableMatches.count >= 2
 
                 let bin = topMatch?.bin ?? ""
                 let perf = result.performance
@@ -437,6 +492,25 @@ final class ScanViewModel {
         let diff = abs(bearing - angleToBldg).truncatingRemainder(dividingBy: 360)
         let normalizedDiff = min(diff, 360 - diff)
         return normalizedDiff <= 30
+    }
+}
+
+/// Captures wall-clock timing for one scan attempt. Use mark(_:) at
+/// each phase boundary; emit() prints one [scan_timing] line on scope
+/// exit (via `defer` in ScanViewModel.scan(...)). Lets us tell whether
+/// "scan took minutes" is network upload, cold-start backend, or
+/// client-side retry without sifting through PostHog.
+final class ScanTimingLog {
+    private let start: Date
+    private var marks: [(String, TimeInterval)] = []
+    init(start: Date) { self.start = start }
+    func mark(_ label: String) {
+        marks.append((label, Date().timeIntervalSince(start)))
+    }
+    func emit() {
+        let total = Date().timeIntervalSince(start)
+        let phases = marks.map { String(format: "%@=%.2fs", $0.0, $0.1) }.joined(separator: " ")
+        print(String(format: "[scan_timing] total=%.2fs %@", total, phases))
     }
 }
 
