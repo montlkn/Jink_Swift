@@ -28,3 +28,6 @@ Secrets.xcconfig
 
 ## macOS
 .DS_Store
+
+## Claude Code local state
+.claude/
