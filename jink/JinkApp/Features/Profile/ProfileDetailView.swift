@@ -10,6 +10,7 @@ struct ProfileDetailView: View {
     @State private var selectedArchetype: ArchetypeInfo? = nil
     @State private var showQuiz = false
     @State private var showSignOutConfirm = false
+    @State private var showTuneKit = false
 
     var sortedArchetypes: [(name: String, score: Double, color: Color, bio: String)] {
         aestheticProfile.all.sorted { $0.score > $1.score }
@@ -178,6 +179,30 @@ struct ProfileDetailView: View {
                     .padding(.vertical, 20)
                     Divider()
 
+                    // ── TUNE KIT ──────────────────────────────────
+                    Button {
+                        showTuneKit = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Tune Kit")
+                                    .font(.appSubheadlineBold)
+                                tuneKitSubtitle
+                                    .font(.appCaption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName: "slider.horizontal.3")
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 16)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Divider()
+
                     // ── ACTIONS ───────────────────────────────────
                     VStack(spacing: 0) {
                         Button {
@@ -232,6 +257,19 @@ struct ProfileDetailView: View {
         .sheet(isPresented: $showQuiz) {
             OnboardingQuizView(isPresented: $showQuiz)
         }
+        .sheet(isPresented: $showTuneKit) {
+            TuneKitSheet()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var tuneKitSubtitle: Text {
+        let picks = appState.loreTaste?.picks ?? []
+        if picks.isEmpty {
+            return Text("Tell Kit what kind of lore you want first")
+        }
+        return Text(picks.map { "\($0.icon) \($0.label)" }.joined(separator: " · "))
     }
 }
 

@@ -8,6 +8,12 @@ final class AppState {
     var currentUser: User? = nil
     var isReady: Bool = false
     var aestheticProfile: AestheticProfile? = nil
+    var loreTaste: LoreTaste? = nil
+    // The mood Kit is currently filtering the canon through, if any. Set by
+    // the JinkMoodSheet and cleared via the mood pill next to the orb. Drives
+    // a vector blend in MapView.loadKitCanon and a system-prompt prefix in
+    // GrokService when present.
+    var activeMood: JinkMood? = nil
     var passportRefreshTrigger: Int = 0
     var requestedTab: String? = nil  // "scan" | "walk" | nil
     var passportVM = PassportViewModel()
@@ -46,6 +52,7 @@ final class AppState {
                     self.currentUser = nil
                     self.isLoggedIn = false
                     self.aestheticProfile = nil
+                    self.loreTaste = nil
                     PostHogService.shared.reset()
                 default:
                     break
@@ -57,6 +64,13 @@ final class AppState {
             // a scan or quiz event.
             if isLoggedIn && currentUser != nil {
                 await refreshAestheticProfile()
+                await refreshLoreTaste()
+                if let userId = currentUser?.id.uuidString {
+                    Task.detached(priority: .background) {
+                        await SavedConversationBackfillService.run(userId: userId)
+                        await SavedConversationBinBackfillService.run(userId: userId)
+                    }
+                }
             }
         }
     }
@@ -68,6 +82,12 @@ final class AppState {
         let fetched = await AestheticService.shared.fetchProfile(userId: userId)
         let updated = processed ?? fetched
         await MainActor.run { self.aestheticProfile = updated }
+    }
+
+    func refreshLoreTaste() async {
+        guard let userId = currentUser?.id.uuidString else { return }
+        let fetched = await LoreTasteService.shared.fetch(userId: userId)
+        await MainActor.run { self.loreTaste = fetched }
     }
 
     func signOut() async throws {
