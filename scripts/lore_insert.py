@@ -221,6 +221,14 @@ _VERIFY_HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
+# Major outlets that bot-block our verifier with 403 but serve real content to browsers.
+# Treat 403 from these hosts as alive — the URL renders fine for end users tapping a map pin.
+_PAYWALL_OK_HOSTS = (
+    "nytimes.com", "wsj.com", "newyorker.com", "atlasobscura.com",
+    "bloomberg.com", "ft.com", "vulture.com", "nymag.com",
+    "thecut.com", "vulture.com", "the-new-york-times.com",
+)
+
 
 async def _url_alive(client: httpx.AsyncClient, url: str) -> bool:
     """True if URL returns <400 and final body doesn't look like a soft-404."""
@@ -232,6 +240,9 @@ async def _url_alive(client: httpx.AsyncClient, url: str) -> bool:
         if r.status_code == 405 or r.status_code >= 400:
             r = await client.get(url, follow_redirects=True, timeout=8, headers=_VERIFY_HEADERS)
         if r.status_code >= 400:
+            # Paywalled outlets often 403 our verifier UA but render fine in a real browser.
+            if r.status_code == 403 and any(h in url for h in _PAYWALL_OK_HOSTS):
+                return True
             return False
         # Wikipedia soft-404 check on missing articles
         if "wikipedia.org" in str(r.url) and r.status_code == 200:
