@@ -26,121 +26,221 @@ final class KitCanonService {
         let surprise: Double   // contextual_surprise_norm
         let fame: Double       // fame_score (search_interest + pageview)
 
-        /// Deterministic one-line reason in Kit's voice. No LLM. The rule
-        /// table below is hand-tuned to keep the lines surprising rather
-        /// than templated — same components shouldn't always land the same
-        /// sentence. All thresholds are in the 0..100 norm space.
-        ///
-        /// Iteration target: roughly 8 distinct lines so a user browsing
-        /// 10–20 picks sees variety, not a refrain. Add new conditions at
-        /// the top — order matters; first match wins.
-        var kitReadLine: String { kitReadLine(for: nil) }
+        /// Deterministic one-line read in Kit's voice. No LLM. Every line
+        /// names at least one concrete fact (style, era, architect, landmark
+        /// status, or use) drawn from the building itself — never pure vibe.
+        /// Returns nil when there isn't enough grounding to say anything
+        /// non-hollow; callers should hide the row in that case.
+        var kitReadLine: String? { kitReadLine(for: nil) }
 
-        /// Building-aware variant. When `building` is provided we use the
-        /// architect / year-built / borough to vary the line further, so a
-        /// user browsing 20 picks doesn't keep seeing the same sentence. The
-        /// BIN seeds a deterministic pick within each bucket so a given
-        /// building always lands on the same line across sessions.
-        func kitReadLine(for building: Building?) -> String {
-            let highMerit = merit >= 70
-            let midMerit  = merit >= 45
+        /// Building-aware variant. Composes a concrete sentence from the
+        /// fields we actually have. The BIN seeds a deterministic variant
+        /// inside each bucket so the same building always lands on the same
+        /// line.
+        func kitReadLine(for building: Building?) -> String? {
+            guard let b = building else { return nil }
+
+            let architect = KitReadFormat.architect(b.architect)
+            let style = KitReadFormat.style(b.style)
+            let era = KitReadFormat.era(b.yearBuilt)
+            let isLandmark = (b.landmark?.uppercased().contains("LANDMARK") == true)
+            let use = KitReadFormat.use(b.use)
+            let lowFame = fame < 25
             let highSurprise = surprise >= 70
-            let midSurprise  = surprise >= 45
-            let lowFame   = fame < 25
-            let highFame  = fame >= 60
+            let highMerit = merit >= 70
 
-            let architect = building?.architect?.trimmingCharacters(in: .whitespaces)
-            let hasArchitect = (architect?.isEmpty == false) && architect != "Unknown" && architect != "0"
-            let year: Int? = building?.yearBuilt.flatMap { raw in
-                Int(raw.replacingOccurrences(of: ".0", with: ""))
-            }.flatMap { y in (y > 1700 && y < 2100) ? y : nil }
-            let prewar = year.map { $0 < 1945 }  == true
-            let postwar = year.map { $0 >= 1945 && $0 < 1980 } == true
-            let recent = year.map { $0 >= 1990 } == true
-
-            // Deterministic seed per BIN so the same pick always lands on the
-            // same variant. xorshift on the BIN's UTF-8 sum is plenty.
-            let seed: Int = {
-                guard let bin = building?.bin else { return 0 }
-                return bin.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
-            }()
-            func pick(_ options: [String]) -> String {
-                guard !options.isEmpty else { return "" }
-                return options[abs(seed) % options.count]
+            let seed: Int = b.bin.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+            func pick(_ options: [String]) -> String? {
+                let filtered = options.filter { !$0.isEmpty }
+                guard !filtered.isEmpty else { return nil }
+                return filtered[abs(seed) % filtered.count]
             }
 
-            // Most distinctive combos first.
-            if highMerit && lowFame && highSurprise {
+            // 1. Strongest hook: named architect + at least one other fact.
+            if let a = architect {
+                var lines: [String] = []
+                if let s = style, let e = era { lines.append("\(a)'s \(s), \(e).") }
+                if let s = style { lines.append("\(s) by \(a).") }
+                if let e = era { lines.append("\(a), \(e).") }
+                if isLandmark { lines.append("\(a) — and the LPC agrees.") }
+                if highMerit && lowFame { lines.append("\(a). Under-photographed.") }
+                lines.append("\(a). Worth the look-up.")
+                if let line = pick(lines) { return line }
+            }
+
+            // 2. Landmark + style/era — a documented, specific anchor.
+            if isLandmark {
+                if let s = style, let e = era {
+                    return pick([
+                        "LPC-designated \(s), \(e).",
+                        "\(s), \(e) — and on the landmark list.",
+                        "A protected \(s) from \(e)."
+                    ])
+                }
+                if let s = style { return pick(["Designated \(s). Protected for a reason.", "\(s), and the city agrees."]) }
+                if let e = era   { return pick(["A landmarked \(e) build.", "\(e), and on the LPC list."]) }
+                return pick(["On the landmark list — earned.", "Protected. Not for nothing."])
+            }
+
+            // 3. Style + era (no architect, no landmark).
+            if let s = style, let e = era {
+                if highSurprise {
+                    return pick([
+                        "\(s) from \(e) — out of place here, in a good way.",
+                        "A \(s) outlier from \(e).",
+                        "\(e). \(s). Doesn't belong on this block."
+                    ])
+                }
                 return pick([
-                    "An architect's building, hiding in plain sight.",
-                    "Detailed where nobody's looking.",
-                    "Designed with care. Lost in the block.",
-                    hasArchitect ? "\(architect!)'s, but the city forgot." : "An architect's building, hiding in plain sight."
+                    "\(s), \(e).",
+                    "\(e) \(s) — easy to walk past.",
+                    "\(s) from \(e)."
                 ])
             }
-            if highMerit && lowFame {
+
+            // 4. Style alone or era alone.
+            if let s = style {
                 return pick([
-                    "An architect's building. Nobody photographs it.",
-                    "More design here than the address suggests.",
-                    hasArchitect ? "\(architect!), under-rated." : "An architect's building, under-rated.",
-                    prewar ? "Pre-war craft. Easy to walk past." : "Easy to walk past. Don't."
+                    "\(s). Look up.",
+                    "A \(s) one. Worth a beat.",
+                    highMerit ? "\(s), and they meant it." : "\(s). Quietly."
                 ])
             }
-            if highSurprise && midMerit && lowFame {
+            if let e = era {
                 return pick([
-                    "An odd duck on this block — and worth it.",
-                    "Doesn't belong. That's the point.",
-                    "The block's outlier. Look up.",
-                    recent ? "New, and not deferential." : "An odd duck on this block — and worth it."
+                    "\(e). Quietly worth a look.",
+                    "\(e) — and it shows.",
+                    highSurprise ? "\(e), and out of step with the block." : "\(e). Easy to miss."
                 ])
             }
-            if highSurprise && lowFame {
+
+            // 5. Use as a last anchor (e.g. "free-standing house" is real
+            // information even when style/era/architect are blank).
+            if let u = use {
                 return pick([
-                    "Out of place here. In a good way.",
-                    "A pattern break.",
-                    "Reads wrong at first. Read it again.",
-                    postwar ? "Postwar weirdness, intact." : "Out of place here. In a good way."
+                    "A \(u). Look closer.",
+                    "\(u.capitalized). More than the address suggests."
                 ])
             }
-            if highMerit && highFame {
-                return pick([
-                    "Famous, and deservedly so.",
-                    hasArchitect ? "\(architect!) at full power. Famous for a reason." : "Famous for a reason.",
-                    "Headline building. Earn the headline.",
-                    "A canonical one."
-                ])
+
+            // 6. Nothing concrete to say — return nil so the row hides.
+            return nil
+        }
+    }
+
+    /// Normalisers for the raw building fields used in Kit's read. Strips
+    /// noise tokens ("Unknown", "0"), suppresses awkward grammar (e.g.
+    /// possessive on multi-firm architect names), and produces a short
+    /// human-readable era band from a raw year.
+    enum KitReadFormat {
+        /// Returns a clean architect string, or nil when the field is noise.
+        ///
+        /// The DB field is messy. Real examples:
+        ///   "Buchman & Fox (architect), George A. Fuller Co. (builder)"
+        ///   "McKim, Mead & White"
+        ///   "Skidmore, Owings & Merrill"
+        ///   "Bowden & Russell with Emery Roth"
+        ///   "Unknown"
+        ///
+        /// Strategy:
+        ///   1. Strip "(architect)" / "(builder)" / etc. role tags.
+        ///   2. If a "<firm> (architect), <other> (builder)" pattern was
+        ///      present, keep only the architect half (the tags survive long
+        ///      enough to drive the split).
+        ///   3. On "<X> with <Y>", take only X — these really are two
+        ///      separate commissions and X is the lead.
+        ///   4. Never split on "&" or "," — those appear inside single firm
+        ///      names ("Buchman & Fox", "McKim, Mead & White").
+        ///   5. Return the result trimmed; caller decides casing.
+        static func architect(_ raw: String?) -> String? {
+            guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty else { return nil }
+            let lower = raw.lowercased()
+            if lower == "unknown" || lower == "n/a" || raw == "0" { return nil }
+            if raw.count > 100 { return nil }
+
+            // Step 1+2: detect role tags and split on the architect/builder
+            // pivot before stripping. If we see "(architect)" early, keep
+            // everything up to the next role tag pivot.
+            var working = raw
+            if let archTag = working.range(of: "(architect)", options: .caseInsensitive) {
+                // Slice the lead architect group ending at the tag, plus drop
+                // anything after the tag's comma.
+                let head = String(working[..<archTag.lowerBound])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !head.isEmpty { working = head }
+            } else if working.range(of: "(architect)", options: .caseInsensitive) == nil,
+                      working.range(of: "(builder)", options: .caseInsensitive) != nil {
+                // Field labels only a builder, no architect — useless as an
+                // architect anchor for Kit's read.
+                return nil
             }
-            if highMerit {
-                return pick([
-                    hasArchitect ? "\(architect!). Pay attention." : "An architect's building.",
-                    "Built with intent.",
-                    prewar ? "Pre-war and it shows." : "Built with intent.",
-                    "Worth the look-up."
-                ])
+
+            // Step 1 cleanup: strip any remaining "(...)" parenthetical tags.
+            // Iterative scan rather than regex; the field is short.
+            while let open = working.firstIndex(of: "("),
+                  let close = working[open...].firstIndex(of: ")") {
+                let next = working.index(after: close)
+                working.removeSubrange(open...close)
+                // Eat trailing whitespace introduced by the removal.
+                while next < working.endIndex, working[next].isWhitespace {
+                    working.remove(at: next)
+                }
             }
-            if midSurprise && lowFame {
-                return pick([
-                    "A footnote everyone walks past.",
-                    "Quiet anomaly.",
-                    "Almost no one notices this one.",
-                    "Tucked into the wrong block."
-                ])
+            working = working.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            // Step 3: "with" splits two distinct commissions; keep the lead.
+            if let r = working.range(of: " with ", options: .caseInsensitive) {
+                working = String(working[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
             }
-            if midMerit {
-                return pick([
-                    "Quietly worth a look.",
-                    "Not loud about it.",
-                    hasArchitect ? "\(architect!). Modest, but solid." : "Modest, but solid.",
-                    recent ? "Newer than it looks." : "Quietly worth a look."
-                ])
+
+            // Strip trailing punctuation left over from earlier slices.
+            while let last = working.last, ",;:".contains(last) || last.isWhitespace {
+                working.removeLast()
             }
-            // Fallback — generic but not hollow.
-            return pick([
-                "On Kit's list for this block.",
-                "On the list.",
-                "Worth a beat.",
-                "Kit's picking this one."
-            ])
+
+            if working.isEmpty { return nil }
+            let cleanedLower = working.lowercased()
+            if cleanedLower == "unknown" || cleanedLower == "n/a" { return nil }
+            return working
+        }
+
+        /// Capitalised style label. "art deco" → "Art Deco", "italianate" →
+        /// "Italianate". Drops noise values.
+        static func style(_ raw: String?) -> String? {
+            guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !trimmed.isEmpty else { return nil }
+            let lower = trimmed.lowercased()
+            if lower == "unknown" || lower == "other" || lower == "n/a" || trimmed == "0" { return nil }
+            return trimmed.capitalized
+        }
+
+        /// Short era band derived from year-built. Returns nil for missing
+        /// or implausible years.
+        static func era(_ rawYear: String?) -> String? {
+            guard let raw = rawYear,
+                  let y = Int(raw.replacingOccurrences(of: ".0", with: "")),
+                  y > 1700, y < 2100 else { return nil }
+            switch y {
+            case ..<1860:      return "Pre-Civil War"
+            case 1860..<1900:  return "Late 1800s"
+            case 1900..<1930:  return "Pre-war"
+            case 1930..<1945:  return "1930s"
+            case 1945..<1970:  return "Postwar"
+            case 1970..<1990:  return "Late 20th c."
+            default:           return "Recent build"
+            }
+        }
+
+        /// Use string when distinctive. Common defaults ("residential",
+        /// "commercial") are filtered out; anything more specific passes.
+        static func use(_ raw: String?) -> String? {
+            guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !trimmed.isEmpty else { return nil }
+            let lower = trimmed.lowercased()
+            let boring: Set<String> = ["unknown", "0", "n/a", "residential", "commercial", "mixed-use", "mixed use"]
+            if boring.contains(lower) { return nil }
+            return trimmed
         }
     }
 
