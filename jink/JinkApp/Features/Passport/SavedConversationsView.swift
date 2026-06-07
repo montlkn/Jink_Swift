@@ -31,25 +31,41 @@ struct SavedConversationsView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List {
-                    ForEach(conversations) { convo in
-                        NavigationLink(destination: SavedConversationDetailView(conversation: convo)) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(convo.contextTitle)
-                                    .font(.appHeadlineSM)
-                                Text(convo.contextSubtitle)
-                                    .font(.appCaption)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        ForEach(grouped, id: \.neighborhood) { group in
+                            Section {
+                                ForEach(group.conversations) { convo in
+                                    NavigationLink {
+                                        SavedConversationDetailView(conversation: convo)
+                                    } label: {
+                                        FragmentCard(conversation: convo)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button(role: .destructive) {
+                                            delete(convo)
+                                        } label: {
+                                            Label("Delete", systemImage: "trash")
+                                        }
+                                    }
+                                }
+                            } header: {
+                                Text("YOUR \(group.neighborhood.uppercased()) FRAGMENTS")
+                                    .font(.appCaptionBold)
                                     .foregroundStyle(.secondary)
-                                Text(convo.createdAt, style: .date)
-                                    .font(.appMonospacedCaption(size: 10))
-                                    .foregroundStyle(.tertiary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.top, 16)
+                                    .padding(.bottom, 2)
                             }
-                            .padding(.vertical, 8)
                         }
+                        Color.clear.frame(height: 24)
                     }
-                    .onDelete(perform: delete)
+                    .padding(.horizontal, 20)
                 }
-                .listStyle(.plain)
+                .refreshable {
+                    await loadConversations()
+                }
             }
         }
         .navigationBarHidden(true)
@@ -57,7 +73,27 @@ struct SavedConversationsView: View {
         .task {
             await loadConversations()
         }
-    } 
+    }
+
+    // MARK: - Grouping
+
+    private var grouped: [(neighborhood: String, conversations: [SavedConversation])] {
+        let bucketed = Dictionary(grouping: conversations) { convo -> String in
+            if let n = convo.neighborhood, !n.trimmingCharacters(in: .whitespaces).isEmpty {
+                return n
+            }
+            return "Other"
+        }
+        return bucketed
+            .map { (neighborhood: $0.key, conversations: $0.value) }
+            .sorted { lhs, rhs in
+                let lMax = lhs.conversations.map(\.createdAt).max() ?? .distantPast
+                let rMax = rhs.conversations.map(\.createdAt).max() ?? .distantPast
+                return lMax > rMax
+            }
+    }
+
+    // MARK: - Data
 
     private func loadConversations() async {
         guard let userId = appState.currentUser?.id.uuidString else { return }
@@ -77,17 +113,77 @@ struct SavedConversationsView: View {
         isLoading = false
     }
 
-    private func delete(at offsets: IndexSet) {
-        let toDelete = offsets.map { conversations[$0] }
-        conversations.remove(atOffsets: offsets)
+    private func delete(_ convo: SavedConversation) {
+        conversations.removeAll { $0.id == convo.id }
         Task {
-            for convo in toDelete {
-                _ = try? await SupabaseService.shared.client
-                    .from("saved_conversations")
-                    .delete()
-                    .eq("id", value: convo.id)
-                    .execute()
+            _ = try? await SupabaseService.shared.client
+                .from("saved_conversations")
+                .delete()
+                .eq("id", value: convo.id)
+                .execute()
+            // Phase 4.2 — drop the dog-ear from the map without relaunch.
+            await MainActor.run { appState.passportRefreshTrigger += 1 }
+        }
+    }
+}
+
+// MARK: - Fragment Card
+
+private struct FragmentCard: View {
+    let conversation: SavedConversation
+
+    private var quote: String {
+        if let q = conversation.pullQuote,
+           !q.trimmingCharacters(in: .whitespaces).isEmpty {
+            return q
+        }
+        let lastAssistant = conversation.messages
+            .reversed()
+            .first(where: { $0["role"] == "assistant" })?["content"] ?? ""
+        return PullQuoteService.heuristic(from: lastAssistant) ?? "—"
+    }
+
+    private var metaLine: String {
+        let date = conversation.createdAt.formatted(.dateTime.month(.abbreviated).day())
+        if let n = conversation.neighborhood,
+           !n.trimmingCharacters(in: .whitespaces).isEmpty {
+            return "\(n) · \(date)"
+        }
+        return date
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "quote.opening")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AppColors.accent)
+                    .padding(.top, 4)
+                Text(quote)
+                    .font(.appBody.italic())
+                    .foregroundStyle(.primary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(conversation.contextTitle.uppercased())
+                    .font(.appCaptionBold)
+                    .foregroundStyle(AppColors.accent)
+                    .lineLimit(1)
+                Text(metaLine)
+                    .font(.appMonospacedCaption(size: 10))
+                    .foregroundStyle(.secondary)
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
     }
 }

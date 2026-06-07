@@ -32,6 +32,17 @@ enum AskMoreContext {
         }
     }
 
+    /// BIN of the building this chat is about, when we have one. Used by
+    /// Phase 4.3 orb memory: the save path writes this so a future open of
+    /// the same building can recall prior chats; the system-prompt builder
+    /// reads it to attach a memory block.
+    /// Only .fullBuilding carries a BIN — the shallow .building case never
+    /// has one (the legacy path didn't thread it through).
+    var bin: String? {
+        if case .fullBuilding(let building, _) = self { return building.bin }
+        return nil
+    }
+
     var title: String {
         switch self {
         case .building(let name, _, _, _, _, _): return name
@@ -148,7 +159,163 @@ Always give *specific* named recommendations — actual NYC buildings with addre
         }
     }
 
-    var suggestedPrompts: [String] {
+}
+
+private func topThreeArchetypes(_ ap: AestheticProfile) -> [(name: String, score: Double)] {
+    ap.all.sorted { $0.score > $1.score }.prefix(3).map { ($0.name, $0.score) }
+}
+
+// MARK: - Kit Personalization
+
+/// Builds the optional "user lens" system message threaded into every
+/// AskMore Grok call (except .aestheticProfile, which has its own bespoke
+/// system context). Combines archetype top-1/top-2 with declared lore taste.
+/// Returns nil when neither signal is present — preserves the pre-personalization
+/// behavior for logged-out users.
+enum KitPersonalization {
+    static func systemMessage(
+        archetype: AestheticProfile?,
+        loreTaste: LoreTaste?
+    ) -> String? {
+        let topArchetypes: [(name: String, score: Double)] = archetype
+            .map { topThreeArchetypes($0) } ?? []
+        let taste = loreTaste?.picks ?? []
+
+        if topArchetypes.isEmpty && taste.isEmpty { return nil }
+
+        var lines: [String] = [
+            "USER LENS — Use this to choose which fact to lead with. SELECTION BIAS ONLY, NEVER INVENTION BIAS. If the subject doesn't carry the user's preferred angle, say so plainly in one sentence and pivot to whatever is most striking. Never invent crime, film, supernatural, or any other lore to fit the user's taste."
+        ]
+
+        if let dom = topArchetypes.first {
+            let pct = Int(dom.score * 100)
+            if topArchetypes.count >= 2 {
+                let second = topArchetypes[1]
+                let pct2 = Int(second.score * 100)
+                lines.append("Architectural eye: \(dom.name) (\(pct)%) + \(second.name) (\(pct2)%). Frame architecture, materials, and form through this blend.")
+            } else {
+                lines.append("Architectural eye: \(dom.name) (\(pct)%). Frame architecture, materials, and form through this lens.")
+            }
+        }
+
+        if !taste.isEmpty {
+            let labels = taste.map { $0.label }.joined(separator: ", ")
+            lines.append("Lore interest: \(labels). When the subject genuinely carries these, lead with them. When it doesn't, do not stretch.")
+        }
+
+        return lines.joined(separator: " ")
+    }
+}
+
+// MARK: - Suggested Prompts
+
+/// Deterministic per-context prompt generator. No LLM call — small lookup
+/// from (context type, top archetype, top lore category). Returns 3–4 chips.
+enum KitSuggestedPrompts {
+    static func prompts(
+        for context: AskMoreContext,
+        archetype: AestheticProfile?,
+        loreTaste: LoreTaste?
+    ) -> [String] {
+        // .aestheticProfile keeps its bespoke list — return early.
+        if case .aestheticProfile = context { return context.staticSuggestedPrompts }
+
+        let topArch = archetype?.all.sorted { $0.score > $1.score }.first?.name
+        let topTaste = loreTaste?.picks.first
+
+        switch context {
+        case .fullBuilding, .building:
+            return buildingPrompts(topArch: topArch, topTaste: topTaste)
+        case .mapPin:
+            return pinPrompts(topArch: topArch, topTaste: topTaste)
+        case .lore, .loreEvent:
+            return lorePrompts(topTaste: topTaste)
+        case .raEvent:
+            return [
+                "Tell me about this venue",
+                "What's the lineup's significance?",
+                "What scene does this belong to?"
+            ]
+        case .plaque:
+            return [
+                "Tell me the story behind this plaque",
+                "What else happened on this block?",
+                "Who else lived or worked nearby?"
+            ]
+        case .aestheticProfile:
+            return context.staticSuggestedPrompts
+        }
+    }
+
+    private static func buildingPrompts(topArch: String?, topTaste: LoreEvent.Category?) -> [String] {
+        var out: [String] = []
+        if let cat = topTaste {
+            out.append(tastePrompt(cat, subject: "this building"))
+        }
+        if let arch = topArch {
+            out.append(archetypePrompt(arch, subject: "this building"))
+        }
+        out.append("What's the most surprising thing about this building?")
+        out.append("Who lived or worked here?")
+        return Array(out.prefix(4))
+    }
+
+    private static func pinPrompts(topArch: String?, topTaste: LoreEvent.Category?) -> [String] {
+        var out: [String] = []
+        if let cat = topTaste {
+            out.append(tastePrompt(cat, subject: "this block"))
+        }
+        if let arch = topArch {
+            out.append(archetypePrompt(arch, subject: "this area"))
+        }
+        out.append("What happened on this block?")
+        out.append("What's nearby that I should walk to?")
+        return Array(out.prefix(4))
+    }
+
+    private static func lorePrompts(topTaste: LoreEvent.Category?) -> [String] {
+        var out: [String] = []
+        if let cat = topTaste {
+            out.append(tastePrompt(cat, subject: "this story"))
+        }
+        out.append("Who were the key people involved?")
+        out.append("What's the wider context of this?")
+        out.append("Is there anything similar nearby?")
+        return Array(out.prefix(4))
+    }
+
+    private static func tastePrompt(_ cat: LoreEvent.Category, subject: String) -> String {
+        switch cat {
+        case .crime:        return "Any documented crimes connected to \(subject)?"
+        case .popcult:      return "Any films, TV, or music videos shot at \(subject)?"
+        case .history:      return "What's the layered history of \(subject)?"
+        case .weird:        return "What's strange or unusual about \(subject)?"
+        case .disaster:     return "Has \(subject) survived any disasters?"
+        case .supernatural: return "Any ghost stories or hauntings tied to \(subject)?"
+        case .industrial:   return "What's the industrial or structural backstory of \(subject)?"
+        }
+    }
+
+    private static func archetypePrompt(_ arch: String, subject: String) -> String {
+        switch arch {
+        case "Classicist":     return "How does \(subject) handle proportion and order?"
+        case "Romantic":       return "What's the human drama woven into \(subject)?"
+        case "Stylist":        return "What makes \(subject) feel of its moment stylistically?"
+        case "Modernist":      return "How does \(subject) treat ornament, form, and structure?"
+        case "Industrialist":  return "How does the engineering of \(subject) show through?"
+        case "Visionary":      return "What's radical or speculative about \(subject)?"
+        case "Pop Culturalist": return "How does \(subject) sit in pop and street culture?"
+        case "Vernacularist":  return "How does \(subject) reflect its neighborhood's vernacular?"
+        case "Austerist":      return "What's restrained or essential about \(subject)?"
+        default:               return "What architectural choices stand out at \(subject)?"
+        }
+    }
+}
+
+// Static fallback list lifted out of AskMoreContext.suggestedPrompts so
+// the new generator can read the .aestheticProfile case without duplication.
+private extension AskMoreContext {
+    var staticSuggestedPrompts: [String] {
         switch self {
         case .aestheticProfile:
             return [
@@ -160,10 +327,6 @@ Always give *specific* named recommendations — actual NYC buildings with addre
         default: return []
         }
     }
-}
-
-private func topThreeArchetypes(_ ap: AestheticProfile) -> [(name: String, score: Double)] {
-    ap.all.sorted { $0.score > $1.score }.prefix(3).map { ($0.name, $0.score) }
 }
 
 // MARK: - Message model
@@ -190,11 +353,26 @@ struct AskMoreSheet: View {
     @State private var input: String = ""
     @State private var isStreaming = false
     @State private var isReady = false  // defers heavy content until after sheet animation
+    /// Phase 4.3 — orb memory. Loaded once per sheet open via .task; passed
+    /// into every streamResponse call so Kit can reference prior chats about
+    /// this same building. Nil for non-building chats or logged-out users.
+    @State private var cachedMemory: String? = nil
     @FocusState private var inputFocused: Bool
 
     // Count assistant turns (each = one full exchange)
     private var assistantTurnCount: Int { messages.filter { $0.role == .assistant }.count }
     private var sessionComplete: Bool { assistantTurnCount >= Self.maxTurns / 2 }
+
+    /// Dynamic prompts — vary by user's archetype + lore taste. Computed each
+    /// render so they update when AppState changes (e.g. user tunes Kit and
+    /// returns to a still-open sheet).
+    private var suggestedPrompts: [String] {
+        KitSuggestedPrompts.prompts(
+            for: context,
+            archetype: appState.aestheticProfile,
+            loreTaste: appState.loreTaste
+        )
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -226,7 +404,7 @@ struct AskMoreSheet: View {
                 VStack(spacing: 12) {
                     if messages.isEmpty && !isStreaming {
                         VStack(spacing: 16) {
-                            if context.suggestedPrompts.isEmpty {
+                            if suggestedPrompts.isEmpty {
                                 Text("Ask anything about this \(contextNoun).")
                                     .font(.appBody)
                                     .foregroundStyle(.secondary)
@@ -245,7 +423,7 @@ struct AskMoreSheet: View {
                                     .foregroundStyle(.tertiary)
                                     .multilineTextAlignment(.center)
                                 SuggestedPromptsGrid(
-                                    prompts: context.suggestedPrompts,
+                                    prompts: suggestedPrompts,
                                     onSelect: { prompt in
                                         input = prompt
                                         send()
@@ -255,7 +433,7 @@ struct AskMoreSheet: View {
                             }
                         }
                         .padding(.top, 40)
-                        .padding(.horizontal, context.suggestedPrompts.isEmpty ? 32 : 20)
+                        .padding(.horizontal, suggestedPrompts.isEmpty ? 32 : 20)
                     }
                     // Completed messages — stable, don't rebuild during streaming
                     ForEach(Array(messages.enumerated()), id: \.element.id) { idx, msg in
@@ -335,6 +513,13 @@ struct AskMoreSheet: View {
             // Wait for sheet animation (~0.35s) before becoming fully interactive
             try? await Task.sleep(nanoseconds: 350_000_000)
             isReady = true
+            // Phase 4.3 — kick off the memory lookup in parallel. Cheap when
+            // it returns nil (no BIN, no user, or no prior chats); attaches a
+            // compact system message when there's something to recall.
+            if let bin = context.bin,
+               let userId = appState.currentUser?.id.uuidString {
+                cachedMemory = await GrokContext.priorConversations(forBin: bin, userId: userId)
+            }
         }
     }
 
@@ -366,11 +551,24 @@ struct AskMoreSheet: View {
         // Build history from completed messages only
         let history = messages.map { ["role": $0.role == .user ? "user" : "assistant", "content": $0.text] }
 
+        // Skip personalization for .aestheticProfile — that context already
+        // bakes the profile into its bespoke system message. Adding the lens
+        // line on top would be redundant noise.
+        let personalization: String? = {
+            if case .aestheticProfile = context { return nil }
+            return KitPersonalization.systemMessage(
+                archetype: appState.aestheticProfile,
+                loreTaste: appState.loreTaste
+            )
+        }()
+
         Task {
             let ctx = await context.resolvedSystemContext()
             await GrokService.streamResponse(
                 messages: history,
                 contextMessage: ctx,
+                memoryMessage: cachedMemory,
+                personalizationMessage: personalization,
                 injectGeographicGrounding: context.contextType == "building",
                 maxTokens: context.contextType == "aesthetic_profile" ? 600 : 350,
                 onChunk: { chunk in
@@ -383,6 +581,10 @@ struct AskMoreSheet: View {
                     messages.append(completed)
                     streamingText = ""
                     isStreaming = false
+                    // Memory acknowledgement is a one-shot for this sheet —
+                    // once Kit has nodded to the prior thread, every later
+                    // turn should treat this as a fresh conversation.
+                    cachedMemory = nil
                 },
                 onError: { errorMsg in
                     var errMsg = ChatMessage(role: .assistant, text: errorMsg)
@@ -403,20 +605,42 @@ struct AskMoreSheet: View {
         guard let userId = appState.currentUser?.id.uuidString else { return }
         let segment = Array(messages.prefix(index + 1))
         let msgs = segment.map { ["role": $0.role == .user ? "user" : "assistant", "content": $0.text] }
+        let assistantAnswer = segment.last(where: { $0.role == .assistant })?.text ?? ""
+        let capturedContext = context
 
-        let row = SavedConversationRow(
-            user_id: userId,
-            context_title: context.title,
-            context_subtitle: context.subtitle,
-            context_type: context.contextType,
-            messages: msgs
-        )
-
+        // Fire-and-forget. UI flips "Saved" the moment the user taps;
+        // the quote-extractor + reverse-geocode run in parallel, then the
+        // single insert lands. Failure is silent — the row simply doesn't
+        // get created. The save button is already disabled on retap.
         Task {
+            async let quoteTask = PullQuoteService.extract(from: assistantAnswer)
+            async let neighborhoodTask: String? = {
+                if case .fullBuilding(let building, _) = capturedContext,
+                   let lat = building.latitude, let lng = building.longitude {
+                    return await GrokContext.reverseGeocodeNeighborhood(lat: lat, lng: lng)
+                }
+                return nil
+            }()
+            let pullQuote = await quoteTask ?? PullQuoteService.heuristic(from: assistantAnswer)
+            let neighborhood = await neighborhoodTask
+
+            let row = SavedConversationRow(
+                user_id: userId,
+                context_title: capturedContext.title,
+                context_subtitle: capturedContext.subtitle,
+                context_type: capturedContext.contextType,
+                bin: capturedContext.bin,
+                pull_quote: pullQuote,
+                neighborhood: neighborhood,
+                messages: msgs
+            )
             try? await SupabaseService.shared.client
                 .from("saved_conversations")
                 .insert(row)
                 .execute()
+            // Phase 4.2 — let the map repaint its dog-ear overlays without a
+            // cold relaunch. PassportView already listens on this trigger.
+            await MainActor.run { appState.passportRefreshTrigger += 1 }
         }
     }
 }
@@ -426,6 +650,9 @@ private struct SavedConversationRow: Encodable {
     let context_title: String
     let context_subtitle: String
     let context_type: String
+    let bin: String?
+    let pull_quote: String?
+    let neighborhood: String?
     let messages: [[String: String]]
 }
 

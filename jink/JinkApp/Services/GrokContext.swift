@@ -1,5 +1,6 @@
 import Foundation
 import CoreLocation
+import Supabase
 
 /// Unified building context passed to all Grok calls.
 /// Both narrative generation and AskMore use this — they diverged because
@@ -106,6 +107,86 @@ struct GrokContext {
     If the context omits a geographic detail you would normally mention, omit \
     it from your response too. Never substitute a different building or location.
     """
+
+    // MARK: - Phase 4.3 — Orb memory
+    //
+    // Fetch the most recent saved conversation about a given building for a
+    // given user, and format it as a compact "previously, Kit told you X"
+    // system message. Injected into both the narrative path and the
+    // AskMoreSheet streaming path so Kit can acknowledge prior chats
+    // without re-treading them ("Last time you asked, I told you about
+    // the cast iron — anything else, or here for something new?").
+    //
+    // Returns nil quickly when:
+    //  - userId is nil (logged out)
+    //  - bin is nil (legacy save without BIN, or a non-building chat)
+    //  - no prior conversation matches
+    //  - the Supabase fetch fails
+    // Never throws — memory is decorative; failure must not block Kit.
+
+    private struct PriorConversationRow: Decodable {
+        let messages: [[String: String]]
+        let created_at: String?
+    }
+
+    /// Max characters returned to the prompt. Keeps token cost bounded.
+    private static let memoryCharBudget = 400
+
+    static func priorConversations(forBin bin: String, userId: String) async -> String? {
+        let rows: [PriorConversationRow]?
+        do {
+            rows = try await SupabaseService.shared.client
+                .from("saved_conversations")
+                .select("messages, created_at")
+                .eq("user_id", value: userId)
+                .eq("bin", value: bin)
+                .order("created_at", ascending: false)
+                .limit(1)
+                .execute()
+                .value
+        } catch {
+            return nil
+        }
+        guard let row = rows?.first else { return nil }
+
+        // Take up to two Q&A pairs from the most recent saved chat. Strip
+        // markdown bold so the excerpt reads cleanly inside a prompt.
+        var lines: [String] = []
+        var pairs = 0
+        var pendingQ: String? = nil
+        for m in row.messages {
+            let role = m["role"]?.lowercased() ?? ""
+            let raw = (m["content"] ?? "")
+                .replacingOccurrences(of: #"\*\*([^*]+)\*\*"#, with: "$1", options: .regularExpression)
+                .replacingOccurrences(of: "*", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if raw.isEmpty { continue }
+            if role == "user" {
+                pendingQ = String(raw.prefix(120))
+            } else if role == "assistant", let q = pendingQ {
+                let a = String(raw.prefix(220))
+                lines.append("Q: \(q)\nA: \(a)")
+                pendingQ = nil
+                pairs += 1
+                if pairs >= 2 { break }
+            }
+        }
+        guard !lines.isEmpty else { return nil }
+
+        var body = lines.joined(separator: "\n\n")
+        if body.count > memoryCharBudget {
+            body = String(body.prefix(memoryCharBudget)) + "…"
+        }
+        return """
+        The user has previously asked you about this building. Acknowledge \
+        the prior thread naturally — reference what you said before in one \
+        short clause, then move on to fresh ground rather than repeating it. \
+        Do not pretend this is a first encounter.
+
+        Prior exchange (most recent):
+        \(body)
+        """
+    }
 }
 
 private extension String {

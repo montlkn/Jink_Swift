@@ -109,6 +109,24 @@ struct MapView: View {
     // buildingCalloutView consults these sets to render each building.
     @State private var kitPicks: Set<String> = []
     @State private var kitGhosts: Set<String> = []
+    /// Phase 4.2 — BINs the user has saved a conversation about. Drives the
+    /// dog-ear overlay across all four pin tiers. Refreshed on .task,
+    /// passportRefreshTrigger change, and sign-in/out.
+    @State private var savedBins: Set<String> = []
+    /// Building objects for saved-conversation BINs not in the current 2km
+    /// viewport fetch. Injected into `recomputeMapItems` so the dog-ear
+    /// overlay still renders at city zoom across the full map.
+    @State private var savedConversationBuildings: [Building] = []
+    /// Conversation selected via map-pin bubble tap. Presented as a sheet so
+    /// the user can read past chat without leaving the map.
+    @State private var presentedSavedConversation: SavedConversation? = nil
+    /// Full building objects for wishlisted BINs not returned by the current
+    /// viewport's nearby_buildings fetch — injected into the map so the star
+    /// pins always appear regardless of where the user is panned. Source of
+    /// truth for the BIN set is `WishlistService.shared.wishlistedBins`
+    /// (@Observable); this array is just for map-injection coordinates.
+    @State private var wishlistBuildings: [Building] = []
+    @AppStorage("map_show_wishlist") private var showWishlist: Bool = true
     /// Full Building objects for everything the canon RPC returned. Used to
     /// inject picks into the map even when they weren't returned by
     /// nearby_buildings (the two RPCs draw from the same table with different
@@ -123,6 +141,10 @@ struct MapView: View {
     /// Picks that lost the per-cell dominant contest. Populated by the
     /// clustering pass. Renderer treats them as dots instead of pills.
     @State private var demotedPickBins: Set<String> = []
+    /// Pick BINs allowed to render a caption at block zoom — the rest get
+    /// their dot but no text label. Capped at ~3 per ~80m cell by the
+    /// clustering pass so the tactical register doesn't drown in text.
+    @State private var labeledBins: Set<String> = []
     /// Per-BIN component scores from the canon RPC. Passed into the detail
     /// sheet so Kit's "why this" line can render without re-querying.
     @State private var kitScoreComponents: [String: KitCanonService.ScoreComponents] = [:]
@@ -184,13 +206,15 @@ struct MapView: View {
 
     /// Building's role under Kit's editorial register. Drives the three-tier
     /// visual treatment at city zoom.
-    enum KitRole { case pick, demotedPick, ghost, defaultLandmark }
+    enum KitRole { case wantToVisit, pick, demotedPick, ghost, defaultLandmark }
 
     private func kitRole(for bin: String) -> KitRole {
-        if kitPicks.contains(bin) {
-            return demotedPickBins.contains(bin) ? .demotedPick : .pick
+        let clean = bin.replacingOccurrences(of: ".0", with: "")
+        if showWishlist && WishlistService.shared.wishlistedBins.contains(clean) { return .wantToVisit }
+        if kitPicks.contains(bin) || kitPicks.contains(clean) {
+            return (demotedPickBins.contains(bin) || demotedPickBins.contains(clean)) ? .demotedPick : .pick
         }
-        if kitGhosts.contains(bin) { return .ghost }
+        if kitGhosts.contains(bin) || kitGhosts.contains(clean) { return .ghost }
         return .defaultLandmark
     }
 
@@ -212,19 +236,25 @@ struct MapView: View {
         case .single(let b):
             let isSelected = vm.selectedBuilding?.bin == b.bin
             let isScanned = BuildingCacheService.shared.scannedBuildings.contains { $0.bin == b.bin }
+            let cleanedBin = b.bin.replacingOccurrences(of: ".0", with: "")
+            let hasMemory = savedBins.contains(b.bin) || savedBins.contains(cleanedBin)
             let role = kitRole(for: b.bin)
             BuildingCallout(
                 building: b,
                 isSelected: isSelected,
                 isScanned: isScanned,
+                hasMemory: hasMemory,
                 role: role,
-                registerStrength: registerStrength
+                registerStrength: registerStrength,
+                labelAllowed: registerStrength > 0.0 || labeledBins.contains(b.bin),
+                onMemoryTap: hasMemory ? { openSavedConversation(forBin: b.bin) } : nil
             )
             // Picks (named callouts) and demoted picks (Kit-chose-it dots)
             // are tappable. Ghosts and default dots are ambient texture at
             // city zoom; at block zoom everything becomes tappable since the
-            // archive returns.
-            .allowsHitTesting(role == .pick || role == .demotedPick || registerStrength < 0.2)
+            // archive returns. Dog-eared pins (hasMemory) are always tappable
+            // regardless of tier — the user's annotation outranks Kit's rank.
+            .allowsHitTesting(role == .wantToVisit || role == .pick || role == .demotedPick || registerStrength < 0.2 || hasMemory)
             .onTapGesture { vm.selectedBuilding = b }
         case .cluster(let n, _, let d):
             ClusterPin(count: n, dominantAesthetic: d)
@@ -339,6 +369,7 @@ struct MapView: View {
                 droppedPin: $droppedPin,
                 droppedPinNearby: $droppedPinNearby,
                 droppedPinAddress: $droppedPinAddress,
+                presentedSavedConversation: $presentedSavedConversation,
                 kitScoreComponents: kitScoreComponents
             ))
             .sheet(isPresented: $showContributeFlow) {
@@ -388,6 +419,11 @@ struct MapView: View {
                 JinkMoodSheet(
                     aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
                     onPick: { mood in
+                        // Tint the map immediately — the user shouldn't have to
+                        // start a jink before seeing Kit's canon respond to
+                        // their mood. WalkStartView still receives `seededMood`
+                        // and behaves unchanged.
+                        appState.activeMood = mood
                         pendingJinkMood = mood
                     }
                 )
@@ -399,7 +435,6 @@ struct MapView: View {
             }
             .navigationBarHidden(true)
             .task {
-                Task { await GeminiService.warmUp() }
                 let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
                 withAnimation { region.center = coord }
                 lastLoadCenter = coord
@@ -407,6 +442,8 @@ struct MapView: View {
                 await vm.load(near: coord, userId: userId)
                 loadCommunityPosts()
                 await loadKitCanon()
+                await refreshSavedBins()
+                await refreshWishlist()
                 recomputeMapItems()
                 // First-launch greeting from Kit. Locked copy.
                 if !kitHasGreeted {
@@ -510,11 +547,17 @@ struct MapView: View {
                 },
                 bubbleText: kitBubbleText,
                 onBubbleTap: kitBubbleBin.flatMap { bin in
-                    // Only attach a tap action when the bubble refers to a
-                    // building we can actually open.
+                    // Bubbles can refer to picks loaded from KitCanonService
+                    // that aren't in vm.buildings yet (e.g. low-zoom views
+                    // where only canon picks render). Fall back to the canon
+                    // pools so tapping a bubble always opens the building.
                     let b = vm.buildings.first(where: { $0.bin == bin })
+                        ?? kitPickBuildings.first(where: { $0.bin == bin })
+                        ?? kitGhostBuildings.first(where: { $0.bin == bin })
                     return b.map { building in { vm.selectedBuilding = building } }
-                }
+                },
+                activeMood: appState.activeMood,
+                onClearMood: { appState.activeMood = nil }
             )
             .padding(.trailing, 8)
             .padding(.bottom, 30)
@@ -565,6 +608,25 @@ struct MapView: View {
         .onChange(of: vm.searchResults.count) { _, _ in recomputeMapItems() }
         .onChange(of: vm.loreEvents.count) { _, _ in recomputeLoreMapItems() }
         .onChange(of: vm.activeLoreCategories) { _, _ in recomputeLoreMapItems() }
+        // Mood toggles bypass the pan-distance debounce — picking a mood is
+        // a deliberate action, the user expects the canon to refresh now.
+        .onChange(of: appState.activeMood) { _, _ in
+            kitCanonCenter = nil
+            Task { await loadKitCanon() }
+        }
+        .onChange(of: appState.passportRefreshTrigger) { _, _ in
+            Task { await refreshSavedBins() }
+        }
+        .onChange(of: appState.currentUser?.id) { _, _ in
+            Task {
+                await refreshSavedBins()
+                await refreshWishlist()
+            }
+        }
+        .onChange(of: showWishlist) { _, _ in recomputeMapItems() }
+        .onChange(of: vm.selectedBuilding == nil) { _, becameNil in
+            if becameNil { Task { await refreshWishlist() } }
+        }
         .mapControls { }
         .simultaneousGesture(longPressDropPinGesture)
     }
@@ -995,6 +1057,65 @@ struct MapView: View {
         .padding(.horizontal, 16)
     }
 
+    private func openSavedConversation(forBin bin: String) {
+        guard let userId = appState.currentUser?.id.uuidString else { return }
+        Task {
+            if let convo = await SavedConversationBinsService.fetchMostRecent(
+                forBin: bin, userId: userId
+            ) {
+                await MainActor.run { presentedSavedConversation = convo }
+            }
+        }
+    }
+
+    private func refreshSavedBins() async {
+        guard let userId = appState.currentUser?.id.uuidString else {
+            savedBins = []
+            savedConversationBuildings = []
+            return
+        }
+        let fresh = await SavedConversationBinsService.fetch(userId: userId)
+        savedBins = fresh
+        let buildings = await SavedConversationBinsService.fetchBuildings(forBins: fresh)
+        savedConversationBuildings = buildings
+        print("[MapView] refreshSavedBins: bins=\(fresh.count) buildings=\(buildings.count)")
+        recomputeMapItems()
+    }
+
+    private func refreshWishlist() async {
+        guard let userId = appState.currentUser?.id.uuidString else {
+            WishlistService.shared.clear()
+            wishlistBuildings = []
+            return
+        }
+        let rows = await WishlistService.shared.loadAll(userId: userId)
+        wishlistBuildings = rows.compactMap { row -> Building? in
+            guard let lat = row.lat, let lng = row.lng else { return nil }
+            return Building(
+                bin: row.bin,
+                bbl: nil,
+                name: row.building_name,
+                address: row.address,
+                architect: nil,
+                yearBuilt: nil,
+                style: nil,
+                description: nil,
+                aestheticProfile: nil,
+                latitude: lat,
+                longitude: lng,
+                materials: nil,
+                use: nil,
+                landmark: nil,
+                historicDistrict: nil,
+                borough: nil,
+                primaryAesthetic: nil,
+                secondaryAesthetic: nil,
+                heroImageUrl: nil
+            )
+        }
+        recomputeMapItems()
+    }
+
     private func recomputeMapItems() {
         clusterDebounceTask?.cancel()
         clusterDebounceTask = Task {
@@ -1005,10 +1126,32 @@ struct MapView: View {
             // source — the canon RPC and nearby_buildings query the same table
             // with different filters, so the sets can diverge. Without this,
             // canon picks/ghosts never reach the map.
-            let sourceBins = Set(source.map(\.bin))
-            let extraPicks = kitPickBuildings.filter { !sourceBins.contains($0.bin) }
-            let extraGhosts = kitGhostBuildings.filter { !sourceBins.contains($0.bin) }
-            let prefiltered = (source + extraPicks + extraGhosts)
+            // Normalize bins for dedup — DB stores BIN as numeric so the same
+            // building can surface as "12345" from one query and "12345.0"
+            // from another. Without normalizing here the wishlist injection
+            // would render a second pin overlapping the source default-dot.
+            func cleanBin(_ s: String) -> String { s.replacingOccurrences(of: ".0", with: "") }
+            let sourceBins = Set(source.map { cleanBin($0.bin) })
+            let extraPicks = kitPickBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) }
+            let extraGhosts = kitGhostBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) }
+            // Wishlist injection — wishlisted buildings must render at every
+            // zoom, even if outside the current 2km fetch. Dedup against the
+            // source AND injected picks/ghosts so we don't double-insert.
+            let injectedBins = sourceBins
+                .union(extraPicks.map { cleanBin($0.bin) })
+                .union(extraGhosts.map { cleanBin($0.bin) })
+            let extraWishlist = showWishlist
+                ? wishlistBuildings.filter { !injectedBins.contains(cleanBin($0.bin)) }
+                : []
+            let postWishlistBins = injectedBins.union(extraWishlist.map { cleanBin($0.bin) })
+            // Saved-conversation injection — buildings the user has a saved
+            // conversation about that fall outside the current 2km viewport
+            // fetch. Without this, dog-ears never appear at city zoom for
+            // anything except the local cluster around region.center.
+            let extraSavedConvo = savedConversationBuildings.filter {
+                !postWishlistBins.contains(cleanBin($0.bin))
+            }
+            let prefiltered = (source + extraPicks + extraGhosts + extraWishlist + extraSavedConvo)
                 .filter { $0.latitude != nil && $0.longitude != nil }
             let span = region.span
             // Pass picks in the order KitCanonService returned them
@@ -1025,11 +1168,17 @@ struct MapView: View {
             let pickRankMap: [String: Int] = Dictionary(uniqueKeysWithValues:
                 orderedPicks.enumerated().map { ($0.element, $0.offset) })
             let pickBins = Set(orderedPicks)
+            let wishlistBinSet = WishlistService.shared.wishlistedBins
+            // Saved-conversation buildings also exempt from dedup — the user
+            // engaged with this specific BIN, must not be silently collapsed
+            // under a same-named neighbor.
+            let protectedBins = wishlistBinSet.union(savedBins)
             let filtered = dedupComplexes(
                 prefiltered,
                 pickBins: pickBins,
                 ghostBins: ghostBinSet,
-                pickRank: pickRankMap
+                pickRank: pickRankMap,
+                wishlistBins: protectedBins
             )
             let result = await Task.detached(priority: .userInitiated) {
                 computeMapItems(
@@ -1042,6 +1191,7 @@ struct MapView: View {
             guard !Task.isCancelled else { return }
             mapItems = result.items
             demotedPickBins = result.demotedPickBins
+            labeledBins = result.labeledBins
             lastClusteredSpan = span
         }
     }
@@ -1100,7 +1250,15 @@ struct MapView: View {
         // always opens a real building, so any flavor text is grounded in
         // something the user can immediately verify rather than a vague hand-
         // wave at the surrounding blocks.
-        let visiblePicks = vm.buildings.filter { kitPicks.contains($0.bin) && $0.displayName.count > 0 }
+        // Skip anything the user already engaged with — wishlisted or
+        // conversation-saved. Kit nudges toward the new, not what's already
+        // on the user's radar.
+        let engagedBins = WishlistService.shared.wishlistedBins.union(savedBins)
+        let visiblePicks = vm.buildings.filter { b in
+            guard kitPicks.contains(b.bin), b.displayName.count > 0 else { return false }
+            let clean = b.bin.replacingOccurrences(of: ".0", with: "")
+            return !engagedBins.contains(b.bin) && !engagedBins.contains(clean)
+        }
         guard let pick = visiblePicks.randomElement() else { return }
 
         // If the user is actually standing in a known snark zone, Kit gets
@@ -1145,7 +1303,14 @@ struct MapView: View {
         }()
         let radiusMeters = max(800, min(4000, Int(halfDiagMeters)))
 
-        let userVector = appState.aestheticProfile?.normalizedVector
+        // Blend the user's archetype vector with the active mood vector before
+        // the RPC ranks. No SQL change required — the existing
+        // `in_user_vector` parameter handles the cosine-distance bias and
+        // mood is just a synthetic point in the same archetype basis.
+        let userVector = MoodInterpreter.blend(
+            userVector: appState.aestheticProfile?.normalizedVector,
+            mood: appState.activeMood
+        )
         guard let result = await KitCanonService.shared.fetchCanon(
             near: (lat: center.latitude, lng: center.longitude),
             radiusMeters: radiusMeters,
@@ -1178,8 +1343,13 @@ struct MapView: View {
         // threshold was crossed), nudge Kit to surface one pick. Building-
         // specific, tappable. Throttle-respecting via showKitBubble's caller
         // semantics — gated to once every 20s by `lastBubbleTime`.
+        let engagedBins = WishlistService.shared.wishlistedBins.union(savedBins)
         if Date().timeIntervalSince(lastBubbleTime) > 30,
-           let top = result.buildings.first(where: { result.picks.contains($0.bin) }),
+           let top = result.buildings.first(where: { b in
+               guard result.picks.contains(b.bin) else { return false }
+               let clean = b.bin.replacingOccurrences(of: ".0", with: "")
+               return !engagedBins.contains(b.bin) && !engagedBins.contains(clean)
+           }),
            let name = top.name, !name.isEmpty {
             _ = name  // line built below uses displayName via helper
             let line = KitBubbleCopy.lineForArrival(top)
@@ -1235,6 +1405,10 @@ private struct BuildingCallout: View {
     let building: Building
     let isSelected: Bool
     let isScanned: Bool
+    /// Phase 4.2 — true if the user has saved a conversation about this
+    /// building. Renders a small dog-ear corner glyph on the pin so the map
+    /// reads as the user's annotated copy of the city.
+    let hasMemory: Bool
     // Four tiers, each visually distinct so the user can read the editorial
     // hierarchy at a glance:
     //   .pick          — colored archetype pill with label (the headliner)
@@ -1247,6 +1421,14 @@ private struct BuildingCallout: View {
     // registerStrength is 1.0 at city zoom and 0.0 at block zoom.
     let role: MapView.KitRole
     let registerStrength: Double
+    /// At block zoom only picks within the per-cell label budget caption.
+    /// Ignored at city zoom (pills always label there). Default true keeps
+    /// callers that don't yet pass it unchanged.
+    var labelAllowed: Bool = true
+    /// When non-nil and `hasMemory` is true, the conversation glyph becomes
+    /// its own tap target. Tapping it opens the most recent saved
+    /// conversation for the building rather than the BuildingDetailSheet.
+    var onMemoryTap: (() -> Void)? = nil
 
     private var color: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
     private var label: String { building.name ?? building.address ?? "Building" }
@@ -1261,10 +1443,25 @@ private struct BuildingCallout: View {
     // need to be readable.
     private var defaultOpacity: Double { 0.30 + 0.50 * (1.0 - registerStrength) }
 
+    private var dogEarTint: Color {
+        role == .ghost ? Color.black.opacity(0.55) : color
+    }
+
     var body: some View {
         switch role {
+        case .wantToVisit:
+            wishlistStar
         case .pick:
-            pickCallout.opacity(pickOpacity)
+            // Flatten the pill to dot+caption as we cross from city → block.
+            // The pill is the strategic-register signal; at block zoom it's
+            // noisy on top of the archive. registerStrength does the linear
+            // interpolation; below 0.4 we hand off to the dot form so the
+            // pill doesn't visually fight with the surrounding density.
+            if registerStrength > 0.4 {
+                pickCallout.opacity(pickOpacity)
+            } else {
+                pickDotWithCaption.opacity(pickOpacity)
+            }
         case .demotedPick:
             demotedPickDot.opacity(demotedPickOpacity)
         case .ghost:
@@ -1274,8 +1471,44 @@ private struct BuildingCallout: View {
         }
     }
 
+    private var wishlistStar: some View {
+        VStack(spacing: 2) {
+            ZStack {
+                Image(systemName: "star.fill")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(AppColors.accent)
+                    .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 1)
+                Image(systemName: "star")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            .overlay(alignment: .topTrailing) {
+                if hasMemory {
+                    DogEar(tint: AppColors.accent, onTap: onMemoryTap)
+                        .offset(x: 10, y: -10)
+                }
+            }
+            .scaleEffect(isSelected ? 1.15 : 1.0)
+            if registerStrength < 0.4, let n = building.name, !n.isEmpty, n != "0" {
+                Text(n)
+                    .font(.appNano)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: isSelected)
+    }
+
     private var pickCallout: some View {
-        VStack(spacing: 0) {
+        // Scale the whole pill smoothly with registerStrength so the
+        // transition into the dot form doesn't jump. At s=1 we're full size;
+        // at s=0.4 we're at ~0.7 — visually noticeably shrunken, just before
+        // the switch to the dot+caption form.
+        let scale = 0.7 + 0.3 * ((registerStrength - 0.4) / 0.6)
+        return VStack(spacing: 0) {
             Text(label)
                 .font(.appNano)
                 .foregroundStyle(.white)
@@ -1295,11 +1528,59 @@ private struct BuildingCallout: View {
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white, lineWidth: isSelected ? 1.5 : 0))
+                .overlay(alignment: .topTrailing) {
+                    if hasMemory {
+                        DogEar(tint: dogEarTint, onTap: onMemoryTap)
+                            .offset(x: 8, y: -10)
+                    }
+                }
                 .scaleEffect(isSelected ? 1.08 : 1.0)
             Triangle().fill(color).frame(width: 8, height: 6)
         }
+        .scaleEffect(scale)
         .shadow(color: .black.opacity(0.25), radius: 2, x: 0, y: 1)
         .animation(.easeOut(duration: 0.15), value: isSelected)
+    }
+
+    /// Block-zoom pick form: dot matching the demoted-pick visual so picks
+    /// and demoted picks read as one family, plus a small caption underneath
+    /// when the label budget permits. Caption gets a BIN-hashed vertical
+    /// stagger so two colocated captions don't sit on top of each other.
+    private var pickDotWithCaption: some View {
+        // Small BIN-hashed vertical nudge so two colocated captions don't sit
+        // exactly on top of each other. Kept tight (0/4/8pt) so the caption
+        // still reads as belonging to its dot rather than floating away.
+        let staggerY = CGFloat((abs(building.bin.hashValue) % 3)) * 4.0
+        return VStack(spacing: 1) {
+            Circle()
+                .fill(color)
+                .frame(width: 16, height: 16)
+                .overlay(Circle().stroke(.white, lineWidth: 2))
+                .overlay(alignment: .topTrailing) {
+                    if hasMemory {
+                        DogEar(tint: dogEarTint, onTap: onMemoryTap)
+                            .offset(x: 8, y: -10)
+                    }
+                }
+                .shadow(color: color.opacity(0.55), radius: 5, x: 0, y: 0)
+                .shadow(color: .black.opacity(0.30), radius: 1.5, y: 0.5)
+                .scaleEffect(isSelected ? 1.15 : 1.0)
+                .animation(.easeOut(duration: 0.15), value: isSelected)
+            if labelAllowed {
+                Text(label)
+                    .font(.appNano)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .frame(maxWidth: 96)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+                    .offset(y: staggerY)
+            }
+        }
+        .frame(width: 44, height: 44, alignment: .top)
+        .contentShape(Rectangle())
     }
 
     // Demoted pick: Kit chose this building, but a better pick is the
@@ -1311,6 +1592,12 @@ private struct BuildingCallout: View {
             .fill(color)
             .frame(width: 16, height: 16)
             .overlay(Circle().stroke(.white, lineWidth: 2))
+            .overlay(alignment: .topTrailing) {
+                if hasMemory {
+                    DogEar(tint: dogEarTint, onTap: onMemoryTap)
+                        .offset(x: 8, y: -10)
+                }
+            }
             .shadow(color: color.opacity(0.55), radius: 5, x: 0, y: 0)
             .shadow(color: .black.opacity(0.30), radius: 1.5, y: 0.5)
             .frame(width: 44, height: 44)
@@ -1327,6 +1614,12 @@ private struct BuildingCallout: View {
             .fill(Color.black.opacity(0.55))
             .frame(width: 13, height: 13)
             .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 1))
+            .overlay(alignment: .topTrailing) {
+                if hasMemory {
+                    DogEar(tint: dogEarTint, onTap: onMemoryTap)
+                        .offset(x: 8, y: -10)
+                }
+            }
             .shadow(color: .black.opacity(0.35), radius: 3, x: 0, y: 0)
             .frame(width: 44, height: 44)
             .contentShape(Circle())
@@ -1342,9 +1635,41 @@ private struct BuildingCallout: View {
             .fill(color.opacity(0.85))
             .frame(width: 10, height: 10)
             .overlay(Circle().stroke(.white.opacity(0.5), lineWidth: 0.75))
+            .overlay(alignment: .topTrailing) {
+                if hasMemory {
+                    DogEar(tint: dogEarTint, onTap: onMemoryTap)
+                        .offset(x: 8, y: -10)
+                }
+            }
             .shadow(color: color.opacity(0.45), radius: 4, x: 0, y: 0)
             .frame(width: 44, height: 44)
             .contentShape(Circle())
+    }
+}
+
+/// Phase 4.2 — folded-corner glyph that marks pins for buildings the user
+/// has saved a conversation about. ~7pt; paper fill on top, tinted edge,
+/// shadow casting the "lifted corner" feel. Decorative — never receives
+/// taps (callers wrap in .allowsHitTesting(false)).
+private struct DogEar: View {
+    let tint: Color
+    var onTap: (() -> Void)? = nil
+    var body: some View {
+        let glyph = Image(systemName: "quote.bubble.fill")
+            .font(.system(size: 20, weight: .bold))
+            .foregroundStyle(tint)
+            .shadow(color: Color(.systemBackground), radius: 0, x: 0.8, y: 0.8)
+            .shadow(color: Color(.systemBackground), radius: 0, x: -0.8, y: 0.8)
+            .shadow(color: Color(.systemBackground), radius: 0, x: 0.8, y: -0.8)
+            .shadow(color: Color(.systemBackground), radius: 0, x: -0.8, y: -0.8)
+            .shadow(color: .black.opacity(0.35), radius: 1.5, y: 1)
+        if let onTap {
+            Button(action: onTap) { glyph }
+                .buttonStyle(.plain)
+                .contentShape(Rectangle())
+        } else {
+            glyph
+        }
     }
 }
 
@@ -1608,6 +1933,7 @@ private struct ExploreSheetsModifier: ViewModifier {
     @Binding var droppedPin: CLLocationCoordinate2D?
     @Binding var droppedPinNearby: [String]
     @Binding var droppedPinAddress: String?
+    @Binding var presentedSavedConversation: SavedConversation?
     /// Per-BIN component scores from the most recent canon fetch. Detail
     /// sheet uses this to render Kit's "why this" line.
     var kitScoreComponents: [String: KitCanonService.ScoreComponents]
@@ -1629,6 +1955,14 @@ private struct ExploreSheetsModifier: ViewModifier {
                     .environment(appState)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $presentedSavedConversation) { convo in
+                NavigationStack {
+                    SavedConversationDetailView(conversation: convo)
+                        .environment(appState)
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
             }
             .sheet(item: $selectedLoreItem) { item in
                 LoreDetailSheet(item: item)
@@ -1772,18 +2106,18 @@ enum KitBubbleCopy {
     static func lineForPick(_ b: Building) -> String {
         let name = b.displayName
         let seed = bucket(b)
+        // Every line MUST name the building. The bubble is tappable and opens
+        // the named pick; generic vibe lines made the tap target ambiguous.
         var pool: [String] = [
             name,
             "Worth a detour: \(name).",
-            "Look up. The good stuff is two floors above the awnings.",
-            "Quieter than it looks on paper.",
-            "Don't trust the awnings.",
-            "Front door is the worst angle. Look up.",
             "\(name) — the one nobody photographs.",
             "Most people walk right past \(name).",
             "Slow down at \(name).",
             "\(name). One block, two surprises.",
-            "If you've got five minutes, spend them at \(name)."
+            "If you've got five minutes, spend them at \(name).",
+            "Front door is the worst angle at \(name). Look up.",
+            "\(name) is quieter than it looks on paper."
         ]
         if let arch = trimmedArchitect(b) {
             pool.append(contentsOf: [
