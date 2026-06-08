@@ -505,23 +505,26 @@ The walk-around-Midtown regression test (2026-05-22) surfaced a stack of issues;
 - **Architect carried through canon path.** `KitCanonService.CanonRow` now includes `architect`. `toBuilding()` passes it instead of nil. **REQUIRES SQL DROP+RECREATE on the buildings DB** — `supabase/buildings_kit_canon.sql` updated; user must run it.
 - **Ghosts now merged into the map.** `kitGhostBuildings` mirrors `kitPickBuildings` — full Building objects from canon are injected into the map when not in `nearby_buildings`. Without this, fame-only landmarks vanish from the viewport.
 
-### What's actually broken / open
+### What's actually broken / open (audited 2026-06-08)
 
-- **AT&T HQ has no architect in DB** — symptom of broader data gaps. Fix path: Phase 3.3.y Grok write-back enrichment (next).
-- **Idle bubble copy** is provisional; Phase 5 voice pass should rewrite + ideally swap to Grok-generated area-specific commentary
-- **Mood not yet biasing the constellation algorithmically** — `WalkViewModel.seededMood` is plumbed but unused downstream. Phase 3.4.
-- **Time budget doesn't drive constellation count** — the time dial is decorative for now
-- **`PassportContent` may show stale featured building** — daily cache key may not invalidate on date change; investigate if reported
-- **WalkSearchBar.swift** is now orphan code (deleted from WalkStartView's surface but file still present)
-- **Gemini still active in 4 places** (WalkViewModel L431, PassportViewModel L364, ArchetypeDetailSheet L170, MapView L338 warmup) despite intent to consolidate on Grok. Separate cleanup branch.
+- **AT&T HQ has no architect in DB** — symptom of broader data gaps. The 3.3.y Grok write-back is shipped (see below) and now fills these on detail-sheet open, but won't backfill buildings the user never opens. Bulk enrichment is still a separate workstream if needed.
+- **Idle bubble copy** is provisional; Phase 5 voice pass shipped chrome but the idle bubbles still pull from the static `KitBubbleCopy` pool. Swapping to Grok-generated area-specific commentary is Phase 3.6 territory.
+
+### Audited stale (2026-06-08 — items previously listed as broken/open that are no longer accurate)
+
+- ~~Mood not yet biasing the constellation algorithmically~~ — still true at audit time; Phase 3.4 is the open workstream that fixes it. See "Phase 3 not yet done."
+- ~~Time budget doesn't drive constellation count~~ — **resolved.** `WalkViewModel.startWalk()` L646–676 computes `buildingCount = max(3, min(12, durationMinutes / 7))`, scaling jink length by time. The dedicated `kit_jink_constellation_near` RPC from the original spec was not built, but the user-facing behavior ships via local count math.
+- ~~`PassportContent` may show stale featured building~~ — **not a bug.** `Calendar.current.isDateInToday(cachedDate)` correctly invalidates at the date boundary in both in-memory and UserDefaults paths. App-open-across-midnight refetches as intended.
+- ~~`WalkSearchBar.swift` is orphan code~~ — **file does not exist.** Zero references in the codebase. Notes were tracking a ghost.
+- ~~Gemini still active in 4 places~~ — **fully migrated to Grok.** All four call sites (WalkViewModel L431, PassportViewModel L364, ArchetypeDetailSheet L194, MapView L743 warmup) are `GrokService.generate(...)`. No `GeminiService` file exists.
 
 ### Phase 3 not yet done (carry forward)
 
-- **3.3.y — Grok-driven DB enrichment.** When `GrokService.generateBuildingNarrative` surfaces structured facts (architect, year built, materials) via web search, write them back to `buildings_full_merge_scanning` via a new `enrich_building_facts` RPC. Provenance via `enriched_by` / `enriched_at` columns. COALESCE semantics — only fill nulls. Detail-sheet open is the trigger; rate-limit globally.
-- **3.4 — Mood biasing the constellation.** Update `kit_canon_near` SQL to accept a `mood_bias` jsonb parameter that injects mood-keyed column weights server-side. The MapView call passes `MoodInterpreter.bias(for: activeMood).attributeWeights`. Currently moods affect nothing downstream of the WalkStartView mood chip.
-- **3.5 — Time-budget-aware jink picks.** Once the user starts a jink, run a separate `kit_jink_constellation_near` RPC that returns N buildings sized to walking-time budget (5 for 20min, ~8 for 40min, ~12 for 60min), respecting mood bias. WalkViewModel consumes the result as `buildings: [BuildingStop]` for nav.
-- **3.6 — Grok-generated dwell bubble.** Replace static idle-bubble lines with a Grok call against `(visible region center, user archetype, visible picks)`. Cache per coord-grid-cell. Adds LLM cost; ship after the static version proves it's used.
-- **3.7 — Block-zoom polish.** Flatten callout pills to dot+caption at block zoom with collision avoidance. Separate engineering chunk from the strategic register.
+- ~~**3.3.y — Grok-driven DB enrichment.**~~ **Shipped.** `BuildingNarrativeService.enrichBuildingFactsIfNeeded` fires after every baseline narrative generation (mood==nil, no orb-memory context). Calls `enrich_building_facts` RPC on buildings client. SQL at `supabase/buildings_enrich_facts.sql`. `enriched_by` / `enriched_by_grok_at` columns provide provenance. COALESCE semantics fill nulls only.
+- **3.4 — Mood biasing the constellation.** Open. The original plan called for a `mood_bias jsonb` param on `kit_canon_near` SQL. Revised approach (2026-06-08): client-side re-rank in `MapView` after canon returns, using direct features (`ScoreComponents` + `aestheticProfile` + `Building.use`) rather than `MoodInterpreter`'s semantic tags. Jink-scoped — fades when jink ends. Plan: `/Users/lucienmount/.claude/plans/phase-3-4-mood-into-algorithm.md`.
+- ~~**3.5 — Time-budget-aware jink picks.**~~ **Effectively shipped via local count math.** `WalkViewModel.startWalk` scales `buildingCount` by `durationMinutes / 7` (clamped 3–12), matching the spec's intended building counts per time budget. The dedicated `kit_jink_constellation_near` RPC with server-side mood-aware scaling was not built — if 3.4 client-side re-rank proves insufficient, that's the upgrade path.
+- **3.6 — Grok-generated dwell bubble.** Open and deferred — user explicitly skipped. Adds LLM cost without clear value over the static `KitBubbleCopy` pool that's already shipped.
+- ~~**3.7 — Block-zoom polish.**~~ **Shipped.** `BuildingCallout` L1460–1464 in MapView switches pick rendering from pill (`registerStrength > 0.4`) to dot+caption (block zoom) with 3-level vertical stagger for collision avoidance. Architectural-complex dedup handled separately via `dedupComplexes()` in `ExploreHelpers.swift`.
 
 ### Data signals confirmed (2026-05-20)
 - `buildings_full_merge_scanning` has ~35k landmarks
