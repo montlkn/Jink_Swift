@@ -330,7 +330,7 @@ struct BuildingInfoView: View {
                     Image(systemName: "building.columns.fill")
                         .font(.appNumericSM)
                         .foregroundStyle(.secondary)
-                    Text("No image available")
+                    Text("No image")
                         .font(.appCaption)
                         .foregroundStyle(.secondary)
                 }
@@ -504,7 +504,7 @@ struct BuildingInfoView: View {
 
             // Aesthetic Arc
             VStack(alignment: .leading, spacing: 12) {
-                Text("AESTHETIC //")
+                Text("READING")
                     .font(.appMonospacedCaption(size: 12, weight: .bold))
                     .foregroundStyle(AppColors.accent)
                     .padding(.horizontal)
@@ -526,7 +526,7 @@ struct BuildingInfoView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 180)
                 } else {
-                    Text("Aesthetic profile not available for this building.")
+                    Text("No reading on this one.")
                         .font(.appSubheadline)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal)
@@ -625,7 +625,7 @@ struct BuildingInfoView: View {
         let displayText: String? = vm.grokNarrative
 
         return VStack(alignment: .leading, spacing: 16) {
-            Text("LORE //")
+            Text("LORE")
                 .font(.appMonospacedCaption(size: 12, weight: .bold))
                 .foregroundStyle(AppColors.accent)
 
@@ -654,7 +654,7 @@ struct BuildingInfoView: View {
                 }
 
             } else {
-                Text("No historical records found for this building.")
+                Text("Kit doesn't have anything on this one yet.")
                     .font(.appBody)
                     .foregroundStyle(.secondary)
             }

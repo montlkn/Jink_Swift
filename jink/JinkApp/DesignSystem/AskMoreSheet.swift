@@ -405,20 +405,20 @@ struct AskMoreSheet: View {
                     if messages.isEmpty && !isStreaming {
                         VStack(spacing: 16) {
                             if suggestedPrompts.isEmpty {
-                                Text("Ask anything about this \(contextNoun).")
+                                Text("Ask Kit about this \(contextNoun).")
                                     .font(.appBody)
                                     .foregroundStyle(.secondary)
                                     .multilineTextAlignment(.center)
-                                Text("History · Events · People · Architecture · Lore")
+                                Text("History · People · Architecture · Lore")
                                     .font(.appMonospacedCaption(size: 11, weight: .bold))
                                     .foregroundStyle(.tertiary)
                                     .multilineTextAlignment(.center)
                             } else {
-                                Text("Your taste, decoded.")
+                                Text("Your lens, read back.")
                                     .font(.appBody)
                                     .foregroundStyle(.secondary)
                                     .multilineTextAlignment(.center)
-                                Text("Ask anything about what your aesthetic says about you — or where to explore next.")
+                                Text("Ask Kit what your eye says about you — and where to walk next.")
                                     .font(.appMonospacedCaption(size: 11, weight: .bold))
                                     .foregroundStyle(.tertiary)
                                     .multilineTextAlignment(.center)
@@ -460,14 +460,14 @@ struct AskMoreSheet: View {
 
             // Input area
             if sessionComplete {
-                Text("That's all for this session.")
+                Text("End of thread.")
                     .font(.appFootnote)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 16)
             } else {
                 HStack(spacing: 10) {
-                    TextField("Ask anything…", text: $input, axis: .vertical)
+                    TextField("Ask Kit anything", text: $input, axis: .vertical)
                         .font(.appBody)
                         .lineLimit(1...4)
                         .focused($inputFocused)
@@ -953,7 +953,7 @@ struct AskMoreButton: View {
         Button {
             isPresented = true
         } label: {
-            Label("Ask More", systemImage: "sparkles")
+            Label("Ask Kit", systemImage: "sparkles")
                 .font(.appSubheadlineSemi)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 14)

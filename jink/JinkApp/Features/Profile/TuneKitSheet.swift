@@ -15,8 +15,8 @@ struct TuneKitSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
-                title: "TUNE_KIT",
-                status: "\(selected.count)/\(Self.maxPicks)",
+                title: "Tune Kit",
+                count: selected.count,
                 backAction: { dismiss() },
                 context: .sheet
             )
@@ -24,7 +24,7 @@ struct TuneKitSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("WHAT KIND OF LORE PULLS YOU IN?")
+                        Text("WHAT PULLS YOU IN?")
                             .font(.appCaptionBold)
                             .kerning(2)
                             .foregroundStyle(.secondary)

@@ -37,7 +37,7 @@ struct NotFoundView: View {
                 .foregroundStyle(AppColors.error)
             
             VStack(alignment: .leading, spacing: 12) {
-                Text("Tips for a successful scan:")
+                Text("Try again with:")
                     .font(.appHeadline)
                 
                 Label("Capture the full facade", systemImage: "building.2.crop.circle")
@@ -49,13 +49,13 @@ struct NotFoundView: View {
             
             Spacer()
             
-            Button("RETRY SCAN") {
+            Button("Try again") {
                 dismiss()
             }
             .buttonStyle(.borderedProminent)
             .tint(AppColors.accent)
-            
-            Button("CONTRIBUTE DATA →") {
+
+            Button("Add this building →") {
                 vm.step = .capturing(0)
             }
             .buttonStyle(.bordered)
@@ -126,7 +126,7 @@ struct NotFoundView: View {
         VStack {
             ProgressView()
                 .tint(AppColors.accent)
-            Text("Submitting contribution...")
+            Text("Saving…")
                 .font(.appHeadline)
                 .padding(.top)
         }
@@ -145,7 +145,7 @@ struct NotFoundView: View {
                 .font(.appNumericXL)
                 .foregroundStyle(AppColors.success)
             
-            Text("Contribution Saved!")
+            Text("Saved.")
                 .font(.appTitle2.bold())
             
             Text("+\(vm.xpEarned) XP")

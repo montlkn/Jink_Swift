@@ -12,8 +12,7 @@ struct SavedConversationsView: View {
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
-                title: "ARCHIVED_SESSIONS",
-                status: "SYNCED",
+                title: "Passages",
                 backAction: { dismiss() }
             )
 
@@ -25,7 +24,7 @@ struct SavedConversationsView: View {
                     Image(systemName: "message")
                         .font(.appLargeTitle)
                         .foregroundStyle(.secondary)
-                    Text("No saved conversations yet.")
+                    Text("Nothing kept here yet.")
                         .font(.appBody)
                         .foregroundStyle(.secondary)
                 }
@@ -51,7 +50,7 @@ struct SavedConversationsView: View {
                                     }
                                 }
                             } header: {
-                                Text("YOUR \(group.neighborhood.uppercased()) FRAGMENTS")
+                                Text(group.neighborhood)
                                     .font(.appCaptionBold)
                                     .foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity, alignment: .leading)

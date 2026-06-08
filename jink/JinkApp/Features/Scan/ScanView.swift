@@ -46,14 +46,14 @@ struct ScanView: View {
                         Image(systemName: "camera.fill")
                             .font(.appNumericMD)
                             .foregroundStyle(.secondary)
-                        Text("Camera Access Required")
+                        Text("Camera access needed")
                             .font(.appHeadline)
-                        Text("Jink needs camera access to scan buildings. Tap below to open Settings.")
+                        Text("Jink needs the camera to scan buildings. Open Settings to allow it.")
                             .font(.appSubheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 40)
-                        Button("Open Settings") {
+                        Button("Open settings") {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
                                 UIApplication.shared.open(url)
                             }
@@ -128,7 +128,7 @@ struct ScanView: View {
 
                     // GPS acquiring indicator
                     if locationService.location == nil {
-                        Label("Acquiring GPS…", systemImage: "location.slash")
+                        Label("Finding you…", systemImage: "location.slash")
                             .font(.appCaption)
                             .foregroundStyle(.white)
                             .padding(8)
@@ -172,7 +172,7 @@ struct ScanView: View {
                                 .animation(.easeIn(duration: 0.3), value: profileLoaded)
                                 .disabled(locationService.location == nil)
                                 .accessibilityLabel("Scan building")
-                                .accessibilityHint("Point camera at a building facade, then tap to scan")
+                                .accessibilityHint("Point camera at a building facade")
                             } else {
                                 // Profile still loading — show transparent placeholder matching orb size
                                 Circle()
@@ -191,7 +191,7 @@ struct ScanView: View {
                         if vm.showRetryButton {
                             VStack {
                                 Spacer()
-                                Button("Retry / Cancel") {
+                                Button("Cancel") {
                                     vm.isScanning = false
                                     vm.immersiveState = .idle
                                 }

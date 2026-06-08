@@ -54,7 +54,7 @@ struct PassportView: View {
     @ViewBuilder
     private var passportContent: some View {
         if vm.isLoading && vm.profile == nil {
-            ProgressView("Loading passport…")
+            ProgressView("Loading…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let profile = vm.profile {
             let orbAesthetic = appState.aestheticProfile ?? vm.aestheticProfile ?? AestheticProfile.default
@@ -67,17 +67,17 @@ struct PassportView: View {
 
                     if vm.scanCount == 0 && vm.walkSummaries.isEmpty {
                         VStack(spacing: 16) {
-                            Text("Your passport is empty.")
+                            Text("Nothing in your passport yet.")
                                 .font(.appTitle5)
                                 .multilineTextAlignment(.center)
-                            Text("Scan your first building to claim it.")
+                            Text("Scan a building to start.")
                                 .font(.appSubheadline)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)
                             Button {
                                 appState.requestedTab = "scan"
                             } label: {
-                                Label("Open Scanner", systemImage: "camera.viewfinder")
+                                Label("Open scanner", systemImage: "camera.viewfinder")
                                     .font(.appSubheadlineSemi)
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 24)
@@ -118,7 +118,7 @@ struct PassportView: View {
                     // 3. Past jinks
                     if !vm.walkSummaries.isEmpty {
                         VStack(spacing: 10) {
-                            Text("PAST JINKS")
+                            Text("Past jinks")
                                 .font(.appMonospacedCaption(size: 10, weight: .black))
                                 .foregroundStyle(.tertiary)
                                 .tracking(1.5)
@@ -157,14 +157,14 @@ struct PassportView: View {
             }
         } else {
             VStack(spacing: 12) {
-                Text("No Passport Data")
+                Text("Passport unavailable")
                     .font(.appHeadline)
                 if let error = vm.errorMessage {
                     Text(error)
                         .font(.appCaption)
                         .foregroundStyle(.red)
                 }
-                Button("Retry") {
+                Button("Try again") {
                     if let userId = appState.currentUser?.id.uuidString {
                         Task { await vm.load(userId: userId) }
                     }
@@ -245,9 +245,8 @@ struct ScannedBuildingsSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
-                title: "SCANNED_STRUCTURES",
+                title: "Buildings",
                 count: buildings.count,
-                status: "SYNCED",
                 context: .sheet
             )
 
@@ -693,8 +692,7 @@ struct WalkSummaryDetailSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 TerminalHeader(
-                    title: "JINK_DEBRIEF",
-                    status: loadingSummary ? "ANALYZING" : "SYNCED",
+                    title: "Walk summary",
                     backAction: { dismiss() },
                     rightView: { AnyView(Button("Done") { dismiss() }.fontWeight(.semibold)) }
                 )
@@ -749,7 +747,7 @@ struct WalkSummaryDetailSheet: View {
                         } else if loadingSummary {
                             HStack(spacing: 8) {
                                 ProgressView().scaleEffect(0.75)
-                                Text("Analysing your walk…")
+                                Text("Reading…")
                                     .font(.appSubheadline)
                                     .foregroundStyle(.secondary)
                             }

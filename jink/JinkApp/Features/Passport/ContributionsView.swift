@@ -12,8 +12,8 @@ struct ContributionsView: View {
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
-                title: "CONTRIBUTIONS",
-                status: "\(vm.contributions.count) SUBMITTED",
+                title: "Contributions",
+                count: vm.contributions.count,
                 backAction: { dismiss() }
             )
 

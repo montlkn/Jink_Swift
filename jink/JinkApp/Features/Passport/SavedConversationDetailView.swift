@@ -7,8 +7,7 @@ struct SavedConversationDetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
-                title: "ARCHIVED_SESSION",
-                status: "FROZEN",
+                title: "Passage",
                 backAction: { dismiss() }
             )
 

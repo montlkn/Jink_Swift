@@ -449,7 +449,7 @@ struct MapView: View {
                 if !kitHasGreeted {
                     kitHasGreeted = true
                     try? await Task.sleep(nanoseconds: 700_000_000)  // let map settle
-                    showKitBubble("Try one of these. We'll get sharper.", duration: 6.0)
+                    showKitBubble("Pick one. I get sharper as you go.", duration: 6.0)
                 }
                 if let building = focusedBuilding {
                     vm.selectedBuilding = building

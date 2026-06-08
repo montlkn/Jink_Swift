@@ -39,30 +39,24 @@ struct TerminalHeader: View {
                             .foregroundStyle(.primary)
                     }
                 }
-                
-                Text("ARCHIVE // \(title.uppercased())")
+
+                Text(title)
                     .font(.appMonospacedCaption(size: 14, weight: .bold))
                     .foregroundStyle(.primary)
-                
+
+                if let count = count {
+                    Text("\(count)")
+                        .font(.appMonoCaption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Spacer()
-                
+
                 if let rightView = rightView {
                     rightView
                 }
             }
-            
-            HStack {
-                if let count = count {
-                    Text("RECORDS_FOUND: \(count)")
-                }
-                Spacer()
-                if let status = status {
-                    Text("STATUS: \(status.uppercased())")
-                }
-            }
-            .font(.appMonoCaption)
-            .foregroundStyle(.secondary)
-            
+
             Divider().background(Color.primary).padding(.top, 4)
         }
         .padding(.horizontal, 16)

@@ -63,7 +63,7 @@ struct BuildingDetailSheet: View {
             return trimmed
         }
         guard !filtered.isEmpty else { return nil }
-        return "Also known as: " + filtered.joined(separator: ", ")
+        return "Also: " + filtered.joined(separator: ", ")
     }
 
     private var cleanYear: String? {
@@ -203,7 +203,7 @@ struct BuildingDetailSheet: View {
                             SourcesDisclosure(sources: parts.sources)
                         }
                     } else {
-                        Text("No historical records found for this building.")
+                        Text("Kit doesn't have anything on this one yet.")
                             .font(.appBody)
                             .foregroundStyle(.secondary)
                     }
@@ -213,7 +213,7 @@ struct BuildingDetailSheet: View {
                 if !vm.userAestheticVector.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("MATCH SCORE")
+                            Text("MATCH")
                                 .font(.appMonospacedCaption(size: 10, weight: .bold))
                                 .foregroundStyle(accentColor)
                             Spacer()
@@ -230,7 +230,7 @@ struct BuildingDetailSheet: View {
                         }
                         .frame(height: 5)
                         if !topArchetypeNames.isEmpty {
-                            Text("Matches your \(topArchetypeNames) taste")
+                            Text("Reads \(topArchetypeNames) — your lens")
                                 .font(.appCaption)
                                 .foregroundStyle(.secondary)
                         }
@@ -246,7 +246,7 @@ struct BuildingDetailSheet: View {
                 if loadingReddit {
                     HStack(spacing: 8) {
                         ProgressView().scaleEffect(0.75)
-                        Text("Loading discussions…")
+                        Text("Reading…")
                             .font(.appSubheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -256,7 +256,7 @@ struct BuildingDetailSheet: View {
                             Image(systemName: "bubble.left.and.bubble.right")
                                 .font(.appMicro)
                                 .foregroundStyle(Color(hex: "#FF4500"))
-                            Text("DISCUSSED ON REDDIT")
+                            Text("ON REDDIT")
                                 .font(.appMonospacedCaption(size: 10, weight: .bold))
                                 .foregroundStyle(Color(hex: "#FF4500"))
                         }
@@ -313,7 +313,7 @@ struct BuildingDetailSheet: View {
                     Button { showAskMore = true } label: {
                         actionCell(
                             icon: "sparkles",
-                            label: "Ask More",
+                            label: "Ask Kit",
                             fg: AppColors.accent,
                             bg: AppColors.accent.opacity(0.10)
                         )
@@ -339,7 +339,7 @@ struct BuildingDetailSheet: View {
                     } label: {
                         actionCell(
                             icon: isWishlisted ? "star.fill" : "star",
-                            label: isWishlisted ? "Saved" : "To-See",
+                            label: isWishlisted ? "Saved" : "Want to see",
                             fg: isWishlisted ? accentColor : .primary,
                             bg: isWishlisted ? accentColor.opacity(0.15) : Color(.systemGray5)
                         )
@@ -564,7 +564,7 @@ private struct PriorFragmentCard: View {
                     Circle()
                         .fill(accent)
                         .frame(width: 5, height: 5)
-                    Text("YOUR FRAGMENT")
+                    Text("YOUR PASSAGE")
                         .font(.appMonospacedCaption(size: 11, weight: .bold))
                         .foregroundStyle(.secondary)
                     Spacer()

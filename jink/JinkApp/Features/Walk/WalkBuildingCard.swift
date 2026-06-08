@@ -48,7 +48,7 @@ struct WalkBuildingCard: View {
 
             // Gemini Insight Block (One sentence)
             if vm.isFetchingInsight {
-                Text("Analyzing architecture...")
+                Text("Reading…")
                     .font(.appCaption)
                     .foregroundStyle(.secondary)
                     .italic()
@@ -67,7 +67,7 @@ struct WalkBuildingCard: View {
                 HStack(spacing: 4) {
                     Image(systemName: isTooFar ? "exclamationmark.triangle.fill" : "location.fill")
                         .font(.appCaption2)
-                    Text(isTooFar ? "Not near route — use for testing" : "\(vm.distanceString) · \(vm.etaString)")
+                    Text(isTooFar ? "Too far from this route" : "\(vm.distanceString) · \(vm.etaString)")
                         .font(.appCaptionBold)
                 }
                 .foregroundStyle(isTooFar ? .orange : AppColors.accent)

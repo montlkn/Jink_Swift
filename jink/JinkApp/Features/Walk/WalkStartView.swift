@@ -150,7 +150,7 @@ struct WalkStartView: View {
 
                         // ── Shimmer text under the orb ──
                         ShimmerInstructionText(
-                            text: vm.isWalkActive ? (instructionToggle ? "Tap twice to start new" : "Tap to resume") : "Press orb to start jink"
+                            text: vm.isWalkActive ? (instructionToggle ? "New jink — tap twice" : "Resume") : "Press orb to start"
                         )
                         .contentTransition(.opacity)
                         .padding(.top, 22)

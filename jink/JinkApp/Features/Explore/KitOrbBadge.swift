@@ -142,12 +142,11 @@ enum JinkMood: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    // Placeholder copy. Final voice pass in Phase 5.
     var label: String {
         switch self {
-        case .curious:       return "Curious"
-        case .restless:      return "Restless"
-        case .contemplative: return "Contemplative"
+        case .curious:       return "curious"
+        case .restless:      return "restless"
+        case .contemplative: return "contemplative"
         }
     }
 
@@ -425,12 +424,11 @@ struct KitNudgeSheet: View {
                 ArchetypeOrb(aesthetic: aesthetic, size: 96)
                     .frame(width: 96, height: 96)
 
-                // Placeholder copy. Final voice pass in Phase 5.
                 VStack(spacing: 8) {
                     Text("I don't know you yet.")
                         .font(.appTitle3)
                         .multilineTextAlignment(.center)
-                    Text("The quiz tunes my lens to yours. Two minutes. Or pick a mood anyway — I'll learn as we go.")
+                    Text("The quiz tunes my lens to yours. Two minutes — or pick a mood and I learn as we go.")
                         .font(.appSubheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -458,7 +456,7 @@ struct KitNudgeSheet: View {
                     onContinue()
                     dismiss()
                 } label: {
-                    Text("Pick a mood anyway")
+                    Text("Just pick a mood")
                         .font(.appSubheadline)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
@@ -484,7 +482,6 @@ struct JinkMoodSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Header — Kit's voice. Placeholder copy.
             VStack(spacing: 12) {
                 ArchetypeOrb(aesthetic: aesthetic, size: 96)
                     .frame(width: 96, height: 96)

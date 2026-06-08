@@ -64,8 +64,7 @@ struct FeaturedLandmarkView: View {
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
-                title: "DAILY_FEATURED",
-                status: "LANDMARK",
+                title: "Today",
                 backAction: { dismiss() },
                 context: .sheet
             )
@@ -94,7 +93,7 @@ struct FeaturedLandmarkView: View {
                             Image(systemName: "star.fill")
                                 .font(.appCaption2)
                                 .foregroundStyle(AppColors.accent)
-                            Text("DAILY FEATURED")
+                            Text("TODAY")
                                 .font(.appMonospacedCaption(size: 10, weight: .bold))
                                 .foregroundStyle(.secondary)
                         }
@@ -192,7 +191,7 @@ struct FeaturedLandmarkView: View {
 
                         // Lore (Grok narrative — single source of truth)
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("LORE //")
+                            Text("LORE")
                                 .font(.appMonospacedCaption(size: 11, weight: .bold))
                                 .foregroundStyle(AppColors.accent)
                             if loadingNarrative {

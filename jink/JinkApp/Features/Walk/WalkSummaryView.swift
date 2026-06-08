@@ -15,8 +15,7 @@ struct WalkSummaryView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 TerminalHeader(
-                    title: "WALK_COMPLETE",
-                    status: "SYNCED",
+                    title: "Walk summary",
                     backAction: {
                         onDone()
                         dismiss()
@@ -66,11 +65,11 @@ struct WalkSummaryView: View {
 
                     // Walk Name Input
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("NAME THIS WALK")
+                        Text("NAME THIS JINK")
                             .font(.appCaptionBold)
                             .foregroundStyle(.secondary)
                             .kerning(1)
-                        TextField("Optional walk name…", text: $walkLabel)
+                        TextField("Name your jink (optional)", text: $walkLabel)
                             .textFieldStyle(.roundedBorder)
                             .onChange(of: walkLabel) { _, new in
                                 if new.count > 50 { walkLabel = String(new.prefix(50)) }

@@ -26,8 +26,7 @@ struct ProfileDetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
-                title: "AESTHETIC_PROFILE",
-                status: "CALIBRATED",
+                title: "Your lens",
                 backAction: { dismiss() },
                 context: .screen
             )
@@ -44,7 +43,7 @@ struct ProfileDetailView: View {
 
                     // ── SUMMARY ──────────────────────────────────
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("AESTHETIC ESSENCE")
+                        Text("ESSENCE")
                             .font(.appCaptionBold)
                             .kerning(2)
                             .foregroundStyle(.secondary)
@@ -60,7 +59,7 @@ struct ProfileDetailView: View {
                     // ── TOP 3 ─────────────────────────────────────
                     VStack(spacing: 0) {
                         HStack {
-                            Text("PRIMARY AFFINITIES")
+                            Text("LEAD ARCHETYPES")
                                 .font(.appCaptionBold)
                                 .kerning(2)
                                 .foregroundStyle(.secondary)
@@ -102,7 +101,7 @@ struct ProfileDetailView: View {
                     // ── FULL LIST ─────────────────────────────────
                     VStack(spacing: 0) {
                         HStack {
-                            Text("ALL ARCHETYPES")
+                            Text("FULL READING")
                                 .font(.appCaptionBold)
                                 .kerning(2)
                                 .foregroundStyle(.secondary)
@@ -168,7 +167,7 @@ struct ProfileDetailView: View {
 
                     // ── EXPLORE ───────────────────────────────────
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("EXPLORE YOUR TASTE")
+                        Text("ASK KIT")
                             .font(.appCaptionBold)
                             .kerning(2)
                             .foregroundStyle(.secondary)
@@ -209,7 +208,7 @@ struct ProfileDetailView: View {
                             showQuiz = true
                         } label: {
                             HStack {
-                                Text("Ask more questions")
+                                Text("Take the quiz")
                                     .font(.appSubheadlineBold)
                                 Spacer()
                                 Image(systemName: "plus.bubble")
@@ -225,7 +224,7 @@ struct ProfileDetailView: View {
                             showSignOutConfirm = true
                         } label: {
                             HStack {
-                                Text("Sign Out")
+                                Text("Sign out")
                                     .font(.appSubheadlineBold)
                                     .foregroundStyle(.red)
                                 Spacer()
