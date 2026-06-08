@@ -319,10 +319,10 @@ private extension AskMoreContext {
         switch self {
         case .aestheticProfile:
             return [
-                "What NYC buildings should I explore first?",
+                "Where should I start in NYC?",
                 "What does my top archetype say about me?",
-                "Give me cultural references that match my taste",
-                "How can I develop my aesthetic eye in NYC?"
+                "Give me references that match my taste",
+                "How do I sharpen my eye in NYC?"
             ]
         default: return []
         }

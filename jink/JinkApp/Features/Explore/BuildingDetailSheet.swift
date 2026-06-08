@@ -166,7 +166,21 @@ struct BuildingDetailSheet: View {
                 .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
 
                 // ── Kit's read (deterministic, no LLM) ──────────────────
-                // ── Your Fragment (most recent saved chat about this building) ───
+                if let line = kitComponents?.kitReadLine(for: building) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("Kit's read —")
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            .foregroundStyle(accentColor)
+                        Text(line)
+                            .font(.appCallout.italic())
+                            .foregroundStyle(.primary.opacity(0.85))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 4)
+                }
+
+                // ── Your Passage (most recent saved chat about this building) ───
                 if let convo = priorConversation {
                     PriorFragmentCard(
                         conversation: convo,
