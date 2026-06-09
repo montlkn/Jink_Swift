@@ -10,6 +10,18 @@ import SwiftUI
 // cached before the SOURCES envelope existed simply produce an empty
 // `sources` array and the disclosure stays hidden.
 
+/// Parse a prose string as inline markdown, falling back to plain text.
+func narrativeAttributed(_ string: String) -> AttributedString {
+    (try? AttributedString(markdown: string, options: .init(interpretedSyntax: .inlineOnly))) ?? AttributedString(string)
+}
+
+/// Split prose into non-empty paragraph strings.
+func narrativeParagraphs(_ prose: String) -> [String] {
+    prose.components(separatedBy: "\n")
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty }
+}
+
 enum NarrativeParser {
     struct Parts {
         let prose: String

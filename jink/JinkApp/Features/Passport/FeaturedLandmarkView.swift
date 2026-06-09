@@ -206,10 +206,15 @@ struct FeaturedLandmarkView: View {
                                 .redacted(reason: .placeholder)
                             } else if let narrative = grokNarrative {
                                 let parts = NarrativeParser.split(narrative)
-                                Text(parts.prose)
-                                    .font(.appCallout)
-                                    .lineSpacing(6)
-                                    .foregroundStyle(.primary)
+                                VStack(alignment: .leading, spacing: 14) {
+                                    ForEach(Array(narrativeParagraphs(parts.prose).enumerated()), id: \.offset) { _, para in
+                                        Text(narrativeAttributed(para))
+                                            .font(.appCallout)
+                                            .lineSpacing(6)
+                                            .foregroundStyle(.primary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
                                 if !parts.sources.isEmpty {
                                     SourcesDisclosure(sources: parts.sources)
                                 }

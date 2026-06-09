@@ -130,6 +130,7 @@
 		C4C6788C3750A6C5FF40DECF /* SavedConversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13B1B7829F5C4516CC4B396F /* SavedConversation.swift */; };
 		CC001001AA001001AA001001 /* ExploreSearchBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC001001CC001001CC001001 /* ExploreSearchBar.swift */; };
 		K1T0RB01AA01K1T0RB01AA01 /* KitOrbBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = K1T0RB01BB01K1T0RB01BB01 /* KitOrbBadge.swift */; };
+		2E97EDB73D1D49559CB9A0D2 /* MoodReranker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6FEC22545494B6199BC0D8B /* MoodReranker.swift */; };
 		K1TC4N01AA01K1TC4N01AA01 /* KitCanonService.swift in Sources */ = {isa = PBXBuildFile; fileRef = K1TC4N01BB01K1TC4N01BB01 /* KitCanonService.swift */; };
 		P41PQ501AA01P41PQ501AA01 /* PullQuoteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = P41PQ501BB01P41PQ501BB01 /* PullQuoteService.swift */; };
 		P41BF501AA01P41BF501AA01 /* SavedConversationBackfillService.swift in Sources */ = {isa = PBXBuildFile; fileRef = P41BF501BB01P41BF501BB01 /* SavedConversationBackfillService.swift */; };
@@ -363,6 +364,7 @@
 		C8D14EF492588D16492CFC69 /* WalkNavFooter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkNavFooter.swift; sourceTree = "<group>"; };
 		CC001001CC001001CC001001 /* ExploreSearchBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExploreSearchBar.swift; sourceTree = "<group>"; };
 		K1T0RB01BB01K1T0RB01BB01 /* KitOrbBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitOrbBadge.swift; sourceTree = "<group>"; };
+		A6FEC22545494B6199BC0D8B /* MoodReranker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoodReranker.swift; sourceTree = "<group>"; };
 		K1TC4N01BB01K1TC4N01BB01 /* KitCanonService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitCanonService.swift; sourceTree = "<group>"; };
 		P41PQ501BB01P41PQ501BB01 /* PullQuoteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullQuoteService.swift; sourceTree = "<group>"; };
 		P41BF501BB01P41BF501BB01 /* SavedConversationBackfillService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedConversationBackfillService.swift; sourceTree = "<group>"; };
@@ -850,6 +852,7 @@
 				BB003001BB003001BB003001 /* ExploreViewModel.swift */,
 				CC001001CC001001CC001001 /* ExploreSearchBar.swift */,
 				K1T0RB01BB01K1T0RB01BB01 /* KitOrbBadge.swift */,
+				A6FEC22545494B6199BC0D8B /* MoodReranker.swift */,
 				BB003002BB003002BB003002 /* MapView.swift */,
 				93F5CF53DDAE765A86EEEAC7 /* SimilarBuildingsView.swift */,
 				FB001002FB001002FB001002 /* FilteredBuildingsView.swift */,
@@ -1087,6 +1090,7 @@
 				BB003001AA003001AA003001 /* ExploreViewModel.swift in Sources */,
 				CC001001AA001001AA001001 /* ExploreSearchBar.swift in Sources */,
 				K1T0RB01AA01K1T0RB01AA01 /* KitOrbBadge.swift in Sources */,
+				2E97EDB73D1D49559CB9A0D2 /* MoodReranker.swift in Sources */,
 				BB003002AA003002AA003002 /* MapView.swift in Sources */,
 				144B1EBF8A8D4AE5F9E2B099 /* WalkARProximityView.swift in Sources */,
 				982149DBD05544B348433220 /* SimilarBuildingsView.swift in Sources */,

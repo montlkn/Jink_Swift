@@ -16,6 +16,8 @@ enum SearchQueryInterpreter {
     }
 
     private static var cache: [String: Interpretation] = [:]
+    private static var cacheOrder: [String] = []
+    private static let cacheLimit = 100
     private static var warmedUp = false
 
     static func warmUp() async {
@@ -44,13 +46,24 @@ enum SearchQueryInterpreter {
 
         let prompt = buildPrompt(query)
         guard let text = await GrokService.generate(prompt: prompt, maxTokens: 300, temperature: 0.1, timeout: 8) else {
-            cache[key] = fallback
+            cacheInsert(key: key, value: fallback)
             return fallback
         }
 
         let result = parse(text, fallback: fallback)
-        cache[key] = result
+        cacheInsert(key: key, value: result)
         return result
+    }
+
+    private static func cacheInsert(key: String, value: Interpretation) {
+        if cache[key] == nil {
+            cacheOrder.append(key)
+            if cacheOrder.count > cacheLimit {
+                let evicted = cacheOrder.removeFirst()
+                cache.removeValue(forKey: evicted)
+            }
+        }
+        cache[key] = value
     }
 
     private static func buildPrompt(_ query: String) -> String {

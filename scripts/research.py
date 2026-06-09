@@ -105,11 +105,28 @@ async def _brave(c: httpx.AsyncClient, q: str) -> list[str]:
 
 
 async def _bing(c: httpx.AsyncClient, q: str) -> list[str]:
+    """Bing JS-renders results now; use the RSS endpoint that still returns links."""
     r = await c.get(
-        f"https://www.bing.com/search?q={quote_plus(q)}",
+        f"https://www.bing.com/search?format=rss&q={quote_plus(q)}",
         headers=HEADERS, timeout=12, follow_redirects=True,
     )
-    return _clean_urls(r.text) if r.status_code == 200 else []
+    if r.status_code != 200:
+        return []
+    # RSS <link>…</link> entries
+    raw = re.findall(r"<link>(https?://[^<\s]+)</link>", r.text)
+    out: list[str] = []
+    seen: set[str] = set()
+    for u in raw:
+        if "bing.com" in u:
+            continue
+        if _looks_like_asset(u):
+            continue
+        u = u.split("#")[0]
+        if u in seen:
+            continue
+        seen.add(u)
+        out.append(u)
+    return out
 
 
 async def _mojeek(c: httpx.AsyncClient, q: str) -> list[str]:
@@ -118,6 +135,21 @@ async def _mojeek(c: httpx.AsyncClient, q: str) -> list[str]:
         headers=HEADERS, timeout=12, follow_redirects=True,
     )
     return _clean_urls(r.text) if r.status_code == 200 else []
+
+
+async def _wikipedia(c: httpx.AsyncClient, q: str) -> list[str]:
+    """Wikipedia API search — fallback that never rate-limits."""
+    try:
+        r = await c.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "query", "list": "search", "srsearch": q,
+                    "format": "json", "srlimit": 8},
+            headers=HEADERS, timeout=10,
+        )
+        hits = r.json().get("query", {}).get("search", [])
+        return [f"https://en.wikipedia.org/wiki/{h['title'].replace(' ', '_')}" for h in hits]
+    except Exception:
+        return []
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -129,19 +161,22 @@ async def search_web(
     site: Optional[str] = None,
 ) -> list[str]:
     """
-    Broad web search. Tries Brave → Bing → Mojeek and merges deduped results.
+    Broad web search. Tries Brave → Mojeek → Bing-RSS → Wikipedia.
 
-    `site` restricts to one domain (e.g. site="archdaily.com").
-    Use this when Wikipedia is sparse — pulls from news channels, ArchDaily,
-    Atlas Obscura, Bedford+Bowery, etc.
+    `site` restricts to one domain (e.g. site="archdaily.com"). Wikipedia
+    fallback ignores site filter (only useful for general queries).
+
+    Use this when Wikipedia alone is sparse — pulls from news channels,
+    ArchDaily, Atlas Obscura, Bedford+Bowery, Cinema Treasures, etc.
     """
-    if site:
-        q = f"site:{site} {q}"
+    full_q = f"site:{site} {q}" if site else q
     seen: set[str] = set()
     merged: list[str] = []
-    for engine in (_brave, _bing, _mojeek):
+
+    # Brave + Mojeek + Bing first — these find news/blog sources.
+    for engine in (_brave, _mojeek, _bing):
         try:
-            for u in await engine(c, q):
+            for u in await engine(c, full_q):
                 if u in seen:
                     continue
                 seen.add(u)
@@ -150,6 +185,19 @@ async def search_web(
                     return merged
         except Exception:
             continue
+
+    # Wikipedia fallback — only when general (no site filter) and we got nothing.
+    if not site and not merged:
+        try:
+            for u in await _wikipedia(c, q):
+                if u in seen:
+                    continue
+                seen.add(u)
+                merged.append(u)
+                if len(merged) >= n:
+                    break
+        except Exception:
+            pass
     return merged
 
 

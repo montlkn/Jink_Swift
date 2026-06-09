@@ -9,13 +9,7 @@
     "address": "1820 Flushing Ave, Ridgewood, Queens",
     "year": 1709,
     "source_url": "https://en.wikipedia.org/wiki/Vander_Ende-Onderdonk_House",
-    "media": [
-      {
-        "type": "quote",
-        "url": "https://www.atlasobscura.com/itineraries/secrets-of-new-york-city-five-boroughs",
-        "caption": "Atlas Obscura"
-      }
-    ]
+    "media": []
   },
   {
     "id": "ridgewood-arbitration-rock",
@@ -30,8 +24,18 @@
     "media": [
       {
         "type": "quote",
-        "url": "https://www.nytimes.com/2002/05/16/nyregion/it-s-boulder-all-right-but-was-it-once-border-marker-lost-history-found-maybe.html",
-        "caption": "NYT"
+        "url": "https://qns.com/2018/08/big-rock-helped-defined-ridgewoodbrooklyn-border-neighborhood-way/",
+        "caption": "QNS"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.amny.com/news/battle-boroughs-queens-brooklyn-1-34911962/",
+        "caption": "amny.com"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.untappedcities.com/nyc-fun-facts-wheres-the-brooklyn-queens-border-in-nyc/",
+        "caption": "Untapped Cities"
       }
     ]
   },
@@ -60,6 +64,11 @@
     "media": [
       {
         "type": "quote",
+        "url": "https://nypost.com/2024/10/31/ticket-sales/knockdown-center-venue-profile-where-to-buy-tickets-lineup/",
+        "caption": "nypost.com"
+      },
+      {
+        "type": "quote",
         "url": "https://www.atlasobscura.com/places/knockdown-center",
         "caption": "Atlas Obscura"
       }
@@ -75,7 +84,23 @@
     "address": "Highland Park, Queens",
     "year": 1858,
     "source_url": "https://en.wikipedia.org/wiki/Ridgewood_Reservoir",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.nycgovparks.org/parks/highland-park/highlights/19651",
+        "caption": "NYC Parks"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.untappedcities.com/tour-the-abandoned-ridgewood-reservoir/",
+        "caption": "Untapped Cities"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.atlasobscura.com/places/ridgewood-reservoir",
+        "caption": "Atlas Obscura"
+      }
+    ]
   },
   {
     "id": "ridgewood-grove-arena",
@@ -147,7 +172,13 @@
     "address": "657 Fairview Ave, Ridgewood, Queens",
     "year": 1924,
     "source_url": "https://qns.com/2025/04/a-ridgewood-social-hall-built-by-immigrants-our-neighborhood-the-way-it-was/",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.atlasobscura.com/places/gottscheer-hall",
+        "caption": "Atlas Obscura"
+      }
+    ]
   },
   {
     "id": "ridgewood-p-orridge-pandrogeny",
@@ -255,7 +286,13 @@
     "address": "1820 Flushing Ave, Ridgewood, Queens",
     "year": 1975,
     "source_url": "https://en.wikipedia.org/wiki/Vander_Ende-Onderdonk_House",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://qns.com/2026/06/onderdonk-house-ridgewood-restoration/",
+        "caption": "QNS"
+      }
+    ]
   },
   {
     "id": "ridgewood-linden-hill-cemetery",
@@ -387,7 +424,13 @@
     "address": "Knickerbocker Ave & Suydam St, Brooklyn",
     "year": 1989,
     "source_url": "https://en.wikipedia.org/wiki/Maria_Hernandez_Park",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.nycgovparks.org/parks/maria-hernandez-park",
+        "caption": "NYC Parks"
+      }
+    ]
   },
   {
     "id": "bushwick-ulmer-brewery",
@@ -639,6 +682,12 @@
     "address": "52-19 Flushing Ave, Brooklyn/Queens border",
     "year": 2014,
     "source_url": "https://en.wikipedia.org/wiki/Knockdown_Center",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.atlasobscura.com/places/knockdown-center",
+        "caption": "Atlas Obscura"
+      }
+    ]
   }
 ]

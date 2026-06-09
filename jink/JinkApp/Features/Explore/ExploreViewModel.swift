@@ -10,6 +10,14 @@ private extension Double {
     }
 }
 
+struct BuildingHint: Identifiable {
+    let id: String  // bin
+    let name: String
+    let style: String?
+    let lat: Double?
+    let lng: Double?
+}
+
 @Observable
 @MainActor
 final class ExploreViewModel {
@@ -20,6 +28,15 @@ final class ExploreViewModel {
     var isLoading = false
     var userAestheticVector: [String: Double] = [:]
     var loadCenter: CLLocationCoordinate2D?
+
+    // Search cancellation
+    private var currentSearchTask: Task<Void, Never>?
+    private var currentSuggestionTask: Task<Void, Never>?
+    private var currentToken: UUID = UUID()
+
+    // Client-side name index for instant suggestions
+    private var hintIndex: [BuildingHint] = []
+    private var hintIndexLoaded = false
 
     // Lore layer
     var loreItems: [LoreItem] = []
@@ -77,8 +94,8 @@ final class ExploreViewModel {
             let params: [String: AnyJSON] = [
                 "lat": .double(coordinate.latitude),
                 "lng": .double(coordinate.longitude),
-                "radius_km": .double(2.0),
-                "max_results": .integer(150)
+                "radius_km": .double(2.5),
+                "max_results": .integer(400)
             ]
             
             struct BuildingRow: Decodable {
@@ -213,20 +230,119 @@ final class ExploreViewModel {
         return pow(score, 0.25)
     }
 
-    // MARK: - Quick Search (suggestions dropdown, name-only, no Gemini)
+    // MARK: - Hint index (loaded once on first focus for instant suggestions)
 
-    func quickSearch(query: String) async {
-        guard query.count >= 2 else { searchSuggestions = []; return }
-        let pattern = "%\(query)%"
-        guard let results: [Building] = try? await SupabaseService.shared.buildingsClient!
+    func loadHintIndex() async {
+        guard !hintIndexLoaded else { return }
+        hintIndexLoaded = true
+        struct HintRow: Decodable {
+            let bin: String?
+            let building_name: String?
+            let style_family: String?
+            let geocoded_lat: String?
+            let geocoded_lng: String?
+        }
+        guard let rows: [HintRow] = try? await SupabaseService.shared.buildingsClient
             .from("buildings_full_merge_scanning")
-            .select("bin, building_name, address, geocoded_lat, geocoded_lng, primary_aesthetic, style")
-            .or("building_name.ilike.\(pattern),address.ilike.\(pattern),architect.ilike.\(pattern),style.ilike.\(pattern),colloquial_names_text.ilike.\(pattern)")
+            .select("bin, building_name, style_family, geocoded_lat, geocoded_lng")
             .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-            .limit(6)
+            .not("building_name", operator: .is, value: AnyJSON.null)
+            .neq("building_name", value: "0")
+            .neq("building_name", value: "")
+            .limit(2000)
             .execute()
             .value else { return }
-        searchSuggestions = results.dedupedByLot()
+        hintIndex = rows.compactMap { row in
+            guard let bin = row.bin, let name = row.building_name, !name.isEmpty else { return nil }
+            return BuildingHint(
+                id: bin,
+                name: name,
+                style: row.style_family,
+                lat: row.geocoded_lat.flatMap(Double.init),
+                lng: row.geocoded_lng.flatMap(Double.init)
+            )
+        }
+        print("[ExploreViewModel] hint index loaded: \(hintIndex.count) entries")
+    }
+
+    // MARK: - Quick Search (instant client-side filter over hint index)
+
+    func quickSearch(query: String) {
+        currentSuggestionTask?.cancel()
+        guard query.count >= 2 else { searchSuggestions = []; return }
+
+        let q = query.lowercased()
+        currentSuggestionTask = Task {
+            guard !Task.isCancelled else { return }
+
+            // If the index isn't loaded yet, fall back to a single lightweight DB call
+            if hintIndex.isEmpty {
+                guard let results: [Building] = try? await SupabaseService.shared.buildingsClient
+                    .from("buildings_full_merge_scanning")
+                    .select("bin, building_name, address, geocoded_lat, geocoded_lng, primary_aesthetic, style")
+                    .ilike("building_name", value: "%\(query)%")
+                    .not("geocoded_lat", operator: .is, value: AnyJSON.null)
+                    .limit(6)
+                    .execute()
+                    .value else { return }
+                guard !Task.isCancelled else { return }
+                searchSuggestions = results.dedupedByLot()
+                return
+            }
+
+            // Client-side filter — no network, sub-frame latency
+            var seen = Set<String>()
+            var matches: [Building] = []
+            for hint in hintIndex {
+                guard hint.name.localizedCaseInsensitiveContains(q) else { continue }
+                let key = hint.id.replacingOccurrences(of: ".0", with: "")
+                guard seen.insert(key).inserted else { continue }
+                guard let lat = hint.lat, let lng = hint.lng else { continue }
+                matches.append(Building.placeholder(
+                    bin: hint.id, bbl: nil, name: hint.name, address: "",
+                    latitude: lat, longitude: lng,
+                    primaryAesthetic: nil, secondaryAesthetic: nil,
+                    storytelling: nil, style: hint.style, yearBuilt: nil,
+                    architect: nil, materials: nil, use: nil,
+                    landmark: nil, historicDistrict: nil, borough: nil,
+                    heroImageUrl: nil, aestheticProfile: nil
+                ))
+                if matches.count == 6 { break }
+            }
+            guard !Task.isCancelled else { return }
+            searchSuggestions = matches
+        }
+    }
+
+    // MARK: - Batch photo fetch for search result carousel
+
+    func batchFetchPhotos(bins: [String], userId: String) async -> [String: String] {
+        guard !bins.isEmpty else { return [:] }
+        let cleanBins = bins.map { $0.replacingOccurrences(of: ".0", with: "") }
+        struct ScanRow: Decodable {
+            let confirmedBin: String?
+            let userPhotoUrl: String?
+            enum CodingKeys: String, CodingKey {
+                case confirmedBin = "confirmed_bin"
+                case userPhotoUrl = "user_photo_url"
+            }
+        }
+        guard let rows: [ScanRow] = try? await SupabaseService.shared.buildingsClient
+            .from("scans")
+            .select("confirmed_bin, user_photo_url")
+            .eq("user_id", value: userId)
+            .in("confirmed_bin", values: cleanBins)
+            .not("user_photo_url", operator: .is, value: "null")
+            .order("created_at", ascending: false)
+            .limit(bins.count * 2)
+            .execute()
+            .value else { return [:] }
+        var result: [String: String] = [:]
+        for row in rows {
+            guard let bin = row.confirmedBin, let url = row.userPhotoUrl, !url.isEmpty else { continue }
+            if result[bin] == nil { result[bin] = url }
+        }
+        return result
     }
 
     // MARK: - Search
@@ -263,8 +379,14 @@ final class ExploreViewModel {
 
     func search(query: String, center: CLLocationCoordinate2D? = nil) async {
         guard !query.isEmpty else { return }
+
+        // Cancel any in-flight search — prevents stale results overwriting fresh ones
+        currentSearchTask?.cancel()
+        let token = UUID()
+        currentToken = token
+
         isLoading = true
-        defer { isLoading = false }
+        defer { if currentToken == token { isLoading = false } }
         poiOnlyItems = []
 
         let searchCenter = center ?? loadCenter ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
@@ -295,7 +417,7 @@ final class ExploreViewModel {
                 .or("building_name.ilike.\(pName),address.ilike.\(pName),colloquial_names_text.ilike.\(pName)")
                 .not("geocoded_lat", operator: .is, value: AnyJSON.null)
                 .limit(20).execute().value) ?? []
-            if fast.count >= 3 {
+            if fast.count >= 3, currentToken == token {
                 let deduped = fast.dedupedByLot()
                 buildings = deduped
                 searchResults = Array(deduped.prefix(20))
@@ -553,6 +675,9 @@ final class ExploreViewModel {
                 let d2 = b2.latitude.map { mapCenter.distance(from: CLLocation(latitude: $0, longitude: b2.longitude ?? 0)) } ?? Double.infinity
                 return d1 < d2
             }
+
+        // Discard results if a newer search has already started
+        guard currentToken == token else { return }
 
         buildings = results
         for b in results { BuildingCacheService.shared.prime(b) }

@@ -62,7 +62,9 @@ enum GrokService {
     the supplied context or a verified web source. Do not soften historical facts about \
     ethnic communities, immigration, crime, or controversial events — state documented \
     history directly. Always finish your final sentence cleanly; never trail off. \
-    Plain prose only — no markdown, no bold, no asterisks, no headers, no bullets, no lists.
+    Use **bold** for proper nouns (building names, people, organisations) and _italic_ for \
+    architectural terms, styles, and foreign words. No headers, no bullets, no lists — \
+    flowing paragraphs only.
 
     Coverage rule: the supplied LPC or landmark record often describes only one historic \
     portion of a parcel. Many addresses carry later additions, annexes, or expansions by \
@@ -167,8 +169,9 @@ enum GrokService {
             them. Use FULL names on first mention — write "Philip Johnson and John Burgee", not "Johnson and \
             Burgee" or "Johnson/Burgee". Subsequent mentions in the same paragraph can shorten. Lead with the \
             most striking documented fact. Do not invent — every concrete claim must be grounded in the context \
-            or a verified source. Plain prose only — no markdown, no bold, no asterisks, no headers, no bullets, \
-            no lists.
+            or a verified source. Use **bold** for proper nouns (building names, people, organisations) \
+            and _italic_ for architectural terms, styles, and foreign words. No headers, no bullets, \
+            no lists — flowing paragraphs only.
 
             After the narrative, on a NEW line by itself, emit exactly the token \
             SOURCES: followed by up to 3 source URLs you actually used during search. \

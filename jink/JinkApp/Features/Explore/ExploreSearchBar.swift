@@ -7,6 +7,7 @@ struct ExploreSearchBar: View {
     var onFocus: (() -> Void)? = nil
     @State private var localText: String = ""
     @State private var placeholderIndex: Int = 0
+    @State private var rotationTask: Task<Void, Never>? = nil
     @FocusState private var isFocused: Bool
 
     // Rotating placeholder hints — suggest the semantic search differentiator.
@@ -66,6 +67,10 @@ struct ExploreSearchBar: View {
             localText = searchText
             startPlaceholderRotation()
         }
+        .onDisappear {
+            rotationTask?.cancel()
+            rotationTask = nil
+        }
         .onChange(of: searchText) { _, newValue in
             if localText != newValue { localText = newValue }
         }
@@ -85,9 +90,11 @@ struct ExploreSearchBar: View {
     }
 
     private func startPlaceholderRotation() {
-        Task { @MainActor in
+        rotationTask?.cancel()
+        rotationTask = Task { @MainActor in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 3_500_000_000)
+                guard !Task.isCancelled else { return }
                 if isFocused || !localText.isEmpty { continue }
                 placeholderIndex += 1
             }

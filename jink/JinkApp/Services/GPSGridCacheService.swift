@@ -13,7 +13,47 @@ final class GPSGridCacheService {
     private var cacheCenter: CLLocationCoordinate2D?
     private var lastRefresh: Date?
 
+    // Disk persistence — last-seen constellation survives a hard close so the
+    // map paints instantly on reopen instead of blank-then-pop. In-memory cache
+    // is the source of truth; disk is a best-effort mirror, debounced on write.
+    private static let persistFilename = "gps_grid_cache.json"
+    private static let maxPersistedBuildings = 2000
+    private var persistTask: Task<Void, Never>?
+
+    private static var persistURL: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
+            .first?.appendingPathComponent(persistFilename)
+    }
+
     private init() {}
+
+    /// Populate the in-memory cache from the last persisted snapshot. Call once
+    /// at app launch (before MapView's .task) so `allBuildings` is non-empty on
+    /// cold start. Best-effort — a missing or corrupt file is silently ignored.
+    func loadFromDisk() {
+        guard cache.isEmpty, let url = Self.persistURL,
+              let data = try? Data(contentsOf: url),
+              let buildings = try? JSONDecoder().decode([Building].self, from: data)
+        else { return }
+        for b in buildings {
+            let binStr = b.bin.replacingOccurrences(of: ".0", with: "")
+            cache[binStr] = b
+        }
+        print("[GPSGridCacheService] Loaded \(cache.count) buildings from disk")
+    }
+
+    /// Debounced write of the current cache to disk. Coalesces bursts of
+    /// `mergeBuildings` calls into a single off-main write.
+    private func schedulePersist() {
+        persistTask?.cancel()
+        let snapshot = Array(cache.values).suffix(Self.maxPersistedBuildings)
+        persistTask = Task.detached(priority: .background) {
+            try? await Task.sleep(nanoseconds: 1_500_000_000) // 1.5s debounce
+            guard !Task.isCancelled, let url = Self.persistURL else { return }
+            guard let data = try? JSONEncoder().encode(Array(snapshot)) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
+    }
 
     func initialize(lat: Double, lng: Double) async {
         guard shouldRefresh(lat: lat, lng: lng) else { return }
@@ -122,5 +162,6 @@ final class GPSGridCacheService {
             let binStr = building.bin.replacingOccurrences(of: ".0", with: "")
             cache[binStr] = building
         }
+        schedulePersist()
     }
 }

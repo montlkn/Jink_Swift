@@ -110,7 +110,7 @@ async def enrich_one(c: httpx.AsyncClient, entry: dict, audit_lines: list[str]) 
             entry["lat"], entry["lng"] = new_coords
             print(f"  geocode drift: {drift:.0f}m → updated")
 
-    # 2) Search for extras
+    # 2) Search for extras — throttle ~3s between queries to avoid Brave 429.
     queries = [
         title,
         f"{title} {entry.get('year','')} {entry.get('address','').split(',')[0]}".strip(),
@@ -118,11 +118,14 @@ async def enrich_one(c: httpx.AsyncClient, entry: dict, audit_lines: list[str]) 
     seen = {primary} if primary else set()
     extras: list[str] = []
     for q in queries:
+        await asyncio.sleep(3.0)  # throttle search engines
         try:
-            urls = await search_web(c, q, n=12)
+            urls = await search_web(c, q, n=15)
         except Exception as e:
             print(f"  search err: {e}")
             urls = []
+        if not urls:
+            print(f"  (engines empty for: {q[:60]})")
         for u in urls:
             if u in seen or u == primary:
                 continue

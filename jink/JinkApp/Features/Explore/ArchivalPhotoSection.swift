@@ -4,13 +4,15 @@ import SwiftUI
 
 private struct ArchiveImage: Identifiable {
     let id: String   // IO ID
-    let url: URL
+    let url: URL      // thumbnail for strip
+    let fullURL: URL  // full-res for viewer
 }
 
 private struct ArchiveListResponse: Decodable {
     struct Item: Decodable {
         let io_id: String
         let url: String
+        let full_url: String?
     }
     let count: Int?
     let images: [Item]?
@@ -37,6 +39,25 @@ struct ArchivalPhotoSection: View {
 
     /// Down-sample on the server (evenly spaced along browse order) so blocks with many angles stay usable.
     private static let listLimit = 16
+
+    private var archivesWebURL: URL? {
+        let base = "https://nycrecords.access.preservica.com"
+        if resolvedExtent == "search" {
+            let name = building.name.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 } ?? building.displayName
+            guard let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return nil }
+            return URL(string: "\(base)/?s=\(encoded)")
+        } else {
+            let bbl = (building.bbl ?? "").replacingOccurrences(of: ".0", with: "").trimmingCharacters(in: .whitespaces)
+            guard bbl.count >= 1, let boroughId = Int(String(bbl.prefix(1))) else { return nil }
+            let collections = [1: "SO_975f712b-36ad-47b7-9cbe-cc3903b25a28",
+                               2: "SO_9e4eb57a-ad8d-4a1d-aab2-ad185f3bc776",
+                               3: "SO_08e7300c-3bed-42a9-b36b-67a82c6de64d",
+                               4: "SO_b14bdf88-6623-45ab-b049-59cbfee063af",
+                               5: "SO_34a3ebbc-4c5e-4bb5-abd9-1e1df85bcfdf"]
+            guard let col = collections[boroughId] else { return nil }
+            return URL(string: "\(base)/uncategorized/\(col)/")
+        }
+    }
 
     private var proxyBase: String {
         #if targetEnvironment(simulator)
@@ -92,10 +113,19 @@ struct ArchivalPhotoSection: View {
                     .padding(.vertical, 2)
                 }
 
-                Text(resolvedExtent == "search" ? "Source: NYC Municipal Archives (name search)" : "Source: NYC Municipal Archives, 1939–1941")
-                    .font(.appMonoCaption)
-                    .foregroundStyle(.tertiary)
-                    .textCase(.uppercase)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(resolvedExtent == "search" ? "Source: NYC Municipal Archives (name search)" : "Source: NYC Municipal Archives, 1939–1941")
+                        .font(.appMonoCaption)
+                        .foregroundStyle(.tertiary)
+                        .textCase(.uppercase)
+
+                    if let url = archivesWebURL {
+                        Link("View all →", destination: url)
+                            .font(.appMonoCaption)
+                            .foregroundStyle(.secondary)
+                            .textCase(.uppercase)
+                    }
+                }
 
                 if let extra = moreFramesAvailable, extra > 0 {
                     Text("Showing a sample of \(images.count) frames; \(extra) more exist for this lot in the archives.")
@@ -107,19 +137,28 @@ struct ArchivalPhotoSection: View {
         }
         .task { await loadImages() }
         .fullScreenCover(item: $selectedImage) { img in
-            ArchivalPhotoViewer(url: img.url)
+            ArchivalPhotoViewer(url: img.fullURL)
         }
     }
 
     private func loadImages() async {
         let lim = Self.listLimit
 
-        // Step 1: Try name-based search if building has a usable name
-        let searchName = building.name.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }
+        // Step 1: Try name-based search if building has a usable name.
+        // Use displayName as fallback (strips "Court Name:" prefix etc.) but
+        // skip if it's just the address — an address search gives wrong results.
+        let rawName = building.name.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }
+        let searchName: String? = rawName ?? {
+            let dn = building.displayName
+            let addr = building.address ?? ""
+            return (dn == addr || dn == "Unknown Address") ? nil : dn
+        }()
         if let name = searchName,
-           let borough = building.bbl.flatMap({ $0.isEmpty ? nil : String($0.prefix(1)) }),
-           let searchUrl = URL(string: "\(proxyBase)/search?term=\(name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? name)&borough=\(borough)&limit=\(lim)") {
-            if let (data, resp) = try? await URLSession.shared.data(from: searchUrl),
+           let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let searchUrl = URL(string: "\(proxyBase)/search?term=\(encoded)&limit=\(lim)") {
+            var req = URLRequest(url: searchUrl, cachePolicy: .reloadIgnoringLocalCacheData)
+            req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
                let http = resp as? HTTPURLResponse, http.statusCode == 200,
                let parsed = try? JSONDecoder().decode(ArchiveListResponse.self, from: data),
                let imgs = parsed.images, !imgs.isEmpty {
@@ -176,7 +215,8 @@ struct ArchivalPhotoSection: View {
     private static func mapArchiveItems(_ items: [ArchiveListResponse.Item]) -> [ArchiveImage] {
         items.compactMap { item -> ArchiveImage? in
             guard let url = URL(string: item.url) else { return nil }
-            return ArchiveImage(id: item.io_id, url: url)
+            let fullURL = item.full_url.flatMap(URL.init) ?? url
+            return ArchiveImage(id: item.io_id, url: url, fullURL: fullURL)
         }
     }
 
@@ -205,6 +245,7 @@ struct ArchivalPhotoViewer: View {
                         image
                             .resizable()
                             .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .scaleEffect(scale)
                             .offset(offset)
                             .gesture(
@@ -223,6 +264,7 @@ struct ArchivalPhotoViewer: View {
                         ProgressView().tint(.white)
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

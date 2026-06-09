@@ -172,6 +172,7 @@ struct WalkNavView: View {
     private func completeWalk() async {
         guard let userId = appState.currentUser?.id.uuidString else { return }
         await vm.completeWalk(userId: userId, appState: appState)
+        appState.activeMood = nil
     }
 
     // MARK: - XP Map Section

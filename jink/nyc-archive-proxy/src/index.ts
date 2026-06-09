@@ -60,33 +60,37 @@ async function handleSearch(url: URL, request: Request): Promise<Response> {
   if (!term || term.trim().length < 2) {
     return new Response("Missing or too-short `term` parameter", { status: 400 });
   }
-  const boroughId = Math.max(1, Math.min(5, parseInt(url.searchParams.get("borough") || "1", 10)));
-  const BOROUGH_COLLECTIONS: { [key: number]: string } = {
-    1: "SO_975f712b-36ad-47b7-9cbe-cc3903b25a28",
-    2: "SO_9e4eb57a-ad8d-4a1d-aab2-ad185f3bc776",
-    3: "SO_08e7300c-3bed-42a9-b36b-67a82c6de64d",
-    4: "SO_b14bdf88-6623-45ab-b049-59cbfee063af",
-    5: "SO_34a3ebbc-4c5e-4bb5-abd9-1e1df85bcfdf"
-  };
-  const collectionId = BOROUGH_COLLECTIONS[boroughId];
   const listLimit = parseListLimit(url);
   const baseUrl = new URL(request.url).origin;
+  const budget: FetchBudget = { remaining: 10, cache: new Map() };
 
   try {
-    // Preservica full-text search within the borough collection
-    const searchUrl = `${PRESERVICA_ORIGIN}/search?term=${encodeURIComponent(term)}&collection=${collectionId}&pg=1`;
-    const html = await fetchPreservicaHtml(searchUrl, { remaining: 10, cache: new Map() });
+    // Use /?s= which returns individual IO_ photo items (not collection SO_ folders)
+    const firstPageUrl = `${PRESERVICA_ORIGIN}/?s=${encodeURIComponent(term)}&pg=1`;
+    const firstHtml = await fetchPreservicaHtml(firstPageUrl, budget);
+    const totalPages = parseTotalPages(firstHtml);
 
-    // Extract IO IDs from search result items (no Block/Lot filtering — take all matches)
     const ioIds: string[] = [];
     const seen = new Set<string>();
-    const parts = html.split(/<div class="one_sixth[^"]* result-item/);
-    for (const chunk of parts) {
-      const ioM = chunk.match(/\/download\/thumbnail\/(IO_[a-f0-9-]+)/);
-      if (ioM) {
-        const id = ioM[1];
-        if (!seen.has(id)) { seen.add(id); ioIds.push(id); }
+
+    const extractIoIds = (html: string) => {
+      const parts = html.split(/<div class="one_sixth[^"]* result-item/);
+      for (const chunk of parts) {
+        const ioM = chunk.match(/\/download\/thumbnail\/(IO_[a-f0-9-]+)/);
+        if (ioM) {
+          const id = ioM[1];
+          if (!seen.has(id)) { seen.add(id); ioIds.push(id); }
+        }
       }
+    };
+
+    extractIoIds(firstHtml);
+
+    // Fetch additional pages until we have enough or hit budget
+    for (let pg = 2; pg <= totalPages && ioIds.length < listLimit && budget.remaining > 0; pg++) {
+      const pageUrl = `${PRESERVICA_ORIGIN}/?s=${encodeURIComponent(term)}&pg=${pg}`;
+      const html = await fetchPreservicaHtml(pageUrl, budget);
+      extractIoIds(html);
     }
 
     if (ioIds.length === 0) {
@@ -97,7 +101,11 @@ async function handleSearch(url: URL, request: Request): Promise<Response> {
     }
 
     const { selected, totalFound } = selectLimitedIoIds(ioIds, listLimit);
-    const images = selected.map((io) => ({ io_id: io, url: `${baseUrl}/image?io=${io}` }));
+    const images = selected.map((io) => ({
+      io_id: io,
+      url: `${baseUrl}/image?io=${io}`,
+      full_url: `${baseUrl}/image?io=${io}&size=full`
+    }));
     return new Response(
       JSON.stringify({ count: images.length, total_found: totalFound, capped: totalFound > images.length ? true : undefined, images, extent: "search", term }),
       { headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=3600" } }
@@ -120,7 +128,7 @@ export default {
     }
 
     if (url.pathname === "/image") {
-      return proxyImage(url);
+      return proxyImage(url, false);
     }
 
     if (url.pathname === "/search") {
@@ -297,7 +305,8 @@ export default {
         const baseUrl = new URL(request.url).origin;
         const images = selected.map((io) => ({
           io_id: io,
-          url: `${baseUrl}/image?io=${io}`
+          url: `${baseUrl}/image?io=${io}`,
+          full_url: `${baseUrl}/image?io=${io}&size=full`
         }));
         return new Response(
           JSON.stringify({
@@ -546,16 +555,19 @@ async function collectIoIdsForBlockLot(
   return ordered;
 }
 
-async function proxyImage(url: URL): Promise<Response> {
+async function proxyImage(url: URL, _unused: boolean): Promise<Response> {
   const io = url.searchParams.get("io");
   if (!io || !io.startsWith("IO_")) {
     return new Response("Missing or invalid `io` parameter", { status: 400 });
   }
-  return proxyImageById(io);
+  const fullRes = url.searchParams.get("size") === "full";
+  return proxyImageById(io, fullRes);
 }
 
-async function proxyImageById(ioId: string): Promise<Response> {
-  const imageUrl = `${PRESERVICA_ORIGIN}/download/thumbnail/${ioId}?fallback-thumbnail=1`;
+async function proxyImageById(ioId: string, fullRes = false): Promise<Response> {
+  const imageUrl = fullRes
+    ? `${PRESERVICA_ORIGIN}/download/file/${ioId}`
+    : `${PRESERVICA_ORIGIN}/download/thumbnail/${ioId}?fallback-thumbnail=1`;
   const imageResp = await fetch(imageUrl, {
     headers: {
       Referer: `${PRESERVICA_ORIGIN}/`,

@@ -1,7 +1,5 @@
 import SwiftUI
 import MapKit
-import Supabase
-import Auth
 
 // MARK: - Grok Live Panel
 
@@ -68,7 +66,12 @@ struct GrokLivePanel: View {
 struct ExploreSearchResultsView: View {
     let buildings: [Building]
     let vm: ExploreViewModel
-    @Binding var region: MKCoordinateRegion
+    /// Pre-fetched user photos keyed by clean BIN — avoids N+1 Supabase queries.
+    var photosByBin: [String: String] = [:]
+    /// Move the map camera (and the parent's region mirror) to this coordinate.
+    /// Replaces a raw region binding — the Map is now camera-driven, so writing
+    /// region alone no longer moves it.
+    let onRecenter: (CLLocationCoordinate2D) -> Void
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -77,20 +80,15 @@ struct ExploreSearchResultsView: View {
                 if buildings.isEmpty && !vm.poiOnlyItems.isEmpty {
                     ForEach(vm.poiOnlyItems, id: \.self) { item in
                         POIResultCard(item: item) {
-                            withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
-                                region.center = item.placemark.coordinate
-                                region.span = MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
-                            }
+                            onRecenter(item.placemark.coordinate)
                         }
                     }
                 } else {
                     ForEach(buildings) { building in
-                        SearchResultCard(building: building, vm: vm) {
+                        let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
+                        SearchResultCard(building: building, vm: vm, userPhotoUrl: photosByBin[cleanBin]) {
                             if let lat = building.latitude, let lng = building.longitude {
-                                withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
-                                    region.center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-                                    region.span = MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
-                                }
+                                onRecenter(CLLocationCoordinate2D(latitude: lat, longitude: lng))
                                 vm.selectedBuilding = building
                             }
                         }
@@ -155,10 +153,9 @@ struct POIResultCard: View {
 struct SearchResultCard: View {
     let building: Building
     let vm: ExploreViewModel
+    /// Pre-fetched from batch query — nil if user hasn't scanned this building.
+    let userPhotoUrl: String?
     let action: () -> Void
-
-    @Environment(AppState.self) private var appState
-    @State private var userPhotoUrl: String? = nil
 
     private var score: Double { vm.matchScore(for: building) }
     private var color: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
@@ -181,10 +178,6 @@ struct SearchResultCard: View {
                 }
                 .frame(width: 148, height: 88)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                .task(id: building.bin) {
-                    guard let userId = appState.currentUser?.id.uuidString else { return }
-                    userPhotoUrl = await fetchUserPhotoUrl(userId: userId, bin: building.bin)
-                }
 
                 VStack(alignment: .leading, spacing: 3) {
                     // POI: venue name is headline, building is context
@@ -236,25 +229,5 @@ struct SearchResultCard: View {
             .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
         }
         .buttonStyle(.plain)
-    }
-
-    private func fetchUserPhotoUrl(userId: String, bin: String) async -> String? {
-        struct ScanRow: Decodable {
-            let userPhotoUrl: String?
-            enum CodingKeys: String, CodingKey { case userPhotoUrl = "user_photo_url" }
-        }
-        let cleanBin = bin.replacingOccurrences(of: ".0", with: "")
-        let rows: [ScanRow]? = try? await SupabaseService.shared.buildingsClient
-            .from("scans")
-            .select("user_photo_url")
-            .eq("user_id", value: userId)
-            .eq("confirmed_bin", value: cleanBin)
-            .not("user_photo_url", operator: .is, value: "null")
-            .order("created_at", ascending: false)
-            .limit(1)
-            .execute()
-            .value
-        let url = rows?.first?.userPhotoUrl
-        return url?.contains("/scans/") == true ? nil : url
     }
 }

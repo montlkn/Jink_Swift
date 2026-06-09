@@ -67,6 +67,16 @@ struct MapView: View {
         center: CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840),
         span: MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)
     )
+    // The Map owns its camera; `region` mirrors it but is updated only at the
+    // END of a gesture (in onMapCameraChange .onEnd), never per-frame. Driving
+    // the Map directly from `region` state created a per-frame feedback loop
+    // (camera move → write region → body re-eval → rebuild every annotation),
+    // which made pan janky regardless of annotation count. Programmatic moves
+    // (search recenter, tap-to-zoom) write `cameraPosition` and `region` together.
+    @State private var cameraPosition: MapCameraPosition = .region(MKCoordinateRegion(
+        center: CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840),
+        span: MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)
+    ))
     @State private var lastLoadCenter: CLLocationCoordinate2D? = nil
     @State private var showSearchHere = false
     @State private var searchText = ""
@@ -78,6 +88,9 @@ struct MapView: View {
     /// a slower fetch from the prior viewport can't overwrite fresh data —
     /// the bug where a brownish dot cluster "refused to leave" Sunnyside.
     @State private var communityPostsTask: Task<Void, Never>? = nil
+    // In-flight base-layer reload (nearby_buildings) triggered by panning. Held
+    // so a slow fetch from a stale viewport can be cancelled before it lands.
+    @State private var baseLoadTask: Task<Void, Never>? = nil
     @State private var selectedPost: CommunityPost? = nil
     @State private var showBuildings = true
     @State private var showCommunityPosts = false  // off by default — opt-in at block zoom
@@ -87,9 +100,10 @@ struct MapView: View {
     @State private var selectedRAEvent: RAEvent? = nil
     @State private var loreMapItems: [LoreMapItem] = []
     @State private var loreClusterDebounceTask: Task<Void, Never>? = nil
-    @State private var searchDebounceTask: Task<Void, Never>? = nil
     @State private var clusterDebounceTask: Task<Void, Never>? = nil
     @State private var searchWarmedUp = false
+    @State private var photosByBin: [String: String] = [:]
+    @State private var photoFetchTask: Task<Void, Never>? = nil
     @State private var droppedPin: CLLocationCoordinate2D? = nil
     @State private var showPinAskMore = false
     @State private var droppedPinNearby: [String] = []
@@ -103,6 +117,8 @@ struct MapView: View {
     @State private var showKitNudgeSheet = false
     @State private var showQuiz = false
     @State private var pendingJinkMood: JinkMood? = nil
+    @State private var activeTooltip: String? = nil
+    @State private var tooltipTask: Task<Void, Never>? = nil
 
     // Kit canon state — picks (top jink_score) and ghosts (tourist-fame).
     // BINs are the lookup key. The three-tier visual treatment in
@@ -259,13 +275,10 @@ struct MapView: View {
         case .cluster(let n, _, let d):
             ClusterPin(count: n, dominantAesthetic: d)
                 .onTapGesture {
-                    withAnimation {
-                        region.center = item.coordinate
-                        region.span = MKCoordinateSpan(
-                            latitudeDelta: region.span.latitudeDelta * 0.4,
-                            longitudeDelta: region.span.longitudeDelta * 0.4
-                        )
-                    }
+                    recenter(to: item.coordinate, span: MKCoordinateSpan(
+                        latitudeDelta: region.span.latitudeDelta * 0.4,
+                        longitudeDelta: region.span.longitudeDelta * 0.4
+                    ))
                 }
         }
     }
@@ -320,13 +333,10 @@ struct MapView: View {
         case .cluster(let n, _, let dominant):
             LoreClusterPin(count: n, dominantCategory: dominant)
                 .onTapGesture {
-                    withAnimation {
-                        region.center = item.coordinate
-                        region.span = MKCoordinateSpan(
-                            latitudeDelta: region.span.latitudeDelta * 0.4,
-                            longitudeDelta: region.span.longitudeDelta * 0.4
-                        )
-                    }
+                    recenter(to: item.coordinate, span: MKCoordinateSpan(
+                        latitudeDelta: region.span.latitudeDelta * 0.4,
+                        longitudeDelta: region.span.longitudeDelta * 0.4
+                    ))
                 }
         }
     }
@@ -436,14 +446,28 @@ struct MapView: View {
             .navigationBarHidden(true)
             .task {
                 let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
-                withAnimation { region.center = coord }
+                recenter(to: coord)
                 lastLoadCenter = coord
                 let userId = appState.currentUser?.id.uuidString
-                await vm.load(near: coord, userId: userId)
+
+                // Paint instantly from the disk-hydrated cache before any network
+                // round-trip, so a cold start shows the last-seen constellation
+                // rather than a blank map.
+                let cached = GPSGridCacheService.shared.allBuildings
+                if vm.buildings.isEmpty && !cached.isEmpty {
+                    vm.buildings = cached
+                    recomputeMapItems()
+                }
+
+                // Fetch the base layer + canon + user pins concurrently rather
+                // than as a five-deep await chain — first real paint lands as
+                // soon as the slowest of these settles, not their sum.
                 loadCommunityPosts()
-                await loadKitCanon()
-                await refreshSavedBins()
-                await refreshWishlist()
+                async let baseLoad: Void = vm.load(near: coord, userId: userId)
+                async let canonLoad: Void = loadKitCanon()
+                async let savedLoad: Void = refreshSavedBins()
+                async let wishlistLoad: Void = refreshWishlist()
+                _ = await (baseLoad, canonLoad, savedLoad, wishlistLoad)
                 recomputeMapItems()
                 // First-launch greeting from Kit. Locked copy.
                 if !kitHasGreeted {
@@ -454,10 +478,8 @@ struct MapView: View {
                 if let building = focusedBuilding {
                     vm.selectedBuilding = building
                     if let lat = building.latitude, let lng = building.longitude {
-                        withAnimation {
-                            region.center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-                            region.span = MKCoordinateSpan(latitudeDelta: 0.003, longitudeDelta: 0.003)
-                        }
+                        recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                                 span: MKCoordinateSpan(latitudeDelta: 0.003, longitudeDelta: 0.003))
                     }
                 }
                 if let query = initialQuery, !query.isEmpty {
@@ -465,10 +487,8 @@ struct MapView: View {
                     liveSearchText = query
                     await vm.search(query: query, center: region.center)
                     if let first = vm.searchResults.first, let lat = first.latitude, let lng = first.longitude {
-                        withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
-                            region.center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-                            region.span = MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
-                        }
+                        recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                                 span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
                     }
                 }
             }
@@ -509,6 +529,27 @@ struct MapView: View {
                 .zIndex(2)
                 .allowsHitTesting(false)
                 .transition(.opacity)
+            }
+
+            // Floating layer-toggle tooltip — sits above legend (zIndex 2) so it's never clipped
+            if let label = activeTooltip {
+                VStack {
+                    Spacer()
+                    HStack(alignment: .bottom) {
+                        TooltipBubble(label: label)
+                            .scaleEffect(1, anchor: .bottom)
+                            .animation(.spring(response: 0.35, dampingFraction: 0.6), value: activeTooltip)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, showLayersPanel ? (vm.showLoreEvents ? 274 : 230) : 170)
+                }
+                .zIndex(3)
+                .allowsHitTesting(false)
+                .transition(.asymmetric(
+                    insertion: .opacity.combined(with: .scale(scale: 0.8, anchor: .bottomLeading)),
+                    removal: .opacity
+                ))
             }
 
         }
@@ -556,8 +597,14 @@ struct MapView: View {
                         ?? kitGhostBuildings.first(where: { $0.bin == bin })
                     return b.map { building in { vm.selectedBuilding = building } }
                 },
+                onBubbleDismiss: {
+                    kitBubbleClearTask?.cancel()
+                    kitBubbleText = nil
+                    kitBubbleBin = nil
+                },
                 activeMood: appState.activeMood,
-                onClearMood: { appState.activeMood = nil }
+                onClearMood: { appState.activeMood = nil },
+                layerPanelOpen: showLayersPanel
             )
             .padding(.trailing, 8)
             .padding(.bottom, 30)
@@ -571,23 +618,27 @@ struct MapView: View {
 
     @ViewBuilder
     private var mapLayerView: some View {
-        Map(position: Binding(
-            get: { .region(region) },
-            set: { if let r = $0.region { region = r } }
-        )) {
+        Map(position: $cameraPosition) {
             mapAnnotations
         }
         .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
         .environment(\.colorScheme, .light)
         .ignoresSafeArea(.all, edges: .top)
         .onMapCameraChange { context in
-            region = context.region
-            updateSearchHereVisibility()
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            // Per-frame: only the cheap search-here pill visibility, computed
+            // straight from the live camera region. We deliberately do NOT
+            // write `region` state here — that feedback loop rebuilt every
+            // annotation each frame and was the real source of pan lag. Heavy
+            // state (region) syncs once at gesture end below.
+            updateSearchHereVisibility(liveCenter: context.region.center)
+            // NOTE: do NOT dismiss the keyboard here either — this fires on
+            // programmatic recenters too and was stealing search focus.
         }
         .onMapCameraChange(frequency: .onEnd) { context in
+            region = context.region
             loadCommunityPosts()
             Task { await loadKitCanon() }
+            reloadBaseLayerIfDrifted()
             if vm.showWikipedia || vm.showLoreEvents || vm.showPlaques || vm.showResidentAdvisor {
                 Task { await vm.loadLoreItems(near: context.region.center) }
             }
@@ -605,7 +656,18 @@ struct MapView: View {
         })
         .onChange(of: region.span.latitudeDelta) { _, _ in recomputeMapItems(); recomputeLoreMapItems() }
         .onChange(of: vm.buildings.count) { _, _ in recomputeMapItems() }
-        .onChange(of: vm.searchResults.count) { _, _ in recomputeMapItems() }
+        .onChange(of: vm.searchResults.count) { _, _ in
+            recomputeMapItems()
+            let bins = vm.searchResults.map(\.bin)
+            let userId = appState.currentUser?.id.uuidString
+            photoFetchTask?.cancel()
+            photoFetchTask = Task {
+                guard let uid = userId, !bins.isEmpty else { return }
+                let fetched = await vm.batchFetchPhotos(bins: bins, userId: uid)
+                guard !Task.isCancelled else { return }
+                photosByBin = fetched
+            }
+        }
         .onChange(of: vm.loreEvents.count) { _, _ in recomputeLoreMapItems() }
         .onChange(of: vm.activeLoreCategories) { _, _ in recomputeLoreMapItems() }
         // Mood toggles bypass the pan-distance debounce — picking a mood is
@@ -718,26 +780,23 @@ struct MapView: View {
                         vm.searchSuggestions = []
                         await vm.search(query: searchText, center: region.center)
                         if let first = vm.searchResults.first, let lat = first.latitude, let lng = first.longitude {
-                            withAnimation {
-                                region.center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-                                region.span = MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
-                            }
+                            recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                                     span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
                         }
                     }
                 }, onTextChange: { newValue in
                     liveSearchText = newValue
-                    searchDebounceTask?.cancel()
                     if newValue.isEmpty {
                         vm.searchSuggestions = []
                         vm.searchResults = []
+                        photosByBin = [:]
                         return
                     }
-                    searchDebounceTask = Task {
-                        try? await Task.sleep(nanoseconds: 200_000_000)
-                        guard !Task.isCancelled else { return }
-                        await vm.quickSearch(query: newValue)
-                    }
+                    // quickSearch is now synchronous client-side — fires immediately
+                    vm.quickSearch(query: newValue)
                 }, onFocus: {
+                    // Load hint index for instant suggestions; warm interpreter in background
+                    Task { await vm.loadHintIndex() }
                     guard !searchWarmedUp else { return }
                     searchWarmedUp = true
                     Task { await SearchQueryInterpreter.warmUp() }
@@ -762,10 +821,8 @@ struct MapView: View {
                             searchText = building.name ?? building.address ?? ""
                             vm.searchSuggestions = []
                             if let lat = building.latitude, let lng = building.longitude {
-                                withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
-                                    region.center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-                                    region.span = MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005)
-                                }
+                                recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                                         span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
                                 vm.selectedBuilding = building
                             }
                             Task { await vm.search(query: searchText, center: region.center) }
@@ -863,7 +920,9 @@ struct MapView: View {
 
         VStack(spacing: 8) {
             if hasResults {
-                ExploreSearchResultsView(buildings: vm.searchResults, vm: vm, region: $region)
+                ExploreSearchResultsView(buildings: vm.searchResults, vm: vm, photosByBin: photosByBin, onRecenter: { coord in
+                    recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
+                })
             }
 
             if hasResults && hasGrok {
@@ -922,7 +981,7 @@ struct MapView: View {
 
                 HStack(spacing: 10) {
                     let buildingsBg: AnyShapeStyle = showBuildings ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial)
-                    Button { showBuildings.toggle() } label: {
+                    Button { showBuildings.toggle(); showTooltip("Buildings") } label: {
                         Image(systemName: "building.2.fill")
                             .font(.appFootnoteBold)
                             .foregroundStyle(showBuildings ? .white : .secondary)
@@ -931,7 +990,7 @@ struct MapView: View {
                             .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
                     }
                     let postsBg: AnyShapeStyle = showCommunityPosts ? AnyShapeStyle(Color(hex: "#F5A623").opacity(0.18)) : AnyShapeStyle(.regularMaterial)
-                    Button { showCommunityPosts.toggle() } label: {
+                    Button { showCommunityPosts.toggle(); showTooltip("Community") } label: {
                         Image(systemName: "person.2.fill")
                             .font(.appFootnoteBold)
                             .foregroundStyle(showCommunityPosts ? Color(hex: "#F5A623") : .secondary)
@@ -944,6 +1003,7 @@ struct MapView: View {
                         vm.showWikipedia.toggle()
                         if vm.showWikipedia { Task { await vm.loadLoreItems(near: region.center) } }
                         else { vm.loreItems = [] }
+                        showTooltip("Wikipedia")
                     } label: {
                         Image(systemName: "globe")
                             .font(.appSubheadlineSemi)
@@ -957,6 +1017,7 @@ struct MapView: View {
                         vm.showLoreEvents.toggle()
                         if vm.showLoreEvents { Task { await vm.loadLoreItems(near: region.center) } }
                         else { vm.loreEvents = [] }
+                        showTooltip("Lore Events")
                     } label: {
                         Image(systemName: "flame.fill")
                             .font(.appSubheadlineSemi)
@@ -970,6 +1031,7 @@ struct MapView: View {
                         vm.showPlaques.toggle()
                         if vm.showPlaques { Task { await vm.loadLoreItems(near: region.center) } }
                         else { vm.plaques = [] }
+                        showTooltip("Plaques")
                     } label: {
                         Text("🪧")
                             .font(.system(size: 18))
@@ -983,6 +1045,7 @@ struct MapView: View {
                         vm.showResidentAdvisor.toggle()
                         if vm.showResidentAdvisor { Task { await vm.loadLoreItems(near: region.center) } }
                         else { vm.raEvents = [] }
+                        showTooltip("Music")
                     } label: {
                         Image(systemName: "headphones")
                             .font(.appSubheadlineSemi)
@@ -1041,7 +1104,7 @@ struct MapView: View {
                 // the layers button.
                 Button {
                     let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
-                    withAnimation { region.center = coord }
+                    recenter(to: coord)
                 } label: {
                     Image(systemName: "location.fill")
                         .font(.appSubheadlineSemi)
@@ -1055,6 +1118,18 @@ struct MapView: View {
             }
         }
         .padding(.horizontal, 16)
+    }
+
+    private func showTooltip(_ label: String) {
+        tooltipTask?.cancel()
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) { activeTooltip = label }
+        tooltipTask = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                withAnimation(.easeOut(duration: 0.15)) { activeTooltip = nil }
+            }
+        }
     }
 
     private func openSavedConversation(forBin bin: String) {
@@ -1143,15 +1218,10 @@ struct MapView: View {
             let extraWishlist = showWishlist
                 ? wishlistBuildings.filter { !injectedBins.contains(cleanBin($0.bin)) }
                 : []
-            let postWishlistBins = injectedBins.union(extraWishlist.map { cleanBin($0.bin) })
-            // Saved-conversation injection — buildings the user has a saved
-            // conversation about that fall outside the current 2km viewport
-            // fetch. Without this, dog-ears never appear at city zoom for
-            // anything except the local cluster around region.center.
-            let extraSavedConvo = savedConversationBuildings.filter {
-                !postWishlistBins.contains(cleanBin($0.bin))
-            }
-            let prefiltered = (source + extraPicks + extraGhosts + extraWishlist + extraSavedConvo)
+            // Saved-conversation injection — always included so dog-ear pins
+            // never flicker when the viewport shifts or the canon reloads.
+            // dedupComplexes (with savedBins in protectedBins) handles duplicates.
+            let prefiltered = (source + extraPicks + extraGhosts + extraWishlist + savedConversationBuildings)
                 .filter { $0.latitude != nil && $0.longitude != nil }
             let span = region.span
             // Pass picks in the order KitCanonService returned them
@@ -1211,9 +1281,51 @@ struct MapView: View {
         }
     }
 
-    private func updateSearchHereVisibility() {
+    /// Auto-reload the building base layer (nearby_buildings) when the map
+    /// center has drifted far enough from the last load. The canon layer already
+    /// refetches on pan; without this the 150–400 background buildings stayed
+    /// anchored to the launch location, leaving big empty swaths anywhere the
+    /// user panned. Debounced by distance and gated so it never clobbers an
+    /// active search or stacks overlapping fetches.
+    private func reloadBaseLayerIfDrifted() {
+        guard showBuildings, vm.searchResults.isEmpty, !vm.isLoading else { return }
+        let center = region.center
+        if let last = lastLoadCenter {
+            let dx = (center.latitude - last.latitude) * 111_000
+            let dy = (center.longitude - last.longitude) * 85_000
+            let distance = (dx * dx + dy * dy).squareRoot()
+            if distance < 600 { return }
+        }
+        lastLoadCenter = center
+        withAnimation { showSearchHere = false }
+        let userId = appState.currentUser?.id.uuidString
+        baseLoadTask?.cancel()
+        baseLoadTask = Task {
+            await vm.load(near: center, userId: userId)
+            guard !Task.isCancelled else { return }
+            recomputeMapItems()
+        }
+    }
+
+    /// Programmatically move the map. Updates both the camera (what the Map
+    /// actually renders) and `region` (the value the fetch/cull/zoom logic
+    /// reads), keeping them in sync. Use this for every non-gesture move —
+    /// search recenter, tap-to-zoom, focus building, GPS recenter.
+    private func recenter(to center: CLLocationCoordinate2D, span: MKCoordinateSpan? = nil, animated: Bool = true) {
+        let newSpan = span ?? region.span
+        let newRegion = MKCoordinateRegion(center: center, span: newSpan)
+        region = newRegion
+        if animated {
+            withAnimation(.easeInOut(duration: 0.4)) { cameraPosition = .region(newRegion) }
+        } else {
+            cameraPosition = .region(newRegion)
+        }
+    }
+
+    private func updateSearchHereVisibility(liveCenter: CLLocationCoordinate2D? = nil) {
         guard let last = lastLoadCenter else { return }
-        let current = CLLocation(latitude: region.center.latitude, longitude: region.center.longitude)
+        let centerCoord = liveCenter ?? region.center
+        let current = CLLocation(latitude: centerCoord.latitude, longitude: centerCoord.longitude)
         let loaded = CLLocation(latitude: last.latitude, longitude: last.longitude)
         let drifted = current.distance(from: loaded) > 300
         if drifted && !showSearchHere { withAnimation { showSearchHere = true } }
@@ -1314,7 +1426,7 @@ struct MapView: View {
         guard let result = await KitCanonService.shared.fetchCanon(
             near: (lat: center.latitude, lng: center.longitude),
             radiusMeters: radiusMeters,
-            limit: 200,
+            limit: 500,
             userVector: userVector
         ) else {
             // RPC failed. Keep prior picks rather than blanking the map; the
@@ -1336,6 +1448,28 @@ struct MapView: View {
         // Components live outside the animation — they're metadata, not
         // visual state, and animating a dictionary swap has no effect.
         kitScoreComponents = result.components
+
+        // Client-side re-rank: when a mood is active, re-elect picks from the
+        // full pool using merit/surprise/fame/use/aestheticProfile signals.
+        // The RPC already biased the pool via the blended archetype vector;
+        // this pass makes the visible pick-set respond to mood directly.
+        if let mood = appState.activeMood {
+            let reranked = MoodReranker.rerank(
+                allBuildings: result.buildings,
+                components: kitScoreComponents,
+                currentPickCount: kitPickBuildings.count,
+                mood: mood
+            )
+            withAnimation(.easeOut(duration: 0.25)) {
+                kitPicks = reranked.picks
+                kitPickBuildings = result.buildings.filter { reranked.picks.contains($0.bin) }
+                kitGhosts = result.ghosts.union(reranked.demoted)
+                kitGhostBuildings = result.buildings.filter {
+                    kitGhosts.contains($0.bin) && !reranked.picks.contains($0.bin)
+                }
+            }
+        }
+
         kitCanonCenter = center
         recomputeMapItems()
 
@@ -2189,6 +2323,40 @@ private struct DebugCanonHUD: View {
             .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
             .onTapGesture { hidden = true }
         }
+    }
+}
+
+// MARK: - Layer tooltip bubble
+
+private struct TooltipPointer: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.midX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+private struct TooltipBubble: View {
+    let label: String
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(label)
+                .font(.appMicroSemi)
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
+            TooltipPointer()
+                .fill(.ultraThinMaterial)
+                .frame(width: 10, height: 5)
+        }
+        .shadow(color: .black.opacity(0.14), radius: 5, x: 0, y: 2)
     }
 }
 #endif

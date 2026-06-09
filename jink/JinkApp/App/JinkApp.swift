@@ -20,6 +20,9 @@ struct JinkApp: App {
         //     }
         // }
         WalkViewModel.cleanUpOrphanedWalk()
+        // Hydrate the building cache from disk so the map paints the last-seen
+        // constellation instantly on cold start, before any network fetch.
+        GPSGridCacheService.shared.loadFromDisk()
         _appState = State(initialValue: AppState())
         // Warm up the buildings DB connection so first search isn't cold-started
         if SupabaseService.shared.configurationError == nil {

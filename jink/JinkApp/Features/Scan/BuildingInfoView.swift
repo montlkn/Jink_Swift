@@ -645,10 +645,15 @@ struct BuildingInfoView: View {
                 .redacted(reason: .placeholder)
             } else if let text = displayText {
                 let parts = NarrativeParser.split(text)
-                Text(parts.prose)
-                    .font(.appBody)
-                    .lineSpacing(6)
-                    .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(Array(narrativeParagraphs(parts.prose).enumerated()), id: \.offset) { _, para in
+                        Text(narrativeAttributed(para))
+                            .font(.appBody)
+                            .lineSpacing(6)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 if !parts.sources.isEmpty {
                     SourcesDisclosure(sources: parts.sources)
                 }

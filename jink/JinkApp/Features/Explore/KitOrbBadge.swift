@@ -15,11 +15,15 @@ struct KitOrbBadge: View {
     /// the bubble renders as a button (with a small affordance) so the user
     /// can act on Kit's suggestion. Nil = decorative bubble only.
     var onBubbleTap: (() -> Void)? = nil
+    /// Invoked when the user taps a non-actionable bubble (dismiss early).
+    var onBubbleDismiss: (() -> Void)? = nil
     /// Currently active mood, if any. Renders a small pill to the left of
     /// the orb showing the label with an × to clear. Nil = no pill.
     var activeMood: JinkMood? = nil
     /// Invoked when the user taps the × on the active-mood pill.
     var onClearMood: (() -> Void)? = nil
+    /// When true, shifts the bubble upward to avoid overlapping the layer panel.
+    var layerPanelOpen: Bool = false
 
     // ArchetypeOrb has an internal frame of (size + 80) for its outer glow
     // layers. When anchored to a corner, that buffer pushes the visible orb
@@ -28,22 +32,29 @@ struct KitOrbBadge: View {
     // some glow bleed.
     private let orbSize: CGFloat = 56
 
+    @State private var revealedText: String = ""
+    @State private var revealTask: Task<Void, Never>? = nil
+
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            // Bubble floats above + to the left of the orb. Anchored so the
-            // bubble grows up-and-left without shifting the orb position.
-            if let text = bubbleText, !text.isEmpty {
+            // Bubble floats above + to the left of the orb. Shifts higher
+            // when the layer panel is open to avoid overlapping the toggles.
+            if let _ = bubbleText, !revealedText.isEmpty {
                 Group {
                     if let tap = onBubbleTap {
                         Button(action: tap) {
-                            KitBubble(text: text, tappable: true)
+                            KitBubble(text: revealedText, tappable: true)
                         }
                         .buttonStyle(.plain)
                     } else {
-                        KitBubble(text: text, tappable: false)
+                        Button(action: { onBubbleDismiss?() }) {
+                            KitBubble(text: revealedText, tappable: false)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .offset(x: -16, y: -(orbSize + 18))
+                .offset(x: -16, y: -(orbSize + 18 + (layerPanelOpen ? 120 : 0)))
+                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: layerPanelOpen)
                 .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottomTrailing)))
             }
 
@@ -62,6 +73,24 @@ struct KitOrbBadge: View {
         }
         .animation(.easeOut(duration: 0.35), value: bubbleText)
         .animation(.easeOut(duration: 0.25), value: activeMood)
+        .onChange(of: bubbleText) { _, newVal in
+            revealTask?.cancel()
+            revealedText = ""
+            guard let full = newVal, !full.isEmpty else { return }
+            // Stream characters at ~28ms each, but cap total duration at ~1.5s
+            // so long lines don't drag. Minimum delay 18ms, max 28ms.
+            let charCount = full.count
+            let delayNs = charCount > 54
+                ? UInt64(max(18, 1500 / charCount) * 1_000_000)
+                : 28_000_000
+            revealTask = Task {
+                for char in full {
+                    guard !Task.isCancelled else { return }
+                    revealedText.append(char)
+                    try? await Task.sleep(nanoseconds: delayNs)
+                }
+            }
+        }
     }
 }
 
@@ -96,40 +125,99 @@ private struct MoodPill: View {
     }
 }
 
+// MARK: - Cloud Bubble Shape
+// Thought-bubble cloud built from overlapping perfect circles.
+//
+// KEY RULE: use a single uniform scale factor s = rect.width / 100.
+// Never use rect.height for circle radii — that squashes circles into
+// flat ovals whenever the view is wider than it is tall (which it always is).
+// The rect handed by SwiftUI must already be sized to the cloud's natural
+// aspect ratio (enforced in KitBubble below).
+//
+// Canvas: 100 units wide. Body bottom ≈ y 74. Nub bottom ≈ y 90.
+// Natural height = 100 * 0.90 = 90 units → pass height = width * 0.90 from KitBubble.
+
+private struct CloudBubbleShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        // Uniform scale — width-only so circles stay round
+        let s = rect.width / 100
+
+        var path = Path()
+
+        func circle(_ cx: CGFloat, _ cy: CGFloat, r: CGFloat) {
+            path.addEllipse(in: CGRect(
+                x: rect.minX + (cx - r) * s,
+                y: rect.minY + (cy - r) * s,
+                width: r * 2 * s,
+                height: r * 2 * s
+            ))
+        }
+
+        // Cloud body — 5 overlapping circles, compact and taller than wide
+        circle(50, 40, r: 28)   // large centre
+        circle(22, 46, r: 20)   // left lobe
+        circle(78, 46, r: 19)   // right lobe
+        circle(28, 26, r: 16)   // upper-left bump
+        circle(72, 28, r: 15)   // upper-right bump
+
+        // Thought nub — 3 diminishing circles trailing bottom-right
+        circle(70, 68, r: 7)
+        circle(77, 78, r: 5)
+        circle(82, 86, r: 3.5)
+
+        return path
+    }
+}
+
 // MARK: - Kit Bubble
-// Speech-bubble surface for Kit's editorial commentary. Appears ephemerally
-// above the orb. Hand-set kerning + serif italic gives a quieter, more
-// editorial register than a system tooltip.
+// Cloud-shaped surface for Kit's commentary.
+//
+// The shape frame is fixed to (cloudW × cloudW * 0.90) so SwiftUI always
+// hands CloudBubbleShape a rect with the right aspect ratio — preventing
+// the non-uniform scaling that squashes circles into ovals.
+// Text is overlaid at the top of that fixed frame.
 
 private struct KitBubble: View {
     let text: String
-    /// Renders a small chevron affordance + slightly stronger border so the
-    /// user reads the bubble as actionable.
     var tappable: Bool = false
 
+    private let cloudW: CGFloat = 170
+    // Natural height: body bottom at canvas y≈74, nub at y≈90 → 90% of width
+    private var cloudH: CGFloat { cloudW * 0.90 }
+
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(text)
-                .font(.appCallout.italic())
-                .foregroundStyle(.primary)
-                .multilineTextAlignment(.trailing)
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-            if tappable {
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+        ZStack(alignment: .top) {
+            // Fixed-size cloud shape — aspect ratio locked so circles stay round
+            CloudBubbleShape()
+                .fill(Color.white.opacity(0.93))
+                .overlay(
+                    CloudBubbleShape()
+                        .stroke(Color.black.opacity(tappable ? 0.14 : 0.09), lineWidth: 1)
+                )
+                .frame(width: cloudW, height: cloudH)
+
+            // Text sits in the upper ~75% of the cloud (above the nub zone)
+            HStack(alignment: .center, spacing: 8) {
+                Text(text)
+                    .font(.appCallout.italic())
+                    .foregroundStyle(Color(UIColor.label))
+                    .multilineTextAlignment(.trailing)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if tappable {
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color(UIColor.secondaryLabel))
+                }
             }
+            .frame(maxWidth: cloudW * 0.78, alignment: .trailing)
+            .padding(.horizontal, 14)
+            .padding(.top, 16)
+            // Limit text height to body zone so it doesn't run into the nub
+            .frame(maxHeight: cloudH * 0.72, alignment: .top)
         }
-        .frame(maxWidth: 220, alignment: .trailing)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.primary.opacity(tappable ? 0.18 : 0.08), lineWidth: tappable ? 0.75 : 0.5)
-        )
-        .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
+        .frame(width: cloudW, height: cloudH)
+        .shadow(color: .black.opacity(0.15), radius: 12, x: 0, y: 5)
     }
 }
 

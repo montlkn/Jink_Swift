@@ -208,11 +208,16 @@ struct BuildingDetailSheet: View {
                         .redacted(reason: .placeholder)
                     } else if let narrative = grokNarrative {
                         let parts = NarrativeParser.split(narrative)
-                        Text(parts.prose)
-                            .font(.appBody)
-                            .lineSpacing(4)
-                            .foregroundStyle(.primary.opacity(0.85))
-                            .fixedSize(horizontal: false, vertical: true)
+                        let paragraphs = narrativeParagraphs(parts.prose)
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, para in
+                                Text(narrativeAttributed(para))
+                                    .font(.appBody)
+                                    .lineSpacing(4)
+                                    .foregroundStyle(.primary.opacity(0.85))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                         if !parts.sources.isEmpty {
                             SourcesDisclosure(sources: parts.sources)
                         }

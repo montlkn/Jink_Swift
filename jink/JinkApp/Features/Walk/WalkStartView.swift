@@ -196,6 +196,11 @@ struct WalkStartView: View {
         }
         .toolbar(navigateToNav ? .hidden : .visible, for: .tabBar)
         .animation(.default, value: navigateToNav)
+        .onDisappear {
+            // Clear mood when the user dismisses without starting a jink.
+            // If a walk is active, WalkNavView.completeWalk() clears it instead.
+            if !vm.isWalkActive { appState.activeMood = nil }
+        }
     }
 
     private func loadProfile() {

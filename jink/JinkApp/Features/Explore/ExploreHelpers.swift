@@ -174,7 +174,10 @@ nonisolated func computeMapItems(
 ) -> MapItemsResult {
     // Cell size: aim for ~500m at city zoom, shrinks at block zoom so the
     // per-cell dominant rule effectively turns off at high zoom.
-    let cellSize = clusterZoomBucket(span.latitudeDelta) / 4.0
+    // ~350m cells at city zoom (was 500m) so more neighborhood headliners
+    // surface as the user pans — the felt sparseness came partly from a cell
+    // grid coarse enough to hide adjacent landmarks under one pill.
+    let cellSize = clusterZoomBucket(span.latitudeDelta) / 5.5
     guard cellSize > 0 else {
         return MapItemsResult(items: buildings.map { .single($0) }, demotedPickBins: [], labeledBins: [])
     }
@@ -199,6 +202,15 @@ nonisolated func computeMapItems(
     var items: [MapItem] = []
     var demoted: Set<String> = []
     var labeled: Set<String> = []
+
+    // At city zoom the default-landmark tier is background texture, not content
+    // — it's tappable only at block zoom. Cap defaults per cell so a pathologically
+    // dense cell can't emit hundreds of annotations; picks and ghosts are never
+    // capped. NOTE: the pan lag we chased was a per-frame render feedback loop
+    // (region state driving the Map), not raw annotation count — so this cap is
+    // generous and exists only to bound the extremes. ~350m cell × 14 reads as a
+    // full neighborhood without flooding.
+    let maxDefaultsPerCell = 40
 
     // Block-zoom label budget: run a finer ~80m grid and let at most N picks
     // (then demoted picks) carry a caption per cell. Ghosts and defaults
@@ -229,7 +241,19 @@ nonisolated func computeMapItems(
                 labeled.insert(b.bin)
             }
         }
-        for b in buildings { items.append(.single(b)) }
+        // Render picks + ghosts always; cap defaults per ~80m label cell so a
+        // wide fetch radius can't flood the tactical view with annotations.
+        let maxDefaultsPerLabelCell = 40
+        for group in labelCells.values {
+            for b in group where pickBins.contains(b.bin) || ghostBins.contains(b.bin) {
+                items.append(.single(b))
+            }
+            var budget = maxDefaultsPerLabelCell
+            for b in group where !pickBins.contains(b.bin) && !ghostBins.contains(b.bin) {
+                guard budget > 0 else { break }
+                items.append(.single(b)); budget -= 1
+            }
+        }
         return MapItemsResult(items: items, demotedPickBins: demoted, labeledBins: labeled)
     }
 
@@ -244,39 +268,45 @@ nonisolated func computeMapItems(
             .sorted { (pickRank[$0.bin] ?? .max) < (pickRank[$1.bin] ?? .max) }
 
         if !picksInCell.isEmpty {
-            // Up to TWO labeled picks per ~500m cell. Manhattan grid density
-            // means the 1-per-cell rule was hiding obvious headliners (Grand
-            // Central + Chrysler, Morgan Library + Empire State, etc.) under
-            // a single pill. Two labels reads as editorial density, not noise.
-            let headliners = picksInCell.prefix(2)
+            // Up to THREE labeled picks per ~350m cell. Manhattan grid density
+            // means a tighter cap was hiding obvious headliners (Grand Central
+            // + Chrysler, Morgan Library + Empire State, etc.) under a single
+            // pill. Three labels in the now-smaller cell reads as editorial
+            // density, not noise.
+            let headliners = picksInCell.prefix(3)
             for h in headliners { items.append(.single(h)) }
             // Remaining picks in the cell render as dots; mark them demoted.
-            for p in picksInCell.dropFirst(2) {
+            for p in picksInCell.dropFirst(3) {
                 items.append(.single(p))
                 demoted.insert(p.bin)
             }
-            // Ghosts and defaults in this cell still render — they're already
-            // dots, they don't compete with the pill visually. Skip nothing.
-            for b in group where !pickBins.contains(b.bin) {
+            // Ghosts always render; defaults are capped (background texture).
+            for b in group where ghostBins.contains(b.bin) {
                 items.append(.single(b))
+            }
+            var defaultBudget = maxDefaultsPerCell
+            for b in group where !pickBins.contains(b.bin) && !ghostBins.contains(b.bin) {
+                guard defaultBudget > 0 else { break }
+                items.append(.single(b)); defaultBudget -= 1
             }
             continue
         }
 
-        // No pick in cell — let ghosts (if any) render, then defaults.
+        // No pick in cell — let ghosts (if any) render, then capped defaults.
         let ghostsInCell = group.filter { ghostBins.contains($0.bin) }
         if !ghostsInCell.isEmpty {
             for b in ghostsInCell { items.append(.single(b)) }
-            // Defaults in a cell that has ghosts: render to keep the texture,
-            // but they remain small dots so no crowding.
+            // Defaults in a cell that has ghosts: keep some texture, capped.
+            var defaultBudget = maxDefaultsPerCell
             for b in group where !ghostBins.contains(b.bin) && !pickBins.contains(b.bin) {
-                items.append(.single(b))
+                guard defaultBudget > 0 else { break }
+                items.append(.single(b)); defaultBudget -= 1
             }
             continue
         }
 
-        // Only defaults in this cell. Render all — they're already dots.
-        for b in group { items.append(.single(b)) }
+        // Only defaults in this cell. Render up to the per-cell cap.
+        for b in group.prefix(maxDefaultsPerCell) { items.append(.single(b)) }
     }
 
     return MapItemsResult(items: items, demotedPickBins: demoted, labeledBins: labeled)
@@ -331,31 +361,38 @@ nonisolated func dedupComplexes(
     }
 
     // Build the survivor set. Named rows that got clustered keep one
-    // representative each; named rows that were singletons in their cell pass
-    // through unchanged; unnamed rows always pass through.
-    var keptBins = Set<String>()
-    var representatives: [Building] = []
+    // representative each (the highest-priority object); unnamed rows and
+    // wishlist-protected rows pass through from the original array.
+    var representativeByBin: [String: Building] = [:]
     for cluster in clusters.values {
         let best = cluster.members.max { lhs, rhs in
             tierPriority(lhs, pickBins: pickBins, ghostBins: ghostBins, pickRank: pickRank)
                 < tierPriority(rhs, pickBins: pickBins, ghostBins: ghostBins, pickRank: pickRank)
         }
-        if let best { representatives.append(best); keptBins.insert(best.bin) }
-        for m in cluster.members where m.bin != best?.bin { keptBins.insert(m.bin) }
+        if let best { representativeByBin[best.bin] = best }
     }
 
-    return buildings.filter { b in
-        guard let _ = b.latitude, let _ = b.longitude else { return false }
-        // Wishlist always survives dedup — user's personal pin must never
-        // be collapsed under a same-named neighbor.
-        if wishlistBins.contains(b.bin) { return true }
+    // Pass through unnamed/wishlist-protected buildings from the original array;
+    // for clustered named buildings, emit the representative object (not any
+    // same-bin duplicate) so the richer Building (with BBL/name/bbl) wins.
+    var seen = Set<String>()
+    var result: [Building] = []
+    for b in buildings {
+        guard b.latitude != nil, b.longitude != nil else { continue }
+        if wishlistBins.contains(b.bin) {
+            if seen.insert(b.bin).inserted { result.append(b) }
+            continue
+        }
         let displayName = (b.name?.trimmingCharacters(in: .whitespaces).lowercased()) ?? ""
         if displayName.isEmpty || displayName == "0" || displayName == "building" {
-            return true  // unnamed pass-through
+            result.append(b)
+            continue
         }
-        // Keep only representatives among the named/clustered rows.
-        return representatives.contains(where: { $0.bin == b.bin })
+        if let rep = representativeByBin[b.bin] {
+            if seen.insert(b.bin).inserted { result.append(rep) }
+        }
     }
+    return result
 }
 
 // Higher = better representative for the cluster.
