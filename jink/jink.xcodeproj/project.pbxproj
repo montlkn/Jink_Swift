@@ -16,6 +16,7 @@
 		B1P00002B1P00002B1P00002 /* LookAroundThumb.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1R00002B1R00002B1R00002 /* LookAroundThumb.swift */; };
 		12CF9F4D9A7EE003C7CC9DDA /* WorkSans-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = DCF6AE473C5B4C5B5EC9A472 /* WorkSans-Italic.ttf */; };
 		13BAE712B6B3ED1C5BA635E4 /* ExploreHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317F8498BF4E7FD1EF2F9C8 /* ExploreHelpers.swift */; };
+		D809FEB26EAEF19360D35D78 /* MapKitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46895D82EC2ACD650B92DE7B /* MapKitView.swift */; };
 		1436001803F3F6B793A2E24C /* AppleMapsDirectionsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D451A0F1FEBA4649B56ABF08 /* AppleMapsDirectionsService.swift */; };
 		144B1EBF8A8D4AE5F9E2B099 /* WalkARProximityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19C74FDFCD4B0DCC1EB56075 /* WalkARProximityView.swift */; };
 		15EDB6EAC352AD3DBCDCC97F /* WalkStopInsightsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7D63DCECBADFE5F0989092E /* WalkStopInsightsView.swift */; };
@@ -76,6 +77,8 @@
 		C0A1AR12B901456789ABCDE1 /* ARCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A1AR12B901456789ABCDE2 /* ARCameraView.swift */; };
 		A1B2C3D4E5F60002A1B2C3D4 /* ScanTapMaskService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60001A1B2C3D4 /* ScanTapMaskService.swift */; };
 		A1B2C3D4E5F60004A1B2C3D4 /* ScanSegmentationOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60003A1B2C3D4 /* ScanSegmentationOverlay.swift */; };
+		A0A20F0000000000000000B3 /* GeoProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000B2 /* GeoProjection.swift */; };
+		A0A20F0000000000000000B5 /* ARLabelSpikeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000B4 /* ARLabelSpikeView.swift */; };
 		96DDCE7ACAE2497FBE9B5FB0 /* GyroParallaxHeroView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE32846B67614A8FB3975816 /* GyroParallaxHeroView.swift */; };
 		96FAC4A22B88415EA1D5154A /* VintageStampCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D520B2B31EE242C6A7F8D16B /* VintageStampCard.swift */; };
 		972CCA7187F8420226F27FD7 /* SavedConversationDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B70D4F93859453E50FAE8F1 /* SavedConversationDetailView.swift */; };
@@ -222,6 +225,8 @@
 		C0A1AR12B901456789ABCDE0 /* ARScanController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARScanController.swift; sourceTree = "<group>"; };
 		C0A1AR12B901456789ABCDE2 /* ARCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARCameraView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60001A1B2C3D4 /* ScanTapMaskService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanTapMaskService.swift; sourceTree = "<group>"; };
+		A0A20F0000000000000000B2 /* GeoProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoProjection.swift; sourceTree = "<group>"; };
+		A0A20F0000000000000000B4 /* ARLabelSpikeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARLabelSpikeView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60003A1B2C3D4 /* ScanSegmentationOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanSegmentationOverlay.swift; sourceTree = "<group>"; };
 		30A4098B6BFFB7DBD2FB75CE /* BuildingInfoViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingInfoViewModel.swift; sourceTree = "<group>"; };
 		3213B808478F9B2F3B0DB040 /* AboutCheckpointSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AboutCheckpointSheet.swift; sourceTree = "<group>"; };
@@ -295,6 +300,7 @@
 		75A43B5D56BA174B6C3BBE64 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		7D3467F162102267EEF5E11B /* WalkGlassCompass.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkGlassCompass.swift; sourceTree = "<group>"; };
 		8317F8498BF4E7FD1EF2F9C8 /* ExploreHelpers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExploreHelpers.swift; sourceTree = "<group>"; };
+		46895D82EC2ACD650B92DE7B /* MapKitView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MapKitView.swift; sourceTree = "<group>"; };
 		83EAB6AC7F5EAA9D3172CABF /* NotFoundViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundViewModel.swift; sourceTree = "<group>"; };
 		87036F65707A85575C3DD58E /* BuildingDetailSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingDetailSheet.swift; sourceTree = "<group>"; };
 		882868F05CE15E3B69B045D7 /* ImmersiveScanOverlayView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ImmersiveScanOverlayView.swift; sourceTree = "<group>"; };
@@ -611,8 +617,18 @@
 				A1B2C3D4E5F60001A1B2C3D4 /* ScanTapMaskService.swift */,
 				A1B2C3D4E5F60003A1B2C3D4 /* ScanSegmentationOverlay.swift */,
 				ACF54F34DAF5460C8393A089 /* WrongBuildingPickerView.swift */,
+				A0A20F0000000000000000B1 /* AROverlay */,
 			);
 			path = Scan;
+			sourceTree = "<group>";
+		};
+		A0A20F0000000000000000B1 /* AROverlay */ = {
+			isa = PBXGroup;
+			children = (
+				A0A20F0000000000000000B2 /* GeoProjection.swift */,
+				A0A20F0000000000000000B4 /* ARLabelSpikeView.swift */,
+			);
+			path = AROverlay;
 			sourceTree = "<group>";
 		};
 		5592A81A2F4D4ADF006AD44E /* Walk */ = {
@@ -857,6 +873,7 @@
 				93F5CF53DDAE765A86EEEAC7 /* SimilarBuildingsView.swift */,
 				FB001002FB001002FB001002 /* FilteredBuildingsView.swift */,
 				8317F8498BF4E7FD1EF2F9C8 /* ExploreHelpers.swift */,
+				46895D82EC2ACD650B92DE7B /* MapKitView.swift */,
 				SQI002002SQI002002SQI002 /* SearchQueryInterpreter.swift */,
 				B40F597144848943C730AF87 /* ExploreSearchResultsView.swift */,
 				87036F65707A85575C3DD58E /* BuildingDetailSheet.swift */,
@@ -1097,6 +1114,7 @@
 				FB001001FB001001FB001001 /* FilteredBuildingsView.swift in Sources */,
 				DDDC2955FB27F636CF6E701B /* TourARView.swift in Sources */,
 				13BAE712B6B3ED1C5BA635E4 /* ExploreHelpers.swift in Sources */,
+				D809FEB26EAEF19360D35D78 /* MapKitView.swift in Sources */,
 				SQI001001SQI001001SQI001 /* SearchQueryInterpreter.swift in Sources */,
 				2DB996DEABCA63E3254A5822 /* ExploreSearchResultsView.swift in Sources */,
 				0367253611E5820683D1E126 /* BuildingDetailSheet.swift in Sources */,
@@ -1112,6 +1130,8 @@
 				C0A1AR12B901456789ABCDE9 /* ARScanController.swift in Sources */,
 				C0A1AR12B901456789ABCDE1 /* ARCameraView.swift in Sources */,
 				A1B2C3D4E5F60002A1B2C3D4 /* ScanTapMaskService.swift in Sources */,
+				A0A20F0000000000000000B3 /* GeoProjection.swift in Sources */,
+				A0A20F0000000000000000B5 /* ARLabelSpikeView.swift in Sources */,
 				A1B2C3D4E5F60004A1B2C3D4 /* ScanSegmentationOverlay.swift in Sources */,
 				A34A564CF72049FCB4F6F572 /* WrongBuildingPickerView.swift in Sources */,
 				B79B288B25EF1A731E68D87E /* BuildingAddToListSheet.swift in Sources */,
