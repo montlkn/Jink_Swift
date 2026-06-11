@@ -1,66 +1,66 @@
-# Phase 0 — Scan Pipeline Field Test (turnkey checklist)
+# AR Overlay Field Test (turnkey checklist)
 
-Purpose: gather the three measurements that gate the rest of the rebuild
-(`/Users/lucienmount/.claude/plans/ticklish-chasing-hare.md`). This is a field
-test — it must be run on a **real device in NYC**, not the simulator.
+> Rewritten 2026-06-11 for the on-device rebuild. The old version of this doc
+> tested the backend pipeline (tap-ray / Render latency / heading override) —
+> that pipeline is being retired; see git history if you need it.
 
-## Setup
-1. Branch `reframe/your-city`, build to a physical iPhone, **Xcode console attached** (Window → Devices, or just run from Xcode and watch the console).
-2. Have the Render dashboard logs open for `nyc-scan-api` (or `render logs`), so you can match server-side timing to each scan.
-3. Pick 4 facades:
-   - 3 in **Manhattan** (dense, steel/VPS-likely) — e.g. Flatiron, a Union Square building, one midtown.
-   - 1 in **Queens** (LIC Courthouse is the canonical failure case) — to probe whether Apple VPS coverage exists outside Manhattan.
-4. For each: point at the facade, **tap the building** on screen, fire the scan. Note the time so you can find the matching Render log line.
+Purpose: one measurement now gates everything — **does GPS + ARKit
+`.gravityAndHeading` register building labels onto the right buildings?**
+Run on a **real iPhone in NYC**, not the simulator.
 
-## What to capture (copy these console lines for each scan)
+## Before you go (one-time)
 
-### Measurement A — AR tap-ray (decides if the live overlay is viable)
-Grep the console for:
-- `[tapRay] gate=...` — the gate that blocked the ray. Possible values:
-  `geo_not_localized`, `world_tracking_not_normal`, `no_current_frame`,
-  `raycast_no_hits`, `geo_lookup_failed_*`, `distance_out_of_range`.
-- `[tapRay] success d=...` — the ray fired (record distance + origin/hit).
-- `[ARState]` — whether geo tracking reached `.localized` and world reached `.normal`.
+1. Update `FOOTPRINTS_DB_URL` in `nyc_scan/backend/.env` (the local password
+   is stale — grab the current one from Railway/Render env), then:
+   ```
+   cd nyc_scan/backend && python ../scripts/generate_footprint_tiles.py --limit 5000 --dry-run   # smoke test
+   python ../scripts/generate_footprint_tiles.py                                                  # full run, uploads to R2
+   ```
+   If you skip this, the overlay still works via the centroid fallback
+   (`nearby_buildings` data) — labels yes, footprint occlusion/picker polygons no.
+2. Push `nyc_scan` main so Render deploys the `/api/scan-photo` endpoint.
+3. Build branch `reframe/your-city` to the phone, Xcode console attached.
 
-**Decision:**
-- Dominant `geo_not_localized` (esp. in Queens) → Apple VPS coverage is the blocker. Tap-ray is Manhattan-only; the live overlay must lean on world-tracking heading + picker, not geo-tracking. → Phase 2 overlay uses `trustworthyHeadingDegrees`, NOT tap-ray, as its spine.
-- Dominant `raycast_no_hits` *while* `[ARState]` shows `localized` → the planeDetection bug (Phase 5 fix: `cfg.planeDetection = [.horizontal,.vertical]`). High-value, cheap.
-- `[tapRay] success` on ≥1 Manhattan facade → tap-ray auto-confirm is worth keeping (Phase 1 of the cascade).
+## The test
 
-### Measurement B — latency ("took minutes")
-Grep for:
-- `[scan_timing] total=... ocr_poi_done=... mask_done=... network_start=... network_done=...`
-- `[ScanAPI] ◀ RTT ...ms | ... | Network+coldstart ...ms`
-- Cross-check the matching Render log: server wall-clock for that scan_id.
+Open the scan tab → tap the **AR//** button. Tap **DBG** for the HUD.
+At each spot: wait for labels, look at a building you can identify, note:
 
-**Decision:**
-- First-after-idle scan: network 10–30s but Render shows ~3s server time → **cold start**. → Phase 5: region oregon→virginia (free) first; Render Starter ($7/mo) only if still bad.
-- Multiple `network_start` without a `network_done`, or total ≫ one RTT → **retry loop**. → Phase 5: reduce iOS retries 3→1, timeout 45→20s.
-- total ≈ single RTT, no wakeup gap → "minutes" was perceptual (the 15s retry CTA). → no paid upgrade needed.
+| # | Spot | Label on correct building? (or rotated by ~N°) | Drift over 30s? | HUD: GPS acc / Δ(compass-vs-AR) | Trust state shown |
+|---|------|---|---|---|---|
+| 1 | Century Building, 33 E 17th St (the known failure) | | | | |
+| 2 | Open square (Union Sq park edge) | | | | |
+| 3 | Street canyon (midtown block) | | | | |
+| 4 | Steel-heavy spot (subway grate / scaffolding) | | | | |
+| 5 | Anywhere in Queens | | | | |
 
-### Measurement C — AR heading availability (decides overlay primary vs picker primary)
-Grep for:
-- `[heading] compass=... arkit=... delta=... override=...`
-- `[ScanViewModel] ⚠ compass/AR divergence`
-- PostHog event `scan_compass_quality` → `effective_heading_source`, `compass_ar_divergence_deg`.
+Also capture console lines: `[AROverlay] candidates=…`, `[heading] …`, and
+any `[ScanRecordService]` errors.
 
-**Decision:**
-- AR heading override engages reliably with `worldTracking=normal` → the live overlay can trust AR heading; outlines register correctly; overlay is the primary UX. Phase 2 proceeds.
-- AR heading rarely available/trustworthy → outlines would misregister too often; **gray-out-and-fall-to-picker** dominates → the picker (Phase 4) is the real product, overlay is a bonus only where AR heading is good.
+## Decision gate
 
-## Also eyeball (Phase 1 image fix — already shipped)
-While you're scanning, open passport / explore / a list for:
-- A **landmark** (e.g. Flatiron) → expect a clean front facade from Wikimedia.
-- A **generic building** → expect Look Around (across-street) or aerial fallback; never a B&W tax photo (archives were removed from thumbnails).
+- **Labels land within ~½ building width most of the time** → ship it:
+  swap the scan tab entry to `ARScanOverlayView`, then run the demolition
+  phase (delete old pipeline paths, both repos).
+- **Labels consistently rotated by a fixed angle** → add the one-tap manual
+  alignment step (drag the label set onto a known building; store the
+  session heading offset). Then re-test.
+- **Hopeless even in good conditions** → picker-as-primary: the
+  `LocalBuildingPickerView` becomes the scan product (it's already instant
+  and fully local); the AR surface is demoted or cut.
 
-Optionally print source hit rates after browsing a while:
-`await BuildingImageProvider.shared.stats()` → `(resolves, hits, entries, wikimedia, lookAround, aerial, unavailable)`.
-If `unavailable` is high, that's the signal to revisit image sources (paid Street View is the documented escalation, but only if the free chain leaves too many gaps).
+## Also verify while out
 
-## Deliverable
-A small table, one row per scan:
-
-| scan | borough | tapRay gate / success | geo/world state | network vs server time | heading override? delta | picker shown? right bldg in it? |
-|------|---------|----------------------|-----------------|------------------------|-------------------------|---------------------------------|
-
-Bring that back and it decides Phases 1–5 ordering.
+- Tap a label → BuildingInfoView correct? XP/passport increment (check
+  passport tab after)?
+- `NOT SEEING IT? // MAP` picker: are the right buildings in the first 4
+  cards? Are the card images legible?
+- Photo banner SAVE → `[ScanRecordService] photo uploaded` appears (may take
+  ~30s if Render is cold — that's fine, it's off the critical path).
+- If the scans insert fails with a permissions error (console:
+  `[ScanRecordService] scan insert failed`), run on the **buildings**
+  Supabase project:
+  ```sql
+  -- only needed if RLS blocks anon inserts on scans
+  create policy scans_client_insert on public.scans for insert to anon with check (true);
+  ```

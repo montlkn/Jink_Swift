@@ -235,7 +235,25 @@ final class ScanOverlayViewModel {
         if GPSGridCacheService.shared.shouldRefresh(lat: coord.latitude, lng: coord.longitude) {
             await GPSGridCacheService.shared.initialize(lat: coord.latitude, lng: coord.longitude)
         }
-        let tiles = await tilesFetch
+        var tiles = await tilesFetch
+
+        // Tiles not generated/reachable yet → degrade to centroid-only
+        // candidates from the buildings grid cache (nearby_buildings RPC).
+        // Labels still register; occlusion and footprint outlines are off
+        // until the tile set exists.
+        if tiles.isEmpty {
+            tiles = GPSGridCacheService.shared.allBuildings.compactMap { b in
+                guard let lat = b.latitude, let lng = b.longitude, !b.bin.isEmpty else { return nil }
+                return FootprintBuilding(
+                    bin: b.bin,
+                    name: b.name,
+                    heightM: nil,
+                    centroid: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                    rings: []
+                )
+            }
+            print("[AROverlay] tiles empty — centroid fallback with \(tiles.count) cached buildings")
+        }
 
         candidates = tiles.compactMap { fp in
             let cached = GPSGridCacheService.shared.findByBIN(fp.bin)
