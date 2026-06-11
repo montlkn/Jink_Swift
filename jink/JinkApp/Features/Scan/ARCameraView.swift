@@ -86,7 +86,9 @@ struct ARCameraView: UIViewRepresentable {
         context.coordinator.onTapDepth = onTapDepth
         // Restart if the session was paused (e.g. tab switch → onDisappear called stop()).
         // makeUIView is not called again on re-entry, so this is the only restart path.
-        if !controller.isRunning {
+        // Never restart while suspended — the AR overlay owns the camera then,
+        // and two live ARSessions deadlock the capture pipeline.
+        if !controller.isRunning && !controller.isSuspended {
             controller.start()
         }
     }

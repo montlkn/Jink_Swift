@@ -153,7 +153,13 @@ struct ScanView: View {
                             .accessibilityLabel(useUltraWide ? "Switch to standard lens" : "Switch to ultra-wide lens")
 
                             // Phase 0 spike entry — AR label registration test.
-                            Button(action: { showARSpike = true }) {
+                            // Release the camera BEFORE presenting: only one
+                            // live ARSession may exist or both freeze.
+                            Button(action: {
+                                arController.isSuspended = true
+                                arController.stop()
+                                showARSpike = true
+                            }) {
                                 Text("AR//")
                                     .font(.appCaption)
                                     .foregroundStyle(AppColors.accent)
@@ -316,16 +322,11 @@ struct ScanView: View {
                     buildingBin: vm.scanResult?.topMatch?.bin ?? ""
                 )
             }
-            .fullScreenCover(isPresented: $showARSpike) {
+            .fullScreenCover(isPresented: $showARSpike, onDismiss: {
+                arController.isSuspended = false
+                arController.start()
+            }) {
                 ARScanOverlayView()
-                    .onAppear {
-                        // Only one ARSession can own the camera — pause the
-                        // scan session while the spike runs.
-                        arController.stop()
-                    }
-                    .onDisappear {
-                        arController.start()
-                    }
             }
             .sheet(isPresented: $showCommunityPost) {
                 if let image = capturedImage {

@@ -89,6 +89,11 @@ final class ARBuildingOverlayController: NSObject {
     private let reAnchorThresholdM = 8.0
     private let refreshInterval: TimeInterval = 0.5
     private var lastRefreshTime: TimeInterval = 0
+    /// Delegate frames arrive at 60Hz on ARKit's queue; hop to the main
+    /// actor at most 10Hz — heading/trust don't need more, and per-frame
+    /// MainActor tasks starve the UI. (Atomic-enough single Double, same
+    /// pattern as ARScanController's frame throttle.)
+    nonisolated(unsafe) private var lastMainHopTime: TimeInterval = 0
 
     // MARK: - Lifecycle
 
@@ -364,6 +369,9 @@ final class ARBuildingOverlayController: NSObject {
 
 extension ARBuildingOverlayController: ARSessionDelegate {
     nonisolated func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        guard frame.timestamp - lastMainHopTime >= 0.1 else { return }
+        lastMainHopTime = frame.timestamp
+
         // Yaw→compass conversion (gravityAndHeading: yaw=0 → north).
         let yaw = Double(frame.camera.eulerAngles.y)
         var headingDeg = (-yaw * 180.0 / .pi).truncatingRemainder(dividingBy: 360)

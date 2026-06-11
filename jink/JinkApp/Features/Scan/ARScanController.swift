@@ -57,6 +57,11 @@ final class ARScanController: NSObject {
     private var configRunning = false
     var isRunning: Bool { configRunning }
 
+    /// True while another AR surface (the label overlay) owns the camera.
+    /// Blocks ARCameraView's updateUIView auto-restart — only one ARSession
+    /// may hold the capture pipeline or both freeze.
+    var isSuspended = false
+
     /// Called on a background queue with the raw captured pixel buffer so
     /// the segmentation overlay can run Vision. Default cadence is the
     /// *idle* rate (`idleFramePublishInterval`). After the user taps the
