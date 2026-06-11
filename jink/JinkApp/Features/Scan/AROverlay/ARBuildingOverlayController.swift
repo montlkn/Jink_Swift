@@ -1,0 +1,394 @@
+import Foundation
+import ARKit
+import SceneKit
+import CoreLocation
+
+/// One building the overlay can label: footprint geometry + the display
+/// metadata joined from the buildings cache.
+struct OverlayCandidate: Identifiable {
+    let footprint: FootprintBuilding
+    /// What the pill says — real building name when known, else address.
+    let displayName: String
+    /// True when `displayName` is an actual name (drives label priority).
+    let hasRealName: Bool
+    let aesthetic: String?
+    let address: String?
+
+    var id: String { footprint.bin }
+    var bin: String { footprint.bin }
+}
+
+extension OverlayCandidate: Hashable {
+    static func == (lhs: OverlayCandidate, rhs: OverlayCandidate) -> Bool { lhs.bin == rhs.bin }
+    func hash(into hasher: inout Hasher) { hasher.combine(bin) }
+}
+
+/// Honest registration state — drives label presentation and fallback UX.
+/// Never show confident labels the geometry can't back up.
+enum OverlayTrust: Equatable {
+    case confident
+    /// Labels shown dimmed; hint the user toward the picker.
+    case degraded(String)
+    /// Labels hidden entirely; picker is the product.
+    case fallback(String)
+
+    var showsLabels: Bool {
+        if case .fallback = self { return false }
+        return true
+    }
+    var isConfident: Bool { self == .confident }
+}
+
+/// The live AR label engine. Owns the world-tracking session
+/// (`.gravityAndHeading`, no plane detection, no ARGeoTracking/VPS) and a
+/// SceneKit node per visible building label.
+///
+/// Placement model:
+/// - World positions are computed ONCE per anchor epoch from (camera world
+///   transform, GPS fix) via `GeoProjection`, then ARKit keeps them glued.
+///   We re-anchor everything only when the GPS fix has corrected by >8m —
+///   never per-frame from raw GPS (that's what makes labels jitter).
+/// - Every `refreshInterval` we re-decide WHICH labels are visible:
+///   distance ≤ `maxLabelDistance`, bearing within `halfFOV` of the camera,
+///   not occluded by a nearer footprint (2D plan-view ray test), priority
+///   (named > nearest), angular declutter, capped at `maxVisibleLabels`.
+@MainActor
+@Observable
+final class ARBuildingOverlayController: NSObject {
+
+    private(set) var trust: OverlayTrust = .fallback("STARTING")
+    private(set) var visibleLabelCount = 0
+    private(set) var arHeadingDegrees: Double? = nil
+    private(set) var worldTrackingNormal = false
+
+    /// Fired when the user taps a label.
+    var onSelect: ((OverlayCandidate) -> Void)?
+
+    let session = ARSession()
+    private weak var scnView: ARSCNView?
+    private var labelRoot: SCNNode?
+    private var locationService: LocationService?
+    private var running = false
+
+    private var candidates: [OverlayCandidate] = []
+    private var candidatesByBin: [String: OverlayCandidate] = [:]
+
+    /// World positions cached per anchor epoch.
+    private var cachedWorldPositions: [String: SCNVector3] = [:]
+    private var anchorGPS: CLLocation?
+    private var shownNodes: [String: SCNNode] = [:]
+
+    // Tuning. Derived from the same field constraints as the backend's old
+    // cone (150m max usable identification range at street level).
+    private let maxLabelDistanceM = 150.0
+    private let halfFOVDegrees = 50.0
+    private let maxVisibleLabels = 7
+    /// Min bearing separation between two shown labels — pills span ~8° of
+    /// FOV, so 9° keeps them from stacking.
+    private let minLabelSeparationDegrees = 9.0
+    private let reAnchorThresholdM = 8.0
+    private let refreshInterval: TimeInterval = 0.5
+    private var lastRefreshTime: TimeInterval = 0
+
+    // MARK: - Lifecycle
+
+    func attach(to view: ARSCNView) {
+        scnView = view
+        view.session = session
+        view.automaticallyUpdatesLighting = true
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        view.addGestureRecognizer(tap)
+    }
+
+    func configure(locationService: LocationService) {
+        self.locationService = locationService
+    }
+
+    func start() {
+        guard !running else { return }
+        running = true
+        session.delegate = self
+        let cfg = ARWorldTrackingConfiguration()
+        cfg.planeDetection = []
+        cfg.worldAlignment = .gravityAndHeading
+        session.run(cfg, options: [.removeExistingAnchors, .resetTracking])
+    }
+
+    func stop() {
+        guard running else { return }
+        session.pause()
+        running = false
+        clearAllNodes()
+        anchorGPS = nil
+        cachedWorldPositions = [:]
+        // Clear any compass override we were feeding.
+        locationService?.updateARKitHeading(nil)
+    }
+
+    func setCandidates(_ new: [OverlayCandidate]) {
+        candidates = new
+        candidatesByBin = Dictionary(uniqueKeysWithValues: new.map { ($0.bin, $0) })
+        // Force re-anchor + re-place on next frame.
+        anchorGPS = nil
+        cachedWorldPositions = [:]
+        clearAllNodes()
+    }
+
+    // MARK: - Trust
+
+    private func computeTrust(gps: CLLocation?) -> OverlayTrust {
+        guard worldTrackingNormal else { return .fallback("TRACKING") }
+        guard let gps else { return .fallback("NO GPS") }
+        guard !candidates.isEmpty else { return .fallback("NO DATA") }
+        let acc = gps.horizontalAccuracy
+
+        var delta: Double? = nil
+        if let ar = arHeadingDegrees, let compass = locationService?.smoothedHeading {
+            var d = abs(ar - compass)
+            if d > 180 { d = 360 - d }
+            delta = d
+        }
+
+        if acc > 50 { return .fallback("GPS \(Int(acc))M") }
+        if let d = delta, d > 60 { return .fallback("COMPASS") }
+        if acc > 35 { return .degraded("GPS \(Int(acc))M") }
+        if let d = delta, d > 30 { return .degraded("COMPASS Δ\(Int(d))°") }
+        return .confident
+    }
+
+    // MARK: - Placement
+
+    private func refreshPlacement(frame: ARFrame) {
+        guard let ls = locationService else { return }
+        let gps = ls.smoothedLocation ?? ls.location
+
+        trust = computeTrust(gps: gps)
+        guard trust.showsLabels, let gps else {
+            labelRoot?.isHidden = true
+            visibleLabelCount = 0
+            return
+        }
+        labelRoot?.isHidden = false
+
+        let cam = frame.camera.transform.columns.3
+        let cameraWorld = SIMD3<Float>(cam.x, cam.y, cam.z)
+
+        // Re-anchor epoch: first placement, or GPS corrected by >8m.
+        if anchorGPS == nil || anchorGPS!.distance(from: gps) > reAnchorThresholdM {
+            anchorGPS = gps
+            cachedWorldPositions = [:]
+            for c in candidates {
+                cachedWorldPositions[c.bin] = SCNVector3(GeoProjection.worldPosition(
+                    target: c.footprint.centroid,
+                    cameraGeo: gps.coordinate,
+                    cameraWorld: cameraWorld,
+                    altitudeAboveGround: GeoProjection.labelAltitude(heightRoofM: c.footprint.heightM)
+                ))
+            }
+            // Anchors moved — rebuild shown nodes from scratch.
+            clearAllNodes()
+        }
+
+        guard let camHeading = arHeadingDegrees else { return }
+
+        // ENU of every candidate relative to the user, plus polygon rings in
+        // ENU for the occlusion test (only buildings near enough to matter).
+        struct Placed {
+            let candidate: OverlayCandidate
+            let east: Double
+            let north: Double
+            let distance: Double
+            let bearing: Double
+        }
+        var inRange: [Placed] = []
+        var occluders: [(bin: String, centroidDistance: Double, rings: [[(Double, Double)]])] = []
+
+        for c in candidates {
+            let (e, n) = GeoProjection.enuOffset(from: gps.coordinate, to: c.footprint.centroid)
+            let dist = (e * e + n * n).squareRoot()
+            guard dist <= maxLabelDistanceM + 30 else { continue }
+
+            let rings = c.footprint.rings.map { ring in
+                ring.map { GeoProjection.enuOffset(from: gps.coordinate, to: $0) }
+            }
+            occluders.append((bin: c.bin, centroidDistance: dist, rings: rings))
+
+            guard dist <= maxLabelDistanceM, dist > 5 else { continue }
+            var bearing = atan2(e, n) * 180 / .pi
+            if bearing < 0 { bearing += 360 }
+            var diff = abs(bearing - camHeading)
+            if diff > 180 { diff = 360 - diff }
+            guard diff <= halfFOVDegrees else { continue }
+            inRange.append(Placed(candidate: c, east: e, north: n, distance: dist, bearing: bearing))
+        }
+
+        // Occlusion: a candidate is hidden when ANOTHER, nearer footprint
+        // crosses the user→centroid sightline. The candidate's own rings are
+        // skipped by identity (deep footprints put the centroid well behind
+        // their own front wall).
+        func isOccluded(_ p: Placed) -> Bool {
+            let target = (p.east, p.north)
+            for occ in occluders where occ.bin != p.candidate.bin {
+                // Cheap reject: an occluder whose centroid is farther than the
+                // candidate (plus its plausible radius) can't block it.
+                guard occ.centroidDistance < p.distance + 60 else { continue }
+                for ring in occ.rings {
+                    guard ring.count > 1 else { continue }
+                    for i in 0..<(ring.count - 1) {
+                        if segmentsIntersect((0, 0), target, ring[i], ring[i + 1]),
+                           let t = intersectionParameter((0, 0), target, ring[i], ring[i + 1]),
+                           t * p.distance < p.distance - 5 {
+                            return true
+                        }
+                    }
+                }
+            }
+            return false
+        }
+
+        // Priority: named buildings, then nearest; angular declutter; cap.
+        let prioritized = inRange
+            .filter { !isOccluded($0) }
+            .sorted {
+                if $0.candidate.hasRealName != $1.candidate.hasRealName {
+                    return $0.candidate.hasRealName
+                }
+                return $0.distance < $1.distance
+            }
+
+        var chosen: [Placed] = []
+        for p in prioritized {
+            guard chosen.count < maxVisibleLabels else { break }
+            let separated = chosen.allSatisfy {
+                var d = abs($0.bearing - p.bearing)
+                if d > 180 { d = 360 - d }
+                return d >= minLabelSeparationDegrees
+            }
+            if separated { chosen.append(p) }
+        }
+
+        applyVisibleSet(chosen.map { ($0.candidate, $0.distance) })
+    }
+
+    private func applyVisibleSet(_ visible: [(OverlayCandidate, Double)]) {
+        guard let view = scnView else { return }
+        if labelRoot == nil {
+            let root = SCNNode()
+            view.scene.rootNode.addChildNode(root)
+            labelRoot = root
+        }
+        guard let root = labelRoot else { return }
+
+        let visibleBins = Set(visible.map { $0.0.bin })
+        for (bin, node) in shownNodes where !visibleBins.contains(bin) {
+            node.removeFromParentNode()
+            shownNodes[bin] = nil
+        }
+        for (candidate, distance) in visible {
+            if shownNodes[candidate.bin] == nil,
+               let world = cachedWorldPositions[candidate.bin] {
+                let node = ARBuildingLabelNode.make(
+                    bin: candidate.bin,
+                    title: candidate.displayName,
+                    aesthetic: candidate.aesthetic,
+                    distanceM: distance
+                )
+                node.position = world
+                root.addChildNode(node)
+                shownNodes[candidate.bin] = node
+            }
+        }
+        for node in shownNodes.values {
+            ARBuildingLabelNode.apply(trustOpacity: node, confident: trust.isConfident)
+        }
+        visibleLabelCount = shownNodes.count
+    }
+
+    private func clearAllNodes() {
+        for node in shownNodes.values { node.removeFromParentNode() }
+        shownNodes = [:]
+        visibleLabelCount = 0
+    }
+
+    // MARK: - Tap
+
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        guard let view = scnView else { return }
+        let point = gesture.location(in: view)
+        let hits = view.hitTest(point, options: [.boundingBoxOnly: true])
+        for hit in hits {
+            if let bin = ARBuildingLabelNode.bin(fromNodeName: hit.node.name),
+               let candidate = candidatesByBin[bin] {
+                onSelect?(candidate)
+                return
+            }
+        }
+    }
+
+    // MARK: - 2D segment math (plan-view occlusion)
+
+    private func segmentsIntersect(
+        _ a: (Double, Double), _ b: (Double, Double),
+        _ c: (Double, Double), _ d: (Double, Double)
+    ) -> Bool {
+        func cross(_ o: (Double, Double), _ p: (Double, Double), _ q: (Double, Double)) -> Double {
+            (p.0 - o.0) * (q.1 - o.1) - (p.1 - o.1) * (q.0 - o.0)
+        }
+        let d1 = cross(c, d, a), d2 = cross(c, d, b)
+        let d3 = cross(a, b, c), d4 = cross(a, b, d)
+        return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0))
+            && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
+    }
+
+    /// Parameter t along a→b (0..1) where segment cd crosses it, nil if parallel.
+    private func intersectionParameter(
+        _ a: (Double, Double), _ b: (Double, Double),
+        _ c: (Double, Double), _ d: (Double, Double)
+    ) -> Double? {
+        let r = (b.0 - a.0, b.1 - a.1)
+        let s = (d.0 - c.0, d.1 - c.1)
+        let denom = r.0 * s.1 - r.1 * s.0
+        guard abs(denom) > 1e-12 else { return nil }
+        let t = ((c.0 - a.0) * s.1 - (c.1 - a.1) * s.0) / denom
+        return t
+    }
+}
+
+// MARK: - ARSessionDelegate
+
+extension ARBuildingOverlayController: ARSessionDelegate {
+    nonisolated func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        // Yaw→compass conversion (gravityAndHeading: yaw=0 → north).
+        let yaw = Double(frame.camera.eulerAngles.y)
+        var headingDeg = (-yaw * 180.0 / .pi).truncatingRemainder(dividingBy: 360)
+        if headingDeg < 0 { headingDeg += 360 }
+
+        let normal: Bool = {
+            if case .normal = frame.camera.trackingState { return true }
+            return false
+        }()
+
+        let timestamp = frame.timestamp
+        Task { @MainActor [headingDeg, normal] in
+            self.arHeadingDegrees = headingDeg
+            self.worldTrackingNormal = normal
+            // Keep the app-wide compass override alive (LocationService uses
+            // it for everything heading-dependent, same as the old scan path).
+            self.locationService?.updateARKitHeading(normal ? headingDeg : nil)
+
+            if timestamp - self.lastRefreshTime >= self.refreshInterval {
+                self.lastRefreshTime = timestamp
+                if let current = self.session.currentFrame {
+                    self.refreshPlacement(frame: current)
+                }
+            }
+        }
+    }
+
+    nonisolated func session(_ session: ARSession, didFailWithError error: Error) {
+        Task { @MainActor in
+            print("[AROverlay] session failed: \(error)")
+            self.trust = .fallback("AR FAILED")
+        }
+    }
+}

@@ -80,6 +80,9 @@
 		A1B2C3D4E5F60004A1B2C3D4 /* ScanSegmentationOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60003A1B2C3D4 /* ScanSegmentationOverlay.swift */; };
 		A0A20F0000000000000000B3 /* GeoProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000B2 /* GeoProjection.swift */; };
 		A0A20F0000000000000000B5 /* ARLabelSpikeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000B4 /* ARLabelSpikeView.swift */; };
+		A0A20F0000000000000000B9 /* ARBuildingLabelNode.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000B8 /* ARBuildingLabelNode.swift */; };
+		A0A20F0000000000000000BB /* ARBuildingOverlayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000BA /* ARBuildingOverlayController.swift */; };
+		A0A20F0000000000000000BD /* ARScanOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000BC /* ARScanOverlayView.swift */; };
 		96DDCE7ACAE2497FBE9B5FB0 /* GyroParallaxHeroView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE32846B67614A8FB3975816 /* GyroParallaxHeroView.swift */; };
 		96FAC4A22B88415EA1D5154A /* VintageStampCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D520B2B31EE242C6A7F8D16B /* VintageStampCard.swift */; };
 		972CCA7187F8420226F27FD7 /* SavedConversationDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B70D4F93859453E50FAE8F1 /* SavedConversationDetailView.swift */; };
@@ -228,6 +231,9 @@
 		A1B2C3D4E5F60001A1B2C3D4 /* ScanTapMaskService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanTapMaskService.swift; sourceTree = "<group>"; };
 		A0A20F0000000000000000B2 /* GeoProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoProjection.swift; sourceTree = "<group>"; };
 		A0A20F0000000000000000B4 /* ARLabelSpikeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARLabelSpikeView.swift; sourceTree = "<group>"; };
+		A0A20F0000000000000000B8 /* ARBuildingLabelNode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARBuildingLabelNode.swift; sourceTree = "<group>"; };
+		A0A20F0000000000000000BA /* ARBuildingOverlayController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARBuildingOverlayController.swift; sourceTree = "<group>"; };
+		A0A20F0000000000000000BC /* ARScanOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARScanOverlayView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60003A1B2C3D4 /* ScanSegmentationOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanSegmentationOverlay.swift; sourceTree = "<group>"; };
 		30A4098B6BFFB7DBD2FB75CE /* BuildingInfoViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingInfoViewModel.swift; sourceTree = "<group>"; };
 		3213B808478F9B2F3B0DB040 /* AboutCheckpointSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AboutCheckpointSheet.swift; sourceTree = "<group>"; };
@@ -629,6 +635,9 @@
 			children = (
 				A0A20F0000000000000000B2 /* GeoProjection.swift */,
 				A0A20F0000000000000000B4 /* ARLabelSpikeView.swift */,
+				A0A20F0000000000000000B8 /* ARBuildingLabelNode.swift */,
+				A0A20F0000000000000000BA /* ARBuildingOverlayController.swift */,
+				A0A20F0000000000000000BC /* ARScanOverlayView.swift */,
 			);
 			path = AROverlay;
 			sourceTree = "<group>";
@@ -1136,6 +1145,9 @@
 				A1B2C3D4E5F60002A1B2C3D4 /* ScanTapMaskService.swift in Sources */,
 				A0A20F0000000000000000B3 /* GeoProjection.swift in Sources */,
 				A0A20F0000000000000000B5 /* ARLabelSpikeView.swift in Sources */,
+				A0A20F0000000000000000B9 /* ARBuildingLabelNode.swift in Sources */,
+				A0A20F0000000000000000BB /* ARBuildingOverlayController.swift in Sources */,
+				A0A20F0000000000000000BD /* ARScanOverlayView.swift in Sources */,
 				A1B2C3D4E5F60004A1B2C3D4 /* ScanSegmentationOverlay.swift in Sources */,
 				A34A564CF72049FCB4F6F572 /* WrongBuildingPickerView.swift in Sources */,
 				B79B288B25EF1A731E68D87E /* BuildingAddToListSheet.swift in Sources */,

@@ -1,0 +1,188 @@
+import SwiftUI
+import ARKit
+import CoreLocation
+
+/// The live AR scan surface: building name pills registered onto the real
+/// buildings in camera view. Tap a pill → building detail. Identification is
+/// fully on-device (footprint tiles + GPS + ARKit heading) — no backend on
+/// the critical path.
+struct ARScanOverlayView: View {
+    @Environment(LocationService.self) private var locationService
+    @Environment(\.dismiss) private var dismiss
+    @State private var vm = ScanOverlayViewModel()
+    @State private var controller = ARBuildingOverlayController()
+    @State private var selected: OverlayCandidate? = nil
+    @State private var showDebugHUD = false
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AROverlayContainer(controller: controller)
+                    .ignoresSafeArea()
+
+                VStack {
+                    topBar
+                    if showDebugHUD { debugHUD }
+                    Spacer()
+                    trustBanner
+                }
+            }
+            .navigationDestination(item: $selected) { candidate in
+                BuildingInfoView(
+                    bin: candidate.bin,
+                    name: candidate.displayName,
+                    address: candidate.address ?? "",
+                    latitude: candidate.footprint.centroid.latitude,
+                    longitude: candidate.footprint.centroid.longitude,
+                    preloadedBuilding: BuildingCacheService.shared.cachedBuilding(for: candidate.bin)
+                )
+            }
+        }
+        .onAppear {
+            locationService.startUpdating()
+            controller.configure(locationService: locationService)
+            controller.onSelect = { candidate in selected = candidate }
+            controller.start()
+            Task {
+                await vm.loadCandidates(locationService: locationService)
+                controller.setCandidates(vm.candidates)
+            }
+        }
+        .onDisappear {
+            controller.stop()
+        }
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button(action: { dismiss() }) {
+                Image(systemName: "xmark")
+                    .font(.appCaption)
+                    .foregroundStyle(.white)
+                    .padding(10)
+                    .background(.black.opacity(0.5), in: Circle())
+            }
+            Spacer()
+            Button(action: { showDebugHUD.toggle() }) {
+                Text("DBG")
+                    .font(.appCaption)
+                    .foregroundStyle(showDebugHUD ? AppColors.accent : .white.opacity(0.6))
+                    .padding(10)
+                    .background(.black.opacity(0.5), in: Circle())
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    private var debugHUD: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            let gpsAcc = locationService.location?.horizontalAccuracy ?? -1
+            let compass = locationService.smoothedHeading
+            let ar = controller.arHeadingDegrees
+            Text("GPS_ACC: \(gpsAcc >= 0 ? String(format: "%.1fm", gpsAcc) : "—")")
+            Text("COMPASS: \(String(format: "%.0f°", compass))  ARKIT: \(ar.map { String(format: "%.0f°", $0) } ?? "—")")
+            Text("TRACKING: \(controller.worldTrackingNormal ? "normal" : "not_normal")")
+            Text("CANDIDATES: \(vm.candidates.count)  VISIBLE: \(controller.visibleLabelCount)")
+            Text("TRUST: \(trustLabel)")
+            if vm.isLoading { Text("// loading footprints…") }
+        }
+        .font(.appCaption)
+        .foregroundStyle(.white)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 16)
+    }
+
+    private var trustLabel: String {
+        switch controller.trust {
+        case .confident: return "confident"
+        case .degraded(let r): return "degraded(\(r))"
+        case .fallback(let r): return "fallback(\(r))"
+        }
+    }
+
+    @ViewBuilder
+    private var trustBanner: some View {
+        switch controller.trust {
+        case .confident:
+            EmptyView()
+        case .degraded:
+            Text("// ALIGNMENT UNCERTAIN — LABELS APPROXIMATE")
+                .font(.appCaption)
+                .foregroundStyle(.white)
+                .padding(10)
+                .background(.black.opacity(0.7), in: Capsule())
+                .padding(.bottom, 24)
+        case .fallback(let reason):
+            VStack(spacing: 8) {
+                Text("// CAN'T REGISTER LABELS — \(reason)")
+                    .font(.appCaption)
+                    .foregroundStyle(.white)
+                    .padding(10)
+                    .background(.black.opacity(0.7), in: Capsule())
+            }
+            .padding(.bottom, 24)
+        }
+    }
+}
+
+// MARK: - View model
+
+@MainActor
+@Observable
+final class ScanOverlayViewModel {
+    private(set) var candidates: [OverlayCandidate] = []
+    private(set) var isLoading = false
+
+    /// Footprint tiles (geometry) joined with the buildings grid cache
+    /// (names, addresses, archetypes). Buildings with neither a name nor an
+    /// address can't be labeled meaningfully and are dropped — they remain
+    /// reachable through the map picker.
+    func loadCandidates(locationService: LocationService) async {
+        guard let loc = locationService.smoothedLocation ?? locationService.location else { return }
+        isLoading = true
+        defer { isLoading = false }
+
+        let coord = loc.coordinate
+        async let tilesFetch = ScanFootprintService.shared.buildings(around: coord)
+        if GPSGridCacheService.shared.shouldRefresh(lat: coord.latitude, lng: coord.longitude) {
+            await GPSGridCacheService.shared.initialize(lat: coord.latitude, lng: coord.longitude)
+        }
+        let tiles = await tilesFetch
+
+        candidates = tiles.compactMap { fp in
+            let cached = GPSGridCacheService.shared.findByBIN(fp.bin)
+            let realName: String? = {
+                if let n = cached?.name, !n.isEmpty, n != "0" { return n }
+                if let n = fp.name, !n.isEmpty, n != "0" { return n }
+                return nil
+            }()
+            let address = cached?.address
+            guard let display = realName ?? address, !display.isEmpty else { return nil }
+            return OverlayCandidate(
+                footprint: fp,
+                displayName: display,
+                hasRealName: realName != nil,
+                aesthetic: cached?.primaryAesthetic,
+                address: address
+            )
+        }
+        print("[AROverlay] candidates=\(candidates.count) (tiles=\(tiles.count)) around \(coord.latitude),\(coord.longitude)")
+    }
+}
+
+// MARK: - Container
+
+private struct AROverlayContainer: UIViewRepresentable {
+    let controller: ARBuildingOverlayController
+
+    func makeUIView(context: Context) -> ARSCNView {
+        let view = ARSCNView(frame: .zero)
+        controller.attach(to: view)
+        return view
+    }
+
+    func updateUIView(_ uiView: ARSCNView, context: Context) {}
+}

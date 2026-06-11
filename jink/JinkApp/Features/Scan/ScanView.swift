@@ -317,7 +317,7 @@ struct ScanView: View {
                 )
             }
             .fullScreenCover(isPresented: $showARSpike) {
-                ARLabelSpikeView()
+                ARScanOverlayView()
                     .onAppear {
                         // Only one ARSession can own the camera — pause the
                         // scan session while the spike runs.
