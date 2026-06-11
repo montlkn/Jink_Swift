@@ -1,6 +1,7 @@
 import SwiftUI
 import ARKit
 import CoreLocation
+import Auth
 
 /// The live AR scan surface: building name pills registered onto the real
 /// buildings in camera view. Tap a pill → building detail. Identification is
@@ -9,10 +10,13 @@ import CoreLocation
 struct ARScanOverlayView: View {
     @Environment(LocationService.self) private var locationService
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppState.self) private var appState
     @State private var vm = ScanOverlayViewModel()
     @State private var controller = ARBuildingOverlayController()
     @State private var selected: OverlayCandidate? = nil
     @State private var showDebugHUD = false
+    @State private var capturedPhoto: UIImage? = nil
+    @State private var currentScanId: String? = nil
 
     var body: some View {
         NavigationStack {
@@ -34,14 +38,25 @@ struct ARScanOverlayView: View {
                     address: candidate.address ?? "",
                     latitude: candidate.footprint.centroid.latitude,
                     longitude: candidate.footprint.centroid.longitude,
-                    preloadedBuilding: BuildingCacheService.shared.cachedBuilding(for: candidate.bin)
+                    preloadedBuilding: BuildingCacheService.shared.cachedBuilding(for: candidate.bin),
+                    fromScan: true,
+                    scanMatch: ScanMatch(
+                        bin: candidate.bin,
+                        name: candidate.hasRealName ? candidate.displayName : nil,
+                        address: candidate.address,
+                        latitude: candidate.footprint.centroid.latitude,
+                        longitude: candidate.footprint.centroid.longitude
+                    ),
+                    scanPhoto: capturedPhoto,
+                    scanId: currentScanId,
+                    confirmedBin: candidate.bin
                 )
             }
         }
         .onAppear {
             locationService.startUpdating()
             controller.configure(locationService: locationService)
-            controller.onSelect = { candidate in selected = candidate }
+            controller.onSelect = { candidate in handleSelect(candidate) }
             controller.start()
             Task {
                 await vm.loadCandidates(locationService: locationService)
@@ -51,6 +66,35 @@ struct ARScanOverlayView: View {
         .onDisappear {
             controller.stop()
         }
+    }
+
+    /// Tap on a label = the identification. Snapshot the frame (for the
+    /// opt-in photo banner), write the scan row instantly (passport/XP read
+    /// it), then push the result.
+    private func handleSelect(_ candidate: OverlayCandidate) {
+        capturedPhoto = controller.snapshot()
+        let scanId = UUID().uuidString
+        currentScanId = scanId
+
+        let loc = locationService.smoothedLocation ?? locationService.location
+        let userId = appState.currentUser?.id.uuidString
+        let bearing = controller.arHeadingDegrees ?? locationService.smoothedHeading
+        let candidateCount = vm.candidates.count
+        Task {
+            await ScanRecordService.shared.recordConfirmedScan(
+                scanId: scanId,
+                userId: userId,
+                bin: candidate.bin,
+                gpsLat: loc?.coordinate.latitude ?? candidate.footprint.centroid.latitude,
+                gpsLng: loc?.coordinate.longitude ?? candidate.footprint.centroid.longitude,
+                gpsAccuracy: loc?.horizontalAccuracy,
+                compassBearing: bearing,
+                phonePitch: locationService.devicePitch,
+                verificationMethod: "ar_label",
+                numCandidates: candidateCount
+            )
+        }
+        selected = candidate
     }
 
     private var topBar: some View {

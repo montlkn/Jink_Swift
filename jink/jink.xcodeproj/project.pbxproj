@@ -14,6 +14,7 @@
 		103F19B1C4C240D79B649675 /* BuildingCacheService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF97CE1946B049F7B06A2640 /* BuildingCacheService.swift */; };
 		B1P00001B1P00001B1P00001 /* BuildingImageProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1R00001B1R00001B1R00001 /* BuildingImageProvider.swift */; };
 		A0A20F0000000000000000B7 /* ScanFootprintService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000B6 /* ScanFootprintService.swift */; };
+		A0A20F0000000000000000BF /* ScanRecordService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000BE /* ScanRecordService.swift */; };
 		B1P00002B1P00002B1P00002 /* LookAroundThumb.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1R00002B1R00002B1R00002 /* LookAroundThumb.swift */; };
 		12CF9F4D9A7EE003C7CC9DDA /* WorkSans-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = DCF6AE473C5B4C5B5EC9A472 /* WorkSans-Italic.ttf */; };
 		13BAE712B6B3ED1C5BA635E4 /* ExploreHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317F8498BF4E7FD1EF2F9C8 /* ExploreHelpers.swift */; };
@@ -406,6 +407,7 @@
 		DF97CE1946B049F7B06A2640 /* BuildingCacheService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuildingCacheService.swift; sourceTree = "<group>"; };
 		B1R00001B1R00001B1R00001 /* BuildingImageProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuildingImageProvider.swift; sourceTree = "<group>"; };
 		A0A20F0000000000000000B6 /* ScanFootprintService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanFootprintService.swift; sourceTree = "<group>"; };
+		A0A20F0000000000000000BE /* ScanRecordService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanRecordService.swift; sourceTree = "<group>"; };
 		B1R00002B1R00002B1R00002 /* LookAroundThumb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookAroundThumb.swift; sourceTree = "<group>"; };
 		E0C562FC43C34D40A6010787 /* PlaqueMark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaqueMark.swift; sourceTree = "<group>"; };
 		E3C7BDE6E9D4F065FA60155C /* ArchetypeInfo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ArchetypeInfo.swift; sourceTree = "<group>"; };
@@ -721,6 +723,7 @@
 				DF97CE1946B049F7B06A2640 /* BuildingCacheService.swift */,
 				B1R00001B1R00001B1R00001 /* BuildingImageProvider.swift */,
 				A0A20F0000000000000000B6 /* ScanFootprintService.swift */,
+				A0A20F0000000000000000BE /* ScanRecordService.swift */,
 				BB22CC33DD44EE55FF66AA78 /* GrokService.swift */,
 				RA001001BB001001BB001001 /* RAService.swift */,
 				5592A8262F4D4ADF006AD44E /* SupabaseService.swift */,
@@ -1073,6 +1076,7 @@
 				103F19B1C4C240D79B649675 /* BuildingCacheService.swift in Sources */,
 				B1P00001B1P00001B1P00001 /* BuildingImageProvider.swift in Sources */,
 				A0A20F0000000000000000B7 /* ScanFootprintService.swift in Sources */,
+				A0A20F0000000000000000BF /* ScanRecordService.swift in Sources */,
 				5592A83F2F4D4ADF006AD44E /* ScanView.swift in Sources */,
 				5592A8402F4D4ADF006AD44E /* Building.swift in Sources */,
 				DD202605BD202605BD202605 /* Building+Dedup.swift in Sources */,

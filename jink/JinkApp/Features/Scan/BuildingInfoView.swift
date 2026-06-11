@@ -29,7 +29,8 @@ struct BuildingInfoView: View {
     @State private var showFilter: BuildingFilter? = nil
     @State private var shareImage: UIImage? = nil
     @State private var showShare = false
-    @State private var scrollOffset: CGFloat = 0
+    @State private var showAskMore = false
+    @State private var loreExpanded = true
     @State private var showPhotoBanner = false
     @State private var photoBannerDismissed = false
     @State private var showWrongBuildingAlert = false
@@ -46,13 +47,9 @@ struct BuildingInfoView: View {
         ZStack(alignment: .top) {
             ScrollView {
                 VStack(spacing: 0) {
-                    // Top Image Section — tracks scroll offset
+                    // Top Image Section
                     carouselSection
-                        .background(
-                            GeometryReader { geo in
-                                Color.clear.preference(key: ScrollOffsetPreferenceKey.self, value: geo.frame(in: .global).minY)
-                            }
-                        )
+                    Rectangle().fill(Color.primary).frame(height: 2)  // hard plate rule
 
                     if vm.isLoading {
                         ProgressView()
@@ -66,13 +63,6 @@ struct BuildingInfoView: View {
                 .padding(.bottom, 40)
             }
             .ignoresSafeArea(edges: .top)
-            .onPreferenceChange(ScrollOffsetPreferenceKey.self) { value in
-                scrollOffset = value
-            }
-
-            // Header fades in once carousel scrolls off screen
-            headerOverlay
-                .opacity(headerOpacity)
 
             // Photo save banner — shown when scan has a scanId (photo was uploaded to backend)
             if showPhotoBanner && !photoBannerDismissed {
@@ -217,68 +207,43 @@ struct BuildingInfoView: View {
         }
     }
 
-    // Header is always fully visible — no fading
-    private var headerOpacity: Double { 1.0 }
+    // MARK: - Dossier vocabulary (mirrors BuildingDetailSheet)
+
+    private var accentColor: Color {
+        AppColors.archetypeColor(for: vm.building?.primaryAesthetic ?? vm.building?.style ?? "")
+    }
+
+    private var badgeLabel: String {
+        let raw = vm.building?.primaryAesthetic ?? vm.building?.style ?? ""
+        let label = raw.styleDisplayLabel()
+        return label.isEmpty ? "Building" : label
+    }
+
+    private var sectionRule: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.85))
+            .frame(height: 1)
+            .padding(.vertical, 2)
+    }
+
+    private func eyebrow(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.appMonospacedCaption(size: 10, weight: .bold))
+            .tracking(2)
+            .foregroundStyle(.secondary)
+    }
 
     // MARK: - Subviews
 
     private var carouselSection: some View {
-        ZStack(alignment: .bottom) {
-            TabView(selection: $vm.carouselPage) {
-                ForEach(Array(carouselCards.enumerated()), id: \.offset) { index, card in
-                    card.tag(index)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: carouselCards.count > 1 ? .automatic : .never))
-            .indexViewStyle(.page(backgroundDisplayMode: .always))
-
-            LinearGradient(
-                colors: [.clear, .black.opacity(0.3), .black.opacity(0.75)],
-                startPoint: .center,
-                endPoint: .bottom
-            ).allowsHitTesting(false)
-
-            if let building = vm.building {
-                VStack(alignment: .leading, spacing: 4) {
-                    if fromScan {
-                        HStack(spacing: 6) {
-                            Text("+50 XP")
-                                .font(.appCaptionBold)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(AppColors.accent, in: Capsule())
-                            if let poi = detectedPOI {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "mappin.circle.fill")
-                                        .font(.system(size: 10))
-                                    Text("Inside: \(poi)")
-                                        .font(.appCaption)
-                                }
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(.ultraThinMaterial, in: Capsule())
-                            }
-                        }
-                    }
-                    Text(building.displayName)
-                        .font(.appTitle2.bold())
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.5), radius: 4)
-                    if let year = building.yearBuilt, !year.isEmpty {
-                        Text("Est. \(year.replacingOccurrences(of: ".0", with: ""))")
-                            .font(.appSubheadline)
-                            .foregroundStyle(.white.opacity(0.85))
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 40)
-                .allowsHitTesting(false)
+        TabView(selection: $vm.carouselPage) {
+            ForEach(Array(carouselCards.enumerated()), id: \.offset) { index, card in
+                card.tag(index)
             }
         }
-        .frame(height: 380)
+        .tabViewStyle(.page(indexDisplayMode: carouselCards.count > 1 ? .automatic : .never))
+        .indexViewStyle(.page(backgroundDisplayMode: .always))
+        .frame(height: 220)
         .clipped()
     }
 
@@ -290,14 +255,14 @@ struct BuildingInfoView: View {
             cards.append(AnyView(
                 Image(uiImage: photo)
                     .resizable().aspectRatio(contentMode: .fill)
-                    .frame(height: 380).clipped()
+                    .frame(height: 220).clipped()
             ))
         }
         // Card 1b: user photo URL from DB (fromScan=false)
         if !fromScan, let urlStr = vm.userPhotoUrl, let url = URL(string: urlStr) {
             cards.append(AnyView(
                 CachedAsyncImage(url: url, contentMode: .fill)
-                    .frame(height: 380)
+                    .frame(height: 220)
                     .clipped()
             ))
         }
@@ -317,14 +282,14 @@ struct BuildingInfoView: View {
                 snapshotSize: CGSize(width: 1200, height: 760),
                 placeholder: { imagePlaceholder }
             )
-            .frame(height: 380)
+            .frame(height: 220)
             .clipped()
         ))
         return cards
     }
 
     private var imagePlaceholder: some View {
-        Color.gray.opacity(0.15).frame(height: 380)
+        Color.gray.opacity(0.15).frame(height: 220)
             .overlay {
                 VStack(spacing: 8) {
                     Image(systemName: "building.columns.fill")
@@ -339,105 +304,112 @@ struct BuildingInfoView: View {
 
     private var photoBannerView: some View {
         HStack(spacing: 12) {
-            Image(systemName: "camera.fill")
-                .font(.appSubheadline)
-                .foregroundStyle(.white)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Save your photo to this scan?")
-                    .font(.appSubheadlineSemi)
-                    .foregroundStyle(.white)
-            }
+            Text("SAVE YOUR PHOTO TO THIS SCAN?")
+                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                .tracking(0.5)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
-            Button("Keep Private") {
+            Button("KEEP PRIVATE") {
                 withAnimation { photoBannerDismissed = true }
             }
-            .font(.appCaption)
-            .foregroundStyle(.white.opacity(0.75))
+            .font(.appMonospacedCaption(size: 10, weight: .semibold))
+            .tracking(0.5)
+            .foregroundStyle(.secondary)
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(.white.opacity(0.15), in: Capsule())
+            .padding(.vertical, 8)
 
-            Button("Save") {
+            Button("SAVE") {
                 withAnimation { photoBannerDismissed = true }
                 if let sid = scanId, let cBin = confirmedBin,
                    let userId = appState.currentUser?.id.uuidString {
+                    // On-device flow: the photo only leaves the device on this
+                    // explicit opt-in.
+                    if let photo = scanPhoto {
+                        ScanRecordService.shared.uploadPhoto(scanId: sid, image: photo)
+                    }
                     Task {
                         await ScanAPIService.shared.confirmScan(scanId: sid, confirmedBin: cBin, userId: userId)
                     }
                 }
             }
-            .font(.appCaptionBold)
-            .foregroundStyle(.black)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(.white, in: Capsule())
+            .font(.appMonospacedCaption(size: 11, weight: .bold))
+            .tracking(1)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(AppColors.accent)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .background(Color(uiColor: .systemBackground))
+        .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
         .padding(.horizontal, 16)
     }
 
-    private var headerOverlay: some View {
-        HStack(alignment: .center) {
-            // Back pill
-            Button(action: { dismiss() }) {
-                Image(systemName: "chevron.left")
-                    .font(.appBodyBold)
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-            }
-            .accessibilityLabel("Back")
+    // MARK: - Utility strip (dossier register)
 
-            Spacer()
-
-            // Action pills
-            HStack(spacing: 2) {
-                Button(action: {
+    @ViewBuilder
+    private func utilityStrip(_ building: Building) -> some View {
+        let wishBin = building.bin.replacingOccurrences(of: ".0", with: "")
+        let isWishlisted = WishlistService.shared.wishlistedBins.contains(wishBin)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                utilityButton(
+                    glyph: AnyView(Image(systemName: vm.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        .font(.appSubheadline)),
+                    label: "LIKE",
+                    active: vm.isLiked,
+                    activeColor: AppColors.success
+                ) {
                     if let userId = appState.currentUser?.id.uuidString { vm.toggleLike(userId: userId, appState: appState) }
-                }) {
-                    Image(systemName: vm.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .font(.appSubheadline)
-                        .foregroundStyle(vm.isLiked ? AppColors.success : .primary)
-                        .frame(width: 36, height: 36)
                 }
-                .accessibilityLabel(vm.isLiked ? "Remove like" : "Like")
 
-                Button(action: {
+                utilityDivider
+
+                utilityButton(
+                    glyph: AnyView(Image(systemName: vm.isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                        .font(.appSubheadline)),
+                    label: "PASS",
+                    active: vm.isDisliked,
+                    activeColor: AppColors.error
+                ) {
                     if let userId = appState.currentUser?.id.uuidString { vm.toggleDislike(userId: userId, appState: appState) }
-                }) {
-                    Image(systemName: vm.isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                        .font(.appSubheadline)
-                        .foregroundStyle(vm.isDisliked ? AppColors.error : .primary)
-                        .frame(width: 36, height: 36)
                 }
-                .accessibilityLabel(vm.isDisliked ? "Remove dislike" : "Dislike")
 
-                let wishBin = (vm.building?.bin ?? bin).replacingOccurrences(of: ".0", with: "")
-                let isWishlisted = WishlistService.shared.wishlistedBins.contains(wishBin)
-                Button(action: {
-                    guard let userId = appState.currentUser?.id.uuidString,
-                          let b = vm.building else { return }
-                    Task { await WishlistService.shared.toggle(building: b, userId: userId) }
-                }) {
-                    Image(systemName: isWishlisted ? "star.fill" : "star")
-                        .font(.appSubheadline)
-                        .foregroundStyle(isWishlisted ? AppColors.accent : .primary)
-                        .frame(width: 36, height: 36)
+                utilityDivider
+
+                utilityButton(
+                    glyph: AnyView(DossierGlyphs.Diamond(filled: isWishlisted)
+                        .frame(width: 16, height: 16)),
+                    label: isWishlisted ? "SAVED" : "WANT",
+                    active: isWishlisted
+                ) {
+                    guard let userId = appState.currentUser?.id.uuidString else { return }
+                    Task { await WishlistService.shared.toggle(building: building, userId: userId) }
                 }
-                .accessibilityLabel(isWishlisted ? "Remove from To-See list" : "Add to To-See list")
-                .disabled(vm.building == nil)
 
+                utilityDivider
+
+                utilityButton(
+                    glyph: AnyView(DossierGlyphs.Route()
+                        .stroke(Color.primary, lineWidth: 1.6)
+                        .frame(width: 16, height: 16)),
+                    label: "SHARE",
+                    active: false
+                ) { Task { await shareBuilding() } }
+            }
+
+            Rectangle().fill(Color.primary.opacity(0.85)).frame(height: 1)
+
+            HStack(spacing: 0) {
                 if fromScan {
-                    Button(action: { showWrongBuildingAlert = true }) {
-                        Image(systemName: "xmark")
-                            .font(.appSubheadline)
-                            .foregroundStyle(.primary)
-                            .frame(width: 36, height: 36)
-                    }
-                    .accessibilityLabel("Report wrong building")
+                    utilityButton(
+                        glyph: AnyView(DossierGlyphs.Postmark(stamped: false)
+                            .frame(width: 16, height: 16)),
+                        label: "WRONG?",
+                        active: false
+                    ) { showWrongBuildingAlert = true }
                     .confirmationDialog("Is this the wrong building?", isPresented: $showWrongBuildingAlert, titleVisibility: .visible) {
                         Button("Report Wrong Building", role: .destructive) {
                             processScanTask?.cancel()
@@ -457,20 +429,10 @@ struct BuildingInfoView: View {
                         }
                         Button("Cancel", role: .cancel) {}
                     }
+                    utilityDivider
                 }
-
-                Button(action: { Task { await shareBuilding() } }) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.appSubheadline)
-                        .foregroundStyle(.primary)
-                        .frame(width: 36, height: 36)
-                }
-                .accessibilityLabel("Share")
 
                 Menu {
-                    Button(action: { showAddToList = true }) {
-                        Label("Save to List", systemImage: "list.bullet.below.rectangle")
-                    }
                     Button(action: { showSimilar = true }) {
                         Label("Find Similar Buildings", systemImage: "square.on.square")
                     }
@@ -478,131 +440,212 @@ struct BuildingInfoView: View {
                         Label("Open in Maps", systemImage: "map")
                     }
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.appBodyBold)
-                        .foregroundStyle(.primary)
-                        .frame(width: 36, height: 36)
+                    VStack(spacing: 6) {
+                        Image(systemName: "ellipsis")
+                            .font(.appSubheadline)
+                            .foregroundStyle(.primary)
+                        Text("MORE")
+                            .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                            .tracking(1)
+                            .foregroundStyle(.primary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 13)
                 }
+
+                utilityDivider
+
+                utilityButton(
+                    glyph: AnyView(DossierGlyphs.Postmark(stamped: false)
+                        .frame(width: 16, height: 16)),
+                    label: "SAVE",
+                    active: false
+                ) { showAddToList = true }
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(.regularMaterial, in: Capsule())
         }
-        .padding(.horizontal, 16)
-        .padding(.top, (UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first?.windows.first?.safeAreaInsets.top ?? 56) + 4)
+        .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+    }
+
+    private var utilityDivider: some View {
+        Rectangle().fill(Color.primary.opacity(0.85)).frame(width: 1)
+    }
+
+    @ViewBuilder
+    private func utilityButton(glyph: AnyView, label: String, active: Bool, activeColor: Color? = nil, action: @escaping () -> Void) -> some View {
+        let onColor = activeColor ?? accentColor
+        Button(action: action) {
+            VStack(spacing: 6) {
+                glyph
+                    .foregroundStyle(active ? onColor : .primary)
+                Text(label)
+                    .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                    .tracking(1)
+                    .lineLimit(1)
+                    .foregroundStyle(active ? onColor : .primary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 13)
+            .background(active ? onColor.opacity(0.07) : Color.clear)
+        }
+        .buttonStyle(.plain)
     }
 
     private func buildingContent(_ building: Building) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Facts grid
-            factsGrid(building)
+        VStack(alignment: .leading, spacing: 14) {
 
-            // Lore section
+            // ── Archetype mark + scan datum ──────────────────────────
+            HStack(alignment: .center, spacing: 8) {
+                Rectangle()
+                    .fill(accentColor)
+                    .frame(width: 10, height: 10)
+                Text(badgeLabel.uppercased())
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .tracking(1.5)
+                    .foregroundStyle(accentColor)
+                Spacer()
+                if fromScan {
+                    Text("+50 XP")
+                        .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                        .tracking(1)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.top, 4)
+
+            if fromScan, let poi = detectedPOI {
+                eyebrow("Inside · \(poi)")
+                    .foregroundStyle(accentColor)
+            }
+
+            // ── Title block ──────────────────────────────────────────
+            VStack(alignment: .leading, spacing: 3) {
+                Text(building.displayName)
+                    .font(.appTitle2)
+                    .tracking(-0.5)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let address = building.address, address != building.displayName {
+                    Text(address.uppercased())
+                        .font(.appMonospacedCaption(size: 11, weight: .regular))
+                        .tracking(0.5)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            // ── Metadata ledger ──────────────────────────────────────
+            let facts = ledgerFacts(building)
+            if !facts.isEmpty {
+                sectionRule
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(facts, id: \.0) { label, value in
+                        Button {
+                            showFilter = BuildingFilter(field: filterField(for: label), value: value)
+                        } label: {
+                            LedgerRow(label: label, value: value)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            // ── Lore ─────────────────────────────────────────────────
+            sectionRule
             loreSection(building)
 
-            // Aesthetic Arc
-            VStack(alignment: .leading, spacing: 12) {
-                Text("READING")
-                    .font(.appMonospacedCaption(size: 12, weight: .bold))
-                    .foregroundStyle(AppColors.accent)
-                    .padding(.horizontal)
+            // ── Reading (aesthetic arc) ──────────────────────────────
+            sectionRule
+            readingSection(building)
 
-                if let primaryAesthetic = building.primaryAesthetic, !primaryAesthetic.isEmpty {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(AppColors.archetypeColor(for: primaryAesthetic))
-                            .frame(width: 10, height: 10)
-                        Text(primaryAesthetic.capitalized)
-                            .font(.appSubheadlineBold)
-                            .foregroundStyle(.primary)
-                    }
-                    .padding(.horizontal)
-                }
-
-                if let profile = building.aestheticProfile {
-                    ArchetypeArcView(profile: profile)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 180)
-                } else {
-                    Text("No reading on this one.")
-                        .font(.appSubheadline)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal)
-                        .padding(.vertical, 20)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .padding(.vertical)
-
-            // Archival Photos — show if building has a name or BBL to search with
+            // ── Archival Photos ──────────────────────────────────────
             if building.name != nil || (building.bbl != nil && !building.bbl!.isEmpty) {
-                archivalPhotosSection(building: building)
+                sectionRule
+                ArchivalPhotoSection(building: building)
             }
 
-            // Ask More
-            AskMoreButton(context: .fullBuilding(building: building, perception: scanPerception))
-            .padding(.horizontal)
-            .padding(.bottom, 24)
+            // ── Actions ──────────────────────────────────────────────
+            sectionRule
+            utilityStrip(building)
+
+            // Ask Kit — inked block
+            Button { showAskMore = true } label: {
+                HStack(spacing: 8) {
+                    DossierGlyphs.Spark()
+                        .fill(Color.white)
+                        .frame(width: 15, height: 15)
+                    Text("ASK KIT")
+                        .font(.appMonospacedCaption(size: 15, weight: .bold))
+                        .tracking(2)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+                .foregroundStyle(.white)
+                .background(AppColors.accent)
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $showAskMore) {
+                AskMoreSheet(context: .fullBuilding(building: building, perception: scanPerception))
+                    .environment(appState)
+            }
+
+            Spacer(minLength: 40)
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 16)
+    }
+
+    /// Aesthetic-arc "Reading" block in the dossier register.
+    @ViewBuilder
+    private func readingSection(_ building: Building) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            eyebrow("Reading")
+            if let primaryAesthetic = building.primaryAesthetic, !primaryAesthetic.isEmpty {
+                HStack(spacing: 8) {
+                    Rectangle()
+                        .fill(AppColors.archetypeColor(for: primaryAesthetic))
+                        .frame(width: 10, height: 10)
+                    Text(primaryAesthetic.styleDisplayLabel())
+                        .font(.appMonospacedCaption(size: 11, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(.primary)
+                }
+            }
+            if let profile = building.aestheticProfile {
+                ArchetypeArcView(profile: profile)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 180)
+            } else {
+                Text("No reading on this one.")
+                    .font(.appBody)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
 
-    private func factsGrid(_ building: Building) -> some View {
-        let facts: [(String, String, String)] = [
-            ("hammer.fill", "Architect", building.architect),
-            ("paintpalette.fill", "Style", building.style),
-            ("shippingbox.fill", "Materials", building.materials ?? vm.contributedMaterials),
-            ("building.2.fill", "Use", building.use),
-            ("calendar", "Year Built", building.yearBuilt?.replacingOccurrences(of: ".0", with: "")),
-        ].compactMap { icon, label, val in
+    /// Metadata pairs for the dossier ledger. The ledger LABEL is uppercase mono;
+    /// the filter FIELD (passed to `BuildingFilter`) must stay an exact
+    /// column-mapped name ("Architect", "Style", "Materials", "Use", "Year Built").
+    private func ledgerFacts(_ building: Building) -> [(String, String)] {
+        [
+            ("ARCHITECT", building.architect),
+            ("STYLE", building.style),
+            ("MATERIALS", building.materials ?? vm.contributedMaterials),
+            ("USE", building.use),
+            ("BUILT", building.yearBuilt?.replacingOccurrences(of: ".0", with: "")),
+        ].compactMap { label, val -> (String, String)? in
             guard let v = val, !v.isEmpty else { return nil }
             let lower = v.lowercased().trimmingCharacters(in: .whitespaces)
             if lower == "unknown" || lower == "nd" || lower == "not determined" || lower == "n/a" || lower == "0" { return nil }
-            return (icon, label, Self.titleCase(v))
+            return (label, Self.titleCase(v))
         }
+    }
 
-        return VStack(spacing: 0) {
-            ForEach(Array(facts.enumerated()), id: \.offset) { i, fact in
-                Button {
-                    showFilter = BuildingFilter(field: fact.1, value: fact.2)
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: fact.0)
-                            .font(.appSubheadline)
-                            .foregroundStyle(AppColors.accent)
-                            .frame(width: 22)
-
-                        Text(fact.1.uppercased())
-                            .font(.appMicroBold)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 72, alignment: .leading)
-
-                        Text(fact.2)
-                            .font(.appSubheadline.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .multilineTextAlignment(.leading)
-
-                        Image(systemName: "chevron.right")
-                            .font(.appCaption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.vertical, 10)
-                    .padding(.horizontal, 16)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                if i < facts.count - 1 {
-                    Divider().padding(.leading, 50)
-                }
-            }
+    /// Maps the ledger's uppercase label back to the filter's column field name.
+    private func filterField(for label: String) -> String {
+        switch label {
+        case "BUILT": return "Year Built"
+        default:      return label.capitalized
         }
-        .padding(.vertical, 4)
-        .overlay(alignment: .bottom) { Divider() }
-        .overlay(alignment: .top) { Divider() }
     }
 
     /// Title-case a string: capitalize first letter of each word, but preserve known acronyms
@@ -624,10 +667,8 @@ struct BuildingInfoView: View {
         // `building.description` / `storytelling` column.
         let displayText: String? = vm.grokNarrative
 
-        return VStack(alignment: .leading, spacing: 16) {
-            Text("LORE")
-                .font(.appMonospacedCaption(size: 12, weight: .bold))
-                .foregroundStyle(AppColors.accent)
+        return VStack(alignment: .leading, spacing: 10) {
+            loreEyebrow(canToggle: !vm.isGeneratingNarrative && displayText != nil)
 
             if vm.isGeneratingNarrative {
                 VStack(alignment: .leading, spacing: 8) {
@@ -644,34 +685,50 @@ struct BuildingInfoView: View {
                 }
                 .redacted(reason: .placeholder)
             } else if let text = displayText {
-                let parts = NarrativeParser.split(text)
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(Array(narrativeParagraphs(parts.prose).enumerated()), id: \.offset) { _, para in
-                        Text(narrativeAttributed(para))
-                            .font(.appBody)
-                            .lineSpacing(6)
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
+                if loreExpanded {
+                    let parts = NarrativeParser.split(text)
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(Array(narrativeParagraphs(parts.prose).enumerated()), id: \.offset) { _, para in
+                            Text(narrativeAttributed(para))
+                                .font(.appBody)
+                                .lineSpacing(6)
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
+                    SourcesDisclosure(
+                        sources: parts.sources,
+                        subject: building.displayName
+                    )
                 }
-                if !parts.sources.isEmpty {
-                    SourcesDisclosure(sources: parts.sources)
-                }
-
             } else {
                 Text("Kit doesn't have anything on this one yet.")
                     .font(.appBody)
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(20)
-        .overlay(alignment: .bottom) { Divider() }
     }
 
-    private func archivalPhotosSection(building: Building) -> some View {
-        ArchivalPhotoSection(building: building)
-            .padding(.horizontal)
-            .padding(.bottom, 20)
+    /// "LORE" eyebrow with a `[ − ]` / `[ + ]` collapse toggle (dossier idiom).
+    @ViewBuilder
+    private func loreEyebrow(canToggle: Bool) -> some View {
+        if canToggle {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) { loreExpanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    eyebrow("Lore")
+                    Text(loreExpanded ? "[ − ]" : "[ + ]")
+                        .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                        .tracking(1)
+                        .foregroundStyle(AppColors.accent)
+                    Spacer()
+                }
+            }
+            .buttonStyle(.plain)
+        } else {
+            eyebrow("Lore")
+        }
     }
 
     private var fallbackContent: some View {

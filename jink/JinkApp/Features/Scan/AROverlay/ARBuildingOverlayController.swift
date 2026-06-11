@@ -125,6 +125,12 @@ final class ARBuildingOverlayController: NSObject {
         locationService?.updateARKitHeading(nil)
     }
 
+    /// Camera-with-labels snapshot at the moment of selection — becomes the
+    /// scan photo the user can opt into saving.
+    func snapshot() -> UIImage? {
+        scnView?.snapshot()
+    }
+
     func setCandidates(_ new: [OverlayCandidate]) {
         candidates = new
         candidatesByBin = Dictionary(uniqueKeysWithValues: new.map { ($0.bin, $0) })
