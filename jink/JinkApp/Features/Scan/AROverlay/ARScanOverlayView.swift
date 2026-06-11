@@ -17,6 +17,7 @@ struct ARScanOverlayView: View {
     @State private var showDebugHUD = false
     @State private var capturedPhoto: UIImage? = nil
     @State private var currentScanId: String? = nil
+    @State private var showPicker = false
 
     var body: some View {
         NavigationStack {
@@ -29,7 +30,20 @@ struct ARScanOverlayView: View {
                     if showDebugHUD { debugHUD }
                     Spacer()
                     trustBanner
+                    pickerAffordance
                 }
+            }
+            .sheet(isPresented: $showPicker) {
+                LocalBuildingPickerView(
+                    candidates: vm.candidates,
+                    userLocation: (locationService.smoothedLocation ?? locationService.location)?.coordinate,
+                    headingDegrees: controller.arHeadingDegrees ?? locationService.smoothedHeading,
+                    onPick: { candidate in
+                        showPicker = false
+                        handleSelect(candidate, method: "map_picker")
+                    }
+                )
+                .presentationDetents([.large])
             }
             .navigationDestination(item: $selected) { candidate in
                 BuildingInfoView(
@@ -71,7 +85,7 @@ struct ARScanOverlayView: View {
     /// Tap on a label = the identification. Snapshot the frame (for the
     /// opt-in photo banner), write the scan row instantly (passport/XP read
     /// it), then push the result.
-    private func handleSelect(_ candidate: OverlayCandidate) {
+    private func handleSelect(_ candidate: OverlayCandidate, method: String = "ar_label") {
         capturedPhoto = controller.snapshot()
         let scanId = UUID().uuidString
         currentScanId = scanId
@@ -90,7 +104,7 @@ struct ARScanOverlayView: View {
                 gpsAccuracy: loc?.horizontalAccuracy,
                 compassBearing: bearing,
                 phonePitch: locationService.devicePitch,
-                verificationMethod: "ar_label",
+                verificationMethod: method,
                 numCandidates: candidateCount
             )
         }
@@ -160,14 +174,41 @@ struct ARScanOverlayView: View {
                 .background(.black.opacity(0.7), in: Capsule())
                 .padding(.bottom, 24)
         case .fallback(let reason):
-            VStack(spacing: 8) {
+            VStack(spacing: 10) {
                 Text("// CAN'T REGISTER LABELS — \(reason)")
                     .font(.appCaption)
                     .foregroundStyle(.white)
                     .padding(10)
                     .background(.black.opacity(0.7), in: Capsule())
+                Button(action: { showPicker = true }) {
+                    Text("PICK FROM MAP")
+                        .font(.appSubheadlineSemi)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 12)
+                        .background(AppColors.accent, in: Capsule())
+                }
+                .disabled(vm.candidates.isEmpty)
             }
-            .padding(.bottom, 24)
+            .padding(.bottom, 16)
+        }
+    }
+
+    /// Always-available escape hatch — even with confident labels, the
+    /// building you want may be occluded or unnamed.
+    @ViewBuilder
+    private var pickerAffordance: some View {
+        if controller.trust.showsLabels {
+            Button(action: { showPicker = true }) {
+                Text("NOT SEEING IT? // MAP")
+                    .font(.appCaption)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(.black.opacity(0.5), in: Capsule())
+            }
+            .disabled(vm.candidates.isEmpty)
+            .padding(.bottom, 20)
         }
     }
 }

@@ -1,0 +1,295 @@
+import SwiftUI
+import MapKit
+import CoreLocation
+
+/// Instant, fully-local "which building are you looking at?" picker — the
+/// honest fallback when the AR overlay can't trust its registration, and the
+/// whole product on devices/conditions where AR can't run.
+///
+/// Candidates come from the on-device footprint tiles (no network), ordered
+/// by how well they align with where the user is facing. Always presents
+/// multiple options: numbered footprints on the map stay in lockstep with
+/// large paging cards below — tap either side to select, confirm to commit.
+struct LocalBuildingPickerView: View {
+    let candidates: [OverlayCandidate]
+    let userLocation: CLLocationCoordinate2D?
+    let headingDegrees: Double?
+    let onPick: (OverlayCandidate) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedIndex: Int = 0
+    /// false = forward sector (facing-aligned); true = everything nearby.
+    @State private var showAllDirections = false
+    @State private var camera: MapCameraPosition = .automatic
+
+    private static let forwardSectorDegrees = 70.0
+    private static let forwardCount = 6
+    private static let allCount = 12
+    private static let maxDistanceM = 160.0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TerminalHeader(
+                title: "ARCHIVE // PICK YOUR BUILDING",
+                count: shown.count,
+                status: statusText,
+                backAction: { dismiss() },
+                context: .sheet
+            )
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+
+            map
+                .frame(maxHeight: .infinity)
+
+            cards
+            actionRow
+        }
+        .background(Color(uiColor: .systemBackground))
+        .onAppear { fitCamera() }
+        .onChange(of: showAllDirections) { selectedIndex = 0; fitCamera() }
+    }
+
+    // MARK: - Candidate ordering
+
+    private struct Ranked: Identifiable {
+        let candidate: OverlayCandidate
+        let distanceM: Double
+        let bearing: Double
+        /// Signed degrees off the user's facing (-180…180).
+        let offFacing: Double?
+        var id: String { candidate.bin }
+    }
+
+    private var ranked: [Ranked] {
+        guard let user = userLocation else {
+            return candidates.prefix(Self.allCount).map {
+                Ranked(candidate: $0, distanceM: 0, bearing: 0, offFacing: nil)
+            }
+        }
+        return candidates.compactMap { c in
+            let d = user.distance(to: c.footprint.centroid)
+            guard d <= Self.maxDistanceM else { return nil }
+            let bearing = user.bearing(to: c.footprint.centroid)
+            var off: Double? = nil
+            if let heading = headingDegrees {
+                var v = bearing - heading
+                if v > 180 { v -= 360 }
+                if v < -180 { v += 360 }
+                off = v
+            }
+            return Ranked(candidate: c, distanceM: d, bearing: bearing, offFacing: off)
+        }
+    }
+
+    /// What's on screen right now. Forward mode keeps the facing sector but
+    /// pads with nearest others so there are NEVER fewer than four options.
+    private var shown: [Ranked] {
+        let all = ranked
+        if showAllDirections || headingDegrees == nil {
+            return Array(all.sorted { $0.distanceM < $1.distanceM }.prefix(Self.allCount))
+        }
+        var forward = all
+            .filter { abs($0.offFacing ?? 180) <= Self.forwardSectorDegrees }
+            .sorted { alignmentScore($0) > alignmentScore($1) }
+        if forward.count < 4 {
+            let have = Set(forward.map(\.id))
+            let pad = all
+                .filter { !have.contains($0.id) }
+                .sorted { $0.distanceM < $1.distanceM }
+            forward.append(contentsOf: pad.prefix(4 - forward.count))
+        }
+        return Array(forward.prefix(Self.forwardCount))
+    }
+
+    /// Closer + better aligned with facing wins the front card.
+    private func alignmentScore(_ r: Ranked) -> Double {
+        let align = cos((r.offFacing ?? 0) * .pi / 180)   // 1 ahead, 0 at 90°
+        let proximity = 1.0 - min(r.distanceM, Self.maxDistanceM) / Self.maxDistanceM
+        return align * 0.6 + proximity * 0.4
+    }
+
+    private var statusText: String {
+        if let heading = headingDegrees, !showAllDirections {
+            return "FACING \(cardinal(heading))"
+        }
+        return "NEAREST FIRST"
+    }
+
+    // MARK: - Map
+
+    private var map: some View {
+        Map(position: $camera, interactionModes: [.pan, .zoom]) {
+            UserAnnotation()
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
+                let isSelected = index == selectedIndex
+                let color = AppColors.archetypeColor(for: item.candidate.aesthetic ?? "")
+                ForEach(Array(item.candidate.footprint.rings.enumerated()), id: \.offset) { _, ring in
+                    MapPolygon(coordinates: ring)
+                        .foregroundStyle(color.opacity(isSelected ? 0.45 : 0.18))
+                        .stroke(
+                            isSelected ? AppColors.accent : color.opacity(0.7),
+                            lineWidth: isSelected ? 3 : 1.5
+                        )
+                }
+                Annotation("", coordinate: item.candidate.footprint.centroid) {
+                    Text("\(index + 1)")
+                        .font(.appMonospacedCaption(size: 12, weight: .bold))
+                        .foregroundStyle(isSelected ? .white : .primary)
+                        .frame(width: 26, height: 26)
+                        .background(
+                            Circle().fill(isSelected ? AppColors.accent : Color(uiColor: .systemBackground))
+                        )
+                        .overlay(Circle().stroke(isSelected ? .white : color, lineWidth: 2))
+                        .onTapGesture {
+                            withAnimation { selectedIndex = index }
+                        }
+                }
+            }
+        }
+        .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+    }
+
+    private func fitCamera() {
+        var coords = shown.map { $0.candidate.footprint.centroid }
+        if let user = userLocation { coords.append(user) }
+        guard !coords.isEmpty else { return }
+        let lats = coords.map(\.latitude), lngs = coords.map(\.longitude)
+        let center = CLLocationCoordinate2D(
+            latitude: (lats.min()! + lats.max()!) / 2,
+            longitude: (lngs.min()! + lngs.max()!) / 2
+        )
+        let span = MKCoordinateSpan(
+            latitudeDelta: max(0.0016, (lats.max()! - lats.min()!) * 1.5),
+            longitudeDelta: max(0.0016, (lngs.max()! - lngs.min()!) * 1.5)
+        )
+        camera = .region(MKCoordinateRegion(center: center, span: span))
+    }
+
+    // MARK: - Cards
+
+    private var cards: some View {
+        TabView(selection: $selectedIndex) {
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
+                card(for: item, index: index)
+                    .tag(index)
+                    .padding(.horizontal, 16)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .frame(height: 148)
+        .padding(.top, 10)
+    }
+
+    private func card(for item: Ranked, index: Int) -> some View {
+        let c = item.candidate
+        return HStack(spacing: 14) {
+            LookAroundThumb(
+                bin: c.bin,
+                name: c.hasRealName ? c.displayName : nil,
+                address: c.address,
+                borough: nil,
+                lat: c.footprint.centroid.latitude,
+                lng: c.footprint.centroid.longitude
+            ) {
+                ZStack {
+                    Rectangle().fill(Color.primary.opacity(0.06))
+                    Image(systemName: "building.2")
+                        .font(.appTitle3)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 116, height: 116)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("\(index + 1)/\(shown.count)")
+                    .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text(c.displayName.uppercased())
+                    .font(.appHeadline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                if c.hasRealName, let address = c.address, !address.isEmpty {
+                    Text(address)
+                        .font(.appSubheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Text(positionText(item))
+                    .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                    .foregroundStyle(AppColors.archetypeColor(for: c.aesthetic ?? ""))
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color(uiColor: .secondarySystemBackground))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(index == selectedIndex ? AppColors.accent : .clear, lineWidth: 2)
+        )
+    }
+
+    private func positionText(_ item: Ranked) -> String {
+        var parts = ["\(Int(item.distanceM))M"]
+        if let off = item.offFacing {
+            parts.append(relativeDirection(off))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: - Actions
+
+    private var actionRow: some View {
+        HStack(spacing: 12) {
+            Button(action: { withAnimation { showAllDirections.toggle() } }) {
+                Text(showAllDirections ? "FACING ONLY" : "NONE OF THESE")
+                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+            }
+            Button(action: confirm) {
+                Text("CONFIRM")
+                    .font(.appMonospacedCaption(size: 12, weight: .bold))
+                    .tracking(1)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(Capsule().fill(AppColors.accent))
+            }
+            .disabled(shown.isEmpty)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private func confirm() {
+        guard shown.indices.contains(selectedIndex) else { return }
+        onPick(shown[selectedIndex].candidate)
+    }
+
+    // MARK: - Direction helpers
+
+    private func relativeDirection(_ offDegrees: Double) -> String {
+        let a = abs(offDegrees)
+        let side = offDegrees < 0 ? "LEFT" : "RIGHT"
+        switch a {
+        case ..<20: return "AHEAD"
+        case ..<60: return "AHEAD \(side)"
+        case ..<120: return side
+        default: return "BEHIND"
+        }
+    }
+
+    private func cardinal(_ degrees: Double) -> String {
+        let dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+        let idx = Int((degrees + 22.5).truncatingRemainder(dividingBy: 360) / 45)
+        return dirs[max(0, min(7, idx))]
+    }
+}
