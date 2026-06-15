@@ -203,14 +203,12 @@ nonisolated func computeMapItems(
     var demoted: Set<String> = []
     var labeled: Set<String> = []
 
-    // At city zoom the default-landmark tier is background texture, not content
-    // — it's tappable only at block zoom. Cap defaults per cell so a pathologically
-    // dense cell can't emit hundreds of annotations; picks and ghosts are never
-    // capped. NOTE: the pan lag we chased was a per-frame render feedback loop
-    // (region state driving the Map), not raw annotation count — so this cap is
-    // generous and exists only to bound the extremes. ~350m cell × 14 reads as a
-    // full neighborhood without flooding.
-    let maxDefaultsPerCell = 40
+    // Per-cell cap on default-landmark dots at city zoom. Picks/demoted/ghosts
+    // are never capped (editorial signal); this bounds the ambient-texture tier
+    // so the city-zoom map reads as a SPARSE colored-dot scatter behind the
+    // pills — not a wall of dots. Kept low so the annotation count stays small
+    // and stable (no churn) for a high-end feel.
+    let maxDefaultsPerCell = 5
 
     // Block-zoom label budget: run a finer ~80m grid and let at most N picks
     // (then demoted picks) carry a caption per cell. Ghosts and defaults
@@ -241,18 +239,10 @@ nonisolated func computeMapItems(
                 labeled.insert(b.bin)
             }
         }
-        // Render picks + ghosts always; cap defaults per ~80m label cell so a
-        // wide fetch radius can't flood the tactical view with annotations.
-        let maxDefaultsPerLabelCell = 40
-        for group in labelCells.values {
-            for b in group where pickBins.contains(b.bin) || ghostBins.contains(b.bin) {
-                items.append(.single(b))
-            }
-            var budget = maxDefaultsPerLabelCell
-            for b in group where !pickBins.contains(b.bin) && !ghostBins.contains(b.bin) {
-                guard budget > 0 else { break }
-                items.append(.single(b)); budget -= 1
-            }
+        // Every building renders as its own dot/pill — CALayer dots are cheap,
+        // so no per-cell budget or clustering is needed at block zoom either.
+        for b in buildings {
+            items.append(.single(b))
         }
         return MapItemsResult(items: items, demotedPickBins: demoted, labeledBins: labeled)
     }
@@ -267,46 +257,35 @@ nonisolated func computeMapItems(
             .filter { pickBins.contains($0.bin) }
             .sorted { (pickRank[$0.bin] ?? .max) < (pickRank[$1.bin] ?? .max) }
 
+        // Editorial tiers ALWAYS emit as their own `.single` — picks and
+        // demoted picks must never vanish or get clustered away. Picks/demoted
+        // and ghosts render at `.required` priority in the renderer (no
+        // clustering). Default-landmark dots are ambient texture: capped per
+        // cell here, and the renderer hands the survivors to MapKit-native
+        // clustering so dense blocks collapse into a count bubble instead of a
+        // churning pile.
         if !picksInCell.isEmpty {
-            // Up to THREE labeled picks per ~350m cell. Manhattan grid density
-            // means a tighter cap was hiding obvious headliners (Grand Central
-            // + Chrysler, Morgan Library + Empire State, etc.) under a single
-            // pill. Three labels in the now-smaller cell reads as editorial
-            // density, not noise.
-            let headliners = picksInCell.prefix(3)
+            // ONE labeled headliner pill per ~350m cell — the highest jink-score
+            // pick wins, the rest demote to dots. Keeps the city-zoom map clean
+            // and editorial (no stacked pills); the demoted picks return as full
+            // pills when the user zooms in and the cells shrink.
+            let headliners = picksInCell.prefix(1)
             for h in headliners { items.append(.single(h)) }
-            // Remaining picks in the cell render as dots; mark them demoted.
-            for p in picksInCell.dropFirst(3) {
+            for p in picksInCell.dropFirst(1) {
                 items.append(.single(p))
                 demoted.insert(p.bin)
             }
-            // Ghosts always render; defaults are capped (background texture).
-            for b in group where ghostBins.contains(b.bin) {
-                items.append(.single(b))
-            }
-            var defaultBudget = maxDefaultsPerCell
-            for b in group where !pickBins.contains(b.bin) && !ghostBins.contains(b.bin) {
-                guard defaultBudget > 0 else { break }
-                items.append(.single(b)); defaultBudget -= 1
-            }
-            continue
         }
-
-        // No pick in cell — let ghosts (if any) render, then capped defaults.
-        let ghostsInCell = group.filter { ghostBins.contains($0.bin) }
-        if !ghostsInCell.isEmpty {
-            for b in ghostsInCell { items.append(.single(b)) }
-            // Defaults in a cell that has ghosts: keep some texture, capped.
-            var defaultBudget = maxDefaultsPerCell
-            for b in group where !ghostBins.contains(b.bin) && !pickBins.contains(b.bin) {
-                guard defaultBudget > 0 else { break }
-                items.append(.single(b)); defaultBudget -= 1
-            }
-            continue
+        // Ghosts always emit (famous-but-unendorsed — editorial signal).
+        for b in group where ghostBins.contains(b.bin) { items.append(.single(b)) }
+        // Defaults: cap per cell so a dense block can't emit dozens. The
+        // renderer clusters these natively; the cap just bounds the raw count
+        // feeding the clusterer.
+        var defaultBudget = maxDefaultsPerCell
+        for b in group where !pickBins.contains(b.bin) && !ghostBins.contains(b.bin) {
+            guard defaultBudget > 0 else { break }
+            items.append(.single(b)); defaultBudget -= 1
         }
-
-        // Only defaults in this cell. Render up to the per-cell cap.
-        for b in group.prefix(maxDefaultsPerCell) { items.append(.single(b)) }
     }
 
     return MapItemsResult(items: items, demotedPickBins: demoted, labeledBins: labeled)

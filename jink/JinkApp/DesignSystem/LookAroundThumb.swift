@@ -15,6 +15,9 @@ struct LookAroundThumb<Placeholder: View>: View {
     let borough: String?
     let lat: Double?
     let lng: Double?
+    /// When known, lets the provider try the architect's own project page for a
+    /// correctly-framed façade before falling back to Look Around.
+    var architect: String? = nil
     var contentMode: ContentMode = .fill
     var snapshotSize: CGSize = CGSize(width: 800, height: 600)
     @ViewBuilder var placeholder: () -> Placeholder
@@ -35,8 +38,8 @@ struct LookAroundThumb<Placeholder: View>: View {
                 placeholder()
             }
         }
-        .task(id: "\(bin)|\(lat ?? 0)|\(lng ?? 0)") {
-            let result = await BuildingImageProvider.shared.image(for: bin, name: name, address: address, borough: borough, lat: lat, lng: lng)
+        .task(id: "\(bin)|\(lat ?? 0)|\(lng ?? 0)|\(architect ?? "")") {
+            let result = await BuildingImageProvider.shared.image(for: bin, name: name, address: address, borough: borough, lat: lat, lng: lng, architect: architect)
             switch result {
             case .lookAround(let scene):
                 let opts = MKLookAroundSnapshotter.Options()
@@ -56,13 +59,14 @@ struct LookAroundThumb<Placeholder: View>: View {
 }
 
 extension LookAroundThumb where Placeholder == AnyView {
-    init(bin: String, name: String? = nil, address: String? = nil, borough: String? = nil, lat: Double?, lng: Double?, contentMode: ContentMode = .fill, snapshotSize: CGSize = CGSize(width: 800, height: 600)) {
+    init(bin: String, name: String? = nil, address: String? = nil, borough: String? = nil, lat: Double?, lng: Double?, architect: String? = nil, contentMode: ContentMode = .fill, snapshotSize: CGSize = CGSize(width: 800, height: 600)) {
         self.bin = bin
         self.name = name
         self.address = address
         self.borough = borough
         self.lat = lat
         self.lng = lng
+        self.architect = architect
         self.contentMode = contentMode
         self.snapshotSize = snapshotSize
         self.placeholder = {

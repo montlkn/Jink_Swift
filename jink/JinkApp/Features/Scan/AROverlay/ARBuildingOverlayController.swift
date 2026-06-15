@@ -75,6 +75,9 @@ final class ARBuildingOverlayController: NSObject {
 
     /// World positions cached per anchor epoch.
     private var cachedWorldPositions: [String: SCNVector3] = [:]
+    /// Facade point (closest wall to the user) per candidate, cached per anchor
+    /// epoch — depends only on user position, which is fixed within an epoch.
+    private var cachedFacades: [String: GeoProjection.Facade] = [:]
     private var anchorGPS: CLLocation?
     private var shownNodes: [String: SCNNode] = [:]
 
@@ -82,10 +85,15 @@ final class ARBuildingOverlayController: NSObject {
     // cone (150m max usable identification range at street level).
     private let maxLabelDistanceM = 150.0
     private let halfFOVDegrees = 50.0
-    private let maxVisibleLabels = 7
-    /// Min bearing separation between two shown labels — pills span ~8° of
-    /// FOV, so 9° keeps them from stacking.
-    private let minLabelSeparationDegrees = 9.0
+    /// Bigger AR cards mean fewer fit on screen before they stack.
+    private let maxVisibleLabels = 5
+    /// Min bearing separation between two shown labels — the larger cards span
+    /// ~12° of FOV, so 13° keeps them from overlapping.
+    private let minLabelSeparationDegrees = 13.0
+    /// Cull buildings we're looking at the back of: when the facade we'd label
+    /// faces more than this far away from the user's sightline, it's a rear
+    /// wall hidden behind the building's own bulk.
+    private let maxFacadeAwayDegrees = 75.0
     private let reAnchorThresholdM = 8.0
     private let refreshInterval: TimeInterval = 0.5
     private var lastRefreshTime: TimeInterval = 0
@@ -142,6 +150,7 @@ final class ARBuildingOverlayController: NSObject {
         // Force re-anchor + re-place on next frame.
         anchorGPS = nil
         cachedWorldPositions = [:]
+        cachedFacades = [:]
         clearAllNodes()
     }
 
@@ -188,9 +197,18 @@ final class ARBuildingOverlayController: NSObject {
         if anchorGPS == nil || anchorGPS!.distance(from: gps) > reAnchorThresholdM {
             anchorGPS = gps
             cachedWorldPositions = [:]
+            cachedFacades = [:]
             for c in candidates {
+                // Anchor at the wall facing the user, not the centroid buried
+                // mid-block. Falls back to centroid for ring-less candidates.
+                let facade = GeoProjection.nearestFacade(
+                    rings: c.footprint.rings,
+                    centroid: c.footprint.centroid,
+                    from: gps.coordinate
+                )
+                cachedFacades[c.bin] = facade
                 cachedWorldPositions[c.bin] = SCNVector3(GeoProjection.worldPosition(
-                    target: c.footprint.centroid,
+                    target: facade.coordinate,
                     cameraGeo: gps.coordinate,
                     cameraWorld: cameraWorld,
                     altitudeAboveGround: GeoProjection.labelAltitude(heightRoofM: c.footprint.heightM)
@@ -212,17 +230,21 @@ final class ARBuildingOverlayController: NSObject {
             let bearing: Double
         }
         var inRange: [Placed] = []
-        var occluders: [(bin: String, centroidDistance: Double, rings: [[(Double, Double)]])] = []
+        var occluders: [(bin: String, facadeDistance: Double, rings: [[(Double, Double)]])] = []
 
         for c in candidates {
-            let (e, n) = GeoProjection.enuOffset(from: gps.coordinate, to: c.footprint.centroid)
+            // Distance/bearing are measured to the facade point so the number
+            // matches the wall the user sees and FOV gating is honest.
+            let facade = cachedFacades[c.bin]
+            let target = facade?.coordinate ?? c.footprint.centroid
+            let (e, n) = GeoProjection.enuOffset(from: gps.coordinate, to: target)
             let dist = (e * e + n * n).squareRoot()
             guard dist <= maxLabelDistanceM + 30 else { continue }
 
             let rings = c.footprint.rings.map { ring in
                 ring.map { GeoProjection.enuOffset(from: gps.coordinate, to: $0) }
             }
-            occluders.append((bin: c.bin, centroidDistance: dist, rings: rings))
+            occluders.append((bin: c.bin, facadeDistance: dist, rings: rings))
 
             guard dist <= maxLabelDistanceM, dist > 5 else { continue }
             var bearing = atan2(e, n) * 180 / .pi
@@ -230,19 +252,34 @@ final class ARBuildingOverlayController: NSObject {
             var diff = abs(bearing - camHeading)
             if diff > 180 { diff = 360 - diff }
             guard diff <= halfFOVDegrees else { continue }
+
+            // Back-face cull: if the facade we'd label points away from the
+            // user's sightline, we're looking at the building's far wall —
+            // it's hidden behind the building's own bulk.
+            if let outward = facade?.outwardBearing {
+                // The user looks toward the building along `bearing`; the wall
+                // should face roughly back at the user (outward ≈ bearing+180).
+                var faceAway = abs(outward - bearing)
+                if faceAway > 180 { faceAway = 360 - faceAway }
+                // faceAway ≈ 180 means the wall faces the user (good);
+                // ≈ 0 means it faces the same way we look (rear wall).
+                if (180 - faceAway) > maxFacadeAwayDegrees { continue }
+            }
+
             inRange.append(Placed(candidate: c, east: e, north: n, distance: dist, bearing: bearing))
         }
 
         // Occlusion: a candidate is hidden when ANOTHER, nearer footprint
-        // crosses the user→centroid sightline. The candidate's own rings are
-        // skipped by identity (deep footprints put the centroid well behind
-        // their own front wall).
+        // crosses the user→facade sightline. The candidate's own rings are
+        // skipped by identity (the facade point sits on its own front wall, so
+        // the sightline grazes — not crosses — its own footprint).
         func isOccluded(_ p: Placed) -> Bool {
             let target = (p.east, p.north)
             for occ in occluders where occ.bin != p.candidate.bin {
-                // Cheap reject: an occluder whose centroid is farther than the
-                // candidate (plus its plausible radius) can't block it.
-                guard occ.centroidDistance < p.distance + 60 else { continue }
+                // Cheap reject: a building whose nearest wall is already farther
+                // than our candidate's wall can't stand between us and it.
+                // Facade distances are tight, so a small slack suffices.
+                guard occ.facadeDistance < p.distance + 10 else { continue }
                 for ring in occ.rings {
                     guard ring.count > 1 else { continue }
                     for i in 0..<(ring.count - 1) {

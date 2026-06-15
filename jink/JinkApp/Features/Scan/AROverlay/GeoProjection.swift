@@ -60,4 +60,114 @@ enum GeoProjection {
         guard let h = heightRoofM, h > 0 else { return 12 }
         return min(h * 0.6, 25)
     }
+
+    // MARK: - Facade projection
+
+    /// The point on a building's footprint that faces the user, plus that
+    /// edge's outward normal bearing.
+    ///
+    /// Anchoring labels at the footprint centroid puts them 30–50m back inside
+    /// deep Manhattan blocks — the pill floats onto a neighbour. The facade
+    /// point is the closest point on the polygon boundary to the user: the
+    /// actual wall you're looking at.
+    struct Facade {
+        let coordinate: CLLocationCoordinate2D
+        /// Compass bearing (0–360, 0=N) of the facade's outward normal — the
+        /// direction the wall faces. nil when there's no usable edge.
+        let outwardBearing: Double?
+    }
+
+    /// Closest point on the footprint boundary to `from`. Works in local ENU
+    /// metres (accurate at these ranges) then converts back. Returns the
+    /// centroid as a graceful fallback when there are no usable rings (the
+    /// centroid-only candidate path).
+    static func nearestFacade(
+        rings: [[CLLocationCoordinate2D]],
+        centroid: CLLocationCoordinate2D,
+        from user: CLLocationCoordinate2D
+    ) -> Facade {
+        var best: (e: Double, n: Double, dist2: Double, normalBearing: Double?)? = nil
+
+        for ring in rings where ring.count >= 2 {
+            // Ensure we treat the ring as closed even if the last point isn't
+            // a repeat of the first.
+            let closed = (ring.first!.latitude == ring.last!.latitude
+                          && ring.first!.longitude == ring.last!.longitude)
+            let count = closed ? ring.count - 1 : ring.count
+            guard count >= 2 else { continue }
+
+            // ENU of every vertex relative to the user.
+            let pts = ring.map { enuOffset(from: user, to: $0) }
+            for i in 0..<count {
+                let a = pts[i]
+                let b = pts[(i + 1) % ring.count]
+                let (px, py, _) = closestPointOnSegment(a: a, b: b)
+                let dist2 = px * px + py * py
+                if best == nil || dist2 < best!.dist2 {
+                    best = (px, py, dist2, edgeOutwardBearing(a: a, b: b))
+                }
+            }
+        }
+
+        guard let b = best else {
+            return Facade(coordinate: centroid, outwardBearing: nil)
+        }
+        return Facade(
+            coordinate: coordinate(fromENU: (b.e, b.n), reference: user),
+            outwardBearing: b.normalBearing
+        )
+    }
+
+    /// Closest point on segment a→b to the origin (the user), plus the clamp
+    /// parameter t. All in ENU metres.
+    private static func closestPointOnSegment(
+        a: (east: Double, north: Double),
+        b: (east: Double, north: Double)
+    ) -> (east: Double, north: Double, t: Double) {
+        let dx = b.east - a.east
+        let dy = b.north - a.north
+        let len2 = dx * dx + dy * dy
+        guard len2 > 1e-9 else { return (a.east, a.north, 0) }
+        // Project origin onto the line, clamp to the segment.
+        var t = -(a.east * dx + a.north * dy) / len2
+        t = max(0, min(1, t))
+        return (a.east + t * dx, a.north + t * dy, t)
+    }
+
+    /// Outward-facing normal bearing of edge a→b, picked as whichever of the
+    /// two perpendiculars points away from the polygon interior — approximated
+    /// as the one pointing toward the user (origin), since the user stands
+    /// outside the building.
+    private static func edgeOutwardBearing(
+        a: (east: Double, north: Double),
+        b: (east: Double, north: Double)
+    ) -> Double? {
+        let dx = b.east - a.east
+        let dy = b.north - a.north
+        guard dx * dx + dy * dy > 1e-9 else { return nil }
+        // Two perpendiculars to the edge.
+        var nx = -dy, ny = dx
+        // Mid-point of the edge; user is at origin, so the vector mid→user is
+        // (-midx, -midy). The outward normal points the same side as the user.
+        let midx = (a.east + b.east) / 2
+        let midy = (a.north + b.north) / 2
+        if nx * (-midx) + ny * (-midy) < 0 { nx = -nx; ny = -ny }
+        var bearing = atan2(nx, ny) * 180 / .pi   // east=x, north=y → compass
+        if bearing < 0 { bearing += 360 }
+        return bearing
+    }
+
+    /// Inverse of `enuOffset`: ENU metres back to a coordinate.
+    private static func coordinate(
+        fromENU enu: (east: Double, north: Double),
+        reference: CLLocationCoordinate2D
+    ) -> CLLocationCoordinate2D {
+        let latRad = reference.latitude * .pi / 180
+        let dLat = (enu.north / earthRadiusM) * 180 / .pi
+        let dLng = (enu.east / (earthRadiusM * cos(latRad))) * 180 / .pi
+        return CLLocationCoordinate2D(
+            latitude: reference.latitude + dLat,
+            longitude: reference.longitude + dLng
+        )
+    }
 }

@@ -18,6 +18,40 @@ struct BuildingHint: Identifiable {
     let lng: Double?
 }
 
+/// Construction-era buckets for the map's year-built filter. Breakpoints
+/// follow standard NYC architectural periods. `range == nil` means open-ended.
+enum Era: String, CaseIterable, Hashable {
+    case pre1900, prewar, midcentury, contemporary
+
+    var label: String {
+        switch self {
+        case .pre1900:      return "pre-1900"
+        case .prewar:       return "prewar"
+        case .midcentury:   return "midcentury"
+        case .contemporary: return "contemporary"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .pre1900:      return "building.columns"
+        case .prewar:       return "building.2"
+        case .midcentury:   return "building"
+        case .contemporary: return "building.fill"
+        }
+    }
+
+    /// Inclusive lower bound / exclusive upper bound, evaluated in `contains`.
+    func contains(year: Int) -> Bool {
+        switch self {
+        case .pre1900:      return year < 1900
+        case .prewar:       return year >= 1900 && year < 1945
+        case .midcentury:   return year >= 1945 && year < 1975
+        case .contemporary: return year >= 1975
+        }
+    }
+}
+
 @Observable
 @MainActor
 final class ExploreViewModel {
@@ -48,6 +82,26 @@ final class ExploreViewModel {
     var showPlaques = false
     var showResidentAdvisor = false
     var activeLoreCategories: Set<LoreEvent.Category> = Set(LoreEvent.Category.allCases)
+
+    // Map building filter — construction era. All-on means no filtering.
+    var activeEras: Set<Era> = Set(Era.allCases)
+
+    /// True when every era is selected (the no-op fast path).
+    var allErasActive: Bool { activeEras.count == Era.allCases.count }
+
+    /// Filter `buildings` by `activeEras`. Buildings whose year is missing or
+    /// unparseable always pass — we never hide a building just because its
+    /// construction date is unknown. When all eras are active, returns the
+    /// input untouched.
+    func filteredByEra(_ buildings: [Building]) -> [Building] {
+        guard !allErasActive else { return buildings }
+        return buildings.filter { b in
+            guard let yStr = b.yearBuilt,
+                  let year = Int(yStr.prefix(while: { $0.isNumber })),
+                  year > 0 else { return true }
+            return activeEras.contains { $0.contains(year: year) }
+        }
+    }
 
     var grokLiveText: String = ""
     var grokLiveStreaming: Bool = false
@@ -563,6 +617,10 @@ final class ExploreViewModel {
             // and the regular zero-state UI shows.
             if results.isEmpty, let expansion = await expandColloquialName(query: cleanQuery) {
                 print("[ExploreViewModel] Grok colloquial expansion → name=\(expansion.canonicalName ?? "-") arch=\(expansion.architect ?? "-") addr=\(expansion.address ?? "-")")
+                // Match ONLY on name/address — never architect alone. Architect
+                // match is far too weak (a firm has dozens of buildings) and was
+                // the path that let "David Chipperfield Architects" pull an
+                // unrelated 57th-St building when Grok mis-expanded the address.
                 var orParts: [String] = []
                 if let n = expansion.canonicalName, !n.isEmpty {
                     let p = "%\(n)%"
@@ -573,18 +631,23 @@ final class ExploreViewModel {
                     let p = "%\(a)%"
                     orParts.append("address.ilike.\(p)")
                 }
-                if let ar = expansion.architect, !ar.isEmpty {
-                    let p = "%\(ar)%"
-                    orParts.append("architect.ilike.\(p)")
-                }
                 if !orParts.isEmpty {
                     let expanded: [Building] = (try? await SupabaseService.shared.buildingsClient
                         .from(table).select(fields)
                         .or(orParts.joined(separator: ","))
                         .not("geocoded_lat", operator: .is, value: AnyJSON.null)
                         .limit(20).execute().value) ?? []
-                    results = expanded.dedupedByLot()
-                    print("[ExploreViewModel] Grok fallback returned \(results.count) buildings")
+                    // Distance-gate to the searched area. Grok's expansion is a
+                    // guess; if it resolves to a building far from where the user
+                    // is looking, it's almost certainly the wrong building. 2km
+                    // covers a generous neighbourhood without crossing the city.
+                    let mapCenter = CLLocation(latitude: searchCenter.latitude, longitude: searchCenter.longitude)
+                    let gated = expanded.filter { b in
+                        guard let lat = b.latitude, let lng = b.longitude else { return false }
+                        return mapCenter.distance(from: CLLocation(latitude: lat, longitude: lng)) <= 2000
+                    }
+                    results = gated.dedupedByLot()
+                    print("[ExploreViewModel] Grok fallback: \(expanded.count) raw → \(results.count) after distance-gate (≤2km of search center)")
                 }
             }
 

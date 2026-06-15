@@ -119,6 +119,328 @@ async function handleSearch(url: URL, request: Request): Promise<Response> {
   }
 }
 
+// ── /facade ────────────────────────────────────────────────────────────────
+//
+// Resolve a building's canonical façade photo from the architect's own project
+// page. The iOS BuildingImageProvider calls this between its Wikimedia and Look
+// Around tiers: for contemporary buildings the firm's site carries a correctly
+// framed façade, far better than an across-the-street Look Around pano.
+//
+// No LLM. We run a plain web search (DuckDuckGo HTML endpoint, no API key),
+// pick the first result hosted on the architect firm's own domain, fetch that
+// page, and extract its og:image. The answer is cached at the edge (and by the
+// client) keyed on bin, so the second lookup of any building is free.
+//
+//   GET /facade?bin=<bin>&architect=<name>&name=<building or address>
+//   → 200 { bin, image_url, page_url, source: "architect-site" }
+//   → 404 { bin, error } when nothing matches
+//
+// Response is `Cache-Control: public, max-age=...` so Cloudflare's edge caches
+// it; `cf: { cacheEverything: true }` on the subrequests keeps repeat searches
+// cheap too.
+
+const FACADE_UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
+
+/** Hosts we never want to treat as "the architect's own site". */
+const FACADE_HOST_DENYLIST = [
+  "wikipedia.org", "wikimedia.org", "google.com", "duckduckgo.com",
+  "bing.com", "youtube.com", "facebook.com", "instagram.com", "twitter.com",
+  "x.com", "pinterest.com", "linkedin.com", "yelp.com", "tripadvisor.com",
+  "archdaily.com", "dezeen.com", "architecturaldigest.com", "nytimes.com",
+  "wikiarquitectura.com", "emporis.com", "skyscrapercenter.com",
+  "streeteasy.com", "zillow.com", "loopnet.com", "6sqft.com",
+  "wikimapia.org", "amazonaws.com", "cloudfront.net"
+];
+
+function hostMatchesArchitect(host: string, architect: string): boolean {
+  // Build a set of significant tokens from the architect name and require the
+  // result host to contain at least one of them — so "davidchipperfield.com"
+  // matches "David Chipperfield" but a random blog doesn't.
+  const tokens = architect
+    .toLowerCase()
+    .replace(/&/g, " ")
+    .replace(/[^a-z0-9\s]/g, "")
+    .split(/\s+/)
+    .filter((t) => t.length >= 4 && !["and", "the", "architects", "architecture", "studio", "associates", "partners", "design", "group"].includes(t));
+  if (tokens.length === 0) return false;
+  const bareHost = host.replace(/^www\./, "").replace(/\.[a-z]+$/, "");
+  return tokens.some((t) => bareHost.includes(t));
+}
+
+/** Pull candidate result URLs out of the DuckDuckGo HTML results page. */
+function parseDuckDuckGoResults(html: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  // DDG HTML wraps each result link as result__a with an href to a redirect.
+  const re = /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    let href = m[1];
+    // DDG often returns //duckduckgo.com/l/?uddg=<encoded real url>
+    const uddg = href.match(/[?&]uddg=([^&]+)/);
+    if (uddg) {
+      try { href = decodeURIComponent(uddg[1]); } catch { /* keep as-is */ }
+    }
+    if (href.startsWith("//")) href = "https:" + href;
+    if (!/^https?:\/\//.test(href)) continue;
+    if (!seen.has(href)) { seen.add(href); out.push(href); }
+    if (out.length >= 15) break;
+  }
+  return out;
+}
+
+/** Extract the best og:image (or twitter:image) URL from a page's HTML. */
+function extractOgImage(html: string, pageUrl: string): string | null {
+  const patterns = [
+    /<meta[^>]+property=["']og:image:secure_url["'][^>]+content=["']([^"']+)["']/i,
+    /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i,
+    /<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image["']/i
+  ];
+  for (const re of patterns) {
+    const m = html.match(re);
+    if (m && m[1]) {
+      let src = m[1].trim();
+      try { src = new URL(src, pageUrl).toString(); } catch { continue; }
+      if (/^https?:\/\//.test(src)) return src;
+    }
+  }
+  return null;
+}
+
+async function fetchText(target: string, timeoutMs = 7000): Promise<string | null> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const resp = await fetch(target, {
+      headers: { "User-Agent": FACADE_UA, "Accept": "text/html,application/xhtml+xml" },
+      signal: ctrl.signal,
+      cf: { cacheEverything: true, cacheTtl: 86400 }
+    } as RequestInit);
+    if (!resp.ok) return null;
+    return await resp.text();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+async function handleFacade(url: URL, _request: Request): Promise<Response> {
+  const bin = (url.searchParams.get("bin") || "").trim();
+  const architect = (url.searchParams.get("architect") || "").trim();
+  const subject = (url.searchParams.get("name") || "").trim();
+
+  const json = (status: number, body: Record<string, unknown>, maxAge: number) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: {
+        "Content-Type": "application/json",
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": `public, max-age=${maxAge}`
+      }
+    });
+
+  if (!architect || architect.length < 3 || !subject) {
+    return json(400, { error: "Require `architect` and `name`/address params.", bin }, 3600);
+  }
+
+  try {
+    // 1. Search the architect + building. site-agnostic; we filter by host next.
+    const query = `${architect} ${subject}`;
+    const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+    const searchHtml = await fetchText(searchUrl, 7000);
+    if (!searchHtml) {
+      return json(404, { error: "search failed", bin }, 1800);
+    }
+
+    // 2. Find the first result hosted on the architect's own domain.
+    const results = parseDuckDuckGoResults(searchHtml);
+    let pageUrl: string | null = null;
+    for (const r of results) {
+      let host: string;
+      try { host = new URL(r).host.toLowerCase(); } catch { continue; }
+      if (FACADE_HOST_DENYLIST.some((d) => host.endsWith(d))) continue;
+      if (hostMatchesArchitect(host, architect)) { pageUrl = r; break; }
+    }
+    if (!pageUrl) {
+      return json(404, { error: "no firm-domain result", bin, query }, 21600);
+    }
+
+    // 3. Fetch the firm project page and pull its og:image.
+    const pageHtml = await fetchText(pageUrl, 7000);
+    if (!pageHtml) {
+      return json(404, { error: "firm page fetch failed", bin, page_url: pageUrl }, 1800);
+    }
+    const imageUrl = extractOgImage(pageHtml, pageUrl);
+    if (!imageUrl) {
+      return json(404, { error: "no og:image on firm page", bin, page_url: pageUrl }, 21600);
+    }
+
+    // Cache positive answers hard (30 days) — firm pages rarely change.
+    return json(200, {
+      bin,
+      image_url: imageUrl,
+      page_url: pageUrl,
+      source: "architect-site"
+    }, 2592000);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return json(502, { error: msg, bin }, 600);
+  }
+}
+
+// ── /resolve-source ──────────────────────────────────────────────────────────
+//
+// Repair the citation URLs the iOS lore sheet shows. Grok reliably knows WHICH
+// sources exist (the LPC designation report, the NYTimes article, Forgotten-NY,
+// the firm's own page) but routinely guesses the wrong slug — e.g. it emits
+// nyc.gov/.../CHURCH%20OF%20THE%20HOLY%20COMMUNION.pdf (404) when the real
+// report lives at a different filename. The in-app liveness probe then culls
+// the dead link and the user sees no sources.
+//
+// This route takes Grok's claimed URLs plus the building subject. For each URL
+// it HEAD/GETs to check liveness; if dead, it runs a host-scoped web search
+// ("site:<host> <subject>") and substitutes the first LIVE result on that same
+// host. Live originals pass through unchanged. The response is the repaired,
+// verified, de-duplicated list — every URL is known-good at resolve time.
+//
+//   GET /resolve-source?subject=<building>&u=<url1>&u=<url2>&u=<url3>
+//   → 200 { sources: [{ url, host, repaired }] }
+//
+// No LLM. Reuses the DuckDuckGo + fetch helpers from /facade.
+
+/** Definitive "page is gone" — mirrors the iOS SourceLivenessCache. */
+const DEAD_CODES = new Set([404, 410]);
+
+/** HEAD then ranged-GET. Returns true unless we get a definitive 404/410. */
+async function urlIsLive(target: string): Promise<boolean> {
+  const probe = async (method: string): Promise<number | null> => {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 6000);
+    try {
+      const headers: Record<string, string> = { "User-Agent": FACADE_UA };
+      if (method === "GET") headers["Range"] = "bytes=0-0";
+      const resp = await fetch(target, { method, headers, signal: ctrl.signal } as RequestInit);
+      return resp.status;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(t);
+    }
+  };
+  const head = await probe("HEAD");
+  if (head !== null) {
+    if (DEAD_CODES.has(head)) return false;
+    if (head >= 200 && head < 400) return true;
+    // 403/405/429 etc: hostile to bots, not gone. Confirm with GET.
+    const get = await probe("GET");
+    return get === null ? true : !DEAD_CODES.has(get);
+  }
+  const get = await probe("GET");
+  return get === null ? false : !DEAD_CODES.has(get);
+}
+
+function hostOf(u: string): string | null {
+  try { return new URL(u).host.toLowerCase().replace(/^www\./, ""); } catch { return null; }
+}
+
+/** Significant 4+ char lowercase tokens from a subject string. */
+function subjectTokens(subject: string): string[] {
+  const stop = new Set([
+    "the", "and", "for", "former", "building", "house", "church", "club",
+    "nightclub", "avenue", "street", "manhattan", "york", "new"
+  ]);
+  return subject
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 4 && !stop.has(t));
+}
+
+/**
+ * Is `candidate` a relevant repair for `subject`? A same-host search returns
+ * plenty of unrelated pages (e.g. site:nyc.gov yields a generic ACRIS page),
+ * so we only accept a result whose URL path carries a subject token. The
+ * exception is a designation-report PDF under an LPC path — those filenames
+ * are abbreviated/uppercased and rarely contain a clean token, but the path
+ * shape (.../lpc/.../*.pdf) is itself strong evidence.
+ */
+function repairIsRelevant(candidate: string, tokens: string[]): boolean {
+  let path: string;
+  try { path = new URL(candidate).pathname.toLowerCase(); } catch { return false; }
+  if (/\/lpc\//.test(path) && path.endsWith(".pdf")) return true;
+  const decoded = decodeURIComponent(path);
+  return tokens.some((t) => decoded.includes(t));
+}
+
+/** Find the first live, relevant result on `host` for `subject`. */
+async function repairOnHost(host: string, subject: string): Promise<string | null> {
+  const tokens = subjectTokens(subject);
+  if (tokens.length === 0) return null;
+  const query = `site:${host} ${subject}`;
+  const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+  const html = await fetchText(searchUrl, 7000);
+  if (!html) return null;
+  const results = parseDuckDuckGoResults(html);
+  for (const r of results) {
+    const h = hostOf(r);
+    if (!h || h !== host) continue;
+    if (!repairIsRelevant(r, tokens)) continue;
+    if (await urlIsLive(r)) return r;
+  }
+  return null;
+}
+
+async function handleResolveSource(url: URL): Promise<Response> {
+  const subject = (url.searchParams.get("subject") || "").trim();
+  const claimed = url.searchParams.getAll("u").map((u) => u.trim()).filter(Boolean).slice(0, 5);
+
+  const json = (status: number, body: Record<string, unknown>, maxAge: number) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: {
+        "Content-Type": "application/json",
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": `public, max-age=${maxAge}`
+      }
+    });
+
+  if (claimed.length === 0) return json(400, { error: "Require at least one `u` param.", sources: [] }, 3600);
+
+  try {
+    const resolved = await Promise.all(
+      claimed.map(async (claim) => {
+        const host = hostOf(claim);
+        if (!host) return null;
+        if (await urlIsLive(claim)) return { url: claim, host, repaired: false };
+        // Dead — try to repair on the same host (needs a subject to search).
+        if (!subject) return null;
+        const fixed = await repairOnHost(host, subject);
+        return fixed ? { url: fixed, host, repaired: true } : null;
+      })
+    );
+
+    // De-dupe by host (keep first) so we never list two URLs from one outlet.
+    const seenHost = new Set<string>();
+    const sources = resolved.filter((s): s is { url: string; host: string; repaired: boolean } => {
+      if (!s) return false;
+      if (seenHost.has(s.host)) return false;
+      seenHost.add(s.host);
+      return true;
+    });
+
+    // Cache hard: a repaired/verified citation set is stable. Empty results
+    // cached short so a transient search blip self-heals.
+    return json(200, { sources }, sources.length ? 604800 : 3600);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return json(502, { error: msg, sources: [] }, 600);
+  }
+}
+
 export default {
   async fetch(request: Request, _env: Env, _ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -133,6 +455,14 @@ export default {
 
     if (url.pathname === "/search") {
       return handleSearch(url, request);
+    }
+
+    if (url.pathname === "/facade") {
+      return handleFacade(url, request);
+    }
+
+    if (url.pathname === "/resolve-source") {
+      return handleResolveSource(url);
     }
 
     if (url.pathname !== "/fetch" && url.pathname !== "/list") {

@@ -1,0 +1,642 @@
+import SwiftUI
+import MapKit
+
+/// Precomputed per-building display inputs. Built once per recompute in
+/// `recomputeMapItems` (off the render path) so annotation views are pure
+/// functions of this struct — no Set lookups or cache scans per frame.
+struct BuildingPinMeta: Equatable {
+    var role: MapView.KitRole
+    var isScanned: Bool
+    var hasMemory: Bool
+    var labelAllowed: Bool
+}
+
+/// Reference-type annotation MapKit can manage in its reuse pool. Carries the
+/// building plus its precomputed meta. Default/ghost tiers opt into native
+/// clustering via `clusteringIdentifier` on their annotation views.
+final class BuildingAnnotation: NSObject, MKAnnotation {
+    let building: Building
+    var meta: BuildingPinMeta
+    @objc dynamic var coordinate: CLLocationCoordinate2D
+    var cleanBin: String { building.bin.replacingOccurrences(of: ".0", with: "") }
+
+    init(building: Building, meta: BuildingPinMeta, coordinate: CLLocationCoordinate2D) {
+        self.building = building
+        self.meta = meta
+        self.coordinate = coordinate
+        super.init()
+    }
+}
+
+/// One annotation type for all the low-count overlay layers. The `payload`
+/// enum carries the model + identity; the hosted view switches on it. A stable
+/// `id` lets the sync diff without remove/re-add churn.
+final class OverlayAnnotation: NSObject, MKAnnotation {
+    enum Payload {
+        case loreItem(LoreItem)
+        case loreEvent(LoreEvent)
+        case loreCluster(count: Int, category: LoreEvent.Category?)
+        case plaque(PlaqueMark)
+        case community(CommunityPost)
+        case raEvent(RAEvent)
+        case droppedPin
+    }
+    let id: String
+    let payload: Payload
+    @objc dynamic var coordinate: CLLocationCoordinate2D
+
+    init(id: String, payload: Payload, coordinate: CLLocationCoordinate2D) {
+        self.id = id
+        self.payload = payload
+        self.coordinate = coordinate
+        super.init()
+    }
+}
+
+/// UIKit `MKMapView` wrapped for SwiftUI. Replaces the SwiftUI `Map` so the
+/// Explore map can use MapKit's annotation **reuse pool** — the cost of
+/// rendering scales with *visible* annotations, not total data, which the
+/// SwiftUI `Map` could not do (it hosts every annotation in its own
+/// `UIHostingController` and repositions all of them every frame).
+///
+/// Only the map surface lives here; all chrome (search bar, LAYERS panel, Kit
+/// orb, legend, sheets) stays SwiftUI and overlays this representable in
+/// `MapView.mainContentView`.
+///
+/// Build phase: STEP 2 — bare map + camera plumbing + recenter. Annotations
+/// are added in later steps; `viewFor` / annotation sync are stubbed for now.
+struct MapKitView: UIViewRepresentable {
+    /// Programmatic camera target. When this changes via `recenter` (search,
+    /// tap-to-zoom, location button), the map animates to it. User pans/zooms
+    /// do NOT write back here per-frame — they flow out through the camera
+    /// callbacks instead, so there's no feedback loop.
+    @Binding var region: MKCoordinateRegion
+    /// Bumped by the SwiftUI side whenever it wants the map to move to `region`
+    /// (so two consecutive recenters to nearby points still animate). A plain
+    /// region-equality check would miss those.
+    var programmaticMoveToken: Int
+    var animateProgrammaticMove: Bool
+
+    /// Cheap, per-camera-frame callback (search-here pill visibility only).
+    var onCameraChangeLive: (MKCoordinateRegion) -> Void
+    /// Heavy, debounced-to-gesture-end callback (region sync, canon reload …).
+    var onCameraChangeEnd: (MKCoordinateRegion) -> Void
+
+    // MARK: Building layer
+    /// Whether the buildings layer is visible at all.
+    var showBuildings: Bool
+    /// Clustered map items (singles only after Step 6 — clustering is native now).
+    var buildingItems: [MapItem]
+    /// Per-building display metadata, keyed by clean BIN, precomputed by
+    /// `recomputeMapItems` so the annotation views never do per-frame work.
+    var buildingMeta: [String: BuildingPinMeta]
+    /// Currently-selected building BIN (for the pill's selected ring).
+    var selectedBin: String?
+    /// Smooth pill→dot morph factor, snapshotted per recompute.
+    var registerStrength: Double
+    var onSelectBuilding: (Building) -> Void
+    /// Tapped a native cluster — zoom to fit its members.
+    var onSelectCluster: (MKClusterAnnotation) -> Void
+    var onMemoryTap: (String) -> Void
+
+    // MARK: Overlay layers (lore / plaque / community / RA / dropped pin)
+    /// All hosted as SwiftUI pins (low counts). Each is gated by its toggle in
+    /// the parent; we just render whatever arrays we're handed.
+    var loreItems: [LoreItem]
+    var loreMapItems: [LoreMapItem]
+    var plaques: [PlaqueMark]
+    var communityPosts: [CommunityPost]
+    var raEvents: [RAEvent]
+    var droppedPin: CLLocationCoordinate2D?
+    var onSelectLoreItem: (LoreItem) -> Void
+    var onSelectLoreEvent: (LoreEvent) -> Void
+    var onSelectLoreCluster: (CLLocationCoordinate2D) -> Void
+    var onSelectPlaque: (PlaqueMark) -> Void
+    var onSelectCommunityPost: (CommunityPost) -> Void
+    var onSelectRAEvent: (RAEvent) -> Void
+    var onDroppedPinTap: () -> Void
+    /// Long-press on the map — fed a precise coordinate (replaces the old
+    /// manual screen-math drop-pin).
+    var onLongPressDropPin: (CLLocationCoordinate2D) -> Void
+
+    func makeUIView(context: Context) -> MKMapView {
+        let map = MKMapView()
+        map.delegate = context.coordinator
+
+        // Match the SwiftUI Map's look: muted standard, no Apple POIs, flat,
+        // light. The app forces light scheme on the map.
+        let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+        config.pointOfInterestFilter = .excludingAll
+        config.showsTraffic = false
+        map.preferredConfiguration = config
+        map.overrideUserInterfaceStyle = .light
+
+        map.showsUserLocation = true
+        map.showsCompass = false
+        map.showsScale = false
+        map.pointOfInterestFilter = .excludingAll
+        map.isRotateEnabled = false
+        map.isPitchEnabled = false
+
+        // Reuse identifiers — one per visual family so dequeued views are the
+        // right subclass.
+        map.register(BuildingPillAnnotationView.self, forAnnotationViewWithReuseIdentifier: BuildingPillAnnotationView.reuseID)
+        map.register(BuildingDotAnnotationView.self, forAnnotationViewWithReuseIdentifier: BuildingDotAnnotationView.reuseID)
+        map.register(BuildingClusterAnnotationView.self, forAnnotationViewWithReuseIdentifier: BuildingClusterAnnotationView.reuseID)
+        map.register(OverlayAnnotationView.self, forAnnotationViewWithReuseIdentifier: OverlayAnnotationView.reuseID)
+
+        // Long-press to drop a pin.
+        let lp = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
+        lp.minimumPressDuration = 0.45
+        map.addGestureRecognizer(lp)
+
+        map.setRegion(region, animated: false)
+        context.coordinator.lastProgrammaticToken = programmaticMoveToken
+
+        return map
+    }
+
+    func updateUIView(_ map: MKMapView, context: Context) {
+        context.coordinator.parent = self
+
+        // Only move the camera when the SwiftUI side asked for it (token bump).
+        // Never echo the user's own gesture-driven region back into the map.
+        if programmaticMoveToken != context.coordinator.lastProgrammaticToken {
+            context.coordinator.lastProgrammaticToken = programmaticMoveToken
+            context.coordinator.isProgrammaticMove = true
+            map.setRegion(region, animated: animateProgrammaticMove)
+        }
+
+        context.coordinator.syncBuildingAnnotations(on: map)
+        context.coordinator.syncOverlayAnnotations(on: map)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    // MARK: - Coordinator
+
+    final class Coordinator: NSObject, MKMapViewDelegate {
+        var parent: MapKitView
+        /// True while a programmatic `setRegion` is in flight, so the
+        /// region-change delegate callbacks don't treat it as a user gesture
+        /// and re-fire the heavy end handler (which would reload canon etc.).
+        var isProgrammaticMove = false
+        var lastProgrammaticToken = 0
+        private var liveThrottle: Date = .distantPast
+
+        init(_ parent: MapKitView) { self.parent = parent }
+
+        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            let region = mapView.region
+            if isProgrammaticMove {
+                // The programmatic move settled — sync region out once so the
+                // SwiftUI mirror matches, but skip the heavy end handler.
+                isProgrammaticMove = false
+                parent.onCameraChangeLive(region)
+                return
+            }
+            // User-driven settle: both callbacks fire.
+            parent.onCameraChangeLive(region)
+            parent.onCameraChangeEnd(region)
+        }
+
+        func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
+            // Light throttle on the live callback during a drag so the
+            // search-here check doesn't run every single frame.
+            let now = Date()
+            guard now.timeIntervalSince(liveThrottle) > 0.1 else { return }
+            liveThrottle = now
+            parent.onCameraChangeLive(mapView.region)
+        }
+
+        // MARK: Building annotation sync
+
+        /// Current building annotations on the map, keyed by clean BIN, so we
+        /// can diff against the new item set without removing/re-adding the
+        /// whole layer (which would kill MapKit's reuse + cluster animations).
+        private var buildingAnnotationsByBin: [String: BuildingAnnotation] = [:]
+
+        func syncBuildingAnnotations(on map: MKMapView) {
+            guard parent.showBuildings else {
+                if !buildingAnnotationsByBin.isEmpty {
+                    map.removeAnnotations(Array(buildingAnnotationsByBin.values))
+                    buildingAnnotationsByBin.removeAll()
+                }
+                return
+            }
+
+            // Build the desired set from items + meta.
+            var desired: [String: (Building, BuildingPinMeta, CLLocationCoordinate2D)] = [:]
+            for item in parent.buildingItems {
+                guard case .single(let b) = item,
+                      let lat = b.latitude, let lng = b.longitude else { continue }
+                let clean = b.bin.replacingOccurrences(of: ".0", with: "")
+                let meta = parent.buildingMeta[clean]
+                    ?? BuildingPinMeta(role: .defaultLandmark, isScanned: false, hasMemory: false, labelAllowed: false)
+                desired[clean] = (b, meta, CLLocationCoordinate2D(latitude: lat, longitude: lng))
+            }
+
+            let existingBins = Set(buildingAnnotationsByBin.keys)
+            let desiredBins = Set(desired.keys)
+
+            // Remove annotations no longer present.
+            let toRemove = existingBins.subtracting(desiredBins)
+            if !toRemove.isEmpty {
+                let anns = toRemove.compactMap { buildingAnnotationsByBin[$0] }
+                map.removeAnnotations(anns)
+                for bin in toRemove { buildingAnnotationsByBin[bin] = nil }
+            }
+
+            // Add new annotations.
+            var toAdd: [BuildingAnnotation] = []
+            for bin in desiredBins.subtracting(existingBins) {
+                guard let (b, meta, coord) = desired[bin] else { continue }
+                let ann = BuildingAnnotation(building: b, meta: meta, coordinate: coord)
+                buildingAnnotationsByBin[bin] = ann
+                toAdd.append(ann)
+            }
+            if !toAdd.isEmpty { map.addAnnotations(toAdd) }
+
+            // Update IN PLACE any annotation whose meta changed (role flip,
+            // memory added, selection). Mutating `meta` + reconfiguring the
+            // live view avoids the remove/re-add churn that made the map
+            // "constantly shift" as canon/buildings streamed in across
+            // successive recomputes. A BIN's coordinate never changes, so we
+            // don't touch coordinates here.
+            for bin in desiredBins.intersection(existingBins) {
+                guard let ann = buildingAnnotationsByBin[bin],
+                      let (_, meta, _) = desired[bin] else { continue }
+                guard ann.meta != meta else { continue }
+                let oldNeedsPill = (view(forRole: ann.meta.role) == .pill)
+                ann.meta = meta
+                // Reconfigure the on-screen view if this annotation has one.
+                if let v = map.view(for: ann) {
+                    let nowNeedsPill = (view(forRole: meta.role) == .pill)
+                    if oldNeedsPill == nowNeedsPill {
+                        reconfigure(view: v, for: ann, on: map)
+                    } else {
+                        // Tier crossed the pill/dot boundary — the view is the
+                        // wrong subclass; cheapest correct path is a re-add of
+                        // this one annotation.
+                        map.removeAnnotation(ann)
+                        map.addAnnotation(ann)
+                    }
+                }
+            }
+        }
+
+        // MARK: Overlay annotation sync
+
+        private var overlayAnnotationsByID: [String: OverlayAnnotation] = [:]
+
+        func syncOverlayAnnotations(on map: MKMapView) {
+            // Build the desired overlay set from whatever arrays the parent
+            // handed us (already gated by layer toggles upstream).
+            var desired: [String: OverlayAnnotation] = [:]
+            func add(_ id: String, _ payload: OverlayAnnotation.Payload, _ coord: CLLocationCoordinate2D) {
+                desired[id] = OverlayAnnotation(id: id, payload: payload, coordinate: coord)
+            }
+            for i in parent.loreItems { add("lore_\(i.id)", .loreItem(i), i.coordinate) }
+            for item in parent.loreMapItems {
+                switch item {
+                case .single(let e): add("loreev_\(e.id)", .loreEvent(e), e.coordinate)
+                case .cluster(let n, let c, let cat): add("lorecl_\(c.latitude)_\(c.longitude)", .loreCluster(count: n, category: cat), c)
+                }
+            }
+            for p in parent.plaques { add("plaque_\(p.id)", .plaque(p), p.coordinate) }
+            for post in parent.communityPosts {
+                if let lat = post.latitude, let lng = post.longitude {
+                    add("comm_\(post.id)", .community(post), CLLocationCoordinate2D(latitude: lat, longitude: lng))
+                }
+            }
+            for e in parent.raEvents {
+                if let c = e.coordinate { add("ra_\(e.id)", .raEvent(e), c) }
+            }
+            if let pin = parent.droppedPin { add("droppedpin", .droppedPin, pin) }
+
+            let existing = Set(overlayAnnotationsByID.keys)
+            let want = Set(desired.keys)
+
+            let remove = existing.subtracting(want)
+            if !remove.isEmpty {
+                map.removeAnnotations(remove.compactMap { overlayAnnotationsByID[$0] })
+                for id in remove { overlayAnnotationsByID[id] = nil }
+            }
+            var add: [OverlayAnnotation] = []
+            for id in want.subtracting(existing) {
+                guard let a = desired[id] else { continue }
+                overlayAnnotationsByID[id] = a
+                add.append(a)
+            }
+            if !add.isEmpty { map.addAnnotations(add) }
+        }
+
+        // MARK: Long-press drop-pin
+
+        @objc func handleLongPress(_ gr: UILongPressGestureRecognizer) {
+            guard gr.state == .began, let map = gr.view as? MKMapView else { return }
+            let point = gr.location(in: map)
+            let coord = map.convert(point, toCoordinateFrom: map)
+            parent.onLongPressDropPin(coord)
+        }
+
+        private enum ViewFamily { case pill, dot }
+        private func view(forRole role: MapView.KitRole) -> ViewFamily {
+            switch role {
+            case .pick, .wantToVisit: return .pill
+            case .demotedPick, .ghost, .defaultLandmark: return .dot
+            }
+        }
+
+        /// Re-apply a building annotation's current meta to its existing view
+        /// (used for in-place updates). Routes to the same configure paths as
+        /// `viewFor` without dequeuing a fresh view.
+        private func reconfigure(view: MKAnnotationView, for ann: BuildingAnnotation, on map: MKMapView) {
+            switch ann.meta.role {
+            case .pick, .wantToVisit:
+                if let v = view as? BuildingPillAnnotationView {
+                    v.configure(
+                        annotation: ann,
+                        isSelected: parent.selectedBin == ann.building.bin,
+                        isScanned: ann.meta.isScanned,
+                        registerStrength: parent.registerStrength,
+                        labelAllowed: ann.meta.labelAllowed,
+                        onMemoryTap: ann.meta.hasMemory ? { [weak self] in self?.parent.onMemoryTap(ann.building.bin) } : nil
+                    )
+                }
+            case .demotedPick, .ghost, .defaultLandmark:
+                if let v = view as? BuildingDotAnnotationView { v.configure(annotation: ann) }
+            }
+        }
+
+        // MARK: Annotation views
+
+        func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if annotation is MKUserLocation { return nil }
+
+            if let cluster = annotation as? MKClusterAnnotation {
+                let v = mapView.dequeueReusableAnnotationView(withIdentifier: BuildingClusterAnnotationView.reuseID, for: cluster) as! BuildingClusterAnnotationView
+                v.configure(cluster: cluster)
+                return v
+            }
+
+            if let overlay = annotation as? OverlayAnnotation {
+                let v = mapView.dequeueReusableAnnotationView(withIdentifier: OverlayAnnotationView.reuseID, for: overlay) as! OverlayAnnotationView
+                v.configure(annotation: overlay)
+                v.clusteringIdentifier = nil
+                v.displayPriority = .required
+                return v
+            }
+
+            guard let b = annotation as? BuildingAnnotation else { return nil }
+            switch b.meta.role {
+            case .pick, .wantToVisit:
+                // Hosted SwiftUI pill / star — low count, exact look.
+                let v = mapView.dequeueReusableAnnotationView(withIdentifier: BuildingPillAnnotationView.reuseID, for: b) as! BuildingPillAnnotationView
+                v.configure(
+                    annotation: b,
+                    isSelected: parent.selectedBin == b.building.bin,
+                    isScanned: b.meta.isScanned,
+                    registerStrength: parent.registerStrength,
+                    labelAllowed: b.meta.labelAllowed,
+                    onMemoryTap: b.meta.hasMemory ? { [weak self] in self?.parent.onMemoryTap(b.building.bin) } : nil
+                )
+                v.clusteringIdentifier = nil   // picks never cluster
+                v.displayPriority = .required
+                return v
+            case .demotedPick, .ghost, .defaultLandmark:
+                // All dots: NO clustering (no number-bubbles at city zoom — the
+                // map should read as editorial pills + a sparse colored-dot
+                // texture, not a soup of count circles). `.required` opts out of
+                // MapKit's decluttering so dots never vanish or churn. Density
+                // is bounded upstream by the per-cell default cap in
+                // computeMapItems, so the raw count stays stable and smooth.
+                let v = mapView.dequeueReusableAnnotationView(withIdentifier: BuildingDotAnnotationView.reuseID, for: b) as! BuildingDotAnnotationView
+                v.configure(annotation: b)
+                v.clusteringIdentifier = nil
+                v.displayPriority = .required
+                return v
+            }
+        }
+
+        func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
+            defer { mapView.deselectAnnotation(view.annotation, animated: false) }
+            if let cluster = view.annotation as? MKClusterAnnotation {
+                parent.onSelectCluster(cluster)
+            } else if let b = view.annotation as? BuildingAnnotation {
+                parent.onSelectBuilding(b.building)
+            } else if let o = view.annotation as? OverlayAnnotation {
+                switch o.payload {
+                case .loreItem(let i): parent.onSelectLoreItem(i)
+                case .loreEvent(let e): parent.onSelectLoreEvent(e)
+                case .loreCluster: parent.onSelectLoreCluster(o.coordinate)
+                case .plaque(let p): parent.onSelectPlaque(p)
+                case .community(let c): parent.onSelectCommunityPost(c)
+                case .raEvent(let e): parent.onSelectRAEvent(e)
+                case .droppedPin: parent.onDroppedPinTap()
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Annotation views
+
+/// High-count tiers (demoted / ghost / default) drawn as a `CALayer` circle —
+/// no SwiftUI hosting, so hundreds can recycle through the pool cheaply. The
+/// 44pt frame keeps an iOS-sized tap target around the small visible dot.
+final class BuildingDotAnnotationView: MKAnnotationView {
+    static let reuseID = "BuildingDot"
+    private let dot = CALayer()
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        frame = CGRect(x: 0, y: 0, width: 44, height: 44)
+        centerOffset = .zero
+        backgroundColor = .clear
+        // masksToBounds MUST be false so the colored glow (layer shadow) shows.
+        dot.masksToBounds = false
+        layer.addSublayer(dot)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(annotation: BuildingAnnotation) {
+        self.annotation = annotation
+        let role = annotation.meta.role
+        let archetype = annotation.building.primaryAesthetic ?? annotation.building.style
+        let base = UIColor(archetypeColor(for: archetype))
+
+        // Bumped sizes for easier tapping + presence (user feedback). The 44pt
+        // frame is still the full tap target; the visible dot just fills more
+        // of it. Glow is a colored layer shadow, matching the old SwiftUI look.
+        let diameter: CGFloat
+        let fill: UIColor
+        let ringColor: UIColor
+        let ringWidth: CGFloat
+        let glow: UIColor
+        let glowRadius: CGFloat
+        switch role {
+        case .demotedPick:
+            diameter = 20; fill = base; ringColor = .white; ringWidth = 2.5
+            glow = base.withAlphaComponent(0.55); glowRadius = 5
+        case .ghost:
+            diameter = 17; fill = UIColor.black.withAlphaComponent(0.6); ringColor = UIColor.white.withAlphaComponent(0.9); ringWidth = 1.5
+            glow = UIColor.black.withAlphaComponent(0.4); glowRadius = 3
+        default: // .defaultLandmark
+            diameter = 14; fill = base.withAlphaComponent(0.9); ringColor = UIColor.white.withAlphaComponent(0.85); ringWidth = 1
+            glow = base.withAlphaComponent(0.5); glowRadius = 4
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dot.frame = CGRect(x: (44 - diameter) / 2, y: (44 - diameter) / 2, width: diameter, height: diameter)
+        dot.cornerRadius = diameter / 2
+        dot.backgroundColor = fill.cgColor
+        dot.borderColor = ringColor.cgColor
+        dot.borderWidth = ringWidth
+        dot.shadowColor = glow.cgColor
+        dot.shadowOpacity = 1.0
+        dot.shadowRadius = glowRadius
+        dot.shadowOffset = .zero
+        CATransaction.commit()
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        clusteringIdentifier = nil
+    }
+}
+
+/// Pick pill + wishlist star — low count, hosted as the existing SwiftUI
+/// `BuildingCallout` so the look (label, hatch, dog-ear, morph) is identical.
+final class BuildingPillAnnotationView: MKAnnotationView {
+    static let reuseID = "BuildingPill"
+    private var host: UIHostingController<BuildingCallout>?
+
+    func configure(annotation: BuildingAnnotation, isSelected: Bool, isScanned: Bool, registerStrength: Double, labelAllowed: Bool, onMemoryTap: (() -> Void)?) {
+        self.annotation = annotation
+        backgroundColor = .clear
+        let callout = BuildingCallout(
+            building: annotation.building,
+            isSelected: isSelected,
+            isScanned: isScanned,
+            hasMemory: annotation.meta.hasMemory,
+            role: annotation.meta.role,
+            registerStrength: registerStrength,
+            labelAllowed: labelAllowed,
+            onMemoryTap: onMemoryTap
+        )
+        let h: UIHostingController<BuildingCallout>
+        if let existing = host {
+            existing.rootView = callout
+            h = existing
+        } else {
+            h = UIHostingController(rootView: callout)
+            h.view.backgroundColor = .clear
+            // Frame-based layout (NOT autolayout) — MKAnnotationView positions
+            // by frame/centerOffset, and mixing in autolayout collapsed the
+            // hosted view to zero size, which is why picks were rendering
+            // invisible (looking like "missing pills").
+            h.view.translatesAutoresizingMaskIntoConstraints = true
+            addSubview(h.view)
+            host = h
+        }
+        // Size the SwiftUI content, then frame both the host view and self.
+        let fitted = h.sizeThatFits(in: CGSize(width: 200, height: 200))
+        let w = max(fitted.width, 24)
+        let hgt = max(fitted.height, 24)
+        h.view.frame = CGRect(x: 0, y: 0, width: w, height: hgt)
+        frame = CGRect(x: 0, y: 0, width: w, height: hgt)
+        // The callout's point (its bottom triangle) should sit on the
+        // coordinate, so shift the whole view up by half its height.
+        centerOffset = CGPoint(x: 0, y: -hgt / 2)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        clusteringIdentifier = nil
+        host?.view.frame = .zero
+    }
+}
+
+/// Native cluster bubble — hosts the existing `ClusterPin` look.
+final class BuildingClusterAnnotationView: MKAnnotationView {
+    static let reuseID = "BuildingCluster"
+    private var host: UIHostingController<ClusterPin>?
+
+    func configure(cluster: MKClusterAnnotation) {
+        self.annotation = cluster
+        backgroundColor = .clear
+        // Dominant archetype across the clustered members.
+        var tally: [String: Int] = [:]
+        for m in cluster.memberAnnotations {
+            if let b = m as? BuildingAnnotation, let a = b.building.primaryAesthetic ?? b.building.style, !a.isEmpty {
+                tally[a, default: 0] += 1
+            }
+        }
+        let dominant = tally.max { $0.value < $1.value }?.key
+        let pin = ClusterPin(count: cluster.memberAnnotations.count, dominantAesthetic: dominant)
+        if let host {
+            host.rootView = pin
+        } else {
+            let h = UIHostingController(rootView: pin)
+            h.view.backgroundColor = .clear
+            h.view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(h.view)
+            NSLayoutConstraint.activate([
+                h.view.centerXAnchor.constraint(equalTo: centerXAnchor),
+                h.view.centerYAnchor.constraint(equalTo: centerYAnchor)
+            ])
+            host = h
+        }
+        frame = CGRect(x: 0, y: 0, width: 40, height: 40)
+        centerOffset = .zero
+        displayPriority = .defaultHigh
+    }
+}
+
+/// Generic hosted-SwiftUI view for the low-count overlay layers (lore, plaque,
+/// community, RA, dropped pin). Switches on the annotation payload to render
+/// the existing pin view. Frame-based hosting (same pattern as the pill view).
+final class OverlayAnnotationView: MKAnnotationView {
+    static let reuseID = "Overlay"
+    private var host: UIHostingController<AnyView>?
+
+    func configure(annotation: OverlayAnnotation) {
+        self.annotation = annotation
+        backgroundColor = .clear
+        let content: AnyView
+        switch annotation.payload {
+        case .loreItem(let i):          content = AnyView(LorePin(item: i))
+        case .loreEvent(let e):         content = AnyView(LoreEventPin(event: e))
+        case .loreCluster(let n, let c): content = AnyView(LoreClusterPin(count: n, dominantCategory: c))
+        case .plaque(let p):            content = AnyView(PlaquePin(plaque: p))
+        case .community(let post):      content = AnyView(CommunityPostPin(post: post))
+        case .raEvent(let e):           content = AnyView(RAEventPin(event: e))
+        case .droppedPin:               content = AnyView(DroppedPinView())
+        }
+        let h: UIHostingController<AnyView>
+        if let existing = host {
+            existing.rootView = content
+            h = existing
+        } else {
+            h = UIHostingController(rootView: content)
+            h.view.backgroundColor = .clear
+            h.view.translatesAutoresizingMaskIntoConstraints = true
+            addSubview(h.view)
+            host = h
+        }
+        let fitted = h.sizeThatFits(in: CGSize(width: 200, height: 200))
+        let w = max(fitted.width, 24)
+        let hgt = max(fitted.height, 24)
+        h.view.frame = CGRect(x: 0, y: 0, width: w, height: hgt)
+        frame = CGRect(x: 0, y: 0, width: w, height: hgt)
+        centerOffset = .zero
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        clusteringIdentifier = nil
+        host?.view.frame = .zero
+    }
+}

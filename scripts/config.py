@@ -43,6 +43,19 @@ def get_supabase_creds() -> tuple[str, str]:
     return url, key
 
 
+def get_buildings_supabase_creds() -> tuple[str, str]:
+    """Returns (url, key) for the buildings Supabase project."""
+    secrets = load_secrets()
+    url = os.environ.get("BUILDINGS_SUPABASE_URL") or secrets.get("BUILDINGS_SUPABASE_URL", "")
+    key = (
+        os.environ.get("BUILDINGS_SUPABASE_SERVICE_KEY")
+        or secrets.get("BUILDINGS_SUPABASE_SERVICE_KEY")
+        or os.environ.get("BUILDINGS_SUPABASE_ANON_KEY")
+        or secrets.get("BUILDINGS_SUPABASE_ANON_KEY", "")
+    )
+    return url, key
+
+
 def get_grok_key() -> str:
     """Grok / xAI API key — used by the LoreInserter quality gate and Jink-voice rewrite."""
     secrets = load_secrets()

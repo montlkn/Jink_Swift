@@ -16,10 +16,66 @@ func narrativeAttributed(_ string: String) -> AttributedString {
 }
 
 /// Split prose into non-empty paragraph strings.
+///
+/// Grok is told to write "flowing paragraphs only" but frequently returns the
+/// whole narrative as one unbroken block (no blank lines), which renders as a
+/// wall of text. Many rows were also cached before any formatting existed. So
+/// we can't rely on author-supplied breaks: when the prose has no paragraph
+/// breaks of its own, we group its sentences into ~2-sentence paragraphs at
+/// render time so old and new narratives both read editorially.
 func narrativeParagraphs(_ prose: String) -> [String] {
-    prose.components(separatedBy: "\n")
+    // Honour explicit author breaks first (single OR double newline).
+    let explicit = prose
+        .components(separatedBy: "\n")
         .map { $0.trimmingCharacters(in: .whitespaces) }
         .filter { !$0.isEmpty }
+    if explicit.count > 1 { return explicit }
+
+    // No author breaks — reflow by grouping sentences.
+    let single = explicit.first ?? prose.trimmingCharacters(in: .whitespaces)
+    return groupSentences(single, perParagraph: 2)
+}
+
+/// Break a single block of prose into sentences and regroup them into
+/// paragraphs of `perParagraph` sentences. Uses the platform sentence
+/// tokenizer so abbreviations ("St.", "Mr.", "1984.") don't mis-split.
+private func groupSentences(_ text: String, perParagraph: Int) -> [String] {
+    guard !text.isEmpty else { return [] }
+    var sentences: [String] = []
+    text.enumerateSubstrings(in: text.startIndex..<text.endIndex,
+                             options: [.bySentences, .localized]) { sub, _, _, _ in
+        if let s = sub?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+            sentences.append(s)
+        }
+    }
+    // Fallback if the tokenizer yielded nothing usable.
+    if sentences.count <= 1 { return [text] }
+
+    var paragraphs: [String] = []
+    var i = 0
+    while i < sentences.count {
+        let chunk = sentences[i..<min(i + perParagraph, sentences.count)]
+        paragraphs.append(chunk.joined(separator: " "))
+        i += perParagraph
+    }
+    // Avoid a lonely one-sentence final paragraph — fold it into the previous.
+    if paragraphs.count >= 2,
+       let last = paragraphs.last,
+       last.range(of: #"[.!?]"#, options: .regularExpression) != nil,
+       countSentences(last) == 1 {
+        let tail = paragraphs.removeLast()
+        paragraphs[paragraphs.count - 1] += " " + tail
+    }
+    return paragraphs
+}
+
+private func countSentences(_ text: String) -> Int {
+    var n = 0
+    text.enumerateSubstrings(in: text.startIndex..<text.endIndex,
+                             options: [.bySentences, .localized]) { sub, _, _, _ in
+        if let s = sub?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty { n += 1 }
+    }
+    return n
 }
 
 enum NarrativeParser {
@@ -103,29 +159,48 @@ actor SourceLivenessCache {
     }
 
     private func probe(_ url: URL) async -> Bool {
-        var req = URLRequest(url: url)
-        req.httpMethod = "HEAD"
-        req.timeoutInterval = 6
-        // Many sites (Wikipedia, NYTimes, archdaily) 405 on HEAD or block
-        // default agents. Use a browser-like UA and accept any 2xx/3xx.
-        req.setValue("Mozilla/5.0 (compatible; JinkBot/1.0)", forHTTPHeaderField: "User-Agent")
-        if let (_, resp) = try? await URLSession.shared.data(for: req),
-           let http = resp as? HTTPURLResponse {
-            if (200..<400).contains(http.statusCode) { return true }
-            // Some servers reject HEAD outright (405/403). Retry once with GET
-            // and a tiny range so we don't pull the whole document.
-            if http.statusCode == 405 || http.statusCode == 403 {
-                var get = URLRequest(url: url)
-                get.httpMethod = "GET"
-                get.timeoutInterval = 6
-                get.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-                get.setValue("Mozilla/5.0 (compatible; JinkBot/1.0)", forHTTPHeaderField: "User-Agent")
-                if let (_, r2) = try? await URLSession.shared.data(for: get),
-                   let h2 = r2 as? HTTPURLResponse {
-                    return (200..<400).contains(h2.statusCode)
-                }
+        // The probe exists to cull URLs Grok *hallucinated* — links to pages
+        // that don't exist. It must NOT cull links that are real but simply
+        // hostile to bots: major publishers (NYTimes, WSJ) and many firm sites
+        // reliably answer 403/405/429 to an automated HEAD even though the page
+        // is perfectly valid in a browser. Treating those as "dead" was the bug
+        // that hid every SOURCES block. So: only a definitive "not found"
+        // (404/410) or a total connection failure counts as dead. Bot-blocks
+        // and other non-404 statuses are treated as live.
+        let browserUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+
+        func status(method: String) async -> Int? {
+            var req = URLRequest(url: url)
+            req.httpMethod = method
+            req.timeoutInterval = 6
+            req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+            if method == "GET" { req.setValue("bytes=0-0", forHTTPHeaderField: "Range") }
+            guard let (_, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse else { return nil }
+            return http.statusCode
+        }
+
+        // Definitive-dead status codes — the page genuinely isn't there.
+        let deadCodes: Set<Int> = [404, 410]
+
+        let headCode = await status(method: "HEAD")
+        if let code = headCode {
+            if deadCodes.contains(code) { return false }
+            if (200..<400).contains(code) { return true }
+            // Non-2xx/3xx, non-404 (e.g. 403/405/429): the server is being
+            // hostile, not telling us the page is gone. Confirm with a ranged
+            // GET; if that also isn't a hard 404, keep the link.
+            if let getCode = await status(method: "GET") {
+                return !deadCodes.contains(getCode)
             }
-            return false
+            // GET failed to connect but HEAD reached the server — host is real.
+            return true
+        }
+
+        // HEAD didn't even connect. Try GET once before giving up; a transient
+        // HEAD failure shouldn't permanently kill a real link.
+        if let getCode = await status(method: "GET") {
+            return !deadCodes.contains(getCode)
         }
         return false
     }
@@ -133,12 +208,31 @@ actor SourceLivenessCache {
 
 struct SourcesDisclosure: View {
     let sources: [(label: String, url: URL)]
-    @State private var expanded = false
-    @State private var liveURLs: Set<URL> = []
+    /// When the narrative carried no usable sources (legacy rows, or Grok
+    /// emitted only dead URLs that the liveness probe culled), fall back to the
+    /// architect's own verified project page discovered by the `/facade` Worker.
+    /// The Worker only returns a `page_url` it successfully fetched, so it's
+    /// guaranteed live — no probe needed. nil disables the fallback.
+    var facadeHint: (architect: String, subject: String)? = nil
+    /// Building subject (name or address) used to *repair* dead Grok citation
+    /// slugs via the `/resolve-source` Worker. Grok reliably knows which outlet
+    /// carries a source (LPC report, NYTimes, Forgotten-NY) but often guesses
+    /// the wrong path; the Worker re-searches that same host for this subject
+    /// and substitutes the real live URL. Empty disables repair (verify only).
+    var subject: String = ""
+    var accent: Color = .secondary
+    /// Verified/repaired Grok sources from the Worker, in original order.
+    @State private var resolvedSources: [(label: String, url: URL)] = []
     @State private var probed = false
+    @State private var facadeSource: (label: String, url: URL)? = nil
 
     private var liveSources: [(label: String, url: URL)] {
-        sources.filter { liveURLs.contains($0.url) }
+        var out = resolvedSources
+        // Append the Worker-discovered firm page when it's not already present.
+        if let f = facadeSource, !out.contains(where: { $0.url == f.url }) {
+            out.append(f)
+        }
+        return out
     }
 
     var body: some View {
@@ -147,48 +241,179 @@ struct SourcesDisclosure: View {
                 // Hidden during probe so dead links never flash in.
                 EmptyView()
             } else if !liveSources.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Button {
-                        withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                                .font(.system(size: 9, weight: .semibold))
-                            Text("SOURCES (\(liveSources.count))")
-                                .font(.appMonospacedCaption(size: 10, weight: .semibold))
-                        }
+                // Citations are part of the writeup — shown expanded, styled to
+                // the Dossier register (monospaced eyebrow over a hairline, the
+                // links listed beneath). No tap-to-reveal: the whole point is
+                // that the reader sees Kit's receipts.
+                VStack(alignment: .leading, spacing: 8) {
+                    Rectangle().fill(Color.primary.opacity(0.85)).frame(height: 1)
+                    Text("SOURCES")
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(2)
                         .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    if expanded {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(liveSources, id: \.url) { src in
-                                Link(destination: src.url) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(liveSources, id: \.url) { src in
+                            Link(destination: src.url) {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Text("↗")
+                                        .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                                        .foregroundStyle(accent)
                                     Text(src.label)
                                         .font(.appCaption)
-                                        .foregroundStyle(.blue)
+                                        .foregroundStyle(accent)
                                         .underline()
                                         .lineLimit(1)
                                         .truncationMode(.middle)
                                 }
                             }
                         }
-                        .padding(.leading, 14)
                     }
                 }
                 .padding(.top, 4)
             }
         }
-        .task(id: sources.map(\.url)) {
-            var live = Set<URL>()
-            await withTaskGroup(of: (URL, Bool).self) { group in
-                for src in sources {
-                    group.addTask { (src.url, await SourceLivenessCache.shared.isLive(src.url)) }
+        // Re-run when the sources change OR the architect hint arrives (hydration
+        // may land after first render), so the firm-page citation isn't missed.
+        .task(id: "\(sources.map(\.url.absoluteString).joined())|\(facadeHint?.architect ?? "")|\(subject)") {
+            print("[JINKDIAG] sources PARSED count=\(sources.count) urls=\(sources.map { $0.url.absoluteString })")
+
+            // Resolve the Grok-supplied URLs AND fetch the architect's own verified
+            // project page CONCURRENTLY. The facade page must not be gated behind
+            // the resolve: when Grok invented dead citation slugs (common — it
+            // routinely guesses /projects/bryant-tower when the real path is
+            // /projects/the-bryant), every URL may be culled and the firm page is
+            // the only thing left to render. Running them in parallel means a slow
+            // resolve can never starve the firm citation.
+            //
+            // The `/resolve-source` Worker both *verifies* live URLs and *repairs*
+            // dead ones (re-searching the same host for `subject`), returning only
+            // known-good links. If the Worker is unreachable it returns nil and we
+            // fall back to the in-app liveness probe (verify-only, no repair).
+            async let resolved: [(label: String, url: URL)] = {
+                if let workerResolved = await SourceResolverService.resolve(sources: sources, subject: subject) {
+                    return workerResolved
                 }
-                for await (url, ok) in group where ok { live.insert(url) }
+                // Fallback: in-app HEAD/GET probe, no repair.
+                var live = Set<URL>()
+                await withTaskGroup(of: (URL, Bool).self) { group in
+                    for src in sources {
+                        group.addTask { (src.url, await SourceLivenessCache.shared.isLive(src.url)) }
+                    }
+                    for await (url, ok) in group where ok { live.insert(url) }
+                }
+                return sources.filter { live.contains($0.url) }
+            }()
+
+            async let firmPage: (label: String, url: URL)? = {
+                guard let hint = facadeHint,
+                      let page = await FacadeSourceService.firmPageURL(architect: hint.architect, subject: hint.subject)
+                else { return nil }
+                let host = page.host?.replacingOccurrences(of: "www.", with: "") ?? page.absoluteString
+                return (host, page)
+            }()
+
+            let live = await resolved
+            let firm = await firmPage
+            resolvedSources = live
+            // Drop the Worker firm page only if a live Grok URL already points at
+            // the same firm domain (avoid double-listing). Otherwise surface it.
+            if let firm, let hint = facadeHint {
+                let alreadyHasFirm = live.contains { FacadeSourceService.hostMatchesArchitect($0.url.host ?? "", architect: hint.architect) }
+                facadeSource = alreadyHasFirm ? nil : firm
+            } else {
+                facadeSource = nil
             }
-            liveURLs = live
+            print("[JINKDIAG] sources LIVE count=\(live.count) firmPage=\(facadeSource?.url.absoluteString ?? "none") facadeHint=\(facadeHint?.architect ?? "nil")")
             probed = true
+        }
+    }
+}
+
+// MARK: - Facade source service
+//
+// Thin client for the nyc-archive-proxy `/facade` Worker route. Returns the
+// architect's own verified project-page URL (the Worker only returns a page it
+// successfully scraped an og:image from, so the link is known-good). Used as a
+// citation fallback when a narrative carried no live sources.
+enum FacadeSourceService {
+    /// Does `host` look like it belongs to `architect`'s own firm? Mirrors the
+    /// Worker's token match so we don't double-list the firm page when the
+    /// narrative already cited it. e.g. "davidchipperfield.com" ~ "David Chipperfield".
+    static func hostMatchesArchitect(_ host: String, architect: String) -> Bool {
+        let stop: Set<String> = ["and", "the", "architects", "architecture", "studio", "associates", "partners", "design", "group"]
+        let tokens = architect.lowercased()
+            .replacingOccurrences(of: "&", with: " ")
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 4 && !stop.contains($0) }
+        guard !tokens.isEmpty else { return false }
+        let bare = host.replacingOccurrences(of: "www.", with: "")
+            .components(separatedBy: ".").first ?? host
+        return tokens.contains { bare.contains($0) }
+    }
+
+    static func firmPageURL(architect: String, subject: String) async -> URL? {
+        // Always production — /facade is a public read-only route; no need for a
+        // local Worker just to surface a citation in the simulator.
+        let base = "https://nyc-archive-proxy.archivalimages.workers.dev"
+        guard !architect.isEmpty, !subject.isEmpty,
+              let a = architect.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let s = subject.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "\(base)/facade?architect=\(a)&name=\(s)")
+        else { return nil }
+        struct FacadeResponse: Decodable { let page_url: String? }
+        var req = URLRequest(url: url, timeoutInterval: 12)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let parsed = try? JSONDecoder().decode(FacadeResponse.self, from: data),
+              let str = parsed.page_url, let pageURL = URL(string: str)
+        else { return nil }
+        return pageURL
+    }
+}
+
+// MARK: - Source resolver service
+//
+// Thin client for the nyc-archive-proxy `/resolve-source` Worker route. Grok
+// reliably names the right *outlet* for a citation (the LPC designation report,
+// the NYTimes article, Forgotten-NY) but routinely guesses the wrong slug, so
+// the in-app liveness probe culls the dead link and the user sees no sources.
+// The Worker HEAD/GET-verifies each claimed URL and, for dead ones, re-searches
+// that same host for the building subject and substitutes the real live URL.
+// Returns only known-good citations, in the original order, de-duped by host.
+enum SourceResolverService {
+    /// Resolve Grok's claimed citations to verified/repaired live URLs.
+    /// Returns nil when the Worker is unreachable so the caller can fall back to
+    /// the in-app verify-only probe. Returns [] when the Worker ran but nothing
+    /// survived (every link dead and unrepairable).
+    static func resolve(sources: [(label: String, url: URL)], subject: String) async -> [(label: String, url: URL)]? {
+        guard !sources.isEmpty else { return [] }
+        // Always production — /resolve-source is a public read-only route; no
+        // need for a local Worker just to surface citations in the simulator.
+        let base = "https://nyc-archive-proxy.archivalimages.workers.dev"
+        var comps = URLComponents(string: "\(base)/resolve-source")
+        var items = [URLQueryItem(name: "subject", value: subject)]
+        items += sources.map { URLQueryItem(name: "u", value: $0.url.absoluteString) }
+        comps?.queryItems = items
+        guard let url = comps?.url else { return nil }
+
+        struct ResolveResponse: Decodable {
+            struct Source: Decodable { let url: String; let host: String?; let repaired: Bool? }
+            let sources: [Source]
+        }
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let parsed = try? JSONDecoder().decode(ResolveResponse.self, from: data)
+        else { return nil }
+
+        return parsed.sources.compactMap { src -> (label: String, url: URL)? in
+            guard let u = URL(string: src.url) else { return nil }
+            let label = src.host?.replacingOccurrences(of: "www.", with: "")
+                ?? u.host?.replacingOccurrences(of: "www.", with: "")
+                ?? src.url
+            return (label, u)
         }
     }
 }

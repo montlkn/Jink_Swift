@@ -2,16 +2,34 @@ import SwiftUI
 import Supabase
 
 // MARK: - Building Detail Sheet
+//
+// Visual language: "Dossier" — a tactical close-read of a building rendered as
+// an archive index card. Hard ink rules (Color.primary hairlines) carry the
+// section rhythm, metadata is a monospaced dotted-leader ledger, and the chrome
+// borrows the terminal register of `TerminalHeader`. SF Symbols are replaced by
+// bespoke `Shape` glyphs (see DossierGlyphs). Narrative body stays clean Atkinson
+// for readability — loud in the chrome, calm in the prose.
 
 struct BuildingDetailSheet: View {
-    let building: Building
+    /// The Building handed in by whatever opened the sheet. Depending on the
+    /// entry path this can be PARTIAL — a map pin from canon carries architect,
+    /// but a search-suggestion placeholder hardcodes architect/year/materials to
+    /// nil, and the nearby_buildings RPC sometimes times out and falls back to a
+    /// thin row. So we never read `inputBuilding` directly for display; we
+    /// hydrate the full row by BIN on appear (see `hydrated` / `building`).
+    let inputBuilding: Building
     let vm: ExploreViewModel
-    /// Kit's per-pick component scores (merit / surprise / fame). Present
-    /// when this building was opened from a Kit canon pick; nil otherwise.
-    /// Drives the "Kit's read" line above the narrative.
     var kitComponents: KitCanonService.ScoreComponents? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
+
+    /// Full building row fetched by BIN once the sheet opens. Until it lands we
+    /// fall back to whatever the caller passed. This is the single fix for
+    /// architect=nil / disappearing ledger rows / wrong hero image across ALL
+    /// entry paths — the sheet always renders the complete record.
+    @State private var hydrated: Building? = nil
+    /// The building the whole view reads from — hydrated row when available.
+    private var building: Building { hydrated ?? inputBuilding }
 
     @State private var grokNarrative: String? = nil
     @State private var loadingNarrative = false
@@ -21,10 +39,10 @@ struct BuildingDetailSheet: View {
     @State private var redditPosts: [RedditPost] = []
     @State private var loadingReddit = false
     @State private var isSavedToList = false
-    /// Phase 4.4 — the user's most recent saved conversation about this
-    /// building, if any. Surfaced as a "YOUR FRAGMENT" card above the lore.
     @State private var priorConversation: SavedConversation? = nil
     @State private var showPriorConversation = false
+    @State private var showAllMeta = false
+    @State private var loreExpanded = true
 
     private var score: Double { vm.matchScore(for: building) }
     private var accentColor: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
@@ -42,10 +60,6 @@ struct BuildingDetailSheet: View {
         return building.address != nil && name != building.address
     }
 
-    /// "Also known as: X, Y" caption shown under the address. Aliases that
-    /// duplicate the canonical name or address are filtered out so we don't
-    /// echo what the user already sees above. Returns nil when there's
-    /// nothing distinctive left to surface.
     private var aliasCaption: String? {
         guard let raw = building.colloquialNames, !raw.isEmpty else { return nil }
         let canonical: Set<String> = [
@@ -79,37 +93,115 @@ struct BuildingDetailSheet: View {
         return "Building"
     }
 
+    /// The archetype label shown in the badge, normalised for human display
+    /// (DECO_MODERN → Deco Modern).
+    private var badgeLabel: String { headerTitle.styleDisplayLabel() }
+
+    /// Architect + subject for the `/facade` Worker citation fallback. Only
+    /// non-nil when we have an architect to search and a building name/address
+    /// to disambiguate — otherwise the Worker query has nothing to match.
+    /// Build the `/facade` citation hint. Prefers the DB `architect` column but
+    /// falls back to `fallbackArchitect` (parsed from the narrative's FACTS:
+    /// trailer) when the column is null — so a building whose architect is only
+    /// named in prose still gets the firm-page fallback citation.
+    private func facadeHint(fallbackArchitect: String? = nil) -> (architect: String, subject: String)? {
+        var architect = (building.architect ?? "").trimmingCharacters(in: .whitespaces)
+        let lower = architect.lowercased()
+        if architect.isEmpty || lower == "unknown" || architect == "0" {
+            architect = (fallbackArchitect ?? "").trimmingCharacters(in: .whitespaces)
+        }
+        guard !architect.isEmpty, architect.lowercased() != "unknown", architect != "0" else { return nil }
+        let subject: String = {
+            if let n = building.name, !n.isEmpty, n != "0" { return n }
+            return building.address ?? ""
+        }()
+        guard !subject.isEmpty else { return nil }
+        return (architect, subject)
+    }
+
+    // ── Metadata ledger ───────────────────────────────────────────────
+    // STYLE is dropped when it merely echoes the archetype badge above it.
+
+    private var priorityFacts: [(String, String)] {
+        let styleVal = building.style ?? building.secondaryAesthetic
+        let styleEchoesBadge = (styleVal?.styleDisplayLabel().lowercased() == badgeLabel.lowercased())
+        return [
+            ("BUILT", cleanYear),
+            ("ARCHITECT", building.architect),
+            (styleEchoesBadge ? nil : "STYLE", styleEchoesBadge ? nil : styleVal),
+        ].compactMap { label, val -> (String, String)? in
+            guard let label, let v = val else { return nil }
+            let t = v.trimmingCharacters(in: .whitespaces)
+            let l = t.lowercased()
+            guard !t.isEmpty, l != "0", l != "unknown", l != "nd",
+                  l != "not determined", l != "n/a", l != "none" else { return nil }
+            return (label, t.styleDisplayLabel())
+        }
+    }
+
+    private var expandedFacts: [(String, String)] {
+        [
+            ("MATERIALS", building.materials?.titleCasedFact()),
+            ("USE", building.use?.titleCasedFact()),
+            ("BOROUGH", building.borough?.titleCasedFact()),
+            ("LANDMARK", building.landmark?.landmarkStatusLabel()),
+            ("HISTORIC DIST.", building.historicDistrict?.titleCasedFact()),
+        ].compactMap { label, val -> (String, String)? in
+            guard let v = val else { return nil }
+            let t = v.trimmingCharacters(in: .whitespaces)
+            let l = t.lowercased()
+            guard !t.isEmpty, l != "0", l != "unknown", l != "nd",
+                  l != "not determined", l != "n/a", l != "none" else { return nil }
+            return (label, t)
+        }
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                // ── Header (Category) ────────────────────────
-                HStack {
-                    HStack(spacing: 6) {
-                        Circle().fill(accentColor).frame(width: 8, height: 8)
-                        Text(headerTitle.titleCasedFact().uppercased())
-                            .font(.appMonospacedCaption(size: 11, weight: .bold))
-                            .foregroundStyle(accentColor)
-                    }
-                    Spacer()
-                }
+            VStack(alignment: .leading, spacing: 0) {
 
-                // ── Title & Thumbnail Row ─────────────────────────────
-                HStack(alignment: .top, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
+                // ── Hero plate ───────────────────────────────────────────
+                heroImage
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 220)
+                    .clipped()
+                Rectangle().fill(Color.primary).frame(height: 2)  // hard plate rule
+
+                VStack(alignment: .leading, spacing: 14) {
+
+                    // ── Archetype mark + match datum ─────────────────────
+                    HStack(alignment: .center, spacing: 8) {
+                        Rectangle()
+                            .fill(accentColor)
+                            .frame(width: 10, height: 10)
+                        Text(badgeLabel.uppercased())
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            .tracking(1.5)
+                            .foregroundStyle(accentColor)
+                        Spacer()
+                        if !vm.userAestheticVector.isEmpty {
+                            Text("\(Int(score * 100))% MATCH")
+                                .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                                .tracking(1)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.top, 4)
+
+                    // ── Title block (punk: tight, large, heavy rule) ─────
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(displayName)
                             .font(.appTitle2)
+                            .tracking(-0.5)
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
 
                         if showAddressLine, let address = building.address {
-                            Text(address)
-                                .font(.appSubheadline)
+                            Text(address.uppercased())
+                                .font(.appMonospacedCaption(size: 11, weight: .regular))
+                                .tracking(0.5)
                                 .foregroundStyle(.secondary)
                         }
-                        // Curated colloquial names (e.g. "Jenga Tower" /
-                        // "56 Leonard"). Aliases are deduped against the
-                        // canonical name + address so we don't echo what
-                        // the user already sees above.
                         if let aliasLine = aliasCaption {
                             Text(aliasLine)
                                 .font(.appCaption)
@@ -117,301 +209,69 @@ struct BuildingDetailSheet: View {
                                 .padding(.top, 2)
                         }
                     }
-                    Spacer()
-                    
-                    // Thumbnail — user photo first, then BuildingImageProvider
-                    // (Apple Look Around → R2). All cache-deduped session-wide.
-                    let userUrl = userPhotoUrl.flatMap { URL(string: $0) }
-                    Group {
-                        if let userUrl {
-                            CachedFirstAvailableImage(urls: [userUrl], contentMode: .fill) {
-                                LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude)
-                            }
-                        } else {
-                            LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude)
-                        }
-                    }
-                    .frame(width: 65, height: 65)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .shadow(color: .black.opacity(0.1), radius: 4, y: 2)
-                }
 
-                // ── Meta grid ────────────────────────────────────────
-                let facts: [(String, String)] = [
-                    ("BUILT", cleanYear),
-                    ("ARCHITECT", building.architect),
-                    ("STYLE", building.style ?? building.secondaryAesthetic),
-                    ("MATERIALS", building.materials),
-                    ("USE", building.use),
-                    ("BOROUGH", building.borough),
-                    ("LANDMARK", building.landmark),
-                    ("HISTORIC DISTRICT", building.historicDistrict),
-                ].compactMap { label, val -> (String, String)? in
-                    guard let v = val else { return nil }
-                    let trimmed = v.trimmingCharacters(in: .whitespaces)
-                    let lower = trimmed.lowercased()
-                    if trimmed.isEmpty || lower == "0" || lower == "unknown" || lower == "nd"
-                        || lower == "not determined" || lower == "n/a" || lower == "none" {
-                        return nil
-                    }
-                    return (label, trimmed)
-                }
-
-                VStack(spacing: 0) {
-                    ForEach(Array(facts.enumerated()), id: \.offset) { i, fact in
-                        MetaRow(label: fact.0, value: fact.1)
-                        if i < facts.count - 1 { Divider().opacity(0.2) }
-                    }
-                }
-                .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
-
-                // ── Kit's read (deterministic, no LLM) ──────────────────
-                if let line = kitComponents?.kitReadLine(for: building) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("Kit's read —")
-                            .font(.appMonospacedCaption(size: 11, weight: .bold))
-                            .foregroundStyle(accentColor)
-                        Text(line)
-                            .font(.appCallout.italic())
-                            .foregroundStyle(.primary.opacity(0.85))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 4)
-                }
-
-                // ── Your Passage (most recent saved chat about this building) ───
-                if let convo = priorConversation {
-                    PriorFragmentCard(
-                        conversation: convo,
-                        accent: accentColor,
-                        onTap: { showPriorConversation = true }
-                    )
-                    .padding(.top, 4)
-                }
-
-                // ── Lore (Grok narrative — single source of truth) ───
-                VStack(alignment: .leading, spacing: 10) {
-                    if loadingNarrative {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(0..<3, id: \.self) { _ in
-                                RoundedRectangle(cornerRadius: 3)
-                                    .fill(Color.primary.opacity(0.1))
-                                    .frame(height: 14)
-                                    .frame(maxWidth: .infinity)
-                            }
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(Color.primary.opacity(0.1))
-                                .frame(height: 14)
-                                .frame(maxWidth: UIScreen.main.bounds.width * 0.6, alignment: .leading)
-                        }
-                        .redacted(reason: .placeholder)
-                    } else if let narrative = grokNarrative {
-                        let parts = NarrativeParser.split(narrative)
-                        let paragraphs = narrativeParagraphs(parts.prose)
-                        VStack(alignment: .leading, spacing: 14) {
-                            ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, para in
-                                Text(narrativeAttributed(para))
-                                    .font(.appBody)
-                                    .lineSpacing(4)
-                                    .foregroundStyle(.primary.opacity(0.85))
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        if !parts.sources.isEmpty {
-                            SourcesDisclosure(sources: parts.sources)
-                        }
-                    } else {
-                        Text("Kit doesn't have anything on this one yet.")
-                            .font(.appBody)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                // ── Match score ──────────────────────────────────────
-                if !vm.userAestheticVector.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("MATCH")
-                                .font(.appMonospacedCaption(size: 10, weight: .bold))
-                                .foregroundStyle(accentColor)
-                            Spacer()
-                            Text("\(Int(score * 100))%")
-                                .font(.appFootnoteBold)
-                                .foregroundStyle(accentColor)
-                        }
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                RoundedRectangle(cornerRadius: 3).fill(Color(.systemGray5)).frame(height: 5)
-                                RoundedRectangle(cornerRadius: 3).fill(accentColor)
-                                    .frame(width: geo.size.width * score, height: 5)
-                            }
-                        }
-                        .frame(height: 5)
-                        if !topArchetypeNames.isEmpty {
-                            Text("Reads \(topArchetypeNames) — your lens")
-                                .font(.appCaption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                
-                // ── Archival Photos ──────────────────────────────────
-                if building.name != nil || (building.bbl != nil && !building.bbl!.isEmpty) {
-                    ArchivalPhotoSection(building: building)
-                }
-
-                // ── Reddit Discussion ─────────────────────────────────
-                if loadingReddit {
-                    HStack(spacing: 8) {
-                        ProgressView().scaleEffect(0.75)
-                        Text("Reading…")
-                            .font(.appSubheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                } else if !redditPosts.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "bubble.left.and.bubble.right")
-                                .font(.appMicro)
-                                .foregroundStyle(Color(hex: "#FF4500"))
-                            Text("ON REDDIT")
-                                .font(.appMonospacedCaption(size: 10, weight: .bold))
-                                .foregroundStyle(Color(hex: "#FF4500"))
-                        }
-                        VStack(spacing: 0) {
-                            ForEach(redditPosts.prefix(5)) { post in
-                                Link(destination: post.url) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack(spacing: 6) {
-                                            Text("r/\(post.subreddit)")
-                                                .font(.appMonospacedCaption(size: 10, weight: .semibold))
-                                                .foregroundStyle(Color(hex: "#FF4500"))
-                                            Spacer()
-                                            HStack(spacing: 3) {
-                                                Image(systemName: "arrow.up")
-                                                    .font(.appMicro)
-                                                Text("\(post.score)")
-                                                    .font(.appMicroMedium)
-                                            }
-                                            .foregroundStyle(.secondary)
-                                        }
-                                        Text(post.title)
-                                            .font(.appFootnoteMedium)
-                                            .foregroundStyle(.primary)
-                                            .lineLimit(2)
-                                            .multilineTextAlignment(.leading)
-                                        if !post.body.isEmpty {
-                                            Text(post.body)
-                                                .font(.appCaption2)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(2)
-                                                .multilineTextAlignment(.leading)
-                                        }
-                                    }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 10)
-                                }
-                                .buttonStyle(.plain)
-
-                                if post.id != redditPosts.prefix(5).last?.id {
-                                    Divider().opacity(0.2)
-                                }
-                            }
-                        }
-                        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
-                    }
-                }
-
-                // ── Action row ───────────────────────────────────────
-                let isWishlisted = WishlistService.shared.wishlistedBins.contains(
-                    building.bin.replacingOccurrences(of: ".0", with: "")
-                )
-                HStack(spacing: 10) {
-                    // Ask More
-                    Button { showAskMore = true } label: {
-                        actionCell(
-                            icon: "sparkles",
-                            label: "Ask Kit",
-                            fg: AppColors.accent,
-                            bg: AppColors.accent.opacity(0.10)
-                        )
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.accent.opacity(0.25), lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                    .sheet(isPresented: $showAskMore) {
-                        AskMoreSheet(context: .building(
-                            name: building.displayName,
-                            address: building.address ?? "",
-                            year: building.yearBuilt,
-                            architect: building.architect,
-                            style: building.style,
-                            description: grokNarrative
-                        ))
-                        .environment(appState)
+                    // ── Metadata ledger ──────────────────────────────────
+                    if !priorityFacts.isEmpty {
+                        sectionRule
+                        metadataLedger
                     }
 
-                    // Want to Visit
-                    Button {
-                        guard let userId = appState.currentUser?.id.uuidString else { return }
-                        Task { await WishlistService.shared.toggle(building: building, userId: userId) }
-                    } label: {
-                        actionCell(
-                            icon: isWishlisted ? "star.fill" : "star",
-                            label: isWishlisted ? "Saved" : "Want to see",
-                            fg: isWishlisted ? accentColor : .primary,
-                            bg: isWishlisted ? accentColor.opacity(0.15) : Color(.systemGray5)
+                    // ── Kit's read ───────────────────────────────────────
+                    if let line = kitComponents?.kitReadLine(for: building) {
+                        sectionRule
+                        kitReadView(line: line)
+                    }
+
+                    // ── Prior passage ────────────────────────────────────
+                    if let convo = priorConversation {
+                        sectionRule
+                        PriorFragmentCard(
+                            conversation: convo,
+                            accent: accentColor,
+                            onTap: { showPriorConversation = true }
                         )
                     }
-                    .buttonStyle(.plain)
 
-                    // Save to List
-                    Button { showAddToList = true } label: {
-                        actionCell(
-                            icon: isSavedToList ? "bookmark.fill" : "bookmark",
-                            label: isSavedToList ? "Saved" : "Save List",
-                            fg: .primary,
-                            bg: Color(.systemGray5)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .sheet(isPresented: $showAddToList) {
-                        AddToListSheet(
-                            bin: building.bin,
-                            buildingName: building.displayName,
-                            address: building.address ?? "",
-                            aestheticVector: building.aestheticProfile.map { p in
-                                Dictionary(uniqueKeysWithValues: p.all.map { ($0.name.lowercased(), $0.score) })
-                            }
-                        )
-                        .environment(appState)
-                    }
-                    .onAppear { checkSavedState() }
-                    .onChange(of: showAddToList) { _, _ in checkSavedState() }
+                    // ── Lore narrative ───────────────────────────────────
+                    sectionRule
+                    narrativeSection
 
-                    // Directions
-                    if let lat = building.latitude, let lng = building.longitude {
-                        Button {
-                            if let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") {
-                                UIApplication.shared.open(url)
-                            }
-                        } label: {
-                            actionCell(
-                                icon: "arrow.triangle.turn.up.right.circle.fill",
-                                label: "Directions",
-                                fg: .white,
-                                bg: accentColor
-                            )
-                        }
-                        .buttonStyle(.plain)
+                    // ── Archival Photos ──────────────────────────────────
+                    if building.name != nil || (building.bbl != nil && !building.bbl!.isEmpty) {
+                        sectionRule
+                        ArchivalPhotoSection(building: building)
                     }
+
+                    // ── Reddit Discussion ────────────────────────────────
+                    if !redditPosts.isEmpty {
+                        sectionRule
+                        redditSection
+                    }
+
+                    // ── Actions ──────────────────────────────────────────
+                    sectionRule
+                    actionSection
+
+                    Spacer(minLength: 40)
                 }
-                
-                Spacer(minLength: 40)
+                .padding(.horizontal, 22)
+                .padding(.top, 16)
             }
-            .padding(22)
         }
-        .task(id: building.bin) {
+        .task(id: inputBuilding.bin) {
+            // Hydrate the FULL building row by BIN before anything else reads it.
+            // The caller's Building may be a thin placeholder (architect/year/
+            // materials nil) — without this the ledger drops rows and the image
+            // resolver skips the architect-site tier. BuildingCacheService.fetch
+            // returns the complete row (and caches it). Only replace when the
+            // fetch actually enriches (keeps the caller's value if fetch fails).
+            if let full = await BuildingCacheService.shared.fetchFull(bin: inputBuilding.bin) {
+                hydrated = full
+                print("[JINKDIAG] hydrated bin=\(full.bin) architect=\(full.architect ?? "nil") year=\(full.yearBuilt ?? "nil")")
+            } else {
+                print("[JINKDIAG] hydrate MISS bin=\(inputBuilding.bin) — kept caller building")
+            }
+
             if let userId = appState.currentUser?.id.uuidString {
                 await fetchUserPhotoUrl(userId: userId)
                 priorConversation = await SavedConversationBinsService.fetchMostRecent(
@@ -440,6 +300,296 @@ struct BuildingDetailSheet: View {
             }
         }
     }
+
+    // MARK: - Section rule (hard ink hairline)
+
+    private var sectionRule: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.85))
+            .frame(height: 1)
+            .padding(.vertical, 2)
+    }
+
+    private func eyebrow(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.appMonospacedCaption(size: 10, weight: .bold))
+            .tracking(2)
+            .foregroundStyle(.secondary)
+    }
+
+    // MARK: - Hero image
+
+    @ViewBuilder
+    private var heroImage: some View {
+        let userUrl = userPhotoUrl.flatMap { URL(string: $0) }
+        if let userUrl {
+            CachedFirstAvailableImage(urls: [userUrl], contentMode: .fill) {
+                LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude, architect: building.architect)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else {
+            LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude, architect: building.architect)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    // MARK: - Metadata ledger
+
+    private var metadataLedger: some View {
+        let rows = showAllMeta ? priorityFacts + expandedFacts : priorityFacts
+        return VStack(alignment: .leading, spacing: 7) {
+            ForEach(rows, id: \.0) { label, value in
+                LedgerRow(label: label, value: value)
+            }
+            if !expandedFacts.isEmpty {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { showAllMeta.toggle() }
+                } label: {
+                    Text(showAllMeta ? "[ − LESS ]" : "[ + MORE ]")
+                        .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                        .tracking(1)
+                        .foregroundStyle(accentColor)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 1)
+            }
+        }
+    }
+
+    // MARK: - Kit's read (letterpress quote framing)
+
+    @ViewBuilder
+    private func kitReadView(line: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            eyebrow("Kit's read")
+            HStack(alignment: .top, spacing: 8) {
+                Rectangle()
+                    .fill(accentColor)
+                    .frame(width: 3)
+                Text("\u{275D}\(line)\u{275E}")
+                    .font(.appCallout.italic())
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - Narrative
+
+    private var narrativeSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if loadingNarrative {
+                eyebrow("Lore")
+                KitLoadingView(accentColor: accentColor)
+            } else if let narrative = grokNarrative {
+                // Tappable "LORE" eyebrow with a [ − ]/[ + ] collapse toggle.
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { loreExpanded.toggle() }
+                } label: {
+                    HStack(spacing: 8) {
+                        eyebrow("Lore")
+                        Text(loreExpanded ? "[ − ]" : "[ + ]")
+                            .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                            .tracking(1)
+                            .foregroundStyle(accentColor)
+                        Spacer()
+                    }
+                }
+                .buttonStyle(.plain)
+
+                if loreExpanded {
+                    let parts = NarrativeParser.split(narrative)
+                    let paragraphs = narrativeParagraphs(parts.prose)
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, para in
+                            Text(narrativeAttributed(para))
+                                .font(.appBody)
+                                .lineSpacing(4)
+                                .foregroundStyle(.primary.opacity(0.88))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    SourcesDisclosure(
+                        sources: parts.sources,
+                        facadeHint: facadeHint(fallbackArchitect: parts.facts["architect"]),
+                        subject: building.displayName,
+                        accent: accentColor
+                    )
+                }
+            } else {
+                eyebrow("Lore")
+                Text("Kit doesn't have anything on this one yet.")
+                    .font(.appBody)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: - Reddit
+
+    private var redditSection: some View {
+        DisclosureGroup {
+            VStack(spacing: 0) {
+                ForEach(Array(redditPosts.prefix(5).enumerated()), id: \.element.id) { idx, post in
+                    Link(destination: post.url) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text("r/\(post.subreddit)")
+                                    .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                HStack(spacing: 3) {
+                                    DossierGlyphs.Caret()
+                                        .stroke(Color.secondary, lineWidth: 1.3)
+                                        .frame(width: 8, height: 6)
+                                    Text("\(post.score)")
+                                        .font(.appMicroMedium)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Text(post.title)
+                                .font(.appFootnoteMedium)
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            if !post.body.isEmpty {
+                                Text(post.body)
+                                    .font(.appCaption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                        }
+                        .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.plain)
+
+                    if idx < min(redditPosts.count, 5) - 1 {
+                        Rectangle().fill(Color.primary.opacity(0.15)).frame(height: 1)
+                    }
+                }
+            }
+            .padding(.top, 6)
+        } label: {
+            eyebrow("On Reddit")
+        }
+        .tint(.secondary)
+    }
+
+    // MARK: - Actions
+
+    @ViewBuilder
+    private var actionSection: some View {
+        let isWishlisted = WishlistService.shared.wishlistedBins.contains(
+            building.bin.replacingOccurrences(of: ".0", with: "")
+        )
+        VStack(spacing: 14) {
+            // Utility strip — bespoke glyphs + mono labels, ink-rule separators
+            HStack(spacing: 0) {
+                utilityButton(
+                    glyph: AnyView(DossierGlyphs.Diamond(filled: isWishlisted)
+                        .frame(width: 16, height: 16)),
+                    label: isWishlisted ? "SAVED" : "WANT",
+                    active: isWishlisted
+                ) {
+                    guard let userId = appState.currentUser?.id.uuidString else { return }
+                    Task { await WishlistService.shared.toggle(building: building, userId: userId) }
+                }
+
+                utilityDivider
+
+                utilityButton(
+                    glyph: AnyView(DossierGlyphs.Postmark(stamped: isSavedToList)
+                        .frame(width: 16, height: 16)),
+                    label: isSavedToList ? "IN LIST" : "SAVE",
+                    active: isSavedToList
+                ) { showAddToList = true }
+                .sheet(isPresented: $showAddToList) {
+                    AddToListSheet(
+                        bin: building.bin,
+                        buildingName: building.displayName,
+                        address: building.address ?? "",
+                        aestheticVector: building.aestheticProfile.map { p in
+                            Dictionary(uniqueKeysWithValues: p.all.map { ($0.name.lowercased(), $0.score) })
+                        }
+                    )
+                    .environment(appState)
+                }
+                .onAppear { checkSavedState() }
+                .onChange(of: showAddToList) { _, _ in checkSavedState() }
+
+                if let lat = building.latitude, let lng = building.longitude {
+                    utilityDivider
+                    utilityButton(
+                        glyph: AnyView(DossierGlyphs.Route()
+                            .stroke(Color.primary, lineWidth: 1.6)
+                            .frame(width: 16, height: 16)),
+                        label: "ROUTE",
+                        active: false
+                    ) {
+                        if let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") {
+                            UIApplication.shared.open(url)
+                        }
+                    }
+                }
+            }
+            .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+
+            // Ask Kit — the one inked block on the page
+            Button { showAskMore = true } label: {
+                HStack(spacing: 8) {
+                    DossierGlyphs.Spark()
+                        .fill(Color.white)
+                        .frame(width: 15, height: 15)
+                    Text("ASK KIT")
+                        .font(.appMonospacedCaption(size: 15, weight: .bold))
+                        .tracking(2)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+                .foregroundStyle(.white)
+                .background(AppColors.accent)
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $showAskMore) {
+                AskMoreSheet(context: .building(
+                    name: building.displayName,
+                    address: building.address ?? "",
+                    year: building.yearBuilt,
+                    architect: building.architect,
+                    style: building.style,
+                    description: grokNarrative
+                ))
+                .environment(appState)
+            }
+        }
+    }
+
+    private var utilityDivider: some View {
+        Rectangle().fill(Color.primary.opacity(0.85)).frame(width: 1)
+    }
+
+    @ViewBuilder
+    private func utilityButton(glyph: AnyView, label: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                glyph
+                    .foregroundStyle(active ? accentColor : .primary)
+                Text(label)
+                    .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                    .tracking(1)
+                    .lineLimit(1)
+                    .foregroundStyle(active ? accentColor : .primary)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 13)
+            .background(active ? accentColor.opacity(0.07) : Color.clear)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Helpers
 
     private func fetchUserPhotoUrl(userId: String) async {
         struct ScanRow: Decodable {
@@ -470,24 +620,163 @@ struct BuildingDetailSheet: View {
     private var topArchetypeNames: String {
         vm.userAestheticVector.sorted { $0.value > $1.value }.prefix(2).map { $0.key.capitalized }.joined(separator: " & ")
     }
+}
 
-    @ViewBuilder
-    private func actionCell(icon: String, label: String, fg: Color, bg: Color) -> some View {
-        VStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(.system(size: 18, weight: .semibold))
+// MARK: - Ledger Row (monospaced dotted-leader key/value)
+
+struct LedgerRow: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(label)
-                .font(.appCaption)
+                .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                .tracking(0.5)
+                .foregroundStyle(.secondary)
+                .layoutPriority(1)
+            // Dotted leader fills the gap to the value.
+            Text(String(repeating: "·", count: 80))
+                .font(.appMonospacedCaption(size: 11, weight: .regular))
+                .foregroundStyle(.secondary.opacity(0.4))
                 .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 4)
+            Text(value)
+                .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.trailing)
+                .layoutPriority(1)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 13)
-        .foregroundStyle(fg)
-        .background(bg, in: RoundedRectangle(cornerRadius: 14))
     }
 }
 
-// MARK: - Meta Row
+// MARK: - Bespoke Dossier Glyphs (scoped to this sheet)
+//
+// Replacements for SF Symbols. Monoline shapes drawn in the path; "active"
+// states fill instead of stroke. Kept deliberately simple and geometric to
+// match the dossier/terminal register.
+
+enum DossierGlyphs {
+    /// "Want to see" mark — a lozenge. Outlined → filled when wishlisted.
+    struct Diamond: View {
+        let filled: Bool
+        var body: some View {
+            ZStack {
+                if filled {
+                    DiamondShape().fill()
+                } else {
+                    DiamondShape().stroke(style: StrokeStyle(lineWidth: 1.6, lineJoin: .miter))
+                }
+            }
+        }
+    }
+
+    struct DiamondShape: Shape {
+        func path(in r: CGRect) -> Path {
+            var p = Path()
+            p.move(to: CGPoint(x: r.midX, y: r.minY))
+            p.addLine(to: CGPoint(x: r.maxX, y: r.midY))
+            p.addLine(to: CGPoint(x: r.midX, y: r.maxY))
+            p.addLine(to: CGPoint(x: r.minX, y: r.midY))
+            p.closeSubpath()
+            return p
+        }
+    }
+
+    /// "Save to list" mark — a postmark: framed square with a cancellation
+    /// tick when stamped. Echoes VintageStampCard's claim motif, simplified.
+    struct Postmark: View {
+        let stamped: Bool
+        var body: some View {
+            GeometryReader { geo in
+                let r = CGRect(origin: .zero, size: geo.size).insetBy(dx: 1, dy: 1)
+                Path { p in
+                    p.addRect(r)
+                    if stamped {
+                        // cancellation bars
+                        p.move(to: CGPoint(x: r.minX, y: r.midY - 2))
+                        p.addLine(to: CGPoint(x: r.maxX, y: r.midY - 2))
+                        p.move(to: CGPoint(x: r.minX, y: r.midY + 2))
+                        p.addLine(to: CGPoint(x: r.maxX, y: r.midY + 2))
+                    }
+                }
+                .stroke(style: StrokeStyle(lineWidth: 1.4, lineJoin: .miter))
+            }
+        }
+    }
+
+    /// "Route" / directions — a turn arrow.
+    struct Route: Shape {
+        func path(in r: CGRect) -> Path {
+            var p = Path()
+            p.move(to: CGPoint(x: r.minX, y: r.maxY))
+            p.addLine(to: CGPoint(x: r.minX, y: r.midY))
+            p.addLine(to: CGPoint(x: r.maxX - r.width * 0.18, y: r.midY))
+            // arrowhead
+            p.move(to: CGPoint(x: r.maxX - r.width * 0.42, y: r.midY - r.height * 0.22))
+            p.addLine(to: CGPoint(x: r.maxX, y: r.midY))
+            p.addLine(to: CGPoint(x: r.maxX - r.width * 0.42, y: r.midY + r.height * 0.22))
+            return p
+        }
+    }
+
+    /// Ask Kit spark — a four-point star, filled.
+    struct Spark: Shape {
+        func path(in r: CGRect) -> Path {
+            var p = Path()
+            let cx = r.midX, cy = r.midY
+            let o = min(r.width, r.height) / 2      // outer
+            let i = o * 0.28                         // inner
+            for k in 0..<8 {
+                let ang = (Double(k) * .pi / 4) - .pi / 2
+                let rad = (k % 2 == 0) ? o : i
+                let pt = CGPoint(x: cx + CGFloat(cos(ang)) * rad, y: cy + CGFloat(sin(ang)) * rad)
+                if k == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+            }
+            p.closeSubpath()
+            return p
+        }
+    }
+
+    /// Small upvote caret for the Reddit rows.
+    struct Caret: Shape {
+        func path(in r: CGRect) -> Path {
+            var p = Path()
+            p.move(to: CGPoint(x: r.minX, y: r.maxY))
+            p.addLine(to: CGPoint(x: r.midX, y: r.minY))
+            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+            return p
+        }
+    }
+}
+
+// MARK: - Kit Loading View (blinking terminal cursor)
+
+private struct KitLoadingView: View {
+    let accentColor: Color
+    @State private var on = true
+
+    var body: some View {
+        HStack(spacing: 1) {
+            Text("Kit is reading")
+                .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text("\u{2588}")
+                .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                .foregroundStyle(accentColor)
+                .opacity(on ? 1 : 0)
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) {
+                on = false
+            }
+        }
+    }
+}
+
+// MARK: - Meta Row (kept for potential future use)
 
 struct MetaRow: View {
     let label: String
@@ -502,16 +791,8 @@ struct MetaRow: View {
 }
 
 // MARK: - Title casing for structured fields
-//
-// Building-DB values arrive in mixed conventions ("postmodern", "LIMESTONE",
-// "MN", "LPC_LANDMARK") because the source table mixes scraped corpora.
-// `titleCasedFact()` normalises them for display while leaving acronyms and
-// codes alone. Used by MetaRow above and any other surface that renders
-// raw building fields. Add new exception strings here as they come up.
 
 extension String {
-    /// Borough codes get expanded to full names so the user reads
-    /// "Manhattan" instead of "MN" in the detail sheet.
     private static let boroughCodeMap: [String: String] = [
         "MN": "Manhattan",
         "BK": "Brooklyn",
@@ -519,7 +800,6 @@ extension String {
         "QN": "Queens",
         "SI": "Staten Island"
     ]
-    /// Values that should pass through untouched (acronyms / codes).
     private static let titleCaseExceptions: Set<String> = [
         "NYC", "USA", "NRHP", "LPC_LANDMARK", "NYC_LPC"
     ]
@@ -530,12 +810,8 @@ extension String {
 
         if let expanded = Self.boroughCodeMap[upper] { return expanded }
         if Self.titleCaseExceptions.contains(upper) { return trimmed }
-        // All-caps + underscore looks like a code (e.g. LPC_LANDMARK).
         if trimmed.contains("_") && trimmed == upper { return trimmed }
 
-        // Capitalise each whitespace-separated word, then each hyphen-separated
-        // sub-segment within a word, so `free-standing house` becomes
-        // `Free-Standing House` rather than `Free-standing house`.
         return trimmed
             .split(whereSeparator: { $0.isWhitespace })
             .map { word -> String in
@@ -549,13 +825,53 @@ extension String {
             }
             .joined(separator: " ")
     }
+
+    /// Human-readable label for a style/archetype code. Unlike `titleCasedFact`,
+    /// this deliberately *breaks* underscore codes apart — `DECO_MODERN` arrives
+    /// from the buildings DB as an all-caps token and must read "Deco Modern" in
+    /// the badge and ledger, not pass through as a machine code.
+    func styleDisplayLabel() -> String {
+        let trimmed = self.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return trimmed }
+        // Keep known acronyms intact.
+        if Self.titleCaseExceptions.contains(trimmed.uppercased()) { return trimmed }
+        return trimmed
+            .replacingOccurrences(of: "_", with: " ")
+            .titleCasedFact()
+    }
+
+    /// Human label for the buildings-DB `landmark` value. The column is a mix
+    /// (verified against the real data): the bulk is the flag `LPC_LANDMARK`,
+    /// plus NYC LPC designation codes (I, II, IS, S, P) and some already
+    /// spelled-out values ("INDIVIDUAL LANDMARK" etc.). Returns "" for values we
+    /// can't confidently interpret (a few dirty rows like "f"/"t") so the
+    /// caller's empty-string guard hides the row rather than showing a guess.
+    func landmarkStatusLabel() -> String {
+        let trimmed = self.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return "" }
+        let key = trimmed.uppercased()
+        let map: [String: String] = [
+            "LPC_LANDMARK":                      "NYC Landmark",
+            "I":                                 "Individual Landmark",
+            "INDIVIDUAL LANDMARK":               "Individual Landmark",
+            "II":                                "Interior Landmark",
+            "INTERIOR LANDMARK":                 "Interior Landmark",
+            "IS":                                "Individual & Interior Landmark",
+            "INDIVIDUAL AND INTERIOR LANDMARK":  "Individual & Interior Landmark",
+            "S":                                 "Scenic Landmark",
+            "P":                                 "Designation Pending"
+        ]
+        if let label = map[key] { return label }
+        // Multi-word values without an exact mapping are already human-readable
+        // → title-case them. Short junk codes ("f", "t", "nd"…) we can't trust
+        // → return "" so the row is hidden.
+        if trimmed.contains(" ") { return trimmed.titleCasedFact() }
+        return ""
+    }
 }
 
-// MARK: - Prior Fragment Card (Phase 4.4)
+// MARK: - Prior Fragment Card (squared archival annotation)
 
-/// Surfaces the user's most recent saved conversation about this building.
-/// Visual language matches the Passages `FragmentCard` so the saved-chat
-/// surface reads as one consistent annotation layer across the app.
 private struct PriorFragmentCard: View {
     let conversation: SavedConversation
     let accent: Color
@@ -580,11 +896,10 @@ private struct PriorFragmentCard: View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(accent)
-                        .frame(width: 5, height: 5)
+                    Rectangle().fill(accent).frame(width: 6, height: 6)
                     Text("YOUR PASSAGE")
-                        .font(.appMonospacedCaption(size: 11, weight: .bold))
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(2)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Text(dateLine.uppercased())
@@ -592,29 +907,17 @@ private struct PriorFragmentCard: View {
                         .foregroundStyle(.tertiary)
                 }
 
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "quote.opening")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(accent)
-                        .padding(.top, 3)
-                    Text(quote)
-                        .font(.appBody.italic())
-                        .foregroundStyle(.primary)
-                        .lineLimit(3)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                Text("\u{275D}\(quote)\u{275E}")
+                    .font(.appBody.italic())
+                    .foregroundStyle(.primary)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
-            )
+            .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
 }
-

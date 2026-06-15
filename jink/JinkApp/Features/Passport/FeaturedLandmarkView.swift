@@ -18,6 +18,43 @@ struct FeaturedLandmarkView: View {
         AppColors.archetypeColor(for: building.primaryAesthetic ?? building.style ?? "")
     }
 
+    private var badgeLabel: String {
+        let label = (building.primaryAesthetic ?? building.style ?? "").styleDisplayLabel()
+        return label.isEmpty ? "Building" : label
+    }
+
+    private var sectionRule: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.85))
+            .frame(height: 1)
+            .padding(.vertical, 2)
+    }
+
+    private func eyebrow(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.appMonospacedCaption(size: 10, weight: .bold))
+            .tracking(2)
+            .foregroundStyle(.secondary)
+    }
+
+    /// Specs as dossier ledger pairs (subsumes the old grey specs box).
+    private var ledgerFacts: [(String, String)] {
+        [
+            ("STYLE", building.style),
+            ("ARCHITECT", building.architect),
+            ("BUILT", building.yearBuilt?.replacingOccurrences(of: ".0", with: "")),
+            ("MATERIALS", building.materials),
+            ("LANDMARK", building.landmark?.landmarkStatusLabel()),
+        ].compactMap { label, val -> (String, String)? in
+            guard let v = val else { return nil }
+            let t = v.trimmingCharacters(in: .whitespaces)
+            let l = t.lowercased()
+            guard !t.isEmpty, l != "0", l != "unknown", l != "nd",
+                  l != "not determined", l != "n/a", l != "none" else { return nil }
+            return (label, t.titleCasedFact())
+        }
+    }
+
     /// Synthesises a readable architectural context paragraph from structured fields.
     private var architecturalContext: String {
         var parts: [String] = []
@@ -72,128 +109,58 @@ struct FeaturedLandmarkView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
 
-                    // Hero image
-                    ZStack(alignment: .bottomLeading) {
-                        DefaultHero(building: building)
-                            .frame(height: 240)
-                            .clipped()
-                            .overlay(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .clear, location: 0.3),
-                                        .init(color: Color(uiColor: .systemBackground).opacity(0.6), location: 0.75),
-                                        .init(color: Color(uiColor: .systemBackground), location: 1.0)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
+                    // Hero plate — the TerminalHeader already labels this "Today",
+                    // so no redundant hero badge.
+                    DefaultHero(building: building)
+                        .frame(height: 220)
+                        .clipped()
+                    Rectangle().fill(Color.primary).frame(height: 2)  // hard plate rule
 
-                        HStack(spacing: 8) {
-                            Image(systemName: "star.fill")
-                                .font(.appCaption2)
-                                .foregroundStyle(AppColors.accent)
-                            Text("TODAY")
-                                .font(.appMonospacedCaption(size: 10, weight: .bold))
-                                .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 14) {
+
+                        // ── Archetype mark ───────────────────────────────
+                        HStack(alignment: .center, spacing: 8) {
+                            Rectangle()
+                                .fill(accentColor)
+                                .frame(width: 10, height: 10)
+                            Text(badgeLabel.uppercased())
+                                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                                .tracking(1.5)
+                                .foregroundStyle(accentColor)
+                            Spacer()
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(20)
-                    }
+                        .padding(.top, 4)
 
-                    VStack(alignment: .leading, spacing: 20) {
-                        // Building name
-                        Text(building.displayName)
-                            .font(.appTitle)
-                            .foregroundStyle(.primary)
-
-                        // Address + BIN
-                        HStack(spacing: 12) {
-                            if let addr = building.address {
-                                Label(addr, systemImage: "mappin")
-                                    .font(.appSubheadline)
+                        // ── Title block ──────────────────────────────────
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(building.displayName)
+                                .font(.appTitle2)
+                                .tracking(-0.5)
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let addr = building.address, addr != building.displayName {
+                                Text(addr.uppercased())
+                                    .font(.appMonospacedCaption(size: 11, weight: .regular))
+                                    .tracking(0.5)
                                     .foregroundStyle(.secondary)
                             }
                         }
 
-                        // Category chips
-                        let chips: [String] = [
-                            building.style,
-                            building.primaryAesthetic,
-                            building.use
-                        ].compactMap { $0?.isEmpty == false ? $0 : nil }
-                        if !chips.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(chips, id: \.self) { chip in
-                                        let color = AppColors.archetypeColor(for: chip)
-                                        Text(chip.uppercased())
-                                            .font(.appMicroBold)
-                                            .foregroundStyle(color)
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 5)
-                                            .background(color.opacity(0.1), in: Capsule())
-                                    }
+                        // ── Metadata ledger ──────────────────────────────
+                        let facts = ledgerFacts
+                        if !facts.isEmpty {
+                            sectionRule
+                            VStack(alignment: .leading, spacing: 7) {
+                                ForEach(facts, id: \.0) { label, value in
+                                    LedgerRow(label: label, value: value)
                                 }
                             }
                         }
 
-                        // CTA row: Navigate + Verify
-                        HStack(spacing: 10) {
-                            if let lat = building.latitude, let lng = building.longitude {
-                                Button {
-                                    let coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-                                    let placemark = MKPlacemark(coordinate: coordinate)
-                                    let mapItem = MKMapItem(placemark: placemark)
-                                    mapItem.name = building.displayName
-                                    mapItem.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        Image(systemName: "arrow.triangle.turn.up.right.circle.fill")
-                                            .font(.appTitle3)
-                                        Text("Navigate")
-                                            .font(.appCalloutBold)
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 14)
-                                    .background(AppColors.accent, in: RoundedRectangle(cornerRadius: 12))
-                                    .foregroundStyle(.white)
-                                }
-                            }
-
-                            Button {
-                                showScanVerify = true
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: xpAwarded ? "checkmark.circle.fill" : "bolt.fill")
-                                        .font(.appCalloutBold)
-                                    Text(xpAwarded ? "Verified" : "Verify +75 XP")
-                                        .font(.appCalloutBold)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 14)
-                                .background(
-                                    xpAwarded
-                                        ? Color(.systemGray5)
-                                        : AppColors.accent.opacity(0.12),
-                                    in: RoundedRectangle(cornerRadius: 12)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12)
-                                        .stroke(xpAwarded ? Color.clear : AppColors.accent.opacity(0.4), lineWidth: 1)
-                                )
-                                .foregroundStyle(xpAwarded ? .secondary : AppColors.accent)
-                            }
-                            .disabled(xpAwarded)
-                        }
-
-                        // Lore (Grok narrative — single source of truth)
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("LORE")
-                                .font(.appMonospacedCaption(size: 11, weight: .bold))
-                                .foregroundStyle(AppColors.accent)
+                        // ── Lore ─────────────────────────────────────────
+                        sectionRule
+                        VStack(alignment: .leading, spacing: 10) {
+                            eyebrow("Lore")
                             if loadingNarrative {
                                 VStack(alignment: .leading, spacing: 8) {
                                     ForEach(0..<3, id: \.self) { _ in
@@ -209,50 +176,91 @@ struct FeaturedLandmarkView: View {
                                 VStack(alignment: .leading, spacing: 14) {
                                     ForEach(Array(narrativeParagraphs(parts.prose).enumerated()), id: \.offset) { _, para in
                                         Text(narrativeAttributed(para))
-                                            .font(.appCallout)
-                                            .lineSpacing(6)
-                                            .foregroundStyle(.primary)
+                                            .font(.appBody)
+                                            .lineSpacing(4)
+                                            .foregroundStyle(.primary.opacity(0.88))
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
-                                if !parts.sources.isEmpty {
-                                    SourcesDisclosure(sources: parts.sources)
-                                }
+                                SourcesDisclosure(
+                                    sources: parts.sources,
+                                    subject: building.displayName
+                                )
                             }
                         }
 
-                        // Synthesised context
+                        // ── Synthesised context ──────────────────────────
                         let context = architecturalContext
                         if !context.isEmpty {
-                            Text(context)
-                                .font(.appSubheadline)
-                                .lineSpacing(4)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        // Specs
-                        VStack(spacing: 0) {
-                            FeaturedDetailRow(label: "Style", value: building.style ?? "N/A")
-                            Divider()
-                            FeaturedDetailRow(label: "Architect", value: building.architect ?? "N/A")
-                            Divider()
-                            FeaturedDetailRow(label: "Year Built", value: building.yearBuilt?.replacingOccurrences(of: ".0", with: "") ?? "N/A")
-
-                            if let landmark = building.landmark, !landmark.isEmpty, landmark != "0" {
-                                Divider()
-                                FeaturedDetailRow(label: "Landmark", value: landmark)
-                            }
-
-                            if let mats = building.materials, !mats.isEmpty, mats != "0" {
-                                Divider()
-                                FeaturedDetailRow(label: "Materials", value: mats)
+                            sectionRule
+                            VStack(alignment: .leading, spacing: 10) {
+                                eyebrow("Context")
+                                Text(context)
+                                    .font(.appBody)
+                                    .lineSpacing(4)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
-                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+
+                        // ── Actions ──────────────────────────────────────
+                        sectionRule
+                        VStack(spacing: 14) {
+                            if let lat = building.latitude, let lng = building.longitude {
+                                // ROUTE — utility strip cell
+                                Button {
+                                    let coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                                    let placemark = MKPlacemark(coordinate: coordinate)
+                                    let mapItem = MKMapItem(placemark: placemark)
+                                    mapItem.name = building.displayName
+                                    mapItem.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeWalking])
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        DossierGlyphs.Route()
+                                            .stroke(Color.primary, lineWidth: 1.6)
+                                            .frame(width: 16, height: 16)
+                                        Text("ROUTE")
+                                            .font(.appMonospacedCaption(size: 13, weight: .semibold))
+                                            .tracking(1.5)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 13)
+                                    .foregroundStyle(.primary)
+                                }
+                                .buttonStyle(.plain)
+                                .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+                            }
+
+                            // VERIFY — inked block
+                            Button {
+                                showScanVerify = true
+                            } label: {
+                                HStack(spacing: 8) {
+                                    DossierGlyphs.Spark()
+                                        .fill(xpAwarded ? AppColors.accent : Color.white)
+                                        .frame(width: 15, height: 15)
+                                    Text(xpAwarded ? "VERIFIED" : "VERIFY +75 XP")
+                                        .font(.appMonospacedCaption(size: 15, weight: .bold))
+                                        .tracking(2)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 16)
+                                .foregroundStyle(xpAwarded ? AppColors.accent : .white)
+                                .background(xpAwarded ? Color.clear : AppColors.accent)
+                                .overlay(
+                                    xpAwarded
+                                        ? Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1)
+                                        : nil
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(xpAwarded)
+                        }
 
                         Spacer(minLength: 40)
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 22)
+                    .padding(.top, 16)
                 }
             }
             .terminalHeaderScreenChrome()
@@ -342,34 +350,6 @@ struct FeaturedLandmarkView: View {
             guard let url = URL(string: item.url) else { return nil }
             return ArchiveImage(id: item.io_id, url: url)
         }
-    }
-}
-
-private struct FeaturedDetailRow: View {
-    let label: String
-    let value: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(label.uppercased())
-                .font(.appMicroBold)
-                .foregroundStyle(.secondary)
-                .frame(width: 100, alignment: .leading)
-
-            Text(cleanValue(value))
-                .font(.appFootnoteBold)
-                .foregroundStyle(.primary)
-
-            Spacer()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-    }
-
-    private func cleanValue(_ v: String) -> String {
-        v.replacingOccurrences(of: "_", with: " ")
-         .replacingOccurrences(of: ".0", with: "")
-         .capitalized
     }
 }
 

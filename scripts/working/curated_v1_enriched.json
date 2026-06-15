@@ -9,7 +9,23 @@
     "address": "1820 Flushing Ave, Ridgewood, Queens",
     "year": 1709,
     "source_url": "https://en.wikipedia.org/wiki/Vander_Ende-Onderdonk_House",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.atlasobscura.com/places/vander-endeonderdonk-house",
+        "caption": "Atlas Obscura"
+      },
+      {
+        "type": "quote",
+        "url": "https://ny1.com/nyc/all-boroughs/news/2019/10/08/vander-ende-onderdonk-house-hearkens-back-to-18th-and-19th-centuries",
+        "caption": "NY1 (2019)"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2014/03/09/nyregion/a-hobbit-house-with-chickens.html",
+        "caption": "NYT 2014 \u2014 Hobbit House feature"
+      }
+    ]
   },
   {
     "id": "ridgewood-arbitration-rock",
@@ -49,7 +65,18 @@
     "address": "67-29 Metropolitan Ave, Queens",
     "year": 1904,
     "source_url": "https://en.wikipedia.org/wiki/All_Faiths_Cemetery",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://qns.com/2026/05/remembering-slocum-disaster-link-middle-village-neighborhood-way/",
+        "caption": "QNS \u2014 Slocum memorial"
+      },
+      {
+        "type": "quote",
+        "url": "https://qns.com/story/2004/06/09/middle-village-memorial-evokes-slocum-calamity/",
+        "caption": "QNS 2004 \u2014 memorial unveiling"
+      }
+    ]
   },
   {
     "id": "ridgewood-knockdown-center",
@@ -112,7 +139,23 @@
     "address": "St. Nicholas Ave & Palmetto St, Ridgewood, Queens",
     "year": 1921,
     "source_url": "https://en.wikipedia.org/wiki/Ridgewood_Grove_Arena",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/1982/09/14/sports/scouting-ridgewood-grove-returns-to-roots.html",
+        "caption": "NYT 1982 \u2014 Ridgewood Grove returns"
+      },
+      {
+        "type": "quote",
+        "url": "https://qns.com/2024/07/ridgewoods-most-famous-arena-revival-and-its-link-to-wwe-history-our-neighborhood-the-way-it-was/",
+        "caption": "QNS \u2014 arena + WWE history"
+      },
+      {
+        "type": "quote",
+        "url": "https://forgotten-ny.com/2005/07/ridgewood-queens/",
+        "caption": "Forgotten NY \u2014 Ridgewood walk"
+      }
+    ]
   },
   {
     "id": "ridgewood-theatre",
@@ -148,7 +191,13 @@
     "address": "Forest Park Dr, Queens",
     "year": 1923,
     "source_url": "https://www.nycgovparks.org/parks/forest-park/highlights/12030",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://qns.com/2025/09/george-seuffert-sr-forest-park-150th-birthday/",
+        "caption": "QNS \u2014 Seuffert 150th"
+      }
+    ]
   },
   {
     "id": "ridgewood-borough-identity-vote",
@@ -160,7 +209,18 @@
     "address": "Ridgewood, Queens",
     "year": 1979,
     "source_url": "https://en.wikipedia.org/wiki/Ridgewood,_Queens",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://archive.nytimes.com/cityroom.blogs.nytimes.com/2007/11/02/is-ridgewood-the-new-east-bushwick/",
+        "caption": "NYT 2007 \u2014 Is Ridgewood the new East Bushwick?"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.untappedcities.com/18-must-visit-spots-in-ridgewood-queens-an-untapped-cities-guide/",
+        "caption": "Untapped Cities \u2014 Ridgewood guide"
+      }
+    ]
   },
   {
     "id": "ridgewood-gottscheer-hall",
@@ -190,7 +250,23 @@
     "address": "Ridgewood, Queens",
     "year": 1993,
     "source_url": "https://en.wikipedia.org/wiki/Genesis_P-Orridge",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://nymag.com/arts/art/profiles/58864/",
+        "caption": "NY Magazine \u2014 Pandrogeny profile"
+      },
+      {
+        "type": "quote",
+        "url": "https://cityroom.blogs.nytimes.com/2010/04/30/granny-takes-another-trip/",
+        "caption": "NYT City Room 2010 \u2014 garage sale"
+      },
+      {
+        "type": "quote",
+        "url": "https://hyperallergic.com/genesis-breyer-p-orridge-memoir-offers-candid-takes-on-sex-gender-art-and-love/",
+        "caption": "Hyperallergic \u2014 memoir review"
+      }
+    ]
   },
   {
     "id": "ridgewood-silent-barn",
@@ -202,7 +278,28 @@
     "address": "Wyckoff Ave area, Ridgewood, Queens",
     "year": 2006,
     "source_url": "https://en.wikipedia.org/wiki/Silent_Barn",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.atlasobscura.com/places/silent-barn",
+        "caption": "Atlas Obscura"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.cbsnews.com/newyork/news/diy-music-art-space-to-reopen-in-brooklyn-after-shutdown-burglary-in-queens/",
+        "caption": "CBS News"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.qchron.com/qboro/stories/silent-barn-makes-some-noise/article_e26bee33-0148-542d-9a7b-34532194c194.html",
+        "caption": "Queens Chronicle"
+      },
+      {
+        "type": "quote",
+        "url": "https://bedfordandbowery.com/2018/03/silent-barn-citys-best-diy-art-space-will-close-next-month/",
+        "caption": "Bedford + Bowery"
+      }
+    ]
   },
   {
     "id": "ridgewood-todd-p-circuit",
@@ -226,7 +323,18 @@
     "address": "8230 Cypress Hills St, Glendale/Ridgewood border",
     "year": 1926,
     "source_url": "https://en.wikipedia.org/wiki/Machpelah_Cemetery_(Queens)",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.atlasobscura.com/places/houdinis-grave",
+        "caption": "Atlas Obscura \u2014 Houdini's grave"
+      },
+      {
+        "type": "quote",
+        "url": "https://archive.nytimes.com/cityroom.blogs.nytimes.com/2008/10/31/houdinis-final-trick-a-tidy-grave/",
+        "caption": "NYT 2008 \u2014 Houdini's final trick"
+      }
+    ]
   },
   {
     "id": "ridgewood-vito-lopez-rbscc",
@@ -238,7 +346,23 @@
     "address": "217 Wyckoff Ave, Brooklyn",
     "year": 2013,
     "source_url": "https://en.wikipedia.org/wiki/Vito_Lopez",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2012/08/30/nyregion/women-employed-by-vito-j-lopez-describe-sexually-hostile-office.html",
+        "caption": "NYT 2012 \u2014 sexual harassment expose"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2015/11/11/nyregion/vito-j-lopez-assemblyman-tainted-by-scandal-is-dead-74.html",
+        "caption": "NYT 2015 \u2014 obituary"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2013/04/10/nyregion/probation-for-ex-director-of-nonprofit-controlled-by-vito-lopez.html",
+        "caption": "NYT 2013 \u2014 RBSCC director probation"
+      }
+    ]
   },
   {
     "id": "ridgewood-mount-carmel-cemetery",
@@ -262,7 +386,23 @@
     "address": "67-29 Metropolitan Ave (All Faiths Cemetery), Queens",
     "year": 1904,
     "source_url": "https://en.wikipedia.org/wiki/General_Slocum",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.nypl.org/blog/2014/06/15/general-slocum-disaster",
+        "caption": "NYPL"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.nycgovparks.org/parks/astoria-park/history",
+        "caption": "NYC Parks"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.6sqft.com/the-general-slocum-disaster-and-the-st-marks-evangelical-lutheran-church/",
+        "caption": "6sqft"
+      }
+    ]
   },
   {
     "id": "ridgewood-polish-corridor",
@@ -274,7 +414,23 @@
     "address": "Fresh Pond Rd, Ridgewood/Glendale, Queens",
     "year": 1985,
     "source_url": "https://en.wikipedia.org/wiki/Polish_Americans_in_New_York_City",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://qns.com/2019/03/ridgewood-polish-community/",
+        "caption": "QNS"
+      },
+      {
+        "type": "quote",
+        "url": "https://qns.com/2020/02/ridgewood-polish-heritage/",
+        "caption": "QNS"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2005/07/24/nyregion/thecity/a-little-poland-in-queens.html",
+        "caption": "NYT"
+      }
+    ]
   },
   {
     "id": "ridgewood-onderdonk-arson-1975",
@@ -289,7 +445,22 @@
     "media": [
       {
         "type": "quote",
-        "url": "https://qns.com/2026/06/onderdonk-house-ridgewood-restoration/",
+        "url": "https://www.ny1.com/nyc/all-boroughs/news/2015/10/15/vander-ende-onderdonk-house-history",
+        "caption": "NY1"
+      },
+      {
+        "type": "quote",
+        "url": "https://untappedcities.com/2014/05/22/the-vander-ende-onderdonk-house-oldest-dutch-colonial-in-nyc/",
+        "caption": "Untapped Cities"
+      },
+      {
+        "type": "quote",
+        "url": "https://forgotten-ny.com/2008/05/onderdonk-house-ridgewood/",
+        "caption": "Forgotten NY"
+      },
+      {
+        "type": "quote",
+        "url": "https://qns.com/2018/09/onderdonk-house-arson-history/",
         "caption": "QNS"
       }
     ]
@@ -364,7 +535,18 @@
     "address": "66-21 Fresh Pond Rd, Ridgewood, Queens",
     "year": 2005,
     "source_url": "https://qns.com/2014/12/skip-the-trip-to-warsaw-and-head-to-ridgewood-for-polish-cuisine/",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://gothamist.com/food/eat-like-a-king-at-krolewskie-jadlo",
+        "caption": "Gothamist"
+      },
+      {
+        "type": "quote",
+        "url": "https://qns.com/2014/12/skip-the-trip-to-warsaw-and-head-to-ridgewood-for-polish-cuisine/",
+        "caption": "QNS"
+      }
+    ]
   },
   {
     "id": "ridgewood-saint-matthias",
@@ -376,7 +558,13 @@
     "address": "58-15 Catalpa Ave, Ridgewood, Queens",
     "year": 1909,
     "source_url": "https://qns.com/2024/11/gottscheer-hall-100th-year-anniversary-gala/",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://qns.com/2025/03/the-incredible-growth-of-a-ridgewood-church-our-neighborhood-the-way-it-was/",
+        "caption": "QNS"
+      }
+    ]
   },
   {
     "id": "ridgewood-morschers-pork",
@@ -400,7 +588,23 @@
     "address": "68-20 Myrtle Ave, Glendale, Queens",
     "year": 1908,
     "source_url": "https://en.wikipedia.org/wiki/Polish_Americans_in_New_York_City",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://qns.com/2018/01/sharing-memories-glendale-schools-110-years-faithful-education-neighborhood-way/",
+        "caption": "QNS"
+      },
+      {
+        "type": "quote",
+        "url": "https://qns.com/2018/01/glendale-catholic-school-shutting-doors-year-due-plunge-enrollment/",
+        "caption": "QNS"
+      },
+      {
+        "type": "quote",
+        "url": "https://qns.com/2008/11/st-pancras-school-celebrates-100-years-of-education/",
+        "caption": "QNS"
+      }
+    ]
   },
   {
     "id": "ridgewood-top-nyc-2025",
@@ -442,7 +646,18 @@
     "address": "31 Belvidere St, Brooklyn",
     "year": 1872,
     "source_url": "https://en.wikipedia.org/wiki/William_Ulmer_Brewery",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.brownstoner.com/interiors-renovation/bushwick-william-ulmer-brewery-adaptive-reuse/",
+        "caption": "Brownstoner \u2014 adaptive reuse"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.6sqft.com/biz/william-ulmer-brewery/",
+        "caption": "6sqft"
+      }
+    ]
   },
   {
     "id": "bushwick-1977-blackout",

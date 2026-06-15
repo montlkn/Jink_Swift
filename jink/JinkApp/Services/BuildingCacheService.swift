@@ -102,7 +102,7 @@ final class BuildingCacheService {
         let heroUrl = result.heroImageUrl
         if !binForR2.isEmpty {
             if let lat = result.latitude, let lng = result.longitude {
-                BuildingImageProvider.shared.prime(bin: binForR2, name: result.name, address: result.address, borough: result.borough, lat: lat, lng: lng)
+                BuildingImageProvider.shared.prime(bin: binForR2, name: result.name, address: result.address, borough: result.borough, lat: lat, lng: lng, architect: result.architect)
             }
             Task(priority: .utility) {
                 if let heroStr = heroUrl, let heroURL = URL(string: heroStr) {
@@ -111,6 +111,37 @@ final class BuildingCacheService {
             }
         }
 
+        return result
+    }
+
+    /// Force a fresh DB fetch of the COMPLETE row for `bin`, bypassing the cache
+    /// read. The plain `fetch(...)` short-circuits on any cached entry — and the
+    /// map primes THIN buildings (architect/year nil) into that cache, so the
+    /// detail sheet calling `fetch` would get the thin row back and never learn
+    /// the architect. This always hits the DB, then upgrades the cache with the
+    /// full row so subsequent reads are complete too. Returns nil if no row.
+    func fetchFull(bin: String) async -> Building? {
+        let cleanBIN = normalizedBIN(bin)
+        guard !cleanBIN.isEmpty, cleanBIN != "unknown" else { return nil }
+        let table  = "buildings_full_merge_scanning"
+        let fields = "bin, bbl, building_name, address, architect, year_built, style, " +
+                     "storytelling, landmark, mat_prim, building_type, geocoded_lat, " +
+                     "geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, " +
+                     "hero_image_url, colloquial_names"
+        async let exactFetch: [Building]? = try? await withTimeout(seconds: 4) {
+            try await SupabaseService.shared.buildingsClient
+                .from(table).select(fields).eq("bin", value: cleanBIN).limit(1).execute().value
+        }
+        async let suffixFetch: [Building]? = try? await withTimeout(seconds: 4) {
+            try await SupabaseService.shared.buildingsClient
+                .from(table).select(fields).eq("bin", value: "\(cleanBIN).0").limit(1).execute().value
+        }
+        let (exact, suffixed) = await (exactFetch, suffixFetch)
+        guard let result = exact?.first ?? suffixed?.first else { return nil }
+        let cacheKey = normalizedBIN(result.bin)
+        if !cacheKey.isEmpty {
+            lock.withLock { buildingCache[cacheKey] = result }
+        }
         return result
     }
 
@@ -169,7 +200,7 @@ final class BuildingCacheService {
                 // Warm façade image cache (Wikimedia → Archives → Look Around → R2)
                 for bin in bins {
                     if let b = infoMap[bin], let lat = b.latitude, let lng = b.longitude {
-                        BuildingImageProvider.shared.prime(bin: bin, name: b.name, address: b.address, borough: b.borough, lat: lat, lng: lng)
+                        BuildingImageProvider.shared.prime(bin: bin, name: b.name, address: b.address, borough: b.borough, lat: lat, lng: lng, architect: b.architect)
                     }
                 }
             }

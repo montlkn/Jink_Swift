@@ -7,6 +7,11 @@ struct ArchetypeOrb: View {
     var doubleTapAction: (() -> Void)? = nil
     var namespace: Namespace.ID? = nil
     var matchedGeometryId: String? = nil
+    /// When false, the multi-layer pulsing blur glow collapses to a single
+    /// static soft halo (no `repeatForever` animation, no stacked blurs). Used
+    /// by the docked map orb, which is always on screen and otherwise burns GPU
+    /// competing with map compositing. Passport keeps the full animated glow.
+    var animatedGlow: Bool = true
     @State private var pulse = false
     @State private var orbScale: Double = 1.0
     @State private var isSquishing = false
@@ -18,7 +23,8 @@ struct ArchetypeOrb: View {
         tapAction: (() -> Void)? = nil,
         doubleTapAction: (() -> Void)? = nil,
         namespace: Namespace.ID? = nil,
-        matchedGeometryId: String? = nil
+        matchedGeometryId: String? = nil,
+        animatedGlow: Bool = true
     ) {
         self.aesthetic = aesthetic
         self.size = size
@@ -26,6 +32,7 @@ struct ArchetypeOrb: View {
         self.doubleTapAction = doubleTapAction
         self.namespace = namespace
         self.matchedGeometryId = matchedGeometryId
+        self.animatedGlow = animatedGlow
     }
     
     // Pre-create haptic generators to avoid first-tap freeze
@@ -83,50 +90,60 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
     var body: some View {
         VStack(spacing: 12) {
             ZStack {
-                // === MULTI-LAYER EBBING GLOW ===
-                // Layer 1: Outermost — large, slow, dominant color
-                Circle()
-                    .fill(dominantColor.opacity(0.10))
-                    .frame(width: size + 80, height: size + 80)
-                    .blur(radius: 50)
-                    .scaleEffect(pulse ? 1.10 : 0.92)
-                    .opacity(pulse ? 0.5 : 0.2)
-                    .animation(.easeInOut(duration: 5.0).repeatForever(autoreverses: true), value: pulse)
-
-                // Layer 2: Secondary tint, offset phase
-                Circle()
-                    .fill(secondaryColor.opacity(0.08))
-                    .frame(width: size + 50, height: size + 50)
-                    .blur(radius: 35)
-                    .scaleEffect(pulse ? 0.96 : 1.06)
-                    .opacity(pulse ? 0.35 : 0.55)
-                    .animation(.easeInOut(duration: 3.5).repeatForever(autoreverses: true), value: pulse)
-
-                // Layer 3: Mid glow, dominant color, faster rhythm
-                Circle()
-                    .fill(dominantColor.opacity(0.12))
-                    .frame(width: size + 30, height: size + 30)
-                    .blur(radius: 25)
-                    .scaleEffect(pulse ? 1.05 : 0.97)
-                    .opacity(pulse ? 0.6 : 0.3)
-                    .animation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true), value: pulse)
-
-                // Layer 4: Tight inner halo
-                Circle()
-                    .fill(dominantColor.opacity(0.06))
-                    .frame(width: size + 10, height: size + 10)
-                    .blur(radius: 12)
-                    .scaleEffect(pulse ? 1.02 : 0.99)
-                    .animation(.easeInOut(duration: 2.0).repeatForever(autoreverses: true), value: pulse)
-
-                // Slow breath glow — passport only, ebbs between dim and bright
-                if tapAction != nil {
+                if animatedGlow {
+                    // === MULTI-LAYER EBBING GLOW ===
+                    // Layer 1: Outermost — large, slow, dominant color
                     Circle()
-                        .fill(dominantColor.opacity(breathe ? 0.30 : 0.10))
-                        .frame(width: size + 60, height: size + 60)
-                        .blur(radius: 55)
-                        .scaleEffect(breathe ? 1.08 : 0.95)
-                        .animation(.easeInOut(duration: 4.0).repeatForever(autoreverses: true), value: breathe)
+                        .fill(dominantColor.opacity(0.10))
+                        .frame(width: size + 80, height: size + 80)
+                        .blur(radius: 50)
+                        .scaleEffect(pulse ? 1.10 : 0.92)
+                        .opacity(pulse ? 0.5 : 0.2)
+                        .animation(.easeInOut(duration: 5.0).repeatForever(autoreverses: true), value: pulse)
+
+                    // Layer 2: Secondary tint, offset phase
+                    Circle()
+                        .fill(secondaryColor.opacity(0.08))
+                        .frame(width: size + 50, height: size + 50)
+                        .blur(radius: 35)
+                        .scaleEffect(pulse ? 0.96 : 1.06)
+                        .opacity(pulse ? 0.35 : 0.55)
+                        .animation(.easeInOut(duration: 3.5).repeatForever(autoreverses: true), value: pulse)
+
+                    // Layer 3: Mid glow, dominant color, faster rhythm
+                    Circle()
+                        .fill(dominantColor.opacity(0.12))
+                        .frame(width: size + 30, height: size + 30)
+                        .blur(radius: 25)
+                        .scaleEffect(pulse ? 1.05 : 0.97)
+                        .opacity(pulse ? 0.6 : 0.3)
+                        .animation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true), value: pulse)
+
+                    // Layer 4: Tight inner halo
+                    Circle()
+                        .fill(dominantColor.opacity(0.06))
+                        .frame(width: size + 10, height: size + 10)
+                        .blur(radius: 12)
+                        .scaleEffect(pulse ? 1.02 : 0.99)
+                        .animation(.easeInOut(duration: 2.0).repeatForever(autoreverses: true), value: pulse)
+
+                    // Slow breath glow — passport only, ebbs between dim and bright
+                    if tapAction != nil {
+                        Circle()
+                            .fill(dominantColor.opacity(breathe ? 0.30 : 0.10))
+                            .frame(width: size + 60, height: size + 60)
+                            .blur(radius: 55)
+                            .scaleEffect(breathe ? 1.08 : 0.95)
+                            .animation(.easeInOut(duration: 4.0).repeatForever(autoreverses: true), value: breathe)
+                    }
+                } else {
+                    // Static halo — docked map orb. Single soft blur, no
+                    // animation, no layer stacking. Keeps the tinted aura
+                    // without the per-frame GPU cost of the pulsing version.
+                    Circle()
+                        .fill(dominantColor.opacity(0.18))
+                        .frame(width: size + 30, height: size + 30)
+                        .blur(radius: 18)
                 }
 
                 // Metal orb
@@ -145,8 +162,10 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
             ))
             .contentShape(Circle().inset(by: 40))
             .onAppear {
-                pulse = true
-                breathe = true
+                if animatedGlow {
+                    pulse = true
+                    breathe = true
+                }
                 heavyHaptic.prepare()
                 lightHaptic.prepare()
             }

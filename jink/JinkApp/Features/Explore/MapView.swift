@@ -73,16 +73,41 @@ struct MapView: View {
     // (camera move → write region → body re-eval → rebuild every annotation),
     // which made pan janky regardless of annotation count. Programmatic moves
     // (search recenter, tap-to-zoom) write `cameraPosition` and `region` together.
-    @State private var cameraPosition: MapCameraPosition = .region(MKCoordinateRegion(
-        center: CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840),
-        span: MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)
-    ))
+    /// Bumped by `recenter` to tell `MapKitView` to animate the camera to
+    /// `region`. User pans never bump it, so the map only moves programmatically
+    /// when we ask. `animateRecenter` carries the animated flag for that move.
+    @State private var programmaticMoveToken = 0
+    @State private var animateRecenter = true
     @State private var lastLoadCenter: CLLocationCoordinate2D? = nil
     @State private var showSearchHere = false
     @State private var searchText = ""
     @State private var liveSearchText = ""
     @State private var mapItems: [MapItem] = []
+    // Precomputed legend rows. Derived once when mapItems changes (in
+    // recomputeMapItems) rather than on every body pass — deriving it inline in
+    // ArchetypeLegend looped over every MapItem on each render, freezing the
+    // main thread for ~2s whenever the LAYERS panel toggled and re-evaluated.
+    @State private var legendEntries: [(name: String, color: Color)] = []
     @State private var lastClusteredSpan: MKCoordinateSpan = MKCoordinateSpan(latitudeDelta: 0, longitudeDelta: 0)
+    /// Center of the viewport the last time mapItems were clustered. Paired
+    /// with lastClusteredSpan so recomputeMapItems can skip the full re-cluster
+    /// (and the 150–400-annotation re-render it triggers) on trivial pans.
+    @State private var lastClusteredCenter: CLLocationCoordinate2D? = nil
+    /// Snapshot of scanned-building BINs, rebuilt once per recompute. The
+    /// annotation body looks up membership here instead of doing an O(n) scan
+    /// of `BuildingCacheService.shared.scannedBuildings` for every pin on every
+    /// body pass — that linear scan was a per-frame O(items × scanned) cost.
+    @State private var scannedBins: Set<String> = []
+    /// `registerStrength` captured at cluster time. The per-item pick pill keeps
+    /// its smooth pill→dot morph, but reads this constant value instead of the
+    /// live `region.span`-derived one, so a zoom no longer invalidates every
+    /// annotation body until the next recompute settles.
+    @State private var clusterRegisterStrength: Double = 1.0
+    /// Per-building display metadata (role / scanned / memory / labelAllowed),
+    /// keyed by clean BIN, built once per recompute alongside `mapItems` so the
+    /// MKMapView annotation views are pure functions of this — no per-frame
+    /// Set lookups or cache scans.
+    @State private var buildingMeta: [String: BuildingPinMeta] = [:]
     @State private var communityPosts: [CommunityPost] = []
     /// In-flight community-post fetch. Cancelled before a new fetch starts so
     /// a slower fetch from the prior viewport can't overwrite fresh data —
@@ -117,8 +142,10 @@ struct MapView: View {
     @State private var showKitNudgeSheet = false
     @State private var showQuiz = false
     @State private var pendingJinkMood: JinkMood? = nil
-    @State private var activeTooltip: String? = nil
-    @State private var tooltipTask: Task<Void, Never>? = nil
+    // Auto-close timer for the expanded LAYERS panel. Reset on each toggle;
+    // fires after a short idle so multi-select stays possible but the panel
+    // never sticks open. Tapping the map closes it immediately (see below).
+    @State private var layerPanelIdleTask: Task<Void, Never>? = nil
 
     // Kit canon state — picks (top jink_score) and ghosts (tourist-fame).
     // BINs are the lookup key. The three-tier visual treatment in
@@ -181,45 +208,6 @@ struct MapView: View {
     @State private var kitHasCrossedThreshold = false
     @State private var lastBubbleTime: Date = .distantPast
 
-    @MapContentBuilder
-    private var mapAnnotations: some MapContent {
-        UserAnnotation()
-        buildingAnnotations
-        communityPostAnnotations
-        loreItemAnnotations
-        loreEventAnnotations
-        plaqueAnnotations
-        raEventAnnotations
-        droppedPinAnnotation
-    }
-
-    @MapContentBuilder
-    private var raEventAnnotations: some MapContent {
-        if vm.showResidentAdvisor && vm.searchResults.isEmpty {
-            ForEach(vm.raEvents) { event in
-                if let coord = event.coordinate {
-                    Annotation("", coordinate: coord) {
-                        RAEventPin(event: event)
-                            .onTapGesture { selectedRAEvent = event }
-                    }
-                    .annotationTitles(.hidden)
-                }
-            }
-        }
-    }
-
-    @MapContentBuilder
-    private var buildingAnnotations: some MapContent {
-        if showBuildings {
-            ForEach(mapItems) { item in
-                Annotation("", coordinate: item.coordinate) {
-                    buildingCalloutView(for: item)
-                }
-                .annotationTitles(.hidden)
-            }
-        }
-    }
-
     /// Building's role under Kit's editorial register. Drives the three-tier
     /// visual treatment at city zoom.
     enum KitRole { case wantToVisit, pick, demotedPick, ghost, defaultLandmark }
@@ -244,125 +232,6 @@ struct MapView: View {
         if span >= cityThreshold { return 1.0 }
         if span <= blockThreshold { return 0.0 }
         return (span - blockThreshold) / (cityThreshold - blockThreshold)
-    }
-
-    @ViewBuilder
-    private func buildingCalloutView(for item: MapItem) -> some View {
-        switch item {
-        case .single(let b):
-            let isSelected = vm.selectedBuilding?.bin == b.bin
-            let isScanned = BuildingCacheService.shared.scannedBuildings.contains { $0.bin == b.bin }
-            let cleanedBin = b.bin.replacingOccurrences(of: ".0", with: "")
-            let hasMemory = savedBins.contains(b.bin) || savedBins.contains(cleanedBin)
-            let role = kitRole(for: b.bin)
-            BuildingCallout(
-                building: b,
-                isSelected: isSelected,
-                isScanned: isScanned,
-                hasMemory: hasMemory,
-                role: role,
-                registerStrength: registerStrength,
-                labelAllowed: registerStrength > 0.0 || labeledBins.contains(b.bin),
-                onMemoryTap: hasMemory ? { openSavedConversation(forBin: b.bin) } : nil
-            )
-            // Picks (named callouts) and demoted picks (Kit-chose-it dots)
-            // are tappable. Ghosts and default dots are ambient texture at
-            // city zoom; at block zoom everything becomes tappable since the
-            // archive returns. Dog-eared pins (hasMemory) are always tappable
-            // regardless of tier — the user's annotation outranks Kit's rank.
-            .allowsHitTesting(role == .wantToVisit || role == .pick || role == .demotedPick || registerStrength < 0.2 || hasMemory)
-            .onTapGesture { vm.selectedBuilding = b }
-        case .cluster(let n, _, let d):
-            ClusterPin(count: n, dominantAesthetic: d)
-                .onTapGesture {
-                    recenter(to: item.coordinate, span: MKCoordinateSpan(
-                        latitudeDelta: region.span.latitudeDelta * 0.4,
-                        longitudeDelta: region.span.longitudeDelta * 0.4
-                    ))
-                }
-        }
-    }
-
-    @MapContentBuilder
-    private var communityPostAnnotations: some MapContent {
-        if showCommunityPosts {
-            ForEach(communityPosts) { post in
-                if let lat = post.latitude, let lng = post.longitude {
-                    let coord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-                    Annotation("", coordinate: coord) {
-                        CommunityPostPin(post: post)
-                            .onTapGesture { selectedPost = post }
-                    }
-                    .annotationTitles(.hidden)
-                }
-            }
-        }
-    }
-
-    @MapContentBuilder
-    private var loreItemAnnotations: some MapContent {
-        if vm.showWikipedia && vm.searchResults.isEmpty {
-            ForEach(vm.loreItems) { item in
-                Annotation("", coordinate: item.coordinate) {
-                    LorePin(item: item)
-                        .onTapGesture { selectedLoreItem = item }
-                }
-                .annotationTitles(.hidden)
-            }
-        }
-    }
-
-    @MapContentBuilder
-    private var loreEventAnnotations: some MapContent {
-        if vm.showLoreEvents && vm.searchResults.isEmpty {
-            ForEach(loreMapItems) { item in
-                Annotation("", coordinate: item.coordinate) {
-                    loreEventCalloutView(for: item)
-                }
-                .annotationTitles(.hidden)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func loreEventCalloutView(for item: LoreMapItem) -> some View {
-        switch item {
-        case .single(let event):
-            LoreEventPin(event: event)
-                .onTapGesture { selectedLoreEvent = event }
-        case .cluster(let n, _, let dominant):
-            LoreClusterPin(count: n, dominantCategory: dominant)
-                .onTapGesture {
-                    recenter(to: item.coordinate, span: MKCoordinateSpan(
-                        latitudeDelta: region.span.latitudeDelta * 0.4,
-                        longitudeDelta: region.span.longitudeDelta * 0.4
-                    ))
-                }
-        }
-    }
-
-    @MapContentBuilder
-    private var plaqueAnnotations: some MapContent {
-        if vm.showPlaques && vm.searchResults.isEmpty {
-            ForEach(vm.plaques) { plaque in
-                Annotation("", coordinate: plaque.coordinate) {
-                    PlaquePin(plaque: plaque)
-                        .onTapGesture { selectedPlaque = plaque }
-                }
-                .annotationTitles(.hidden)
-            }
-        }
-    }
-
-    @MapContentBuilder
-    private var droppedPinAnnotation: some MapContent {
-        if let pin = droppedPin {
-            Annotation("", coordinate: pin) {
-                DroppedPinView()
-                    .onTapGesture { showPinAskMore = true }
-            }
-            .annotationTitles(.hidden)
-        }
     }
 
     var body: some View {
@@ -511,46 +380,7 @@ struct MapView: View {
             }
             .zIndex(1)
 
-            // Archetype legend — only at block zoom alongside the layer toolbar.
-            // At city zoom the map should breathe; legend returns when archive
-            // view is active.
-            if showBuildings && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty && isBlockZoom {
-                VStack {
-                    Spacer()
-                    HStack(alignment: .bottom) {
-                        ArchetypeLegend(mapItems: mapItems)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                            .shadow(color: .black.opacity(0.1), radius: 4, y: 2)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, showLayersPanel ? (vm.showLoreEvents ? 220 : 176) : 116)
-                }
-                .zIndex(2)
-                .allowsHitTesting(false)
-                .transition(.opacity)
-            }
-
-            // Floating layer-toggle tooltip — sits above legend (zIndex 2) so it's never clipped
-            if let label = activeTooltip {
-                VStack {
-                    Spacer()
-                    HStack(alignment: .bottom) {
-                        TooltipBubble(label: label)
-                            .scaleEffect(1, anchor: .bottom)
-                            .animation(.spring(response: 0.35, dampingFraction: 0.6), value: activeTooltip)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, showLayersPanel ? (vm.showLoreEvents ? 274 : 230) : 170)
-                }
-                .zIndex(3)
-                .allowsHitTesting(false)
-                .transition(.asymmetric(
-                    insertion: .opacity.combined(with: .scale(scale: 0.8, anchor: .bottomLeading)),
-                    removal: .opacity
-                ))
-            }
+            // Legend is now co-located with layerControlsToolbar in bottomAreaView.
 
         }
         #if DEBUG
@@ -618,97 +448,125 @@ struct MapView: View {
 
     @ViewBuilder
     private var mapLayerView: some View {
-        Map(position: $cameraPosition) {
-            mapAnnotations
-        }
-        .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
-        .environment(\.colorScheme, .light)
-        .ignoresSafeArea(.all, edges: .top)
-        .onMapCameraChange { context in
-            // Per-frame: only the cheap search-here pill visibility, computed
-            // straight from the live camera region. We deliberately do NOT
-            // write `region` state here — that feedback loop rebuilt every
-            // annotation each frame and was the real source of pan lag. Heavy
-            // state (region) syncs once at gesture end below.
-            updateSearchHereVisibility(liveCenter: context.region.center)
-            // NOTE: do NOT dismiss the keyboard here either — this fires on
-            // programmatic recenters too and was stealing search focus.
-        }
-        .onMapCameraChange(frequency: .onEnd) { context in
-            region = context.region
-            loadCommunityPosts()
-            Task { await loadKitCanon() }
-            reloadBaseLayerIfDrifted()
-            if vm.showWikipedia || vm.showLoreEvents || vm.showPlaques || vm.showResidentAdvisor {
-                Task { await vm.loadLoreItems(near: context.region.center) }
-            }
-            // First time the user pinches into the tactical register, Kit
-            // mentions the archive is here. One-time, locked copy.
-            if !kitHasCrossedThreshold && context.region.span.latitudeDelta < 0.012 {
-                kitHasCrossedThreshold = true
-                showKitBubble("The archive's here if you want it.", duration: 5.0)
-            }
-            // Occasional idle commentary as the user pans around.
-            maybeShowIdleBubble()
-        }
+        MapKitView(
+            region: $region,
+            programmaticMoveToken: programmaticMoveToken,
+            animateProgrammaticMove: animateRecenter,
+            onCameraChangeLive: { handleCameraChangeLive($0) },
+            onCameraChangeEnd: { handleCameraChangeEnd($0) },
+            showBuildings: showBuildings,
+            buildingItems: mapItems,
+            buildingMeta: buildingMeta,
+            selectedBin: vm.selectedBuilding?.bin,
+            registerStrength: clusterRegisterStrength,
+            onSelectBuilding: { vm.selectedBuilding = $0 },
+            onSelectCluster: { handleClusterTap($0) },
+            onMemoryTap: { openSavedConversation(forBin: $0) },
+            loreItems: (vm.showWikipedia && vm.searchResults.isEmpty) ? vm.loreItems : [],
+            loreMapItems: (vm.showLoreEvents && vm.searchResults.isEmpty) ? loreMapItems : [],
+            plaques: (vm.showPlaques && vm.searchResults.isEmpty) ? vm.plaques : [],
+            communityPosts: showCommunityPosts ? communityPosts : [],
+            raEvents: (vm.showResidentAdvisor && vm.searchResults.isEmpty) ? vm.raEvents : [],
+            droppedPin: droppedPin,
+            onSelectLoreItem: { selectedLoreItem = $0 },
+            onSelectLoreEvent: { selectedLoreEvent = $0 },
+            onSelectLoreCluster: { coord in
+                recenter(to: coord, span: MKCoordinateSpan(
+                    latitudeDelta: region.span.latitudeDelta * 0.4,
+                    longitudeDelta: region.span.longitudeDelta * 0.4))
+            },
+            onSelectPlaque: { selectedPlaque = $0 },
+            onSelectCommunityPost: { selectedPost = $0 },
+            onSelectRAEvent: { selectedRAEvent = $0 },
+            onDroppedPinTap: { showPinAskMore = true },
+            onLongPressDropPin: { handleDropPin(at: $0) }
+        )
+        .ignoresSafeArea(.all)
+        // Subtle white scrim — mutes the Apple basemap so the archetype pins
+        // and pills read as the foreground. Non-interactive so it never eats
+        // map gestures.
+        .overlay(Color.white.opacity(0.20).allowsHitTesting(false).ignoresSafeArea(.all))
         .simultaneousGesture(TapGesture().onEnded {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         })
-        .onChange(of: region.span.latitudeDelta) { _, _ in recomputeMapItems(); recomputeLoreMapItems() }
-        .onChange(of: vm.buildings.count) { _, _ in recomputeMapItems() }
-        .onChange(of: vm.searchResults.count) { _, _ in
-            recomputeMapItems()
-            let bins = vm.searchResults.map(\.bin)
-            let userId = appState.currentUser?.id.uuidString
-            photoFetchTask?.cancel()
-            photoFetchTask = Task {
-                guard let uid = userId, !bins.isEmpty else { return }
-                let fetched = await vm.batchFetchPhotos(bins: bins, userId: uid)
-                guard !Task.isCancelled else { return }
-                photosByBin = fetched
-            }
-        }
-        .onChange(of: vm.loreEvents.count) { _, _ in recomputeLoreMapItems() }
-        .onChange(of: vm.activeLoreCategories) { _, _ in recomputeLoreMapItems() }
-        // Mood toggles bypass the pan-distance debounce — picking a mood is
-        // a deliberate action, the user expects the canon to refresh now.
-        .onChange(of: appState.activeMood) { _, _ in
-            kitCanonCenter = nil
-            Task { await loadKitCanon() }
-        }
-        .onChange(of: appState.passportRefreshTrigger) { _, _ in
-            Task { await refreshSavedBins() }
-        }
-        .onChange(of: appState.currentUser?.id) { _, _ in
-            Task {
-                await refreshSavedBins()
-                await refreshWishlist()
-            }
-        }
-        .onChange(of: showWishlist) { _, _ in recomputeMapItems() }
-        .onChange(of: vm.selectedBuilding == nil) { _, becameNil in
-            if becameNil { Task { await refreshWishlist() } }
-        }
-        .mapControls { }
-        .simultaneousGesture(longPressDropPinGesture)
+        .modifier(mapReactiveModifier)
     }
 
-    private var longPressDropPinGesture: some Gesture {
-        LongPressGesture(minimumDuration: 0.6)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
-            .onEnded { value in
-                guard case .second(true, let drag) = value, let loc = drag?.location else { return }
-                handleDropPin(at: loc)
-            }
+    /// Per-frame camera handler. Only the cheap search-here pill visibility,
+    /// computed straight from the live camera region. We deliberately do NOT
+    /// write `region` state here — that feedback loop rebuilt every annotation
+    /// each frame and was the real source of pan lag. Heavy state (region) syncs
+    /// once at gesture end. (Also do NOT dismiss the keyboard here — this fires
+    /// on programmatic recenters too and was stealing search focus.)
+    private func handleCameraChangeLive(_ liveRegion: MKCoordinateRegion) {
+        updateSearchHereVisibility(liveCenter: liveRegion.center)
     }
 
-    private func handleDropPin(at loc: CGPoint) {
-        let screenSize = UIScreen.main.bounds.size
-        let lat = region.center.latitude
-            - (Double(loc.y / screenSize.height) - 0.5) * region.span.latitudeDelta
-        let lng = region.center.longitude
-            + (Double(loc.x / screenSize.width) - 0.5) * region.span.longitudeDelta
-        let coord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+    /// Gesture-end camera handler: the heavy state sync.
+    private func handleCameraChangeEnd(_ endRegion: MKCoordinateRegion) {
+        region = endRegion
+        loadCommunityPosts()
+        Task { await loadKitCanon() }
+        reloadBaseLayerIfDrifted()
+        if vm.showWikipedia || vm.showLoreEvents || vm.showPlaques || vm.showResidentAdvisor {
+            Task { await vm.loadLoreItems(near: endRegion.center) }
+        }
+        // First time the user pinches into the tactical register, Kit mentions
+        // the archive is here. One-time, locked copy.
+        if !kitHasCrossedThreshold && endRegion.span.latitudeDelta < 0.012 {
+            kitHasCrossedThreshold = true
+            showKitBubble("The archive's here if you want it.", duration: 5.0)
+        }
+        // Occasional idle commentary as the user pans around.
+        maybeShowIdleBubble()
+    }
+
+    /// All the data-reactive `.onChange` listeners for the map, bundled into a
+    /// single modifier. Extracted from `mapLayerView` so the Map's modifier
+    /// chain stays short enough for the SwiftUI type-checker.
+    private var mapReactiveModifier: some ViewModifier {
+        MapReactiveModifier(
+            spanDelta: region.span.latitudeDelta,
+            buildingsCount: vm.buildings.count,
+            searchResultsCount: vm.searchResults.count,
+            loreEventsCount: vm.loreEvents.count,
+            activeLoreCategories: vm.activeLoreCategories,
+            activeMood: appState.activeMood,
+            passportRefreshTrigger: appState.passportRefreshTrigger,
+            currentUserId: appState.currentUser?.id,
+            showWishlist: showWishlist,
+            activeEras: vm.activeEras,
+            buildingSelected: vm.selectedBuilding == nil,
+            onSpanChange: { recomputeMapItems(force: false); recomputeLoreMapItems() },
+            onBuildingsChange: { recomputeMapItems() },
+            onSearchResultsChange: {
+                recomputeMapItems()
+                let bins = vm.searchResults.map(\.bin)
+                let userId = appState.currentUser?.id.uuidString
+                photoFetchTask?.cancel()
+                photoFetchTask = Task {
+                    guard let uid = userId, !bins.isEmpty else { return }
+                    let fetched = await vm.batchFetchPhotos(bins: bins, userId: uid)
+                    guard !Task.isCancelled else { return }
+                    photosByBin = fetched
+                }
+            },
+            onLoreEventsChange: { recomputeLoreMapItems() },
+            onLoreCategoriesChange: { recomputeLoreMapItems() },
+            onMoodChange: { kitCanonCenter = nil; Task { await loadKitCanon() } },
+            onPassportRefresh: { Task { await refreshSavedBins() } },
+            onUserChange: { Task { await refreshSavedBins(); await refreshWishlist() } },
+            onWishlistChange: { recomputeMapItems() },
+            onErasChange: { recomputeMapItems() },
+            onSelectionCleared: { Task { await refreshWishlist() } }
+        )
+    }
+
+    /// Drop a pin at a map coordinate (fed from MapKitView's long-press, which
+    /// converts the touch point precisely — no more manual screen math).
+    private func handleDropPin(at coord: CLLocationCoordinate2D) {
+        let lat = coord.latitude
+        let lng = coord.longitude
         let radius = 0.004
         let nearby = vm.buildings
             .filter { b in
@@ -882,15 +740,16 @@ struct MapView: View {
                 HStack(spacing: 6) {
                     if vm.isLoading {
                         ProgressView().scaleEffect(0.7).tint(.primary)
-                        Text("Searching…").font(.appFootnoteBold).foregroundStyle(.primary)
+                        Text("SEARCHING…").font(.appMonospacedCaption(size: 12, weight: .bold))
                     } else {
                         Image(systemName: "magnifyingglass").font(.appCaptionSemi)
-                        Text("Search this area").font(.appFootnoteBold)
+                        Text("SEARCH THIS AREA").font(.appMonospacedCaption(size: 12, weight: .bold))
                     }
                 }
                 .foregroundStyle(showSearchHere ? .white : .primary)
                 .padding(.horizontal, 16).padding(.vertical, 10)
                 .background(searchAreaBg, in: Capsule())
+                .overlay(Capsule().stroke(showSearchHere ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
                 .shadow(color: .black.opacity(0.15), radius: 6, x: 0, y: 2)
             }
             .padding(.top, 12)
@@ -899,12 +758,15 @@ struct MapView: View {
 
         // GPS / location banner
         if locationService.location == nil {
-            Label("Acquiring GPS…", systemImage: "location.slash")
-                .font(.appCaption.weight(.medium))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(.black.opacity(0.7), in: Capsule())
-                .padding(.top, 8)
+            HStack(spacing: 6) {
+                Image(systemName: "location.slash").font(.appCaptionSemi)
+                Text("ACQUIRING GPS…").font(.appMonospacedCaption(size: 11, weight: .bold))
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+            .padding(.top, 8)
         }
     }
 
@@ -932,14 +794,21 @@ struct MapView: View {
             }
 
             // Layer controls only at block zoom (tactical register).
-            // At city zoom the orb owns the bottom; no layer noise.
-            // This is the strategic/tactical register from the design notes.
             if !hasResults && isBlockZoom {
-                layerControlsToolbar
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                HStack(alignment: .bottom) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if showBuildings && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
+                            MapLegend(entries: legendEntries)
+                                .transition(.opacity)
+                        }
+                        layerControlsToolbar
+                    }
+                    Spacer()
+                }
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .padding(.bottom, hasResults ? 16 : 48)
+        .padding(.bottom, 16)
         .animation(.easeInOut(duration: 0.25), value: isBlockZoom)
     }
 
@@ -963,6 +832,7 @@ struct MapView: View {
                                     if active && vm.activeLoreCategories.count == 1 { return }
                                     if active { vm.activeLoreCategories.remove(cat) }
                                     else { vm.activeLoreCategories.insert(cat) }
+                                    bumpLayerPanelIdleTimer()
                                 } label: {
                                     HStack(spacing: 4) {
                                         Text(cat.icon).font(.system(size: 11))
@@ -970,117 +840,129 @@ struct MapView: View {
                                     }
                                     .foregroundStyle(active ? .white : .secondary)
                                     .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(active ? AnyShapeStyle(Color(hex: "#C00000")) : AnyShapeStyle(.regularMaterial), in: Capsule())
-                                    .shadow(color: .black.opacity(0.08), radius: 3, x: 0, y: 1)
+                                    .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
+                                    .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
                                 }
                             }
                         }
                         .padding(.horizontal, 2).padding(.vertical, 2)
                     }
+                    .transition(.opacity.combined(with: .offset(y: 8)))
                 }
 
-                HStack(spacing: 10) {
-                    let buildingsBg: AnyShapeStyle = showBuildings ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial)
-                    Button { showBuildings.toggle(); showTooltip("Buildings") } label: {
-                        Image(systemName: "building.2.fill")
-                            .font(.appFootnoteBold)
-                            .foregroundStyle(showBuildings ? .white : .secondary)
-                            .frame(width: 44, height: 44)
-                            .background(buildingsBg, in: Circle())
-                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                // Era filter chips — shown when the buildings layer is active.
+                // Narrows the map to selected construction eras.
+                if showBuildings {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Era.allCases, id: \.self) { era in
+                                let active = vm.activeEras.contains(era)
+                                Button {
+                                    if active && vm.activeEras.count == 1 { return }
+                                    if active { vm.activeEras.remove(era) }
+                                    else { vm.activeEras.insert(era) }
+                                    bumpLayerPanelIdleTimer()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: era.icon).font(.system(size: 10))
+                                        Text(era.label).font(.appMicroSemi)
+                                    }
+                                    .foregroundStyle(active ? .white : .secondary)
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
+                                    .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 2).padding(.vertical, 2)
                     }
-                    let postsBg: AnyShapeStyle = showCommunityPosts ? AnyShapeStyle(Color(hex: "#F5A623").opacity(0.18)) : AnyShapeStyle(.regularMaterial)
-                    Button { showCommunityPosts.toggle(); showTooltip("Community") } label: {
-                        Image(systemName: "person.2.fill")
-                            .font(.appFootnoteBold)
-                            .foregroundStyle(showCommunityPosts ? Color(hex: "#F5A623") : .secondary)
-                            .frame(width: 44, height: 44)
-                            .background(postsBg, in: Circle())
-                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                    .transition(.opacity.combined(with: .offset(y: 8)))
+                }
+
+                VStack(alignment: .leading, spacing: 0) {
+                    // Masthead — monospaced, like the Terminal Header.
+                    HStack {
+                        Text("LAYERS")
+                            .font(.appMonospacedCaption(size: 13, weight: .bold))
+                            .foregroundStyle(.primary)
+                        Text("\(activeLayerCount)")
+                            .font(.appMonoCaption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
                     }
-                    let wikiBg: AnyShapeStyle = vm.showWikipedia ? AnyShapeStyle(Color(hex: "#1D6FA4")) : AnyShapeStyle(.regularMaterial)
-                    Button {
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    Divider().background(Color.primary.opacity(0.18))
+                        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 2)
+
+                    LayerRow(icon: "building.2.fill", label: "buildings", on: showBuildings) {
+                        showBuildings.toggle()
+                        bumpLayerPanelIdleTimer()
+                    }
+                    LayerRow(icon: "globe", label: "wikipedia", on: vm.showWikipedia) {
                         vm.showWikipedia.toggle()
                         if vm.showWikipedia { Task { await vm.loadLoreItems(near: region.center) } }
                         else { vm.loreItems = [] }
-                        showTooltip("Wikipedia")
-                    } label: {
-                        Image(systemName: "globe")
-                            .font(.appSubheadlineSemi)
-                            .foregroundStyle(vm.showWikipedia ? .white : .secondary)
-                            .frame(width: 44, height: 44)
-                            .background(wikiBg, in: Circle())
-                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        bumpLayerPanelIdleTimer()
                     }
-                    let loreBg: AnyShapeStyle = vm.showLoreEvents ? AnyShapeStyle(Color(hex: "#C00000")) : AnyShapeStyle(.regularMaterial)
-                    Button {
+                    LayerRow(icon: "person.2.fill", label: "community", on: showCommunityPosts) {
+                        showCommunityPosts.toggle()
+                        bumpLayerPanelIdleTimer()
+                    }
+                    LayerRow(icon: "flame.fill", label: "lore", on: vm.showLoreEvents) {
                         vm.showLoreEvents.toggle()
                         if vm.showLoreEvents { Task { await vm.loadLoreItems(near: region.center) } }
                         else { vm.loreEvents = [] }
-                        showTooltip("Lore Events")
-                    } label: {
-                        Image(systemName: "flame.fill")
-                            .font(.appSubheadlineSemi)
-                            .foregroundStyle(vm.showLoreEvents ? .white : .secondary)
-                            .frame(width: 44, height: 44)
-                            .background(loreBg, in: Circle())
-                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        bumpLayerPanelIdleTimer()
                     }
-                    let plaqueBg: AnyShapeStyle = vm.showPlaques ? AnyShapeStyle(Color(hex: "#7B5C2E").opacity(0.18)) : AnyShapeStyle(.regularMaterial)
-                    Button {
+                    LayerRow(icon: "signpost.right.fill", label: "plaques", on: vm.showPlaques) {
                         vm.showPlaques.toggle()
                         if vm.showPlaques { Task { await vm.loadLoreItems(near: region.center) } }
                         else { vm.plaques = [] }
-                        showTooltip("Plaques")
-                    } label: {
-                        Text("🪧")
-                            .font(.system(size: 18))
-                            .frame(width: 44, height: 44)
-                            .background(plaqueBg, in: Circle())
-                            .overlay(Circle().strokeBorder(vm.showPlaques ? Color(hex: "#7B5C2E") : Color.clear, lineWidth: 1.5))
-                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        bumpLayerPanelIdleTimer()
                     }
-                    let raBg: AnyShapeStyle = vm.showResidentAdvisor ? AnyShapeStyle(Color.black) : AnyShapeStyle(.regularMaterial)
-                    Button {
+                    LayerRow(icon: "headphones", label: "music", on: vm.showResidentAdvisor) {
                         vm.showResidentAdvisor.toggle()
                         if vm.showResidentAdvisor { Task { await vm.loadLoreItems(near: region.center) } }
                         else { vm.raEvents = [] }
-                        showTooltip("Music")
-                    } label: {
-                        Image(systemName: "headphones")
-                            .font(.appSubheadlineSemi)
-                            .foregroundStyle(vm.showResidentAdvisor ? .white : .secondary)
-                            .frame(width: 44, height: 44)
-                            .background(raBg, in: Circle())
-                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        bumpLayerPanelIdleTimer()
                     }
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .padding(.bottom, 8)
+                .frame(width: 220)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12), lineWidth: 1))
+                .shadow(color: .black.opacity(0.1), radius: 8, x: 0, y: 3)
+                // Opacity + a small upward nudge from the pill. Avoid scaling a
+                // blurred material card — that re-renders the blur every frame
+                // and reads as glitchy. A light move is cheap and snappy.
+                .transition(.opacity.combined(with: .offset(y: 8)))
             }
 
             HStack(alignment: .bottom, spacing: 10) {
-                // Layers toggle button
+                // Layers toggle — monospaced `LAYERS · n` chip, not a generic
+                // 3D-stack glyph. Active count reads inline.
                 Button {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                    withAnimation(.easeOut(duration: 0.18)) {
                         showLayersPanel.toggle()
                     }
+                    // Opening starts the idle countdown; closing cancels it.
+                    if showLayersPanel { bumpLayerPanelIdleTimer() }
+                    else { layerPanelIdleTask?.cancel() }
                 } label: {
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: "square.3.layers.3d")
-                            .font(.appSubheadlineSemi)
-                            .foregroundStyle(showLayersPanel ? .white : .secondary)
-                            .frame(width: 44, height: 44)
-                            .background(showLayersPanel ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Circle())
-                            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                    HStack(spacing: 6) {
+                        Text("LAYERS")
+                            .font(.appMonospacedCaption(size: 12, weight: .bold))
                         if activeLayerCount > 0 {
-                            Text("\(activeLayerCount)")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 16, height: 16)
-                                .background(AppColors.accent, in: Circle())
-                                .offset(x: 4, y: -4)
+                            Text("·").font(.appMonoCaption)
+                            Text("\(activeLayerCount)").font(.appMonoCaption)
                         }
                     }
+                    .foregroundStyle(showLayersPanel ? .white : .primary)
+                    .padding(.horizontal, 14).frame(height: 40)
+                    .background(showLayersPanel ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(showLayersPanel ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
                 }
 
                 // Contribute button — visible when community posts layer is active
@@ -1092,8 +974,8 @@ struct MapView: View {
                             .font(.appSubheadlineSemi)
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
-                            .background(Color(hex: "#F5A623"), in: Circle())
-                            .shadow(color: Color(hex: "#F5A623").opacity(0.4), radius: 6, x: 0, y: 3)
+                            .background(AppColors.accent, in: Circle())
+                            .shadow(color: AppColors.accent.opacity(0.35), radius: 6, x: 0, y: 3)
                     }
                     .disabled(locationService.location == nil)
                     .transition(.scale.combined(with: .opacity))
@@ -1108,9 +990,10 @@ struct MapView: View {
                 } label: {
                     Image(systemName: "location.fill")
                         .font(.appSubheadlineSemi)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary)
                         .frame(width: 44, height: 44)
                         .background(.regularMaterial, in: Circle())
+                        .overlay(Circle().stroke(Color.primary.opacity(0.12), lineWidth: 1))
                         .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
                 }
 
@@ -1120,14 +1003,19 @@ struct MapView: View {
         .padding(.horizontal, 16)
     }
 
-    private func showTooltip(_ label: String) {
-        tooltipTask?.cancel()
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.6)) { activeTooltip = label }
-        tooltipTask = Task {
-            try? await Task.sleep(for: .seconds(1.5))
+    /// Restart the LAYERS panel idle timer. Called after every layer toggle so
+    /// the user can pick several in a row; once they stop, the panel closes
+    /// itself after a short delay.
+    private func bumpLayerPanelIdleTimer() {
+        layerPanelIdleTask?.cancel()
+        guard showLayersPanel else { return }
+        layerPanelIdleTask = Task {
+            try? await Task.sleep(for: .seconds(2.5))
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                withAnimation(.easeOut(duration: 0.15)) { activeTooltip = nil }
+                withAnimation(.easeOut(duration: 0.18)) {
+                    showLayersPanel = false
+                }
             }
         }
     }
@@ -1191,12 +1079,31 @@ struct MapView: View {
         recomputeMapItems()
     }
 
-    private func recomputeMapItems() {
+    /// - Parameter force: when false (camera-driven path only) the recompute is
+    ///   skipped if the zoom bucket is unchanged and the center barely moved —
+    ///   the cluster result would be identical, so we avoid the dedup +
+    ///   computeMapItems + 150–400-annotation re-render. Content-driven callers
+    ///   (fetches, filter toggles, canon reloads) leave `force` at its default.
+    private func recomputeMapItems(force: Bool = true) {
         clusterDebounceTask?.cancel()
         clusterDebounceTask = Task {
             try? await Task.sleep(nanoseconds: 200_000_000) // 100ms debounce
             guard !Task.isCancelled else { return }
-            let source = vm.searchResults.isEmpty ? vm.buildings : vm.searchResults
+            // Trivial-pan skip — see `force` above.
+            let curSpan = region.span
+            if !force,
+               let lastCenter = lastClusteredCenter,
+               clusterZoomBucket(curSpan.latitudeDelta) == clusterZoomBucket(lastClusteredSpan.latitudeDelta) {
+                let cellSize = clusterZoomBucket(curSpan.latitudeDelta) / 5.5
+                let dLat = abs(region.center.latitude - lastCenter.latitude)
+                let dLng = abs(region.center.longitude - lastCenter.longitude)
+                if dLat < cellSize && dLng < cellSize { return }
+            }
+            // Era filter — narrow the general building set to the selected
+            // construction eras. Wishlist + saved-conversation buildings are
+            // injected separately below and are exempt, so the user's own pins
+            // never vanish when an era is deselected.
+            let source = vm.filteredByEra(vm.searchResults.isEmpty ? vm.buildings : vm.searchResults)
             // Merge in canon picks AND ghosts that aren't already in the
             // source — the canon RPC and nearby_buildings query the same table
             // with different filters, so the sets can diverge. Without this,
@@ -1207,8 +1114,8 @@ struct MapView: View {
             // would render a second pin overlapping the source default-dot.
             func cleanBin(_ s: String) -> String { s.replacingOccurrences(of: ".0", with: "") }
             let sourceBins = Set(source.map { cleanBin($0.bin) })
-            let extraPicks = kitPickBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) }
-            let extraGhosts = kitGhostBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) }
+            let extraPicks = vm.filteredByEra(kitPickBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) })
+            let extraGhosts = vm.filteredByEra(kitGhostBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) })
             // Wishlist injection — wishlisted buildings must render at every
             // zoom, even if outside the current 2km fetch. Dedup against the
             // source AND injected picks/ghosts so we don't double-insert.
@@ -1227,8 +1134,11 @@ struct MapView: View {
             // Pass picks in the order KitCanonService returned them
             // (jink_score DESC) so per-cell dominant-pick selection is
             // deterministic.
-            let orderedPicks = kitPickBuildings.map(\.bin)
-            let ghostBinSet = kitGhosts
+            // Clean BINs so the per-cell pick/ghost contest in computeMapItems
+            // matches the clean-binned `filtered` buildings (canon BINs carry a
+            // ".0"; the base layer doesn't).
+            let orderedPicks = kitPickBuildings.map { cleanBin($0.bin) }
+            let ghostBinSet = kitGhosts   // already cleaned at assignment
             // Complex dedup — collapse same-displayName buildings within ~25m
             // into the highest-priority representative (pick > ghost > other,
             // tiebroken by canon order). Stops "Court Name: Wilson Court"
@@ -1263,7 +1173,52 @@ struct MapView: View {
             demotedPickBins = result.demotedPickBins
             labeledBins = result.labeledBins
             lastClusteredSpan = span
+            lastClusteredCenter = region.center
+            // Snapshot the per-item display inputs so the annotation bodies
+            // don't recompute them on every pass. registerStrength is captured
+            // here (constant until the next recompute) yet still drives the
+            // smooth pill→dot morph.
+            let freshScanned = Set(BuildingCacheService.shared.scannedBuildings.map { $0.bin.replacingOccurrences(of: ".0", with: "") })
+            scannedBins = freshScanned
+            clusterRegisterStrength = registerStrength
+            // Precompute per-building display meta for the MKMapView layer.
+            var meta: [String: BuildingPinMeta] = [:]
+            for item in result.items {
+                guard case .single(let b) = item else { continue }
+                let clean = b.bin.replacingOccurrences(of: ".0", with: "")
+                let hasMemory = savedBins.contains(b.bin) || savedBins.contains(clean)
+                meta[clean] = BuildingPinMeta(
+                    role: kitRole(for: b.bin),
+                    isScanned: freshScanned.contains(b.bin) || freshScanned.contains(clean),
+                    hasMemory: hasMemory,
+                    labelAllowed: registerStrength > 0.0 || result.labeledBins.contains(b.bin)
+                )
+            }
+            buildingMeta = meta
+            legendEntries = Self.deriveLegendEntries(from: result.items)
         }
+    }
+
+    /// Collapse map items into one row per archetype color. Computed off the
+    /// render path (only when mapItems changes) so the legend never loops over
+    /// every item during a body pass.
+    private static func deriveLegendEntries(from items: [MapItem]) -> [(name: String, color: Color)] {
+        var colorToName: [String: (name: String, color: Color)] = [:]
+        func record(_ rawName: String?) {
+            guard let raw = rawName, !raw.isEmpty else { return }
+            let color = archetypeColor(for: raw)
+            let hexKey = color.description
+            if colorToName[hexKey] == nil {
+                colorToName[hexKey] = (name: canonicalArchetypeName(for: raw), color: color)
+            }
+        }
+        for item in items {
+            switch item {
+            case .single(let b): record(b.primaryAesthetic ?? b.style)
+            case .cluster(_, _, let dominant): record(dominant)
+            }
+        }
+        return colorToName.values.sorted { $0.name < $1.name }.map { ($0.name, $0.color) }
     }
 
     private func recomputeLoreMapItems() {
@@ -1311,15 +1266,24 @@ struct MapView: View {
     /// actually renders) and `region` (the value the fetch/cull/zoom logic
     /// reads), keeping them in sync. Use this for every non-gesture move —
     /// search recenter, tap-to-zoom, focus building, GPS recenter.
+    /// Tapped a native MapKit cluster — zoom toward its centroid so it breaks
+    /// apart. Mirrors the old ClusterPin behavior (0.4× span), centered on the
+    /// cluster's coordinate.
+    private func handleClusterTap(_ cluster: MKClusterAnnotation) {
+        recenter(to: cluster.coordinate, span: MKCoordinateSpan(
+            latitudeDelta: region.span.latitudeDelta * 0.4,
+            longitudeDelta: region.span.longitudeDelta * 0.4
+        ))
+    }
+
     private func recenter(to center: CLLocationCoordinate2D, span: MKCoordinateSpan? = nil, animated: Bool = true) {
         let newSpan = span ?? region.span
-        let newRegion = MKCoordinateRegion(center: center, span: newSpan)
-        region = newRegion
-        if animated {
-            withAnimation(.easeInOut(duration: 0.4)) { cameraPosition = .region(newRegion) }
-        } else {
-            cameraPosition = .region(newRegion)
-        }
+        region = MKCoordinateRegion(center: center, span: newSpan)
+        // Tell MapKitView to move its camera to `region`. Bumping the token
+        // (rather than relying on region equality) guarantees the move fires
+        // even for back-to-back recenters to nearby points.
+        animateRecenter = animated
+        programmaticMoveToken += 1
     }
 
     private func updateSearchHereVisibility(liveCenter: CLLocationCoordinate2D? = nil) {
@@ -1439,9 +1403,16 @@ struct MapView: View {
         // downstream can pick the strongest pick deterministically.
         // Wrap the swap in a short crossfade so the constellation eases in
         // rather than yanking when the user pans across the debounce edge.
+        // Normalize pick/ghost BIN sets to CLEAN form (no ".0"). The canon RPC
+        // returns BINs as "1083860.0" but the base layer (nearby_buildings) and
+        // `mapItems` use clean "1083860", so kitRole's membership test was
+        // missing every pick — making all 60 picks render as default dots
+        // instead of pills. The *buildings* filters below still compare against
+        // the raw `result.picks` (same source as result.buildings[].bin).
+        func clean(_ s: String) -> String { s.replacingOccurrences(of: ".0", with: "") }
         withAnimation(.easeOut(duration: 0.25)) {
-            kitPicks = result.picks
-            kitGhosts = result.ghosts
+            kitPicks = Set(result.picks.map(clean))
+            kitGhosts = Set(result.ghosts.map(clean))
             kitPickBuildings = result.buildings.filter { result.picks.contains($0.bin) }
             kitGhostBuildings = result.buildings.filter { result.ghosts.contains($0.bin) }
         }
@@ -1460,12 +1431,13 @@ struct MapView: View {
                 currentPickCount: kitPickBuildings.count,
                 mood: mood
             )
+            let rerankedGhostsRaw = result.ghosts.union(reranked.demoted)
             withAnimation(.easeOut(duration: 0.25)) {
-                kitPicks = reranked.picks
+                kitPicks = Set(reranked.picks.map(clean))
                 kitPickBuildings = result.buildings.filter { reranked.picks.contains($0.bin) }
-                kitGhosts = result.ghosts.union(reranked.demoted)
+                kitGhosts = Set(rerankedGhostsRaw.map(clean))
                 kitGhostBuildings = result.buildings.filter {
-                    kitGhosts.contains($0.bin) && !reranked.picks.contains($0.bin)
+                    rerankedGhostsRaw.contains($0.bin) && !reranked.picks.contains($0.bin)
                 }
             }
         }
@@ -1519,9 +1491,53 @@ struct MapView: View {
     }
 }
 
+// MARK: - Layer Row
+// Single row in the LAYERS ink card. One ink — on/off is carried by an accent
+// fill vs. a hairline outline, never a per-layer color. Icon + monospaced-cased
+// name keep each layer's identity.
+
+private struct LayerRow: View {
+    let icon: String
+    let label: String
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.appFootnoteBold)
+                    .frame(width: 20)
+                Text(label)
+                    .font(.appMonospacedCaption(size: 13, weight: .semibold))
+                Spacer()
+            }
+            // Color carries on/off — keep weight constant so toggling never
+            // triggers a text-relayout/flicker. Snap instantly with a tight
+            // explicit animation so the feedback never inherits a slow ambient
+            // curve from the panel's open spring.
+            .foregroundStyle(on ? AppColors.accent : .secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(on ? AppColors.accent.opacity(0.10) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .stroke(on ? AppColors.accent.opacity(0.22) : Color.clear, lineWidth: 1)
+            )
+            .padding(.horizontal, 8)
+            .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.12), value: on)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 // MARK: - Cluster Pin
 
-private struct ClusterPin: View {
+struct ClusterPin: View {
     let count: Int
     let dominantAesthetic: String?
     private var color: Color { archetypeColor(for: dominantAesthetic) }
@@ -1533,9 +1549,56 @@ private struct ClusterPin: View {
     }
 }
 
+// MARK: - Map reactive modifier
+
+/// Bundles the map's data-reactive `.onChange` listeners. Lives in its own
+/// ViewModifier so `MapView.mapLayerView`'s Map modifier chain stays short
+/// enough for the SwiftUI type-checker. Each `on…` closure is the handler the
+/// MapView wants to run; the keys are passed in as plain values.
+private struct MapReactiveModifier: ViewModifier {
+    let spanDelta: Double
+    let buildingsCount: Int
+    let searchResultsCount: Int
+    let loreEventsCount: Int
+    let activeLoreCategories: Set<LoreEvent.Category>
+    let activeMood: JinkMood?
+    let passportRefreshTrigger: Int
+    let currentUserId: UUID?
+    let showWishlist: Bool
+    let activeEras: Set<Era>
+    let buildingSelected: Bool
+
+    let onSpanChange: () -> Void
+    let onBuildingsChange: () -> Void
+    let onSearchResultsChange: () -> Void
+    let onLoreEventsChange: () -> Void
+    let onLoreCategoriesChange: () -> Void
+    let onMoodChange: () -> Void
+    let onPassportRefresh: () -> Void
+    let onUserChange: () -> Void
+    let onWishlistChange: () -> Void
+    let onErasChange: () -> Void
+    let onSelectionCleared: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: spanDelta) { _, _ in onSpanChange() }
+            .onChange(of: buildingsCount) { _, _ in onBuildingsChange() }
+            .onChange(of: searchResultsCount) { _, _ in onSearchResultsChange() }
+            .onChange(of: loreEventsCount) { _, _ in onLoreEventsChange() }
+            .onChange(of: activeLoreCategories) { _, _ in onLoreCategoriesChange() }
+            .onChange(of: activeMood) { _, _ in onMoodChange() }
+            .onChange(of: passportRefreshTrigger) { _, _ in onPassportRefresh() }
+            .onChange(of: currentUserId) { _, _ in onUserChange() }
+            .onChange(of: showWishlist) { _, _ in onWishlistChange() }
+            .onChange(of: activeEras) { _, _ in onErasChange() }
+            .onChange(of: buildingSelected) { _, becameNil in if becameNil { onSelectionCleared() } }
+    }
+}
+
 // MARK: - Building callout pill
 
-private struct BuildingCallout: View {
+struct BuildingCallout: View {
     let building: Building
     let isSelected: Bool
     let isScanned: Bool
@@ -1625,7 +1688,7 @@ private struct BuildingCallout: View {
             .scaleEffect(isSelected ? 1.15 : 1.0)
             if registerStrength < 0.4, let n = building.name, !n.isEmpty, n != "0" {
                 Text(n)
-                    .font(.appNano)
+                    .font(.appNanoBold)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .padding(.horizontal, 4)
@@ -1644,8 +1707,11 @@ private struct BuildingCallout: View {
         let scale = 0.7 + 0.3 * ((registerStrength - 0.4) / 0.6)
         return VStack(spacing: 0) {
             Text(label)
-                .font(.appNano)
+                .font(.appNanoBold)
                 .foregroundStyle(.white)
+                // Subtle dark shadow lifts white text off the lighter archetype
+                // fills (olive/gold) where it otherwise washed out.
+                .shadow(color: .black.opacity(0.35), radius: 0.5, x: 0, y: 0.5)
                 .lineLimit(1)
                 .frame(maxWidth: 110)
                 .padding(.horizontal, 6)
@@ -1672,7 +1738,7 @@ private struct BuildingCallout: View {
             Triangle().fill(color).frame(width: 8, height: 6)
         }
         .scaleEffect(scale)
-        .shadow(color: .black.opacity(0.25), radius: 2, x: 0, y: 1)
+        .shadow(color: .black.opacity(0.25), radius: 1.5, x: 0, y: 1)
         .animation(.easeOut(duration: 0.15), value: isSelected)
     }
 
@@ -1696,13 +1762,11 @@ private struct BuildingCallout: View {
                             .offset(x: 8, y: -10)
                     }
                 }
-                .shadow(color: color.opacity(0.55), radius: 5, x: 0, y: 0)
-                .shadow(color: .black.opacity(0.30), radius: 1.5, y: 0.5)
                 .scaleEffect(isSelected ? 1.15 : 1.0)
                 .animation(.easeOut(duration: 0.15), value: isSelected)
             if labelAllowed {
                 Text(label)
-                    .font(.appNano)
+                    .font(.appNanoBold)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .frame(maxWidth: 96)
@@ -1732,8 +1796,6 @@ private struct BuildingCallout: View {
                         .offset(x: 8, y: -10)
                 }
             }
-            .shadow(color: color.opacity(0.55), radius: 5, x: 0, y: 0)
-            .shadow(color: .black.opacity(0.30), radius: 1.5, y: 0.5)
             .frame(width: 44, height: 44)
             .contentShape(Circle())
     }
@@ -1747,14 +1809,13 @@ private struct BuildingCallout: View {
         Circle()
             .fill(Color.black.opacity(0.55))
             .frame(width: 13, height: 13)
-            .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 1))
+            .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 1))
             .overlay(alignment: .topTrailing) {
                 if hasMemory {
                     DogEar(tint: dogEarTint, onTap: onMemoryTap)
                         .offset(x: 8, y: -10)
                 }
             }
-            .shadow(color: .black.opacity(0.35), radius: 3, x: 0, y: 0)
             .frame(width: 44, height: 44)
             .contentShape(Circle())
     }
@@ -1768,14 +1829,13 @@ private struct BuildingCallout: View {
         Circle()
             .fill(color.opacity(0.85))
             .frame(width: 10, height: 10)
-            .overlay(Circle().stroke(.white.opacity(0.5), lineWidth: 0.75))
+            .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 0.75))
             .overlay(alignment: .topTrailing) {
                 if hasMemory {
                     DogEar(tint: dogEarTint, onTap: onMemoryTap)
                         .offset(x: 8, y: -10)
                 }
             }
-            .shadow(color: color.opacity(0.45), radius: 4, x: 0, y: 0)
             .frame(width: 44, height: 44)
             .contentShape(Circle())
     }
@@ -1809,45 +1869,125 @@ private struct DogEar: View {
 
 // Triangle is defined in ExploreHelpers.swift as internal
 
-// MARK: - Archetype Legend
+// MARK: - Map Legend
 
-private struct ArchetypeLegend: View {
-    let mapItems: [MapItem]
-
-    private var entries: [(name: String, color: Color)] {
-        // Group by resolved color so each archetype color appears once with a canonical label.
-        var colorToName: [String: (name: String, color: Color)] = [:]
-        func record(_ rawName: String?) {
-            guard let raw = rawName, !raw.isEmpty else { return }
-            let color = archetypeColor(for: raw)
-            let hexKey = color.description
-            if colorToName[hexKey] == nil {
-                let label = canonicalArchetypeName(for: raw)
-                colorToName[hexKey] = (name: label, color: color)
-            }
-        }
-        for item in mapItems {
-            switch item {
-            case .single(let b): record(b.primaryAesthetic ?? b.style)
-            case .cluster(_, _, let dominant): record(dominant)
-            }
-        }
-        return colorToName.values
-            .sorted { $0.name < $1.name }
-            .map { ($0.name, $0.color) }
-    }
+private struct MapLegend: View {
+    let entries: [(name: String, color: Color)]
+    @State private var expanded = false
 
     var body: some View {
-        if entries.isEmpty { EmptyView() } else {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(entries, id: \.0) { name, color in
-                    HStack(spacing: 6) {
-                        Circle().fill(color).frame(width: 8, height: 8)
-                        Text(name).font(.appMicroSemi).foregroundStyle(.primary)
+        VStack(alignment: .leading, spacing: 0) {
+            if expanded {
+                VStack(alignment: .leading, spacing: 12) {
+                    tierSection
+                    if !entries.isEmpty {
+                        Divider()
+                        archetypeSection
                     }
                 }
-            }.padding(.horizontal, 10).padding(.vertical, 8)
+                .padding(.horizontal, 12)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+            }
+            // Collapsed chip / toggle row
+            Button(action: { withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { expanded.toggle() } }) {
+                HStack(spacing: 5) {
+                    Image(systemName: "circle.grid.2x2.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                    Text("Key")
+                        .font(.appMicroSemi)
+                        .foregroundStyle(.primary)
+                    Image(systemName: expanded ? "chevron.down" : "chevron.up")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+            }
+            .buttonStyle(.plain)
         }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .shadow(color: .black.opacity(0.1), radius: 4, y: 2)
+    }
+
+    private var tierSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("TIERS")
+                .font(.appMicroSemi)
+                .foregroundStyle(.secondary)
+                .kerning(0.5)
+            TierRow(label: "Pick", symbol: .pick)
+            TierRow(label: "Notable", symbol: .demotedPick)
+            TierRow(label: "Ghost", symbol: .ghost)
+            TierRow(label: "Landmark", symbol: .landmark)
+        }
+    }
+
+    private var archetypeSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("ARCHETYPES")
+                .font(.appMicroSemi)
+                .foregroundStyle(.secondary)
+                .kerning(0.5)
+            let cols = Array(entries.chunked(into: 2))
+            ForEach(cols.indices, id: \.self) { i in
+                HStack(spacing: 12) {
+                    ForEach(cols[i], id: \.0) { name, color in
+                        HStack(spacing: 5) {
+                            Circle().fill(color).frame(width: 7, height: 7)
+                            Text(name.replacingOccurrences(of: "_", with: " "))
+                                .font(.appMicroSemi)
+                                .foregroundStyle(.primary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum TierSymbol { case pick, demotedPick, ghost, landmark }
+
+private struct TierRow: View {
+    let label: String
+    let symbol: TierSymbol
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ZStack {
+                switch symbol {
+                case .pick:
+                    Capsule()
+                        .fill(Color.accentColor.opacity(0.85))
+                        .frame(width: 22, height: 10)
+                case .demotedPick:
+                    Circle()
+                        .fill(Color.accentColor.opacity(0.7))
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().stroke(.white, lineWidth: 1.5))
+                case .ghost:
+                    Circle()
+                        .fill(Color.gray.opacity(0.5))
+                        .frame(width: 7, height: 7)
+                case .landmark:
+                    Circle()
+                        .fill(Color.gray.opacity(0.25))
+                        .frame(width: 5, height: 5)
+                }
+            }
+            .frame(width: 24, alignment: .center)
+            Text(label)
+                .font(.appMicroSemi)
+                .foregroundStyle(.primary)
+        }
+    }
+}
+
+private extension Array {
+    func chunked(into size: Int) -> [[Element]] {
+        stride(from: 0, to: count, by: size).map { Array(self[$0 ..< Swift.min($0 + size, count)]) }
     }
 }
 
@@ -2030,7 +2170,7 @@ private struct ExploreFullScreenImageViewer: View {
 
 // MARK: - Dropped Pin
 
-private struct DroppedPinView: View {
+struct DroppedPinView: View {
     @State private var pulse = false
     var body: some View {
         ZStack {
@@ -2076,7 +2216,7 @@ private struct ExploreSheetsModifier: ViewModifier {
         content
             .sheet(item: $vm.selectedBuilding) { b in
                 BuildingDetailSheet(
-                    building: b,
+                    inputBuilding: b,
                     vm: vm,
                     kitComponents: kitScoreComponents[b.bin]
                 )
@@ -2326,37 +2466,4 @@ private struct DebugCanonHUD: View {
     }
 }
 
-// MARK: - Layer tooltip bubble
-
-private struct TooltipPointer: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: rect.midX, y: rect.maxY))
-        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        p.closeSubpath()
-        return p
-    }
-}
-
-private struct TooltipBubble: View {
-    let label: String
-    var body: some View {
-        VStack(spacing: 0) {
-            Text(label)
-                .font(.appMicroSemi)
-                .lineLimit(1)
-                .fixedSize()
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
-            TooltipPointer()
-                .fill(.ultraThinMaterial)
-                .frame(width: 10, height: 5)
-        }
-        .shadow(color: .black.opacity(0.14), radius: 5, x: 0, y: 2)
-    }
-}
 #endif

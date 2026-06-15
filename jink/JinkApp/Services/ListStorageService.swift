@@ -1,4 +1,5 @@
 import Foundation
+import Supabase
 
 // MARK: - Stored List Models
 
@@ -42,6 +43,11 @@ struct StoredBuilding: Identifiable, Codable {
 
 // MARK: - ListStorageService
 
+/// Local UserDefaults is the offline cache + synchronous read source for views.
+/// Every mutation also mirrors (best-effort, fire-and-forget) to Supabase
+/// (`user_lists` / `user_list_buildings`, main project) so lists survive
+/// reinstalls and sync across devices. `attachUser(_:)` (called from AppState on
+/// sign-in) pulls the cloud copy and merges, then pushes any local-only rows up.
 @Observable
 final class ListStorageService {
     static let shared = ListStorageService()
@@ -51,6 +57,12 @@ final class ListStorageService {
 
     private var lists: [StoredList] = []
     private var buildingsByListId: [String: [StoredBuilding]] = [:]
+
+    /// Set once the signed-in user is known. nil ⇒ cloud calls are skipped and
+    /// the service behaves exactly as the old local-only store.
+    private var userId: String? = nil
+
+    private var client: SupabaseClient { SupabaseService.shared.client }
 
     private init() {
         loadFromDisk()
@@ -73,6 +85,7 @@ final class ListStorageService {
         lists.append(list)
         buildingsByListId[list.id] = []
         saveToDisk()
+        pushList(list)
         return list
     }
 
@@ -82,6 +95,7 @@ final class ListStorageService {
         lists.removeAll { $0.id == id }
         buildingsByListId.removeValue(forKey: id)
         saveToDisk()
+        deleteListInCloud(id: id)
     }
 
     // MARK: - Update Metadata
@@ -92,6 +106,7 @@ final class ListStorageService {
         lists[idx].tagline = tagline
         lists[idx].mood = mood
         saveToDisk()
+        pushList(lists[idx])
     }
 
     // MARK: - Buildings
@@ -107,6 +122,7 @@ final class ListStorageService {
             }
         }
         saveToDisk()
+        pushBuilding(building, to: listId, position: buildings.count - 1)
     }
 
     func removeBuilding(buildingId: String, from listId: String) {
@@ -115,6 +131,7 @@ final class ListStorageService {
             lists[idx].buildingIds.removeAll { $0 == buildingId }
         }
         saveToDisk()
+        deleteBuildingInCloud(buildingId: buildingId)
     }
 
     func updateOrder(listId: String, buildingIds: [String]) {
@@ -126,9 +143,11 @@ final class ListStorageService {
             lists[idx].buildingIds = buildingIds
         }
         saveToDisk()
+        // Re-push each building with its new position.
+        for (pos, b) in buildings.enumerated() { pushBuilding(b, to: listId, position: pos) }
     }
 
-    // MARK: - Persistence
+    // MARK: - Local Persistence
 
     private func saveToDisk() {
         let encoder = JSONEncoder()
@@ -149,6 +168,176 @@ final class ListStorageService {
         if let buildingsData = UserDefaults.standard.data(forKey: buildingsKey),
            let decoded = try? decoder.decode([String: [StoredBuilding]].self, from: buildingsData) {
             buildingsByListId = decoded
+        }
+    }
+
+    // MARK: - Cloud Sync
+
+    // Cloud row shapes. We never SEND timestamps (the DB `default now()` fills
+    // them) to sidestep any Date↔timestamptz encoding mismatch; on READ we
+    // decode them as String and ignore them — local createdAt/addedAt is the
+    // source of truth for display ordering. `position` orders buildings.
+
+    /// Sent on upsert — no timestamp column.
+    private struct CloudListInsert: Encodable {
+        let id: String
+        let user_id: String
+        let name: String
+        let tagline: String
+        let mood: String
+    }
+    private struct CloudBuildingInsert: Encodable {
+        let id: String
+        let list_id: String
+        let user_id: String
+        let bin: String
+        let name: String
+        let address: String
+        let latitude: Double?
+        let longitude: Double?
+        let position: Int
+    }
+
+    /// Decoded on read.
+    private struct CloudList: Decodable {
+        let id: String
+        let name: String
+        let tagline: String
+        let mood: String
+    }
+    private struct CloudBuilding: Decodable {
+        let id: String
+        let list_id: String
+        let bin: String
+        let name: String
+        let address: String
+        let latitude: Double?
+        let longitude: Double?
+    }
+
+    /// Attach the signed-in user and reconcile local ⇄ cloud. Cloud wins on
+    /// conflicting list `id`s; local-only lists/buildings are pushed up so a
+    /// device that has lists the cloud doesn't never loses them.
+    func attachUser(_ id: String) async {
+        userId = id
+        await syncFromCloud()
+    }
+
+    private func syncFromCloud() async {
+        guard let userId else { return }
+        do {
+            let cloudLists: [CloudList] = try await client
+                .from("user_lists")
+                .select("id, name, tagline, mood")
+                .eq("user_id", value: userId)
+                .execute()
+                .value
+            let cloudBuildings: [CloudBuilding] = try await client
+                .from("user_list_buildings")
+                .select("id, list_id, bin, name, address, latitude, longitude")
+                .eq("user_id", value: userId)
+                .order("position", ascending: true)
+                .execute()
+                .value
+
+            // Index cloud buildings by list.
+            var cloudBuildingsByList: [String: [StoredBuilding]] = [:]
+            for b in cloudBuildings {
+                cloudBuildingsByList[b.list_id, default: []].append(
+                    StoredBuilding(id: b.id, bin: b.bin, name: b.name, address: b.address,
+                                   latitude: b.latitude, longitude: b.longitude)
+                )
+            }
+
+            // Start from cloud (cloud wins on conflict).
+            var mergedLists: [StoredList] = cloudLists.map { cl in
+                let bldgs = cloudBuildingsByList[cl.id] ?? []
+                return StoredList(id: cl.id, name: cl.name, tagline: cl.tagline, mood: cl.mood,
+                                  buildingIds: bldgs.map { $0.id })
+            }
+            var mergedBuildings: [String: [StoredBuilding]] = cloudBuildingsByList
+
+            // Fold in local-only lists (and push them up). A local list counts
+            // as "already in cloud" when its id matches OR its name matches an
+            // existing cloud list — the latter guards against the same list
+            // created on two devices (or offline then synced) getting distinct
+            // ids and rendering as a duplicate. Name-matched locals are remapped
+            // onto the cloud id so their buildings merge into the one true list.
+            let cloudIds = Set(cloudLists.map { $0.id })
+            var cloudIdByName: [String: String] = [:]
+            for cl in cloudLists { cloudIdByName[cl.name.lowercased()] = cl.id }
+
+            for local in lists where !cloudIds.contains(local.id) {
+                if cloudIdByName[local.name.lowercased()] != nil { continue } // merged below by name
+                mergedLists.append(local)
+                let localB = buildingsByListId[local.id] ?? []
+                mergedBuildings[local.id] = localB
+                pushList(local)
+                for (pos, b) in localB.enumerated() { pushBuilding(b, to: local.id, position: pos) }
+            }
+
+            // Fold in local-only buildings onto the cloud list they belong to —
+            // matched by id, or by name when the local copy has a different id.
+            for local in lists {
+                guard let targetId = cloudIds.contains(local.id)
+                        ? local.id
+                        : cloudIdByName[local.name.lowercased()]
+                else { continue }
+                let localB = buildingsByListId[local.id] ?? []
+                let cloudBins = Set((mergedBuildings[targetId] ?? []).map { $0.bin })
+                for b in localB where !cloudBins.contains(b.bin) {
+                    mergedBuildings[targetId, default: []].append(b)
+                    pushBuilding(b, to: targetId, position: (mergedBuildings[targetId]?.count ?? 0))
+                }
+            }
+
+            lists = mergedLists
+            buildingsByListId = mergedBuildings
+            saveToDisk()
+        } catch {
+            print("[ListStorageService] syncFromCloud failed: \(error)")
+        }
+    }
+
+    private func pushList(_ list: StoredList) {
+        guard let userId else { return }
+        let row = CloudListInsert(id: list.id, user_id: userId, name: list.name,
+                                  tagline: list.tagline, mood: list.mood)
+        Task {
+            do {
+                _ = try await client.from("user_lists").upsert(row).execute()
+            } catch { print("[ListStorageService] pushList failed: \(error)") }
+        }
+    }
+
+    private func pushBuilding(_ building: StoredBuilding, to listId: String, position: Int) {
+        guard let userId else { return }
+        let row = CloudBuildingInsert(id: building.id, list_id: listId, user_id: userId,
+                                      bin: building.bin, name: building.name, address: building.address,
+                                      latitude: building.latitude, longitude: building.longitude,
+                                      position: position)
+        Task {
+            do {
+                _ = try await client.from("user_list_buildings").upsert(row).execute()
+            } catch { print("[ListStorageService] pushBuilding failed: \(error)") }
+        }
+    }
+
+    private func deleteListInCloud(id: String) {
+        guard userId != nil else { return }
+        Task {
+            do {
+                _ = try await client.from("user_lists").delete().eq("id", value: id).execute()
+            } catch { print("[ListStorageService] deleteList(cloud) failed: \(error)") }
+        }
+    }
+
+    private func deleteBuildingInCloud(buildingId: String) {
+        guard userId != nil else { return }
+        Task {
+            do {
+                _ = try await client.from("user_list_buildings").delete().eq("id", value: buildingId).execute()
+            } catch { print("[ListStorageService] deleteBuilding(cloud) failed: \(error)") }
         }
     }
 }

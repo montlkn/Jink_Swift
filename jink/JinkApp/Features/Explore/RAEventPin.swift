@@ -5,20 +5,25 @@ struct RAEventPin: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack {
-                Circle()
-                    .fill(Color.black)
-                    .frame(width: 32, height: 32)
-                    .overlay(Circle().stroke(.white.opacity(0.3), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.5), radius: 4, x: 0, y: 2)
-
+            HStack(spacing: 5) {
                 Image(systemName: "headphones")
-                    .font(.appCaptionSemi)
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.white)
+                Text(event.title)
+                    .font(.appMicroSemi)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .fixedSize()
             }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(Color.black, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.2), lineWidth: 1))
+            .shadow(color: .black.opacity(0.45), radius: 4, x: 0, y: 2)
+
             Triangle()
                 .fill(Color.black)
-                .frame(width: 8, height: 6)
+                .frame(width: 7, height: 5)
         }
     }
 }

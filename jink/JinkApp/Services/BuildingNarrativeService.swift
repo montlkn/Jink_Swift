@@ -8,6 +8,10 @@ import Supabase
 /// back to a fresh Grok generation, validates the output, and writes it back.
 enum BuildingNarrativeService {
 
+    // In-memory baseline cache — keyed by BIN. Survives the session so
+    // re-tapping any building is instant with zero network round-trip.
+    private static var memoryCache: [String: String] = [:]
+
     /// Returns a Grok narrative for `building` — cached if available, otherwise
     /// generated fresh and cached. Returns nil only if generation fails AND no
     /// cache row exists. Callers must NOT fall back to `building.description` —
@@ -30,46 +34,68 @@ enum BuildingNarrativeService {
             return await GrokContext.priorConversations(forBin: bin, userId: userId)
         }()
 
-        // When a mood is active OR we have prior memory to inject, bypass the
-        // cache — both want a fresh generation that reflects state the cache
-        // can't carry (mood tone, or memory acknowledgement).
-        if mood == nil && memoryMessage == nil {
-            struct NarrativeRow: Decodable { let narrative: String }
-            if let rows: [NarrativeRow] = try? await SupabaseService.shared.client
-                .from("grok_narratives")
-                .select("narrative")
-                .eq("bin", value: bin)
-                .limit(1)
-                .execute()
-                .value,
-               let cached = rows.first {
-                return cached.narrative
-            }
+        // In-memory hit — instant, no network.
+        if mood == nil && memoryMessage == nil, let inMem = memoryCache[bin] {
+            return inMem
+        }
+
+        // Always check the DB cache. Even when mood or memory is active we
+        // want the baseline cached so re-taps are instant. Mood/memory-tinted
+        // prose is generated on top of (or instead of) the cached baseline but
+        // never evicts it.
+        struct NarrativeRow: Decodable { let narrative: String }
+        let cachedBaselineRows: [NarrativeRow]? = try? await SupabaseService.shared.client
+            .from("grok_narratives")
+            .select("narrative")
+            .eq("bin", value: bin)
+            .limit(1)
+            .execute()
+            .value
+        let cachedBaseline: String? = cachedBaselineRows?.first?.narrative
+
+        // Populate in-memory cache from DB hit.
+        if let cached = cachedBaseline {
+            memoryCache[bin] = cached
+        }
+
+        // Serve DB cache immediately when nothing overrides it.
+        if mood == nil && memoryMessage == nil, let cached = cachedBaseline {
+            print("[JINKDIAG] narrative bin=\(bin) SOURCE=db-cache hasSOURCES=\(cached.range(of: "SOURCES:", options: .caseInsensitive) != nil) preview=\(cached.prefix(160))")
+            return cached
         }
 
         guard let raw = await GrokService.generateBuildingNarrative(
             for: building, perception: perception, mood: mood, memoryMessage: memoryMessage
-        ) else { return nil }
+        ) else {
+            // Generation failed — fall back to cached baseline if we have one.
+            return cachedBaseline
+        }
 
-        let cleaned = raw
-            .replacingOccurrences(of: #"\*\*([^*]+)\*\*"#, with: "$1", options: .regularExpression)
-            .replacingOccurrences(of: "*", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Keep markdown intact — `narrativeAttributed` parses inline **bold** /
+        // _italic_ at render time. (Previously this stripped all * markers,
+        // which is why lore rendered as a flat text dump.)
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard isUsable(cleaned) else { return nil }
+        print("[JINKDIAG] narrative bin=\(bin) SOURCE=fresh-grok hasSOURCES=\(cleaned.range(of: "SOURCES:", options: .caseInsensitive) != nil) preview=\(cleaned.prefix(220))")
+        guard isUsable(cleaned) else { return cachedBaseline }
 
-        // Only persist the mood-less, memory-less baseline. Mood-tinted or
-        // memory-tinted prose stays in memory for this view; the next
-        // baseline fetch will repopulate the cache.
+        // Always persist the baseline on first generation (mood == nil &&
+        // memoryMessage == nil). Mood/memory-tinted prose is returned to the
+        // caller but not cached — the baseline survives intact for future taps.
         if mood == nil && memoryMessage == nil {
             struct NarrativeInsert: Encodable {
                 let bin: String
                 let narrative: String
             }
-            _ = try? await SupabaseService.shared.client
-                .from("grok_narratives")
-                .upsert(NarrativeInsert(bin: bin, narrative: cleaned))
-                .execute()
+            do {
+                _ = try await SupabaseService.shared.client
+                    .from("grok_narratives")
+                    .upsert(NarrativeInsert(bin: bin, narrative: cleaned))
+                    .execute()
+                memoryCache[bin] = cleaned
+            } catch {
+                print("[BuildingNarrativeService] upsert failed bin=\(bin): \(error)")
+            }
 
             // Phase 3.3.y — DB fact enrichment. Parse the FACTS: tail and
             // backfill nulls on the buildings row. Only run on baseline
@@ -78,6 +104,23 @@ enum BuildingNarrativeService {
             // the RPC is idempotent and COALESCE-protected.
             let parts = NarrativeParser.split(cleaned)
             await enrichBuildingFactsIfNeeded(building: building, facts: parts.facts)
+        } else if cachedBaseline == nil {
+            // No baseline cached yet and we're in mood/memory mode — write the
+            // cleaned text as the baseline so the next mood-free tap is instant.
+            // The mood/memory tint is still returned to the caller this session.
+            struct NarrativeInsert: Encodable {
+                let bin: String
+                let narrative: String
+            }
+            do {
+                _ = try await SupabaseService.shared.client
+                    .from("grok_narratives")
+                    .upsert(NarrativeInsert(bin: bin, narrative: cleaned))
+                    .execute()
+                memoryCache[bin] = cleaned
+            } catch {
+                print("[BuildingNarrativeService] upsert (mood-mode baseline) failed bin=\(bin): \(error)")
+            }
         }
 
         return cleaned

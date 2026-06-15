@@ -5,16 +5,21 @@ import MapKit
 // Façade image source for buildings. Resolves once per BIN per session.
 //
 // Quality-first chain (all free):
-//   1. Wikimedia Commons / Wikipedia — clean, photographer-framed front-on
-//      façades. Covers the high-value head (landmarks, named buildings).
-//   2. Look Around with an across-the-street request point — Apple's pano car
+//   1. Architect's own project page (via /facade Worker) when an architect is
+//      known — the only building-SPECIFIC, verified source. Runs first because
+//      every coordinate-based source below grabs whatever is photogenic nearby,
+//      not the actual building.
+//   2. Wikipedia page-image for the building's exact title — editorially-chosen
+//      lead photo. EXACT TITLE ONLY (no coordinate geosearch: "nearest file"
+//      returns neighbours/portraits, not the subject).
+//   3. Look Around with an across-the-street request point — Apple's pano car
 //      drove the street, not through the building, so requesting from a point
 //      offset toward the street (away from the building centroid) is more
 //      likely to surface a pano that faces the façade than the centroid is.
 //      NOTE: MKLookAroundScene is opaque — we cannot aim the camera heading or
 //      pitch in code, so the request *coordinate* is the only lever.
-//   3. R2 0deg_40pitch.jpg / 0deg_0pitch.jpg — top-down aerial, last resort.
-//   4. .unavailable
+//   4. R2 0deg_40pitch.jpg / 0deg_0pitch.jpg — top-down aerial, last resort.
+//   5. .unavailable
 //
 // NYC Archives (1940s tax photos) deliberately excluded here — they're low-res
 // and often B&W, wrong for a primary thumbnail. They remain in their own
@@ -31,7 +36,11 @@ enum BuildingImage {
 actor BuildingImageProvider {
     static let shared = BuildingImageProvider()
 
-    private var cache: [String: BuildingImage] = [:]
+    // Cache stores the winning source too, so a thin first resolve (architect
+    // was nil → Look Around) can be UPGRADED once the building is hydrated and
+    // an architect becomes available. Without this, the first architect-less
+    // resolve permanently pins the wrong neighbour photo for the session.
+    private var cache: [String: (image: BuildingImage, source: ImageSource)] = [:]
     private var inflight: [String: Task<BuildingImage, Never>] = [:]
 
     // Diagnostic counters (read via `stats()` from any context for verification).
@@ -40,6 +49,7 @@ actor BuildingImageProvider {
     private var resolveCount = 0
     private var cacheHitCount = 0
     private var wikimediaHits = 0
+    private var architectSiteHits = 0
     private var lookAroundHits = 0
     private var aerialHits = 0
     private var unavailableCount = 0
@@ -47,34 +57,47 @@ actor BuildingImageProvider {
     private init() {}
 
     func stats() -> (resolves: Int, hits: Int, entries: Int,
-                     wikimedia: Int, lookAround: Int,
+                     wikimedia: Int, architectSite: Int, lookAround: Int,
                      aerial: Int, unavailable: Int) {
         (resolveCount, cacheHitCount, cache.count,
-         wikimediaHits, lookAroundHits, aerialHits, unavailableCount)
+         wikimediaHits, architectSiteHits, lookAroundHits, aerialHits, unavailableCount)
     }
 
-    func image(for bin: String, name: String? = nil, address: String?, borough: String? = nil, lat: Double?, lng: Double?) async -> BuildingImage {
+    func image(for bin: String, name: String? = nil, address: String?, borough: String? = nil, lat: Double?, lng: Double?, architect: String? = nil) async -> BuildingImage {
         let key = Self.normalize(bin)
         guard !key.isEmpty else { return .unavailable }
 
+        let haveArchitect = (architect?.trimmingCharacters(in: .whitespaces)).map { !$0.isEmpty && $0 != "0" } ?? false
         if let hit = cache[key] {
-            cacheHitCount += 1
-            return hit
+            // Serve the cache UNLESS we can now do better: an architect just
+            // became available (post-hydration) and the cached result came from
+            // a coordinate fallback, not the architect's own site. In that case
+            // fall through and re-resolve so the firm photo can win.
+            let canUpgrade = haveArchitect && hit.source != .architectSite
+            if !canUpgrade {
+                cacheHitCount += 1
+                print("[JINKDIAG] resolve CACHE-HIT bin=\(key) source=\(hit.source)")
+                return hit.image
+            }
+            print("[JINKDIAG] resolve CACHE-UPGRADE bin=\(key) was=\(hit.source) (architect now available)")
         }
         if let task = inflight[key] {
             return await task.value
         }
 
         resolveCount += 1
-        let task = Task<(BuildingImage, ImageSource), Never> { [key, name, address, borough, lat, lng] in
-            await Self.resolve(bin: key, name: name, address: address, borough: borough, lat: lat, lng: lng)
+        print("[JINKDIAG] resolve START bin=\(key) name=\(name ?? "nil") architect=\(architect ?? "nil")")
+        let task = Task<(BuildingImage, ImageSource), Never> { [key, name, address, borough, lat, lng, architect] in
+            await Self.resolve(bin: key, name: name, address: address, borough: borough, lat: lat, lng: lng, architect: architect)
         }
         inflight[key] = Task { await task.value.0 }
         let (resolved, source) = await task.value
         inflight[key] = nil
-        cache[key] = resolved
+        cache[key] = (resolved, source)
+        print("[JINKDIAG] resolve DONE bin=\(key) WON=\(source)")
         switch source {
         case .wikimedia: wikimediaHits += 1
+        case .architectSite: architectSiteHits += 1
         case .lookAround: lookAroundHits += 1
         case .aerial: aerialHits += 1
         case .none: unavailableCount += 1
@@ -82,26 +105,46 @@ actor BuildingImageProvider {
         return resolved
     }
 
-    nonisolated func prime(bin: String, name: String? = nil, address: String?, borough: String? = nil, lat: Double, lng: Double) {
+    nonisolated func prime(bin: String, name: String? = nil, address: String?, borough: String? = nil, lat: Double, lng: Double, architect: String? = nil) {
         Task.detached(priority: .utility) {
-            _ = await BuildingImageProvider.shared.image(for: bin, name: name, address: address, borough: borough, lat: lat, lng: lng)
+            _ = await BuildingImageProvider.shared.image(for: bin, name: name, address: address, borough: borough, lat: lat, lng: lng, architect: architect)
         }
     }
 
-    private enum ImageSource { case wikimedia, lookAround, aerial, none }
+    private enum ImageSource: Equatable { case wikimedia, architectSite, lookAround, aerial, none }
 
     // MARK: - Resolution
 
-    private static func resolve(bin: String, name: String?, address: String?, borough: String?, lat: Double?, lng: Double?) async -> (BuildingImage, ImageSource) {
+    private static func resolve(bin: String, name: String?, address: String?, borough: String?, lat: Double?, lng: Double?, architect: String?) async -> (BuildingImage, ImageSource) {
         let cleanName = name.flatMap { let t = $0.trimmingCharacters(in: .whitespaces); return (t.isEmpty || t == "0") ? nil : t }
+        let cleanArchitect = architect.flatMap { let t = $0.trimmingCharacters(in: .whitespaces); return (t.isEmpty || t == "0") ? nil : t }
 
-        // 1. Wikimedia — clean front-on façades. Try name-titled article image
-        //    first (best framing for landmarks), then geosearch by coordinate.
-        if let img = await wikimediaImage(name: cleanName, lat: lat, lng: lng) {
+        // 1. Architect's own project page — FIRST when an architect is known.
+        //    It is the only building-SPECIFIC, verified source: the /facade
+        //    Worker returns a page it actually scraped an og:image from. Every
+        //    coordinate-based source (geosearch, Look Around) suffers the
+        //    proximity≠subject failure — e.g. 16 W 40th (Chipperfield's Bryant
+        //    Tower) resolves to the neighbouring American Radiator Building.
+        //    Putting the firm photo first is what fixes wrong-neighbour heroes.
+        //    Most rows (no architect) skip this and fall straight through.
+        if let cleanArchitect, let subject = cleanName ?? address.flatMap({ $0.isEmpty ? nil : $0 }) {
+            print("[JINKDIAG] architect-branch ENTERED architect=\(cleanArchitect) subject=\(subject)")
+            if let img = await architectSiteImage(architect: cleanArchitect, subject: subject) {
+                return (.bytes(img), .architectSite)
+            }
+        } else {
+            print("[JINKDIAG] architect-branch SKIPPED cleanArchitect=\(cleanArchitect ?? "nil") cleanName=\(cleanName ?? "nil") address=\(address ?? "nil")")
+        }
+
+        // 2. Wikipedia page-image — the editorially-chosen lead photo for a
+        //    named article. EXACT-TITLE ONLY: the coordinate geosearch path was
+        //    removed because "nearest geotagged Commons file" returns portraits,
+        //    neighbours, and unrelated street scenes (proven for 16 W 40th).
+        if let img = await wikimediaImage(name: cleanName) {
             return (.bytes(img), .wikimedia)
         }
 
-        // 2. Look Around. MKLookAroundScene can't be aimed, so the only lever is
+        // 3. Look Around. MKLookAroundScene can't be aimed, so the only lever is
         //    the request coordinate. Try the address-snapped mapItem (Apple's own
         //    street snap), then an across-the-street offset point, then centroid.
         if let address, !address.trimmingCharacters(in: .whitespaces).isEmpty,
@@ -144,29 +187,86 @@ actor BuildingImageProvider {
         return (.unavailable, .none)
     }
 
+    // MARK: - Architect site (Cloudflare Worker)
+
+    /// Ask the nyc-archive-proxy Worker's `/facade` route for the façade photo
+    /// from the architect's own project page. The Worker runs a keyless web
+    /// search, finds the firm-domain result, scrapes its og:image, and caches
+    /// the answer at the edge — so this is one cheap request, no LLM. Returns
+    /// nil on any miss; the caller falls through to Look Around.
+    private static func architectSiteImage(architect: String, subject: String) async -> UIImage? {
+        // Always production: /facade is a public read-only route and there's no
+        // reason to require a locally-running Worker just to see hero images in
+        // the simulator (unlike the archive routes, which devs run locally).
+        let base = "https://nyc-archive-proxy.archivalimages.workers.dev"
+        guard let a = architect.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let s = subject.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "\(base)/facade?architect=\(a)&name=\(s)")
+        else { print("[JINKDIAG] facade URL build FAILED"); return nil }
+
+        print("[JINKDIAG] facade GET \(url.absoluteString)")
+        struct FacadeResponse: Decodable { let image_url: String? }
+        var req = URLRequest(url: url, timeoutInterval: 12)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let pair = try? await URLSession.shared.data(for: req)
+        guard let (data, resp) = pair else {
+            print("[JINKDIAG] facade REQUEST THREW (no data/connection failed)")
+            return nil
+        }
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
+        let bodyPreview = String(data: data, encoding: .utf8)?.prefix(200) ?? "<non-utf8>"
+        print("[JINKDIAG] facade HTTP \(code) body=\(bodyPreview)")
+        guard code == 200,
+              let parsed = try? JSONDecoder().decode(FacadeResponse.self, from: data),
+              let imgStr = parsed.image_url, let imgUrl = URL(string: imgStr)
+        else { print("[JINKDIAG] facade no usable image_url"); return nil }
+        let img = await RemoteImageCache.loadImage(from: imgUrl)
+        print("[JINKDIAG] facade image_url=\(imgStr) loadImage=\(img != nil ? "OK" : "FAILED")")
+        return img
+    }
+
     // MARK: - Wikimedia
 
-    /// Resolve a building façade photo from Wikimedia. Two strategies:
-    ///   1. If we have a name, query the Wikipedia page image (`pageimages`) for
-    ///      that title — these are editorially-chosen lead photos, usually a
-    ///      clean front-on façade.
-    ///   2. Geosearch Wikimedia Commons within ~120m of the coordinate and take
-    ///      the nearest file with an image MIME type.
+    /// Resolve a building façade photo from Wikipedia's page image for the
+    /// building's exact title — an editorially-chosen lead photo, usually a
+    /// clean front-on façade. EXACT TITLE ONLY: the former coordinate-geosearch
+    /// fallback was removed because "nearest geotagged Commons file" is not a
+    /// photo OF the building (it returned portraits, the neighbouring American
+    /// Radiator Building, and unrelated street scenes for 16 W 40th). A wrong
+    /// confident photo is worse than falling through to Look Around.
     /// Returns nil on any miss; the caller falls through to the next source.
-    private static func wikimediaImage(name: String?, lat: Double?, lng: Double?) async -> UIImage? {
-        if let name, let url = await wikipediaPageImageURL(title: name) {
-            if let img = await RemoteImageCache.loadImage(from: url) { return img }
-        }
-        if let lat, let lng, let url = await commonsGeosearchImageURL(lat: lat, lng: lng) {
-            if let img = await RemoteImageCache.loadImage(from: url) { return img }
-        }
-        return nil
+    private static func wikimediaImage(name: String?) async -> UIImage? {
+        guard let name, let url = await wikipediaPageImageURL(title: name) else { return nil }
+        return await RemoteImageCache.loadImage(from: url)
+    }
+
+    /// Substrings that mark a Wikipedia page-image as a logo / crest / icon
+    /// rather than a photo of the building. Matched case-insensitively against
+    /// the `pageimage` source filename. `.svg` page-images are almost always
+    /// logos, wordmarks, or diagrams — never a façade photo — so they're
+    /// rejected by extension too. Proven case: "Woolworth Building" returns
+    /// `Woolworth_Building_logo.svg` (a "W" monogram) as its page-image.
+    private static let nonPhotoPageImageMarkers = [
+        "logo", "icon", "seal", "crest", "coat_of_arms",
+        "wordmark", "monogram", "emblem", "symbol"
+    ]
+
+    /// True when a Wikipedia `pageimage` filename looks like a logo/crest/icon
+    /// (or is an SVG), i.e. NOT a photo of the building.
+    private static func isNonPhotoPageImage(_ filename: String) -> Bool {
+        let lower = filename.lowercased()
+        if lower.hasSuffix(".svg") { return true }
+        return nonPhotoPageImageMarkers.contains { lower.contains($0) }
     }
 
     /// Wikipedia REST: thumbnail for the page titled `title`, if it has one.
+    /// Rejects page-images whose source filename is a logo/crest/icon/SVG so the
+    /// caller falls through to a real photo (Look Around / aerial) instead of
+    /// pinning a monogram as the hero. `piprop=...|name` carries the source
+    /// filename needed for that check.
     private static func wikipediaPageImageURL(title: String) async -> URL? {
         guard let enc = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let api = URL(string: "https://en.wikipedia.org/w/api.php?action=query&format=json&prop=pageimages&piprop=thumbnail&pithumbsize=800&redirects=1&titles=\(enc)")
+              let api = URL(string: "https://en.wikipedia.org/w/api.php?action=query&format=json&prop=pageimages&piprop=thumbnail%7Cname&pithumbsize=800&redirects=1&titles=\(enc)")
         else { return nil }
         guard let data = await jsonData(from: api),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -174,36 +274,16 @@ actor BuildingImageProvider {
               let pages = query["pages"] as? [String: Any]
         else { return nil }
         for (_, page) in pages {
-            if let p = page as? [String: Any],
-               let thumb = p["thumbnail"] as? [String: Any],
+            guard let p = page as? [String: Any] else { continue }
+            // Reject logos / crests / icons / SVGs — they're not the building.
+            if let name = p["pageimage"] as? String, isNonPhotoPageImage(name) {
+                print("[JINKDIAG] wikimedia REJECT non-photo pageimage=\(name)")
+                continue
+            }
+            if let thumb = p["thumbnail"] as? [String: Any],
                let src = thumb["source"] as? String,
                let url = URL(string: src) {
                 return url
-            }
-        }
-        return nil
-    }
-
-    /// Wikimedia Commons geosearch → first image file within radius.
-    private static func commonsGeosearchImageURL(lat: Double, lng: Double) async -> URL? {
-        guard let api = URL(string: "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=geosearch&ggscoord=\(lat)%7C\(lng)&ggsradius=120&ggslimit=8&ggsnamespace=6&prop=imageinfo&iiprop=url&iiurlwidth=800")
-        else { return nil }
-        guard let data = await jsonData(from: api),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let query = json["query"] as? [String: Any],
-              let pages = query["pages"] as? [String: Any]
-        else { return nil }
-        // Pages are unordered; pick the first with a usable thumb URL.
-        for (_, page) in pages {
-            if let p = page as? [String: Any],
-               let infos = p["imageinfo"] as? [[String: Any]],
-               let info = infos.first {
-                let src = (info["thumburl"] as? String) ?? (info["url"] as? String)
-                if let src, let url = URL(string: src) {
-                    let lower = src.lowercased()
-                    let isImage = [".jpg", ".jpeg", ".png", ".webp"].contains { lower.contains($0) }
-                    if isImage { return url }
-                }
             }
         }
         return nil

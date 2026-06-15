@@ -167,11 +167,27 @@ enum GrokService {
 
             Name specific people, dates, dollar amounts, floor numbers, and addresses when sources support \
             them. Use FULL names on first mention — write "Philip Johnson and John Burgee", not "Johnson and \
-            Burgee" or "Johnson/Burgee". Subsequent mentions in the same paragraph can shorten. Lead with the \
-            most striking documented fact. Do not invent — every concrete claim must be grounded in the context \
-            or a verified source. Use **bold** for proper nouns (building names, people, organisations) \
-            and _italic_ for architectural terms, styles, and foreign words. No headers, no bullets, \
-            no lists — flowing paragraphs only.
+            Burgee" or "Johnson/Burgee". Subsequent mentions in the same paragraph can shorten. \
+            LEAD WITH THE HOOK. The first sentence must be the single most surprising, specific, \
+            documented fact you found — a deal, a lawsuit, a death, a feud, a scandal, a hidden \
+            engineering trick, an air-rights or ground-lease arrangement, a famous tenant, a film \
+            shoot, a record set. NOT a generic description of the building's form, height, or \
+            style ("a 26-story concrete tower in the minimalist style" is exactly the boring \
+            opener to avoid). If the most interesting thing about the building is a transaction or \
+            relationship (e.g. it leases its land from the institution across the street, or its \
+            air rights reshaped its silhouette), open with THAT. Description of form can appear \
+            later, briefly, never as the lead. Do not invent — every concrete claim must be \
+            grounded in the context or a verified source. Use **bold** for proper nouns (building \
+            names, people, organisations) and _italic_ for architectural terms, styles, and \
+            foreign words. No headers, no bullets, no lists — flowing paragraphs only.
+
+            ONE HARD RULE — never narrate your own research. Do not write \
+            "searches returned no results", "no scandals or nicknames have \
+            surfaced", "public records show nothing", or any sentence describing \
+            what you did or didn't find. The reader must never see the seams of \
+            the search. If a sentence is about the ABSENCE of information, delete \
+            it and write about what IS there instead. (Write the full, rich 5–8 \
+            sentences — just from grounded material, never from non-findings.)
 
             After the narrative, on a NEW line by itself, emit exactly the token \
             SOURCES: followed by up to 3 source URLs you actually used during search. \

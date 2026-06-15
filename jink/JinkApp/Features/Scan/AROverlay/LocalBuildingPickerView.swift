@@ -235,7 +235,8 @@ struct LocalBuildingPickerView: View {
     }
 
     private func positionText(_ item: Ranked) -> String {
-        var parts = ["\(Int(item.distanceM))M"]
+        let feet = (item.distanceM * 3.28084 / 5).rounded() * 5
+        var parts = ["\(Int(feet)) FT"]
         if let off = item.offFacing {
             parts.append(relativeDirection(off))
         }

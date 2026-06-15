@@ -119,13 +119,15 @@ final class PassportViewModel {
     }
 
     private func fetchAchievementCount(userId: String) async {
+        struct IdRow: Decodable { let id: FlexId }
         do {
-            let data = try await SupabaseService.shared.client
+            let rows: [IdRow] = try await SupabaseService.shared.client
                 .from("user_achievements")
-                .select("id", head: true, count: .exact)
+                .select("id")
                 .eq("user_id", value: userId)
                 .execute()
-            achievementCount = data.count ?? 0
+                .value
+            achievementCount = rows.count
         } catch {
             print("[PassportViewModel] Achievement count error: \(error)")
         }
@@ -155,13 +157,19 @@ final class PassportViewModel {
     }
 
     private func fetchStampCount(userId: String) async {
+        // Count actual rows rather than relying on the PostgREST count header,
+        // which can come back nil and silently zero the count (mismatching the
+        // Stamps screen, which row-counts). Only overwrite on success — never
+        // zero a cached value on error.
+        struct IdRow: Decodable { let id: FlexId }
         do {
-            let data = try await SupabaseService.shared.client
+            let rows: [IdRow] = try await SupabaseService.shared.client
                 .from("user_stamps")
-                .select("id", head: true, count: .exact)
+                .select("id")
                 .eq("user_id", value: userId)
                 .execute()
-            stampCount = data.count ?? 0
+                .value
+            stampCount = rows.count
         } catch {
             print("[PassportViewModel] Stamps count error: \(error)")
         }

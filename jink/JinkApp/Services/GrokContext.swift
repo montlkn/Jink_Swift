@@ -42,9 +42,24 @@ struct GrokContext {
     ) -> String {
         var parts: [String] = []
 
-        // Identity
-        parts.append("Building: \(building.displayName)")
+        // Identity. The DB `building_name` is frequently a thin legal/parcel
+        // label, NOT the building's famous name — e.g. the Decker Building (NW
+        // corner of Union Square, Warhol's Factory) is stored as "Union
+        // Building". Presenting it as THE name anchored Grok's searches on the
+        // wrong identity and produced generic lore. So label it as a hint, not
+        // ground truth, and let the search-for-the-famous-name nudge below win.
+        parts.append("Database name (may be incomplete, a legal/parcel label, or not the building's famous name): \(building.displayName)")
         if let addr = building.address { parts.append("Address: \(addr)") }
+
+        // Curated alias / colloquial names when present — free signal that was
+        // previously dropped before Grok. Additive: the fix below does not
+        // depend on any row carrying these.
+        if let aliases = building.colloquialNames?
+            .map({ $0.trimmingCharacters(in: .whitespaces) })
+            .filter({ !$0.isEmpty }),
+           !aliases.isEmpty {
+            parts.append("Also known as: \(aliases.joined(separator: ", "))")
+        }
 
         // Explicit geography — the missing piece that caused borough hallucinations
         if let borough = building.borough, !borough.isEmpty {
@@ -76,12 +91,20 @@ struct GrokContext {
             }
         }
 
-        // Nickname-search nudge: many NYC towers are far more findable by their colloquial
-        // name (Jenga Building, Lipstick Building, Vessel) than by their legal / DB name.
-        // Cheap to include; harmless if no nickname exists.
+        // Find-the-famous-name nudge. The database name above is often NOT the
+        // identity a building is famous under (legal/parcel labels, garment-era
+        // names, generic "X Building"). Many NYC buildings are far more findable
+        // and far more interesting under a colloquial or historic name (Jenga,
+        // Lipstick, Vessel; the Decker Building vs. its "Union Building" parcel
+        // name). Tell Grok to go find that name from the address + coordinates
+        // and lead with it — this is what surfaces the real lore.
         parts.append(
-            "Also search the web for any popular nickname or colloquial name for this " +
-            "address or building, and if one exists, prefer it in the narrative."
+            "Identify the name this building is MOST FAMOUS under, searching the web by " +
+            "address and coordinates — it is frequently NOT the database name above " +
+            "(which may be a thin legal or parcel label). If a more famous, historic, or " +
+            "colloquial name exists, run your searches on THAT name and lead the narrative " +
+            "with it. Geography (borough, neighborhood, street) still comes only from the " +
+            "supplied context — this applies to the building's NAME, not its location."
         )
 
         return parts.joined(separator: "\n")

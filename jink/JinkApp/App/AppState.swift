@@ -66,6 +66,8 @@ final class AppState {
                 await refreshAestheticProfile()
                 await refreshLoreTaste()
                 if let userId = currentUser?.id.uuidString {
+                    // Pull cloud-synced lists and push any local-only ones up.
+                    await ListStorageService.shared.attachUser(userId)
                     Task.detached(priority: .background) {
                         await SavedConversationBackfillService.run(userId: userId)
                         await SavedConversationBinBackfillService.run(userId: userId)

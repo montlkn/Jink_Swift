@@ -53,12 +53,11 @@ struct KitOrbBadge: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .offset(x: -16, y: -(orbSize + 18 + (layerPanelOpen ? 120 : 0)))
-                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: layerPanelOpen)
+                .offset(x: -16, y: -(orbSize + 18))
                 .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottomTrailing)))
             }
 
-            ArchetypeOrb(aesthetic: aesthetic, size: orbSize, tapAction: action)
+            ArchetypeOrb(aesthetic: aesthetic, size: orbSize, tapAction: action, animatedGlow: false)
                 .frame(width: orbSize + 24, height: orbSize + 24)
                 .accessibilityLabel("Kit — start a jink")
 
@@ -104,8 +103,11 @@ private struct MoodPill: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            Text("MOOD")
+                .font(.appMonospacedCaption(size: 10, weight: .bold))
+                .foregroundStyle(.secondary)
             Text(label.lowercased())
-                .font(.appFootnote.italic())
+                .font(.appFootnote)
                 .foregroundStyle(.primary)
             Button(action: onClear) {
                 Image(systemName: "xmark")
@@ -118,105 +120,86 @@ private struct MoodPill: View {
         }
         .padding(.leading, 10)
         .padding(.trailing, 4)
-        .padding(.vertical, 4)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 0.5))
+        .padding(.vertical, 5)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12), lineWidth: 1))
         .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
     }
 }
 
-// MARK: - Cloud Bubble Shape
-// Thought-bubble cloud built from overlapping perfect circles.
-//
-// KEY RULE: use a single uniform scale factor s = rect.width / 100.
-// Never use rect.height for circle radii — that squashes circles into
-// flat ovals whenever the view is wider than it is tall (which it always is).
-// The rect handed by SwiftUI must already be sized to the cloud's natural
-// aspect ratio (enforced in KitBubble below).
-//
-// Canvas: 100 units wide. Body bottom ≈ y 74. Nub bottom ≈ y 90.
-// Natural height = 100 * 0.90 = 90 units → pass height = width * 0.90 from KitBubble.
+// MARK: - Bubble Nub
+// Small downward-pointing triangle tail so the ink card still reads as the
+// orb "speaking" — the editorial replacement for the old 3-circle cartoon nub.
+// Anchored toward the bottom-trailing corner (above the orb).
 
-private struct CloudBubbleShape: Shape {
+private struct BubbleNub: Shape {
     func path(in rect: CGRect) -> Path {
-        // Uniform scale — width-only so circles stay round
-        let s = rect.width / 100
-
-        var path = Path()
-
-        func circle(_ cx: CGFloat, _ cy: CGFloat, r: CGFloat) {
-            path.addEllipse(in: CGRect(
-                x: rect.minX + (cx - r) * s,
-                y: rect.minY + (cy - r) * s,
-                width: r * 2 * s,
-                height: r * 2 * s
-            ))
-        }
-
-        // Cloud body — 5 overlapping circles, compact and taller than wide
-        circle(50, 40, r: 28)   // large centre
-        circle(22, 46, r: 20)   // left lobe
-        circle(78, 46, r: 19)   // right lobe
-        circle(28, 26, r: 16)   // upper-left bump
-        circle(72, 28, r: 15)   // upper-right bump
-
-        // Thought nub — 3 diminishing circles trailing bottom-right
-        circle(70, 68, r: 7)
-        circle(77, 78, r: 5)
-        circle(82, 86, r: 3.5)
-
-        return path
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        p.closeSubpath()
+        return p
     }
 }
 
 // MARK: - Kit Bubble
-// Cloud-shaped surface for Kit's commentary.
-//
-// The shape frame is fixed to (cloudW × cloudW * 0.90) so SwiftUI always
-// hands CloudBubbleShape a rect with the right aspect ratio — preventing
-// the non-uniform scaling that squashes circles into ovals.
-// Text is overlaid at the top of that fixed frame.
+// Editorial ink card for Kit's commentary. Mirrors "Kit's read" in
+// BuildingDetailSheet: a `KIT —` monospaced label, a hairline rule, then the
+// line itself in a non-italic editorial body. A small downward nub points at
+// the orb so it still reads as Kit speaking. Replaces the old cartoon cloud.
 
 private struct KitBubble: View {
     let text: String
     var tappable: Bool = false
 
-    private let cloudW: CGFloat = 170
-    // Natural height: body bottom at canvas y≈74, nub at y≈90 → 90% of width
-    private var cloudH: CGFloat { cloudW * 0.90 }
+    private let cardW: CGFloat = 196
 
     var body: some View {
-        ZStack(alignment: .top) {
-            // Fixed-size cloud shape — aspect ratio locked so circles stay round
-            CloudBubbleShape()
-                .fill(Color.white.opacity(0.93))
-                .overlay(
-                    CloudBubbleShape()
-                        .stroke(Color.black.opacity(tappable ? 0.14 : 0.09), lineWidth: 1)
-                )
-                .frame(width: cloudW, height: cloudH)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                // KIT — masthead, monospaced like the Terminal Header
+                Text("KIT —")
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .foregroundStyle(AppColors.accent)
 
-            // Text sits in the upper ~75% of the cloud (above the nub zone)
-            HStack(alignment: .center, spacing: 8) {
-                Text(text)
-                    .font(.appCallout.italic())
-                    .foregroundStyle(Color(UIColor.label))
-                    .multilineTextAlignment(.trailing)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                if tappable {
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color(UIColor.secondaryLabel))
+                Divider().background(Color.primary.opacity(0.15))
+
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(text)
+                        .font(.appCallout)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if tappable {
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
-            .frame(maxWidth: cloudW * 0.78, alignment: .trailing)
             .padding(.horizontal, 14)
-            .padding(.top, 16)
-            // Limit text height to body zone so it doesn't run into the nub
-            .frame(maxHeight: cloudH * 0.72, alignment: .top)
+            .padding(.vertical, 12)
+            .frame(width: cardW, alignment: .leading)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(Color.primary.opacity(tappable ? 0.16 : 0.10), lineWidth: 1)
+            )
+
+            // Nub points down toward the orb, offset to the trailing side.
+            BubbleNub()
+                .fill(.regularMaterial)
+                .frame(width: 18, height: 10)
+                .overlay(
+                    BubbleNub().stroke(Color.primary.opacity(0.10), lineWidth: 1)
+                )
+                .padding(.trailing, 28)
+                .frame(width: cardW, alignment: .trailing)
+                .offset(y: -1)   // tuck under the card edge so the seam reads clean
         }
-        .frame(width: cloudW, height: cloudH)
         .shadow(color: .black.opacity(0.15), radius: 12, x: 0, y: 5)
     }
 }
@@ -570,19 +553,25 @@ struct JinkMoodSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 12) {
+            // Monospaced masthead — matches the Terminal Header register.
+            HStack(spacing: 12) {
+                Text("IN THE MOOD FOR")
+                    .font(.appMonospacedCaption(size: 14, weight: .bold))
+                    .foregroundStyle(.primary)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 24)
+            Divider().background(Color.primary).padding(.horizontal, 20).padding(.top, 6)
+
+            VStack(spacing: 16) {
                 ArchetypeOrb(aesthetic: aesthetic, size: 96)
                     .frame(width: 96, height: 96)
-
-                Text("What are you in the mood for?")
-                    .font(.appTitle3)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
             }
-            .padding(.top, 32)
+            .padding(.top, 24)
             .padding(.bottom, 24)
 
-            // Mood chips
+            // Mood chips — AskMore affordance (accent hairline + tint).
             VStack(spacing: 12) {
                 ForEach(JinkMood.allCases) { mood in
                     Button {
@@ -592,7 +581,7 @@ struct JinkMoodSheet: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(mood.label)
                                 .font(.appHeadline)
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(AppColors.accent)
                             Text(mood.hint)
                                 .font(.appSubheadline)
                                 .foregroundStyle(.secondary)
@@ -600,10 +589,10 @@ struct JinkMoodSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 16)
                         .padding(.horizontal, 20)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                        .background(AppColors.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 13))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 16)
-                                .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+                            RoundedRectangle(cornerRadius: 13)
+                                .stroke(AppColors.accent.opacity(0.22), lineWidth: 1)
                         )
                     }
                     .buttonStyle(.plain)
