@@ -42,7 +42,7 @@ final class LoreService {
         do {
             let events: [LoreEvent] = try await SupabaseService.shared.client
                 .from("lore_events")
-                .select("id,title,summary,category,lat,lng,address,year,source_url,image_url")
+                .select("id,title,summary,category,lat,lng,address,year,source_url,image_url,status")
                 .gte("lat", value: minLat)
                 .lte("lat", value: maxLat)
                 .gte("lng", value: minLng)

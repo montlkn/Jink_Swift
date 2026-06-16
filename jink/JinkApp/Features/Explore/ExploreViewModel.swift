@@ -83,6 +83,12 @@ final class ExploreViewModel {
     var showResidentAdvisor = false
     var activeLoreCategories: Set<LoreEvent.Category> = Set(LoreEvent.Category.allCases)
 
+    // Forgotten City layer. When false (default), demolished/unbuilt/
+    // transformed entries are hidden from the map even if `showLoreEvents`
+    // is on. When true, ghost entries render alongside extant ones with the
+    // dashed-outline pin treatment.
+    var showForgottenCity = false
+
     // Map building filter — construction era. All-on means no filtering.
     var activeEras: Set<Era> = Set(Era.allCases)
 
@@ -110,7 +116,10 @@ final class ExploreViewModel {
     var poiOnlyItems: [MKMapItem] = []
 
     var filteredLoreEvents: [LoreEvent] {
-        loreEvents.filter { activeLoreCategories.contains($0.category) }
+        loreEvents.filter {
+            activeLoreCategories.contains($0.category)
+                && (showForgottenCity || !$0.status.isGhost)
+        }
     }
 
     func loadLoreItems(near coord: CLLocationCoordinate2D) async {

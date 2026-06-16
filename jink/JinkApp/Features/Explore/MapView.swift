@@ -915,6 +915,11 @@ struct MapView: View {
                         else { vm.loreEvents = [] }
                         bumpLayerPanelIdleTimer()
                     }
+                    LayerRow(icon: "moon.stars.fill", label: "forgotten city", on: vm.showForgottenCity) {
+                        vm.showForgottenCity.toggle()
+                        recomputeLoreMapItems()
+                        bumpLayerPanelIdleTimer()
+                    }
                     LayerRow(icon: "signpost.right.fill", label: "plaques", on: vm.showPlaques) {
                         vm.showPlaques.toggle()
                         if vm.showPlaques { Task { await vm.loadLoreItems(near: region.center) } }

@@ -19,6 +19,22 @@ struct LoreEvent: Identifiable, Decodable, Sendable {
     let sourceUrl: String?
     let imageUrl: String?
     let media: [LoreMedia]
+    let status: Status
+
+    enum Status: String, Decodable, Sendable {
+        case extant, demolished, unbuilt, transformed
+
+        var isGhost: Bool { self != .extant }
+
+        var badge: String? {
+            switch self {
+            case .extant: return nil
+            case .demolished: return "DEMOLISHED"
+            case .unbuilt: return "UNBUILT"
+            case .transformed: return "TRANSFORMED"
+            }
+        }
+    }
 
     enum Category: String, Decodable, Sendable, CaseIterable {
         case crime, popcult, history, weird, disaster, supernatural, industrial
@@ -57,7 +73,7 @@ struct LoreEvent: Identifiable, Decodable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, summary, category, lat, lng, address, year
+        case id, title, summary, category, lat, lng, address, year, status
         case sourceUrl = "source_url"
         case imageUrl = "image_url"
         case media
@@ -76,5 +92,8 @@ struct LoreEvent: Identifiable, Decodable, Sendable {
         sourceUrl = try c.decodeIfPresent(String.self, forKey: .sourceUrl)
         imageUrl  = try c.decodeIfPresent(String.self, forKey: .imageUrl)
         media     = (try? c.decodeIfPresent([LoreMedia].self, forKey: .media)) ?? []
+        // Tolerate older rows that predate the column; Postgres default is
+        // 'extant' so we should never actually fall through, but be safe.
+        status    = (try? c.decodeIfPresent(Status.self, forKey: .status)) ?? .extant
     }
 }

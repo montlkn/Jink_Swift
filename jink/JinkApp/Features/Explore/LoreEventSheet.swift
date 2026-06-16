@@ -58,7 +58,7 @@ struct LoreEventSheet: View {
 
                 VStack(alignment: .leading, spacing: 14) {
 
-                    // ── Category badge ───────────────────────────────
+                    // ── Category + status badges ─────────────────────
                     HStack(spacing: 6) {
                         Text(categoryIcon)
                             .font(.appFootnote)
@@ -71,6 +71,18 @@ struct LoreEventSheet: View {
                             Text(String(year))
                                 .font(.appMonospacedCaption(size: 11, weight: .semibold))
                                 .foregroundStyle(.secondary)
+                        }
+                        if let badge = event.status.badge {
+                            Text("·")
+                                .foregroundStyle(.tertiary)
+                            Text(badge)
+                                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule().fill(Color.primary.opacity(0.75))
+                                )
                         }
                     }
 

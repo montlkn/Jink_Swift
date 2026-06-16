@@ -301,6 +301,7 @@ class LoreInserter:
         skip_quality_gate: bool = False,
         skip_rewrite: bool = False,
         skip_url_verify: bool = False,
+        skip_geo_merge: bool = False,
         gemini_key: str = "",  # back-compat: existing seeds pass this; treated as the Grok key
     ):
         if not grok_key:
@@ -314,6 +315,7 @@ class LoreInserter:
         # Hand-curated entries are already in Jink voice; default skip rewrite for source="manual"
         self._skip_rewrite = skip_rewrite or source == "manual"
         self._skip_url_verify = skip_url_verify
+        self._skip_geo_merge = skip_geo_merge
         self._fingerprints: set[str] = set()
         self._geo_index: list[_GeoEntry] = []
         self._grok_calls = 0
@@ -468,7 +470,7 @@ class LoreInserter:
                 continue
 
             # ── Geo dedup / merge ─────────────────────────────────────
-            geo_match = self._geo_dup(lat, lng)
+            geo_match = None if self._skip_geo_merge else self._geo_dup(lat, lng)
             if geo_match:
                 merged = await self._merge(geo_match, ev)
                 if merged:

@@ -29,20 +29,31 @@ struct LoreEventPin: View {
         }
     }
 
+    private var isGhost: Bool { event.status.isGhost }
+
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
                 Circle()
-                    .fill(pinColor)
+                    .fill(pinColor.opacity(isGhost ? 0.55 : 1.0))
                     .frame(width: 32, height: 32)
-                    .overlay(Circle().stroke(.white.opacity(0.25), lineWidth: 1))
+                    .overlay(
+                        Circle().stroke(
+                            isGhost ? .white.opacity(0.7) : .white.opacity(0.25),
+                            style: StrokeStyle(
+                                lineWidth: isGhost ? 1.5 : 1,
+                                dash: isGhost ? [3, 2] : []
+                            )
+                        )
+                    )
                     .shadow(color: .black.opacity(0.5), radius: 4, x: 0, y: 2)
 
                 Text(icon)
                     .font(.appFootnote)
+                    .opacity(isGhost ? 0.75 : 1.0)
             }
             Triangle()
-                .fill(pinColor)
+                .fill(pinColor.opacity(isGhost ? 0.55 : 1.0))
                 .frame(width: 8, height: 6)
         }
     }

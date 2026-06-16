@@ -167,7 +167,28 @@
     "address": "55-27 Myrtle Ave, Ridgewood, Queens",
     "year": 1916,
     "source_url": "http://cinematreasures.org/theaters/1063",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://cinematreasures.org/theaters/4021",
+        "caption": "Cinema Treasures"
+      },
+      {
+        "type": "quote",
+        "url": "http://s-media.nyc.gov/agencies/lpc/lp/2325.pdf",
+        "caption": "NYC Landmarks Commission"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.qchron.com/editions/central/ridgewood-theatre-closes-its-curtain-after-91-years/article_2767a853-b758-58b5-8151-9b67bc31860c.html",
+        "caption": "Queens Chronicle"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.brownstoner.com/history/myrtle-avenue-ridgewood-queens-guide/",
+        "caption": "Brownstoner"
+      }
+    ]
   },
   {
     "id": "ridgewood-historic-district",
@@ -179,7 +200,28 @@
     "address": "Onderdonk/Woodward/Forest Aves, Ridgewood, Queens",
     "year": 1908,
     "source_url": "https://en.wikipedia.org/wiki/Ridgewood_Historic_District",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "http://s-media.nyc.gov/agencies/lpc/lp/2348.pdf",
+        "caption": "NYC Landmarks Commission"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2001/01/28/nyregion/neighborhood-report-ridgewood-preserving-old-world-feel-for-21st-century-street.html",
+        "caption": "NYT"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.6sqft.com/ridgewood-gets-its-fourth-historic-district-with-990-buildings/",
+        "caption": "6sqft"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.brownstoner.com/queens/featured/follow-the-yellow-brick-a-visit-to-ridgewoods-stockholm-street/",
+        "caption": "Brownstoner"
+      }
+    ]
   },
   {
     "id": "ridgewood-forest-park-seuffert",
@@ -311,7 +353,28 @@
     "address": "Ridgewood/Bushwick venue corridor",
     "year": 2002,
     "source_url": "https://en.wikipedia.org/wiki/Todd_P",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.qchron.com/qboro/stories/diy-music-promoter-back-in-ridgewood/article_e91743de-4a6d-5fb3-a628-c9ed1238b0f1.html",
+        "caption": "Queens Chronicle"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.brownstoner.com/neighborhood/bushwick/market-hotel-brooklyn-reopening-todd-p/",
+        "caption": "Brownstoner"
+      },
+      {
+        "type": "quote",
+        "url": "https://bedfordandbowery.com/2013/11/watch-todd-p-peter-shapiro-and-other-north-brooklyn-club-owners-talk-nightlife-and-diy/",
+        "caption": "Bedford + Bowery"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.npr.org/2009/08/20/112066997/promoter-todd-p-is-getting-his-own-place",
+        "caption": "NPR"
+      }
+    ]
   },
   {
     "id": "ridgewood-machpelah-houdini",
@@ -487,7 +550,28 @@
     "address": "657 Fairview Ave, Ridgewood, Queens",
     "year": 1948,
     "source_url": "https://qns.com/2025/04/a-ridgewood-social-hall-built-by-immigrants-our-neighborhood-the-way-it-was/",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.atlasobscura.com/places/gottscheer-hall",
+        "caption": "Atlas Obscura"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.newyorker.com/magazine/2018/10/15/the-cross-generational-appeal-of-gottscheer-hall",
+        "caption": "The New Yorker"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.newyorker.com/magazine/2017/07/03/is-melania-trump-a-gottscheer",
+        "caption": "The New Yorker"
+      },
+      {
+        "type": "quote",
+        "url": "https://bushwickdaily.com/news/2927-awesome-long-before-quooklyn-10-ridgewood-long-time-businesses-you-need-to-visit/",
+        "caption": "Bushwick Daily"
+      }
+    ]
   },
   {
     "id": "ridgewood-market-hotel",
@@ -499,7 +583,18 @@
     "address": "1140 Myrtle Ave, Brooklyn",
     "year": 2008,
     "source_url": "https://www.markethotel.org/",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://bushwickdaily.com/news/3534-photos-remembering-it-all-well-at-bushwicks-market-hotel/",
+        "caption": "Bushwick Daily"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.6sqft.com/the-rise-of-ridgewood-and-why-your-friends-will-be-moving-there/",
+        "caption": "6sqft"
+      }
+    ]
   },
   {
     "id": "ridgewood-nowadays",
@@ -511,7 +606,28 @@
     "address": "56-06 Cooper Ave, Ridgewood, Queens",
     "year": 2015,
     "source_url": "https://nowadays.nyc/about",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2015/06/16/t-magazine/bar-playlist-nowadays.html",
+        "caption": "NYT"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2015/07/30/fashion/no-time-like-the-present-at-nowadays-in-ridgewood-queens.html",
+        "caption": "NYT"
+      },
+      {
+        "type": "quote",
+        "url": "https://gothamist.com/arts-entertainment/30-must-see-concerts-and-summer-festivals-in-the-nyc-area",
+        "caption": "Gothamist"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.timeout.com/newyork/bars/nowadays",
+        "caption": "Time Out"
+      }
+    ]
   },
   {
     "id": "ridgewood-kreischer-brick",
@@ -523,7 +639,18 @@
     "address": "Onderdonk Ave / Stockholm St, Ridgewood, Queens",
     "year": 1908,
     "source_url": "https://en.wikipedia.org/wiki/Central_Ridgewood_Historic_District",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2009/03/28/nyregion/28metjournal.html",
+        "caption": "NYT"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.brownstoner.com/development/myrtle-avenue-ridgewood-queens-guide/",
+        "caption": "Brownstoner"
+      }
+    ]
   },
   {
     "id": "ridgewood-krolewskie-jadlo",
@@ -576,7 +703,18 @@
     "address": "58-44 Catalpa Ave, Ridgewood, Queens",
     "year": 1957,
     "source_url": "https://qns.com/2024/01/ridgewood-morschers-pork-store-close-next-month/",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://qns.com/2024/01/ridgewood-morschers-pork-store-close-next-month/",
+        "caption": "QNS"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.6sqft.com/the-rise-of-ridgewood-and-why-your-friends-will-be-moving-there/",
+        "caption": "6sqft"
+      }
+    ]
   },
   {
     "id": "ridgewood-saint-pancras",
@@ -616,7 +754,28 @@
     "address": "Ridgewood, Queens",
     "year": 2025,
     "source_url": "https://qns.com/2025/01/ridgewood-lic-sunnyside-top-neighborhoods-2025/",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://nypost.com/2025/01/16/real-estate/ridgewood-is-streeteasys-top-neighborhood-to-watch-in-2025/",
+        "caption": "NY Post"
+      },
+      {
+        "type": "quote",
+        "url": "https://qns.com/2022/10/ridgewood-coolest-neighborhood-rank/",
+        "caption": "QNS"
+      },
+      {
+        "type": "quote",
+        "url": "https://qns.com/2025/10/guide-to-ridgewood-real-estate/",
+        "caption": "QNS"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.6sqft.com/ridgewood-gets-its-fourth-historic-district-with-990-buildings/",
+        "caption": "6sqft"
+      }
+    ]
   },
   {
     "id": "bushwick-maria-hernandez-park",
@@ -669,7 +828,28 @@
     "address": "Broadway between Halsey & Myrtle, Brooklyn",
     "year": 1977,
     "source_url": "https://en.wikipedia.org/wiki/New_York_City_blackout_of_1977",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://gothamist.com/news/how-the-1977-blackout-was-bushwicks-grimmest-moment",
+        "caption": "Gothamist"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2022/07/13/nyregion/new-york-city-blackout.html",
+        "caption": "NYT"
+      },
+      {
+        "type": "quote",
+        "url": "https://nypost.com/2017/07/13/horror-stories-from-the-blackout-that-turned-brooklyn-into-a-battleground/",
+        "caption": "NY Post"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.nyc.gov/html/bkncb4/html/about/history.shtml",
+        "caption": "NYC.gov"
+      }
+    ]
   },
   {
     "id": "bushwick-rheingold-brewery",
@@ -681,7 +861,28 @@
     "address": "Forrest St & Bremen St, Brooklyn",
     "year": 1854,
     "source_url": "https://en.wikipedia.org/wiki/Rheingold_Beer",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.brownstoner.com/history/rheingold-beer-brewery-brooklyn-bushwick-history/",
+        "caption": "Brownstoner"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.brownstoner.com/development/rheingold-brewery-brooklyn-development-bushwick-oda-rabsky-10-monteith-street/",
+        "caption": "Brownstoner"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.brownstoner.com/brooklyn-life/bushwick-community-groups-call-for-deal-with-rheingold-brewery-developer/",
+        "caption": "Brownstoner"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.brownstoner.com/development/rheingold-brewery-bushwick-mega-project-sold-again/",
+        "caption": "Brownstoner"
+      }
+    ]
   },
   {
     "id": "bushwick-house-of-yes",
@@ -693,7 +894,28 @@
     "address": "2 Wyckoff Ave, Brooklyn",
     "year": 2015,
     "source_url": "https://en.wikipedia.org/wiki/House_of_Yes_(Brooklyn)",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.atlasobscura.com/places/house-of-yes",
+        "caption": "Atlas Obscura"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2020/11/05/nyregion/coronavirus-nyc-nightclubs.html",
+        "caption": "NYT"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.timeout.com/newyork/news/house-of-yes-is-throwing-its-largest-ever-outdoor-festival-060322",
+        "caption": "Time Out"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.timeout.com/newyork/blog/check-out-these-four-insanely-awesome-parties-in-nyc-this-week-102116",
+        "caption": "Time Out"
+      }
+    ]
   },
   {
     "id": "bushwick-collective",
@@ -705,7 +927,18 @@
     "address": "Troutman St & St. Nicholas Ave, Brooklyn",
     "year": 2012,
     "source_url": "https://en.wikipedia.org/wiki/Bushwick_Collective",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2013/05/05/nyregion/a-son-of-bushwick-turns-the-neighborhood-into-a-gallery-for-street-art.html",
+        "caption": "NYT"
+      },
+      {
+        "type": "quote",
+        "url": "https://bedfordandbowery.com/2021/03/bushwick-collective-aims-to-bring-block-party-back-to-brooklyn/",
+        "caption": "Bedford + Bowery"
+      }
+    ]
   },
   {
     "id": "bushwick-market-hotel",
@@ -717,7 +950,23 @@
     "address": "1140 Myrtle Ave, Brooklyn",
     "year": 2008,
     "source_url": "https://www.markethotel.org/",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://bedfordandbowery.com/2013/11/watch-todd-p-peter-shapiro-and-other-north-brooklyn-club-owners-talk-nightlife-and-diy/",
+        "caption": "Bedford + Bowery"
+      },
+      {
+        "type": "quote",
+        "url": "https://bedfordandbowery.com/2016/01/market-hotel-is-back-for-realz-this-time/",
+        "caption": "Bedford + Bowery"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.vulture.com/2015/12/sleater-kinney-in-brooklyn-behind-the-scenes.html",
+        "caption": "Vulture"
+      }
+    ]
   },
   {
     "id": "bushwick-dutch-origins",
@@ -729,7 +978,28 @@
     "address": "Bushwick, Brooklyn",
     "year": 1638,
     "source_url": "https://en.wikipedia.org/wiki/Bushwick,_Brooklyn",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.brownstoner.com/history/bushwick-brooklyn-neighborhood-name-origins/",
+        "caption": "Brownstoner"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.brownstoner.com/real-estate-market/the-six-towns-that-became-brooklyn/",
+        "caption": "Brownstoner"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.untappedcities.com/secrets-of-bushwick-brooklyn/",
+        "caption": "Untapped Cities"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.nyc.gov/html/bkncb4/html/about/history.shtml",
+        "caption": "NYC.gov"
+      }
+    ]
   },
   {
     "id": "bushwick-knickerbocker-station",
@@ -741,7 +1011,23 @@
     "address": "Myrtle Ave & Knickerbocker Ave, Brooklyn",
     "year": 1889,
     "source_url": "https://en.wikipedia.org/wiki/Knickerbocker_Avenue_station",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://bushwickdaily.com/news/981-knickerbocker-m-train-station-re-opened-yesterday/",
+        "caption": "Bushwick Daily"
+      },
+      {
+        "type": "quote",
+        "url": "https://bushwickdaily.com/news/642-knickerbocker-m-stop-is-closed-for-5-months/",
+        "caption": "Bushwick Daily"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2006/06/11/realestate/11livi.html",
+        "caption": "NYT"
+      }
+    ]
   },
   {
     "id": "bushwick-robertas",
@@ -753,7 +1039,28 @@
     "address": "261 Moore St, Brooklyn",
     "year": 2008,
     "source_url": "https://en.wikipedia.org/wiki/Roberta%27s",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2015/04/01/dining/at-robertas-pizza-and-a-broken-partnership.html",
+        "caption": "NYT"
+      },
+      {
+        "type": "quote",
+        "url": "https://ny1.com/nyc/all-boroughs/CTV/2025/10/11/roberta-s-co-founder-on-celebrating-national-pizza-month",
+        "caption": "NY1"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.amny.com/lifestyle/brooklyn/heritage-radio-network-is-bushwick-s-serious-food-station-1.9623964",
+        "caption": "amNewYork"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.cbsnews.com/news/brooklyn-internet-radio-station-makes-audio-podcasts-about-food-for-restaurant/",
+        "caption": "CBS News"
+      }
+    ]
   },
   {
     "id": "bushwick-bossa-nova",
@@ -765,7 +1072,18 @@
     "address": "1271 Myrtle Ave, Brooklyn",
     "year": 2012,
     "source_url": "https://nymag.com/listings/bar/bossa-nova-civic-club/",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://abc7ny.com/post/arson-rash-nyc-bushwick-nightclub/11714081/",
+        "caption": "ABC7 NY"
+      },
+      {
+        "type": "quote",
+        "url": "https://ra.co/clubs/71292",
+        "caption": "Resident Advisor"
+      }
+    ]
   },
   {
     "id": "bushwick-rash-arson",
@@ -777,7 +1095,13 @@
     "address": "Bushwick, Brooklyn",
     "year": 2022,
     "source_url": "https://abc7ny.com/post/arson-rash-nyc-bushwick-nightclub/11714081/",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2022/04/14/nyregion/rash-nightclub-fire-arson.html",
+        "caption": "NYT"
+      }
+    ]
   },
   {
     "id": "bushwick-catland-books",
@@ -789,7 +1113,18 @@
     "address": "987 Flushing Ave, Brooklyn",
     "year": 2014,
     "source_url": "https://www.atlasobscura.com/places/catland-books",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2014/10/23/fashion/halloween-brooklyn-real-life-good-witches-concoct-herbal-brews.html",
+        "caption": "NYT"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2017/11/03/opinion/witches-occult-comeback.html",
+        "caption": "NYT"
+      }
+    ]
   },
   {
     "id": "bushwick-rko-bushwick-theatre-ghost",
@@ -813,7 +1148,13 @@
     "address": "Forrest St & Bushwick Ave, Brooklyn",
     "year": 1885,
     "source_url": "https://en.wikipedia.org/wiki/Bushwick,_Brooklyn",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://bushwickdaily.com/news/1572-essential-documentary-brewed-in-brooklyn-is-now-free-on-hulu/",
+        "caption": "Bushwick Daily"
+      }
+    ]
   },
   {
     "id": "bushwick-loews-gates-theatre-ghost",
@@ -837,7 +1178,13 @@
     "address": "850 Grand St, Brooklyn",
     "year": 1900,
     "source_url": "https://en.wikipedia.org/wiki/Eastern_District_High_School",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://nypost.com/2009/08/06/eastern-district-h-s-lives-on-in-hearts-of-alums/",
+        "caption": "NY Post"
+      }
+    ]
   },
   {
     "id": "bushwick-inlet-ghost-waterway",
@@ -849,7 +1196,13 @@
     "address": "North 9th\u201314th Sts, Brooklyn",
     "year": 1913,
     "source_url": "https://en.wikipedia.org/wiki/Bushwick_Inlet_Park",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.atlasobscura.com/places/bushwick-inlet",
+        "caption": "Atlas Obscura"
+      }
+    ]
   },
   {
     "id": "bushwick-brewers-row",
@@ -861,7 +1214,28 @@
     "address": "Bushwick Ave / Forrest St, Brooklyn",
     "year": 1880,
     "source_url": "https://en.wikipedia.org/wiki/William_Ulmer_Brewery",
-    "media": []
+    "media": [
+      {
+        "type": "quote",
+        "url": "https://www.nytimes.com/2015/09/01/nyregion/builders-and-brewers-look-to-tap-into-brooklyns-beer-heritage.html",
+        "caption": "NYT"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.brownstoner.com/history/rheingold-beer-brewery-brooklyn-bushwick-history/",
+        "caption": "Brownstoner"
+      },
+      {
+        "type": "quote",
+        "url": "https://www.brownstoner.com/neighborhood/bushwick/bushwick-brooklyn-81-beaver-st-william-ulmer-brewery-history/",
+        "caption": "Brownstoner"
+      },
+      {
+        "type": "quote",
+        "url": "https://bushwickdaily.com/news/1572-essential-documentary-brewed-in-brooklyn-is-now-free-on-hulu/",
+        "caption": "Bushwick Daily"
+      }
+    ]
   },
   {
     "id": "bushwick-knickerbocker-the-well",
