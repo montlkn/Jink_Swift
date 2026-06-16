@@ -491,9 +491,15 @@ final class ExploreViewModel {
             }
         }
 
-        // 1. Grok interpretation + raw ilike fire simultaneously
+        // 1. Grok interpretation + raw ilike + semantic search fire simultaneously
         let p = "%\(cleanQuery)%"
         async let interpretFetch = SearchQueryInterpreter.interpret(cleanQuery)
+        // Track S: semantic search (pgvector cosine over bge-small, server-side).
+        // Ranks by MEANING, not substring luck. nil = backend down → tracks below
+        // carry the search unchanged; [] = backend up, no hits → also harmless.
+        async let trackS: [Building]? = SearchService.shared.search(
+            query: cleanQuery, center: searchCenter, limit: 40
+        )
         async let trackD: [Building] = (try? await SupabaseService.shared.buildingsClient
             .from(table).select(fields)
             .or("building_name.ilike.\(p),address.ilike.\(p),architect.ilike.\(p),style.ilike.\(p),mat_prim.ilike.\(p),colloquial_names_text.ilike.\(p)")
@@ -546,12 +552,17 @@ final class ExploreViewModel {
         let (a, b, d) = await (trackA, trackB, trackD)
             print("[ExploreViewModel] tracks: A=\(a.count) B=\(b.count) D=\(d.count)")
             // Dedup within each track first so the A-track winner locks its lot slot before B/D add siblings.
+            // Semantic hits lead — they're ranked by meaning, so they're the
+            // strongest signal when the backend is up. ILIKE tracks (A/B/D)
+            // follow as refinement + fallback. sDedup is [] if backend down.
+            let sDedup = (await trackS ?? []).dedupedByLot()
             let aDedup = a.dedupedByLot()
             let bDedup = b.dedupedByLot()
             let dDedup = d.dedupedByLot()
+            print("[ExploreViewModel] semantic track S=\(sDedup.count)")
             var results: [Building] = []
             var seenKeys = Set<String>()
-            for building in aDedup + bDedup + dDedup {
+            for building in sDedup + aDedup + bDedup + dDedup {
                 if seenKeys.insert(building.dedupeKey).inserted { results.append(building) }
             }
             print("[ExploreViewModel] merged \(results.count) unique buildings")
@@ -729,6 +740,18 @@ final class ExploreViewModel {
             let vectorToMatch = aestheticVec.isEmpty ? userAestheticVector : aestheticVec
             let hasPOI = interpretation.poiQuery != nil
 
+            // Semantic relevance rank (lower = more relevant). When the backend
+            // ranked a building, that order beats local aesthetic/distance
+            // heuristics — but POI-distance and exact-name intent still win first.
+            var semanticRank: [String: Int] = [:]
+            for (i, bld) in sDedup.enumerated() {
+                let clean = bld.bin.replacingOccurrences(of: ".0", with: "")
+                if !clean.isEmpty, semanticRank[clean] == nil { semanticRank[clean] = i }
+            }
+            func sRank(_ b: Building) -> Int {
+                semanticRank[b.bin.replacingOccurrences(of: ".0", with: "")] ?? Int.max
+            }
+
             results.sort { b1, b2 in
                 if hasPOI {
                     let d1 = b1.latitude.map { mapCenter.distance(from: CLLocation(latitude: $0, longitude: b1.longitude ?? 0)) } ?? Double.infinity
@@ -740,6 +763,9 @@ final class ExploreViewModel {
                 let exact1 = n1 == queryLower ? 1 : 0
                 let exact2 = n2 == queryLower ? 1 : 0
                 if exact1 != exact2 { return exact1 > exact2 }
+                // Semantic rank leads local heuristics when present.
+                let s1 = sRank(b1), s2 = sRank(b2)
+                if s1 != s2 { return s1 < s2 }
                 let match1 = calculateScore(for: b1, against: vectorToMatch)
                 let match2 = calculateScore(for: b2, against: vectorToMatch)
                 if abs(match1 - match2) > 0.05 { return match1 > match2 }

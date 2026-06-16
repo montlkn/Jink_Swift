@@ -13,6 +13,7 @@
 
 import Foundation
 import CoreLocation
+import Supabase
 
 /// One ranked hit from the semantic backend, before hydration.
 struct SearchHit: Decodable {
