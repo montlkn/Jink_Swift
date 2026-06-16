@@ -227,6 +227,9 @@ _PAYWALL_OK_HOSTS = (
     "nytimes.com", "wsj.com", "newyorker.com", "atlasobscura.com",
     "bloomberg.com", "ft.com", "vulture.com", "nymag.com",
     "thecut.com", "vulture.com", "the-new-york-times.com",
+    # Architecture archives that block bot UAs but render fine in browsers.
+    "archdaily.com", "socks-studio.com", "re-thinkingthefuture.com",
+    "toposmagazine.com", "designboom.com", "dezeen.com",
 )
 
 
@@ -302,6 +305,7 @@ class LoreInserter:
         skip_rewrite: bool = False,
         skip_url_verify: bool = False,
         skip_geo_merge: bool = False,
+        skip_title_dup: bool = False,
         gemini_key: str = "",  # back-compat: existing seeds pass this; treated as the Grok key
     ):
         if not grok_key:
@@ -316,6 +320,7 @@ class LoreInserter:
         self._skip_rewrite = skip_rewrite or source == "manual"
         self._skip_url_verify = skip_url_verify
         self._skip_geo_merge = skip_geo_merge
+        self._skip_title_dup = skip_title_dup
         self._fingerprints: set[str] = set()
         self._geo_index: list[_GeoEntry] = []
         self._grok_calls = 0
@@ -464,7 +469,7 @@ class LoreInserter:
                 continue
 
             # ── Title dedup ───────────────────────────────────────────
-            if self._title_dup(title):
+            if not self._skip_title_dup and self._title_dup(title):
                 print(f"  [skip:title_dup] {title}")
                 result.rejected += 1
                 continue

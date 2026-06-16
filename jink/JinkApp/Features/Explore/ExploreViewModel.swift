@@ -114,6 +114,9 @@ final class ExploreViewModel {
     var loreSearchResults: [LoreItem] = []
     // POI-only results when MapKit found venues but none matched a DB building
     var poiOnlyItems: [MKMapItem] = []
+    // Semantic venue results (FSQ + building provenance) from the backend — the
+    // "original midcentury bar" moat. Leads the carousel for POI/venue queries.
+    var venueHits: [VenueHit] = []
 
     var filteredLoreEvents: [LoreEvent] {
         loreEvents.filter {
@@ -451,6 +454,7 @@ final class ExploreViewModel {
         isLoading = true
         defer { if currentToken == token { isLoading = false } }
         poiOnlyItems = []
+        venueHits = []
 
         let searchCenter = center ?? loadCenter ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
         let cleanQuery = query.trimmingCharacters(in: .whitespaces)
@@ -674,6 +678,18 @@ final class ExploreViewModel {
             // 4. POI filter — one area-wide MapKit search, match each POI to its nearest building.
             // Building geocoords are centroids; POI coords are entrances — typical offset 50–200m in NYC.
             if let poiCategory = interpretation.poiCategory {
+                // Semantic venue search leads — real FSQ venues ranked by vibe,
+                // each carrying its host building's era. yearFrom/yearTo come from
+                // the query interpretation ("midcentury"/"pre-war") → the moat: a
+                // venue HARD-filtered to a building of that era.
+                if let vh = await SearchService.shared.searchVenues(
+                    query: cleanQuery, center: searchCenter, radiusMeters: 1500,
+                    yearFrom: interpretation.yearFrom, yearTo: interpretation.yearTo, limit: 20
+                ), currentToken == token {
+                    venueHits = vh
+                    print("[ExploreViewModel] semantic venues: \(vh.count) (era \(interpretation.yearFrom?.description ?? "-")–\(interpretation.yearTo?.description ?? "-"))")
+                }
+
                 let poiNLQuery: String = {
                     switch poiCategory {
                     case .nightlife:    return "bar"

@@ -27,11 +27,15 @@ final class LoreService {
 
     // MARK: - Lore Events (Supabase curated table)
 
-    func fetchLoreEvents(near coord: CLLocationCoordinate2D, radiusKm: Double = 5.0) async -> [LoreEvent] {
+    func fetchLoreEvents(near coord: CLLocationCoordinate2D, radiusKm: Double = 8.0) async -> [LoreEvent] {
         let key = cacheKey(for: coord)
         if let cached = eventCache[key] { return cached }
 
-        // Simple bounding box query — fast, no PostGIS needed
+        // Simple bounding box query — fast, no PostGIS needed.
+        // 8 km default covers Midtown↔Bushwick / Midtown↔UWS in one fetch so
+        // the user doesn't see the map "fill in" as they pan within Manhattan.
+        // The render layer (MapKitView + computeLoreMapItems) stacks/clusters
+        // the volume, so larger fetches don't hurt UX.
         let latDelta = radiusKm / 111.0
         let lngDelta = radiusKm / (111.0 * cos(coord.latitude * .pi / 180))
         let minLat = coord.latitude - latDelta
@@ -47,6 +51,7 @@ final class LoreService {
                 .lte("lat", value: maxLat)
                 .gte("lng", value: minLng)
                 .lte("lng", value: maxLng)
+                .limit(4000)
                 .execute()
                 .value
             eventCache[key] = events
@@ -181,36 +186,25 @@ final class LoreService {
 
     // MARK: - Private
 
-    // Summary phrases that indicate a generic operational/infrastructure stub with no lore value.
-    // Abandoned/historic stations pass because their summaries mention closure, history, architecture.
-    private let genericSummaryPhrases = [
-        "is a bus stop", "is a bus station", "is a bus terminal",
-        "is a street in", "is an avenue in", "is a road in", "is a boulevard in",
-        "is a parking", "is a fire hydrant",
-        "serves the following", "stop on the", "station on the",
-        "trains stop here", "local and express"
-    ]
-
     private func fetchWikipedia(near coord: CLLocationCoordinate2D) async -> [LoreItem] {
         var comps = URLComponents(string: "\(workerBase)")!
         comps.queryItems = [
             URLQueryItem(name: "source", value: "wikipedia"),
             URLQueryItem(name: "lat", value: String(coord.latitude)),
             URLQueryItem(name: "lng", value: String(coord.longitude)),
-            // 1500m (was 600) — Midtown grid density is fine, but at 600m a
-            // viewport centered on one block could miss the synagogue, theater,
-            // or landmark two blocks over. 1500m covers a typical block-zoom
-            // viewport without flooding the map.
-            URLQueryItem(name: "radius", value: "1500")
+            // 350m radius is intentionally small and dense. The wikipedia
+            // layer is the "everything Wikipedia has within a block of you"
+            // experience — undirected, noisy, and indiscriminate. Curated
+            // thematic content lives in the separate `lore` layer backed by
+            // the lore_events table; this layer is the random-firehose vibe.
+            URLQueryItem(name: "radius", value: "350")
         ]
         guard let url = comps.url else { return [] }
         let items = await fetchLoreItems(from: url)
-        return items.filter { item in
-            // Drop items with no summary — nothing to show
-            guard !item.summary.isEmpty else { return false }
-            let summaryLower = item.summary.lowercased()
-            return !genericSummaryPhrases.contains(where: { summaryLower.contains($0) })
-        }
+        // Only filter empty summaries — anything Wikipedia actually returned
+        // for this coordinate is fair game (bus stops, hydrants, infrastructure
+        // stubs included; the firehose is the point).
+        return items.filter { !$0.summary.isEmpty }
     }
 
     private func fetchLoreItems(from url: URL) async -> [LoreItem] {

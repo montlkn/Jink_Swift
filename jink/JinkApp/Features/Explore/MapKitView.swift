@@ -36,6 +36,7 @@ final class OverlayAnnotation: NSObject, MKAnnotation {
         case loreItem(LoreItem)
         case loreEvent(LoreEvent)
         case loreCluster(count: Int, category: LoreEvent.Category?)
+        case loreStack(events: [LoreEvent])
         case plaque(PlaqueMark)
         case community(CommunityPost)
         case raEvent(RAEvent)
@@ -111,6 +112,7 @@ struct MapKitView: UIViewRepresentable {
     var onSelectLoreItem: (LoreItem) -> Void
     var onSelectLoreEvent: (LoreEvent) -> Void
     var onSelectLoreCluster: (CLLocationCoordinate2D) -> Void
+    var onSelectLoreStack: ([LoreEvent]) -> Void
     var onSelectPlaque: (PlaqueMark) -> Void
     var onSelectCommunityPost: (CommunityPost) -> Void
     var onSelectRAEvent: (RAEvent) -> Void
@@ -300,7 +302,12 @@ struct MapKitView: UIViewRepresentable {
             for item in parent.loreMapItems {
                 switch item {
                 case .single(let e): add("loreev_\(e.id)", .loreEvent(e), e.coordinate)
-                case .cluster(let n, let c, let cat): add("lorecl_\(c.latitude)_\(c.longitude)", .loreCluster(count: n, category: cat), c)
+                case .cluster(let n, let c, let cat, let cellKey):
+                    // Stable ID derived from the cell grid (not the drifting
+                    // centroid) so cluster pins don't flicker as the user pans.
+                    add("lorecl_\(cellKey)", .loreCluster(count: n, category: cat), c)
+                case .stack(let events, let c, let stackKey):
+                    add("lorestk_\(stackKey)", .loreStack(events: events), c)
                 }
             }
             for p in parent.plaques { add("plaque_\(p.id)", .plaque(p), p.coordinate) }
@@ -430,6 +437,7 @@ struct MapKitView: UIViewRepresentable {
                 case .loreItem(let i): parent.onSelectLoreItem(i)
                 case .loreEvent(let e): parent.onSelectLoreEvent(e)
                 case .loreCluster: parent.onSelectLoreCluster(o.coordinate)
+                case .loreStack(let events): parent.onSelectLoreStack(events)
                 case .plaque(let p): parent.onSelectPlaque(p)
                 case .community(let c): parent.onSelectCommunityPost(c)
                 case .raEvent(let e): parent.onSelectRAEvent(e)
@@ -610,6 +618,7 @@ final class OverlayAnnotationView: MKAnnotationView {
         case .loreItem(let i):          content = AnyView(LorePin(item: i))
         case .loreEvent(let e):         content = AnyView(LoreEventPin(event: e))
         case .loreCluster(let n, let c): content = AnyView(LoreClusterPin(count: n, dominantCategory: c))
+        case .loreStack(let events):     content = AnyView(LoreStackPin(events: events))
         case .plaque(let p):            content = AnyView(PlaquePin(plaque: p))
         case .community(let post):      content = AnyView(CommunityPostPin(post: post))
         case .raEvent(let e):           content = AnyView(RAEventPin(event: e))

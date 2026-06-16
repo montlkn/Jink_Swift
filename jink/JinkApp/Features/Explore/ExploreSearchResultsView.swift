@@ -76,8 +76,15 @@ struct ExploreSearchResultsView: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
-                // If no building matches but Apple found POIs directly, show those
-                if buildings.isEmpty && !vm.poiOnlyItems.isEmpty {
+                // Semantic venues lead — real places with building provenance.
+                if buildings.isEmpty && !vm.venueHits.isEmpty {
+                    ForEach(vm.venueHits) { venue in
+                        VenueResultCard(venue: venue) {
+                            if let c = venue.coordinate { onRecenter(c) }
+                        }
+                    }
+                // Else if no building matches but Apple found POIs directly, show those
+                } else if buildings.isEmpty && !vm.poiOnlyItems.isEmpty {
                     ForEach(vm.poiOnlyItems, id: \.self) { item in
                         POIResultCard(item: item) {
                             onRecenter(item.placemark.coordinate)
@@ -145,6 +152,71 @@ struct POIResultCard: View {
             .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Venue Result Card (FSQ venue + host-building provenance — the moat)
+
+struct VenueResultCard: View {
+    let venue: VenueHit
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color(.systemGray5))
+                    Image(systemName: iconName)
+                        .font(.system(size: 28))
+                        .foregroundStyle(AppColors.accent.opacity(0.6))
+                }
+                .frame(width: 148, height: 88)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(venue.name)
+                        .font(.appFootnoteBold)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let cat = venue.category, !cat.isEmpty {
+                        Text(cat)
+                            .font(.appCaption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    // Provenance — the differentiator. Only when the venue
+                    // geo-joined to a curated building with a known year.
+                    if let year = venue.buildingYear {
+                        Label("\(String(year)) building", systemImage: "building.columns")
+                            .font(.appMonospacedCaption(size: 9, weight: .bold))
+                            .foregroundStyle(AppColors.accent)
+                            .lineLimit(1)
+                            .padding(.top, 2)
+                    } else {
+                        Text("NEARBY")
+                            .font(.appMonospacedCaption(size: 9, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 2)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 8)
+            }
+            .frame(width: 148)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var iconName: String {
+        let c = (venue.category ?? "").lowercased()
+        if c.contains("bar") || c.contains("speakeasy") || c.contains("lounge") || c.contains("wine") { return "wineglass" }
+        if c.contains("coffee") || c.contains("café") || c.contains("cafe") { return "cup.and.saucer" }
+        if c.contains("book") { return "books.vertical" }
+        if c.contains("restaurant") || c.contains("food") { return "fork.knife" }
+        if c.contains("club") || c.contains("music") { return "music.note" }
+        return "mappin.and.ellipse"
     }
 }
 

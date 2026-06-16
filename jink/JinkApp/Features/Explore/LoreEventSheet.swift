@@ -127,6 +127,9 @@ struct LoreEventSheet: View {
                         }
                     }
 
+                    // ── Sources list ────────────────────────────────
+                    SourcesSection(event: event, accentColor: accentColor)
+
                     // ── Ask More ─────────────────────────────────────
                     AskMoreButton(context: .loreEvent(
                         title: event.title,
@@ -209,19 +212,27 @@ private struct MediaItemView: View {
                 }
             }
         case "quote":
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: "\u{201C}")
-                    .font(.system(size: 28, weight: .black))
-                    .foregroundStyle(accentColor.opacity(0.5))
-                    .offset(y: 4)
-                Text(item.caption)
-                    .font(.appCaption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(4)
+            // Trusted-domain extras (NYT, Atlas Obscura, Brownstoner, etc.)
+            // are stored as type="quote" by enrich_curated.py. They MUST be
+            // tappable — that's the whole point of the extras pass.
+            if let url = URL(string: item.url) {
+                Link(destination: url) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: "\u{201C}")
+                            .font(.system(size: 28, weight: .black))
+                            .foregroundStyle(accentColor.opacity(0.5))
+                            .offset(y: 4)
+                        Text(item.caption)
+                            .font(.appCaption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(4)
+                    }
+                    .frame(width: 160, height: 110)
+                    .padding(10)
+                    .background(accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
             }
-            .frame(width: 160, height: 110)
-            .padding(10)
-            .background(accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
         case "pdf":
             if let url = URL(string: item.url) {
                 Link(destination: url) {
@@ -242,6 +253,103 @@ private struct MediaItemView: View {
             }
         default:
             EmptyView()
+        }
+    }
+}
+
+// MARK: - SourcesSection
+//
+// Lists every external link attached to a LoreEvent: the primary `source_url`,
+// the `image_url` if present and distinct, and every `media[]` item. Rendered
+// as compact tappable rows so a single tap takes the user to the original
+// article / archive / news story.
+//
+// Skipped entirely when the only source is the primary `source_url` AND the
+// "Read more" button below covers that case — no point showing the link twice.
+
+private struct SourcesSection: View {
+    let event: LoreEvent
+    let accentColor: Color
+
+    private struct Source: Identifiable {
+        let id = UUID()
+        let url: URL
+        let caption: String
+    }
+
+    /// Collect, dedupe, and prefer the most descriptive caption per URL.
+    private var sources: [Source] {
+        var seen: Set<String> = []
+        var out: [Source] = []
+
+        func add(_ rawURL: String?, caption: String) {
+            guard let raw = rawURL, !raw.isEmpty,
+                  let u = URL(string: raw) else { return }
+            // Normalize on the absolute URL string — captions can differ but
+            // the link is what matters for dedup.
+            let key = u.absoluteString
+            if seen.contains(key) { return }
+            seen.insert(key)
+            out.append(Source(url: u, caption: caption))
+        }
+
+        // image_url first so its host shows up as a Wikipedia / R2 / etc. tag
+        add(event.imageUrl, caption: "Image")
+
+        for item in event.media {
+            add(item.url, caption: item.caption.isEmpty ? hostLabel(item.url) : item.caption)
+        }
+
+        // Skip the primary source_url here — it's already rendered as the
+        // "Read more" button at the bottom of the sheet.
+        return out
+    }
+
+    private func hostLabel(_ rawURL: String) -> String {
+        guard let host = URL(string: rawURL)?.host else { return "Source" }
+        return host.replacingOccurrences(of: "www.", with: "")
+    }
+
+    var body: some View {
+        if sources.isEmpty {
+            EmptyView()
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("SOURCES")
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 6)
+
+                ForEach(sources) { src in
+                    Link(destination: src.url) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "link")
+                                .font(.appCaption.weight(.semibold))
+                                .foregroundStyle(accentColor)
+                                .frame(width: 20)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(src.caption)
+                                    .font(.appSubheadlineSemi)
+                                    .foregroundStyle(.primary)
+                                Text(hostLabel(src.url.absoluteString))
+                                    .font(.appCaption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "arrow.up.right.square")
+                                .font(.appCaption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, 12)
+                        .background(
+                            accentColor.opacity(0.06),
+                            in: RoundedRectangle(cornerRadius: 10)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 }

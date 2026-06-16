@@ -393,42 +393,95 @@ private nonisolated func tierPriority(
 
 enum LoreMapItem: Identifiable {
     case single(LoreEvent)
-    case cluster(count: Int, coordinate: CLLocationCoordinate2D, dominantCategory: LoreEvent.Category?)
+    case cluster(count: Int, coordinate: CLLocationCoordinate2D, dominantCategory: LoreEvent.Category?, cellKey: String)
+    /// Multiple events at the SAME physical location (within STACK_MAX_SPREAD_M).
+    /// Renders as a single pin with a count badge and opens an expandable list
+    /// on tap — different from `.cluster`, which is a zoom-level grouping that
+    /// resolves when the user zooms in.
+    case stack(events: [LoreEvent], coordinate: CLLocationCoordinate2D, stackKey: String)
 
     var id: String {
         switch self {
         case .single(let e):
             return "ls_\(e.id)"
-        case .cluster(let n, let c, _):
-            return "lc_\(n)_\(String(format: "%.4f", c.latitude))_\(String(format: "%.4f", c.longitude))"
+        case .cluster(_, _, _, let cellKey):
+            // Stable on the cell grid — does NOT drift with the centroid
+            // of group members. Without this, cluster IDs changed every pan
+            // as edge events joined/left, causing remove/add flicker.
+            return "lc_\(cellKey)"
+        case .stack(_, _, let stackKey):
+            return "lstk_\(stackKey)"
         }
     }
 
     var coordinate: CLLocationCoordinate2D {
         switch self {
         case .single(let e): return CLLocationCoordinate2D(latitude: e.lat, longitude: e.lng)
-        case .cluster(_, let c, _): return c
+        case .cluster(_, let c, _, _): return c
+        case .stack(_, let c, _): return c
         }
     }
 }
 
+/// Two events whose coords are within this distance are treated as the same
+/// physical address and stacked. ~50m matches the previous geo_dup threshold.
+private let STACK_GRID_DEG: Double = 0.0005  // ~55 m at NYC latitude
+
 nonisolated func computeLoreMapItems(events: [LoreEvent], span: MKCoordinateSpan) -> [LoreMapItem] {
+    // ── Pass 1: stack genuinely co-located events (≤55m apart) ───────────
+    // Co-location is *zoom-independent* — Hotel Chelsea has 50+ notable
+    // residents whether you're zoomed to the city or the building. We
+    // collapse them into a single .stack pin that opens an expandable list.
+    var stackGroups: [CellKey: [LoreEvent]] = [:]
+    for e in events {
+        let key = CellKey(
+            row: Int(floor(e.lat / STACK_GRID_DEG)),
+            col: Int(floor(e.lng / STACK_GRID_DEG))
+        )
+        stackGroups[key, default: []].append(e)
+    }
+
+    // Singles after stacking — these proceed to the zoom-level cluster pass.
+    var stackedItems: [LoreMapItem] = []
+    var unstackedSingles: [LoreEvent] = []
+    for (key, group) in stackGroups {
+        if group.count == 1 {
+            unstackedSingles.append(group[0])
+        } else {
+            let lat = group.map { $0.lat }.reduce(0, +) / Double(group.count)
+            let lng = group.map { $0.lng }.reduce(0, +) / Double(group.count)
+            stackedItems.append(.stack(
+                events: group.sorted { ($0.year ?? 0) < ($1.year ?? 0) },
+                coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                stackKey: "\(key.row)_\(key.col)"
+            ))
+        }
+    }
+
+    // ── Pass 2: zoom-dependent clustering of the remaining singles ───────
     let cellSize = clusterZoomBucket(span.latitudeDelta) / 12.0
-    guard cellSize > 0 else { return events.map { .single($0) } }
+    guard cellSize > 0 else {
+        return stackedItems + unstackedSingles.map { .single($0) }
+    }
 
     var cells: [CellKey: [LoreEvent]] = [:]
-    for e in events {
+    for e in unstackedSingles {
         let key = CellKey(row: Int(floor(e.lat / cellSize)), col: Int(floor(e.lng / cellSize)))
         cells[key, default: []].append(e)
     }
 
-    return cells.values.flatMap { group -> [LoreMapItem] in
-        if group.count == 1 { return [.single(group[0])] }
+    let clusterItems: [LoreMapItem] = cells.map { (key, group) in
+        if group.count == 1 { return .single(group[0]) }
         let lat = group.map { $0.lat }.reduce(0, +) / Double(group.count)
         let lng = group.map { $0.lng }.reduce(0, +) / Double(group.count)
         let counts = group.map { $0.category }.reduce(into: [LoreEvent.Category: Int]()) { $0[$1, default: 0] += 1 }
-        return [.cluster(count: group.count,
-                         coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng),
-                         dominantCategory: counts.max(by: { $0.value < $1.value })?.key)]
+        return .cluster(
+            count: group.count,
+            coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+            dominantCategory: counts.max(by: { $0.value < $1.value })?.key,
+            cellKey: "\(key.row)_\(key.col)"
+        )
     }
+
+    return stackedItems + clusterItems
 }

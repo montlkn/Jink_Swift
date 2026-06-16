@@ -179,6 +179,7 @@
 		LL001006AA001006AA001006 /* LoreEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001006BB001006BB001006 /* LoreEvent.swift */; };
 		LL001007AA001007AA001007 /* LoreEventPin.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001007BB001007BB001007 /* LoreEventPin.swift */; };
 		LL001008AA001008AA001008 /* LoreEventSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001008BB001008BB001008 /* LoreEventSheet.swift */; };
+		LL001009AA001009AA001009 /* LoreStackSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001009BB001009BB001009 /* LoreStackSheet.swift */; };
 		PH001001PH001001PH001001 /* PostHogService.swift in Sources */ = {isa = PBXBuildFile; fileRef = PH001002PH001002PH001002 /* PostHogService.swift */; };
 		OCR001001OCR001001OC /* ScanOCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = OCR001002OCR001002OC /* ScanOCRService.swift */; };
 		FGS001001FGS001001FG /* ForegroundSegmenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FGS001002FGS001002FG /* ForegroundSegmenter.swift */; };
@@ -430,6 +431,7 @@
 		LL001006BB001006BB001006 /* LoreEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEvent.swift; sourceTree = "<group>"; };
 		LL001007BB001007BB001007 /* LoreEventPin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEventPin.swift; sourceTree = "<group>"; };
 		LL001008BB001008BB001008 /* LoreEventSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEventSheet.swift; sourceTree = "<group>"; };
+		LL001009BB001009BB001009 /* LoreStackSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreStackSheet.swift; sourceTree = "<group>"; };
 		PH001002PH001002PH001002 /* PostHogService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostHogService.swift; sourceTree = "<group>"; };
 		OCR001002OCR001002OC /* ScanOCRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanOCRService.swift; sourceTree = "<group>"; };
 		FGS001002FGS001002FG /* ForegroundSegmenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForegroundSegmenter.swift; sourceTree = "<group>"; };
@@ -903,6 +905,7 @@
 				LL001005BB001005BB001005 /* LoreDetailSheet.swift */,
 				LL001007BB001007BB001007 /* LoreEventPin.swift */,
 				LL001008BB001008BB001008 /* LoreEventSheet.swift */,
+				LL001009BB001009BB001009 /* LoreStackSheet.swift */,
 				0B489FD96BC042F1840456F0 /* PlaquePin.swift */,
 				5AD37AA3CECF41F68D0F45AF /* PlaqueSheet.swift */,
 				RA003001BB003001BB003001 /* RAEventPin.swift */,
@@ -1174,6 +1177,7 @@
 				LL001006AA001006AA001006 /* LoreEvent.swift in Sources */,
 				LL001007AA001007AA001007 /* LoreEventPin.swift in Sources */,
 				LL001008AA001008AA001008 /* LoreEventSheet.swift in Sources */,
+				LL001009AA001009AA001009 /* LoreStackSheet.swift in Sources */,
 				D2992D19FCBDB07588CC3EDB /* FlowLayout.swift in Sources */,
 				0E920807927094FD8D096A3C /* ArchetypeCards.swift in Sources */,
 				3A5001234C2EC19624891D71 /* ArcTimeSlider.swift in Sources */,

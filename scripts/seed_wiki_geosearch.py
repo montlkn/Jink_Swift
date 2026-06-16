@@ -48,10 +48,12 @@ UA = "JinkLoreGeosearch/1.0 (https://github.com/jink-app; coverage-pass)"
 # would drop them anyway.
 NYC_BBOX = (40.55, 40.92, -74.05, -73.70)  # (minLat, maxLat, minLng, maxLng)
 
-# Grid step in *degrees*. 0.055° ≈ 6.1 km at NYC latitude. With a 10 km
-# geosearch radius per anchor, neighbors overlap comfortably and the full
-# city + waterfront is covered in ~80 anchors instead of >1000.
-GRID_STEP_DEG = 0.055
+# Grid step in *degrees*. 0.035° ≈ 3.9 km at NYC latitude. Tighter than the
+# previous 0.055 (6.1 km), almost doubles anchor count but dramatically
+# increases discovery in dense Manhattan where 10 km circles at 6 km spacing
+# still missed individual buildings. The iOS render layer dedupes co-located
+# events into stack pins so volume isn't a UX problem.
+GRID_STEP_DEG = 0.035
 GEOSEARCH_RADIUS_M = 10_000
 GEOSEARCH_LIMIT = 500
 
@@ -303,10 +305,11 @@ async def run(dry_run: bool, limit_pages: Optional[int]):
     for pid, meta in seen.items():
         pd = page_data.get(pid, {})
         extract = pd.get("extract") or ""
-        # 60-char floor catches one-good-sentence stubs (lighthouses, small
-        # landmarks) that the 80-char floor was dropping. Anything shorter is
-        # almost always a disambig fragment or empty placeholder.
-        if len(extract) < 60:
+        # 40-char floor — REST summary is usually one sentence (~60-200 chars)
+        # for legit articles. The previous 60-char floor was filtering out
+        # tight summary lines from lighthouses, plaques, monuments that are
+        # worth showing on the map.
+        if len(extract) < 40:
             continue
         title = pd.get("title") or meta.get("title") or ""
         if not title:
@@ -352,6 +355,12 @@ async def run(dry_run: bool, limit_pages: Optional[int]):
             # accepting raw Wikipedia intros. Curation is the map's job.
             skip_quality_gate=True,
             skip_rewrite=True,
+            # No geo or title dedup. Co-located Wikipedia entries are surfaced
+            # in the iOS LoreStackSheet (one address can host 50+ notable
+            # residents/events — Hotel Chelsea, Stonewall). Title dedup was
+            # silently dropping rich new pages in favor of older stub rows.
+            skip_geo_merge=True,
+            skip_title_dup=True,
         ) as inserter:
             result = await inserter.insert(events)
             print(

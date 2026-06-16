@@ -59,6 +59,72 @@ struct LoreEventPin: View {
     }
 }
 
+// MARK: - LoreStackPin
+//
+// Renders a single pin that represents N entries at the SAME address (within
+// ~55m). Visually distinct from LoreClusterPin: the offset-stacked plates +
+// count badge tell the user "tap here to see a list, not zoom further in."
+
+struct LoreStackPin: View {
+    let events: [LoreEvent]
+
+    private var dominantCategory: LoreEvent.Category? {
+        events.map(\.category)
+            .reduce(into: [LoreEvent.Category: Int]()) { $0[$1, default: 0] += 1 }
+            .max(by: { $0.value < $1.value })?.key
+    }
+
+    private var anyGhost: Bool {
+        events.contains(where: { $0.status.isGhost })
+    }
+
+    private var color: Color {
+        switch dominantCategory {
+        case .crime:        return Color(hex: "#8B0000")
+        case .popcult:      return Color(hex: "#6B21A8")
+        case .history:      return Color(hex: "#1E3A5F")
+        case .weird:        return Color(hex: "#065F46")
+        case .disaster:     return Color(hex: "#7C2D12")
+        case .supernatural: return Color(hex: "#3B0764")
+        case .industrial:   return Color(hex: "#7F1D1D")
+        case nil:           return Color(hex: "#1E3A5F")
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            // back plate
+            RoundedRectangle(cornerRadius: 10)
+                .fill(color.opacity(0.55))
+                .frame(width: 40, height: 40)
+                .offset(x: 4, y: 4)
+            // mid plate
+            RoundedRectangle(cornerRadius: 10)
+                .fill(color.opacity(0.75))
+                .frame(width: 40, height: 40)
+                .offset(x: 2, y: 2)
+            // front plate
+            RoundedRectangle(cornerRadius: 10)
+                .fill(color)
+                .frame(width: 40, height: 40)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(
+                            anyGhost ? .white.opacity(0.7) : .white.opacity(0.3),
+                            style: StrokeStyle(
+                                lineWidth: 1.5,
+                                dash: anyGhost ? [3, 2] : []
+                            )
+                        )
+                )
+                .shadow(color: .black.opacity(0.5), radius: 5, x: 0, y: 2)
+            Text("\(events.count)")
+                .font(.appMonospacedCaption(size: 12, weight: .bold))
+                .foregroundStyle(.white)
+        }
+    }
+}
+
 // MARK: - LoreClusterPin
 
 struct LoreClusterPin: View {

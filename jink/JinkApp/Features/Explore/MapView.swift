@@ -121,6 +121,7 @@ struct MapView: View {
     @State private var showCommunityPosts = false  // off by default — opt-in at block zoom
     @State private var selectedLoreItem: LoreItem? = nil
     @State private var selectedLoreEvent: LoreEvent? = nil
+    @State private var selectedLoreStack: LoreStackPresentation? = nil
     @State private var selectedPlaque: PlaqueMark? = nil
     @State private var selectedRAEvent: RAEvent? = nil
     @State private var loreMapItems: [LoreMapItem] = []
@@ -242,6 +243,7 @@ struct MapView: View {
                 selectedPost: $selectedPost,
                 selectedLoreItem: $selectedLoreItem,
                 selectedLoreEvent: $selectedLoreEvent,
+                selectedLoreStack: $selectedLoreStack,
                 selectedPlaque: $selectedPlaque,
                 selectedRAEvent: $selectedRAEvent,
                 showPinAskMore: $showPinAskMore,
@@ -474,6 +476,9 @@ struct MapView: View {
                 recenter(to: coord, span: MKCoordinateSpan(
                     latitudeDelta: region.span.latitudeDelta * 0.4,
                     longitudeDelta: region.span.longitudeDelta * 0.4))
+            },
+            onSelectLoreStack: { events in
+                selectedLoreStack = LoreStackPresentation(events: events)
             },
             onSelectPlaque: { selectedPlaque = $0 },
             onSelectCommunityPost: { selectedPost = $0 },
@@ -777,7 +782,7 @@ struct MapView: View {
 
     @ViewBuilder
     private var bottomAreaView: some View {
-        let hasResults = (!vm.searchResults.isEmpty || !vm.poiOnlyItems.isEmpty) && !searchText.isEmpty
+        let hasResults = (!vm.searchResults.isEmpty || !vm.poiOnlyItems.isEmpty || !vm.venueHits.isEmpty) && !searchText.isEmpty
         let hasGrok = !vm.grokLiveText.isEmpty || vm.grokLiveStreaming
 
         VStack(spacing: 8) {
@@ -917,7 +922,17 @@ struct MapView: View {
                     }
                     LayerRow(icon: "moon.stars.fill", label: "forgotten city", on: vm.showForgottenCity) {
                         vm.showForgottenCity.toggle()
-                        recomputeLoreMapItems()
+                        // Forgotten City entries live in the same `loreEvents`
+                        // array, gated by the filter. If the user enables it
+                        // while the lore layer is off (or hasn't loaded for
+                        // the current cell), turn the lore layer on so they
+                        // see something — empty toggles feel broken.
+                        if vm.showForgottenCity && (!vm.showLoreEvents || vm.loreEvents.isEmpty) {
+                            vm.showLoreEvents = true
+                            Task { await vm.loadLoreItems(near: region.center) }
+                        } else {
+                            recomputeLoreMapItems()
+                        }
                         bumpLayerPanelIdleTimer()
                     }
                     LayerRow(icon: "signpost.right.fill", label: "plaques", on: vm.showPlaques) {
@@ -2206,6 +2221,7 @@ private struct ExploreSheetsModifier: ViewModifier {
     @Binding var selectedPost: CommunityPost?
     @Binding var selectedLoreItem: LoreItem?
     @Binding var selectedLoreEvent: LoreEvent?
+    @Binding var selectedLoreStack: LoreStackPresentation?
     @Binding var selectedPlaque: PlaqueMark?
     @Binding var selectedRAEvent: RAEvent?
     @Binding var showPinAskMore: Bool
@@ -2252,6 +2268,16 @@ private struct ExploreSheetsModifier: ViewModifier {
                 LoreEventSheet(event: event)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $selectedLoreStack) { stack in
+                LoreStackSheet(events: stack.events) { picked in
+                    // Hand off to the single-event sheet. Close the stack first
+                    // so the two sheets don't fight for presentation.
+                    selectedLoreStack = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        selectedLoreEvent = picked
+                    }
+                }
             }
             .sheet(item: $selectedPlaque) { plaque in
                 PlaqueSheet(plaque: plaque)
