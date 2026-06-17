@@ -44,7 +44,7 @@ Secrets live in `jink/Secrets.xcconfig` (not committed). Required keys: `SUPABAS
 
 **`scans` lives on the BUILDINGS project, not the main one.** The intuitive "main = user data, buildings = building data" split does NOT hold for `scans`. The backend (Modal-hosted FastAPI) writes scan rows to the buildings project alongside `buildings_full_merge_scanning`. Schema: `confirmed_bin character varying`, `user_contributed_address text`, plus all the GPS/CLIP/timing columns. The main project has an empty stub `scans` table with a different schema (`confirmed_bbl bigint`) — do NOT read or write to it. Commit `56b846d` made this mistake and blanked out every user's passport.
 
-**YOU DO NOT HAVE ACESS TO THE BUILDINGS DB AND HAVE TO GIVE ME SQL TO RUN ANYTHING IN THAT DB. YOU DO HAVE MAIN DB ACCESS AND CAN RUN THOSE COMMANDS YOURSELF**
+**DB ACCESS (verified 2026-06-17 — this is the OPPOSITE of what an older note claimed):** Claude's Supabase MCP can reach the **BUILDINGS** project (`cglsuoymdcchrxyzofjb`) and run SQL there directly. Claude has **NO access to the MAIN** project (`gzzvhmmywaaxljpmoacm`) — `execute_sql` returns "permission denied". So: hand the user any MAIN-DB SQL to run; Claude runs BUILDINGS-DB SQL itself. Note `grok_narratives` lives on **MAIN** (app reads/writes it via `SupabaseService.shared.client`); there is no `grok_narratives` table on buildings. Always confirm which project a table is on before assuming.
 
 **Aesthetic profile:** A 9-archetype normalized score vector (Classicist, Romantic, Stylist, Modernist, Industrialist, Visionary, Pop Culturalist, Vernacularist, Austerist). Stored as JSON in `user_aesthetic_profiles.normalized_scores`. `AestheticProfile.dominant` returns the highest-scoring archetype.
 

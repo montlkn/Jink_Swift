@@ -1,8 +1,26 @@
 import Foundation
 import MapKit
 
-enum SearchQueryInterpreter {
-    struct Interpretation {
+// SearchQueryInterpreter is an `actor`, not an `enum` of static funcs.
+//
+// WHY (search "no results until restart" root cause):
+// The cache (`cache` / `cacheOrder`) and the `warmedUp` flag are mutable state
+// that used to be `static var` read+written from arbitrary async executors.
+// Two searches typed in quick succession (or a quickSearch racing a full
+// search) could mutate the dictionary concurrently. A Swift dictionary is NOT
+// thread-safe; a torn read/write either traps or, worse, leaves the cache
+// holding a corrupted Interpretation for that key. Because the result is
+// cached, that corruption then persisted for the ENTIRE app session — every
+// later search for that key returned the broken value. Restarting cleared the
+// in-memory cache, which is exactly why a relaunch "fixed" it.
+//
+// Actor isolation serializes every cache access, removing the race at the
+// language level. Pure stateless helpers stay `nonisolated static` so callers
+// (and the actor itself) can use them without hopping onto the actor.
+actor SearchQueryInterpreter {
+    static let shared = SearchQueryInterpreter()
+
+    struct Interpretation: Sendable {
         let aestheticVector: [String: Double]
         let styleFamily: String?
         let buildingTypeKeywords: [String]
@@ -15,47 +33,58 @@ enum SearchQueryInterpreter {
         let yearTo: Int?
     }
 
-    private static var cache: [String: Interpretation] = [:]
-    private static var cacheOrder: [String] = []
-    private static let cacheLimit = 100
-    private static var warmedUp = false
+    private var cache: [String: Interpretation] = [:]
+    private var cacheOrder: [String] = []
+    private let cacheLimit = 100
+    private var warmedUp = false
 
-    static func warmUp() async {
+    // MARK: - Static entry points (preserve existing call sites)
+
+    static func warmUp() async { await shared._warmUp() }
+    static func interpret(_ query: String) async -> Interpretation { await shared._interpret(query) }
+
+    // MARK: - Actor-isolated implementation
+
+    private func _warmUp() async {
         guard !warmedUp else { return }
         warmedUp = true
         _ = await GrokService.generate(prompt: "hi", maxTokens: 1, temperature: 0.0)
     }
 
-    static func interpret(_ query: String) async -> Interpretation {
+    private func _interpret(_ query: String) async -> Interpretation {
         let key = query.lowercased().trimmingCharacters(in: .whitespaces)
         if let cached = cache[key] { return cached }
 
-        let kPOI = keywordPOI(key)
+        let kPOI = Self.keywordPOI(key)
         let fallback = Interpretation(
-            aestheticVector: keywordVector(key),
-            styleFamily: keywordStyleFamily(key),
-            buildingTypeKeywords: keywordTypes(key),
+            aestheticVector: Self.keywordVector(key),
+            styleFamily: Self.keywordStyleFamily(key),
+            buildingTypeKeywords: Self.keywordTypes(key),
             primaryAesthetic: nil,
             poiQuery: kPOI,
-            poiCategory: kPOI.flatMap { keywordPOICategory($0) },
+            poiCategory: kPOI.flatMap { Self.keywordPOICategory($0) },
             architecturalQuery: query,
             materialKeywords: [],
             yearFrom: nil,
             yearTo: nil
         )
 
-        let prompt = buildPrompt(query)
+        let prompt = Self.buildPrompt(query)
         guard let text = await GrokService.generate(prompt: prompt, maxTokens: 300, temperature: 0.1, timeout: 8) else {
-            cacheInsert(key: key, value: fallback)
+            // Do NOT cache the fallback. A failed Grok call (cold backend,
+            // timeout) yields a thin keyword-only Interpretation; caching it
+            // pinned that weak answer for the session, so a later retry of the
+            // SAME query never got the real classification. Fallbacks are cheap
+            // to recompute — let the next attempt recover.
             return fallback
         }
 
-        let result = parse(text, fallback: fallback)
+        let result = Self.parse(text, fallback: fallback)
         cacheInsert(key: key, value: result)
         return result
     }
 
-    private static func cacheInsert(key: String, value: Interpretation) {
+    private func cacheInsert(key: String, value: Interpretation) {
         if cache[key] == nil {
             cacheOrder.append(key)
             if cacheOrder.count > cacheLimit {
@@ -66,7 +95,9 @@ enum SearchQueryInterpreter {
         cache[key] = value
     }
 
-    private static func buildPrompt(_ query: String) -> String {
+    // MARK: - Pure helpers (stateless — safe off the actor)
+
+    nonisolated private static func buildPrompt(_ query: String) -> String {
         """
         NYC building search classifier. Query: "\(query)"
 
@@ -92,7 +123,7 @@ enum SearchQueryInterpreter {
         """
     }
 
-    private static func parse(_ text: String, fallback: Interpretation) -> Interpretation {
+    nonisolated private static func parse(_ text: String, fallback: Interpretation) -> Interpretation {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let start = clean.firstIndex(of: "{"), let end = clean.lastIndex(of: "}"),
               let data = String(clean[start...end]).data(using: .utf8),
@@ -121,7 +152,7 @@ enum SearchQueryInterpreter {
         )
     }
 
-    private static func keywordVector(_ q: String) -> [String: Double] {
+    nonisolated private static func keywordVector(_ q: String) -> [String: Double] {
         if q.contains("gothic") || q.contains("tudor") || q.contains("victorian") { return ["romantic": 1.0] }
         if q.contains("deco") || q.contains("nouveau") || q.contains("gilded") { return ["stylist": 0.9] }
         if q.contains("glass tower") || q.contains("international style") || q.contains("modernist") { return ["modernist": 1.0] }
@@ -134,7 +165,7 @@ enum SearchQueryInterpreter {
         return [:]
     }
 
-    private static func keywordStyleFamily(_ q: String) -> String? {
+    nonisolated private static func keywordStyleFamily(_ q: String) -> String? {
         if q.contains("tudor") || q.contains("gothic") || q.contains("victorian") || q.contains("romanesque") { return "victorian" }
         if q.contains("deco") || q.contains("moderne") { return "deco_modern" }
         if q.contains("beaux arts") || q.contains("classical") || q.contains("greek revival") { return "beaux_arts" }
@@ -143,7 +174,7 @@ enum SearchQueryInterpreter {
         return nil
     }
 
-    private static func keywordTypes(_ q: String) -> [String] {
+    nonisolated private static func keywordTypes(_ q: String) -> [String] {
         var t: [String] = []
         if q.contains("house") || q.contains("rowhouse") || q.contains("row house") { t += ["row house", "town house"] }
         if q.contains("apartment") || q.contains("tenement") { t += ["apartment building"] }
@@ -155,7 +186,7 @@ enum SearchQueryInterpreter {
         return t
     }
 
-    private static func keywordPOI(_ q: String) -> String? {
+    nonisolated private static func keywordPOI(_ q: String) -> String? {
         if q.contains("bar") || q.contains("pub") || q.contains("speakeasy") || q.contains("tavern") || q.contains("saloon") { return "bar" }
         if q.contains("cafe") || q.contains("coffee") || q.contains("espresso") { return "cafe" }
         if q.contains("restaurant") || q.contains("diner") || q.contains("bistro") || q.contains("eatery") { return "restaurant" }
@@ -167,7 +198,7 @@ enum SearchQueryInterpreter {
         return nil
     }
 
-    static func keywordPOICategory(_ q: String) -> MKPointOfInterestCategory? {
+    nonisolated static func keywordPOICategory(_ q: String) -> MKPointOfInterestCategory? {
         let lower = q.lowercased()
         if lower.contains("bar") || lower.contains("pub") || lower.contains("speakeasy") || lower.contains("tavern") || lower.contains("saloon") || lower.contains("nightlife") { return .nightlife }
         if lower.contains("cafe") || lower.contains("coffee") || lower.contains("espresso") { return .cafe }
@@ -179,7 +210,7 @@ enum SearchQueryInterpreter {
         return nil
     }
 
-    static func needsGrokLiveCard(_ q: String) -> Bool {
+    nonisolated static func needsGrokLiveCard(_ q: String) -> Bool {
         keywordPOI(q.lowercased()) != nil
     }
 }

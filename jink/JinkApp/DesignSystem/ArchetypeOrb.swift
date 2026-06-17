@@ -98,7 +98,7 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
                         .frame(width: size + 80, height: size + 80)
                         .blur(radius: 50)
                         .scaleEffect(pulse ? 1.10 : 0.92)
-                        .opacity(pulse ? 0.5 : 0.2)
+                        .opacity(pulse ? 0.32 : 0.14)
                         .animation(.easeInOut(duration: 5.0).repeatForever(autoreverses: true), value: pulse)
 
                     // Layer 2: Secondary tint, offset phase
@@ -116,7 +116,7 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
                         .frame(width: size + 30, height: size + 30)
                         .blur(radius: 25)
                         .scaleEffect(pulse ? 1.05 : 0.97)
-                        .opacity(pulse ? 0.6 : 0.3)
+                        .opacity(pulse ? 0.4 : 0.2)
                         .animation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true), value: pulse)
 
                     // Layer 4: Tight inner halo
@@ -130,9 +130,9 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
                     // Slow breath glow — passport only, ebbs between dim and bright
                     if tapAction != nil {
                         Circle()
-                            .fill(dominantColor.opacity(breathe ? 0.30 : 0.10))
+                            .fill(dominantColor.opacity(breathe ? 0.16 : 0.06))
                             .frame(width: size + 60, height: size + 60)
-                            .blur(radius: 55)
+                            .blur(radius: 44)
                             .scaleEffect(breathe ? 1.08 : 0.95)
                             .animation(.easeInOut(duration: 4.0).repeatForever(autoreverses: true), value: breathe)
                     }

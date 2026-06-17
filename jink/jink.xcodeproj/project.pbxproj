@@ -158,6 +158,7 @@
 		DD001001AA001001AA001001 /* OnboardingCarouselView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD001001BB001001BB001001 /* OnboardingCarouselView.swift */; };
 		DD002001AA002001AA002001 /* OnboardingVersion.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD002001BB002001BB002001 /* OnboardingVersion.swift */; };
 		DD003001AA003001AA003001 /* KitManifestoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD003001BB003001BB003001 /* KitManifestoView.swift */; };
+		DD004001AA004001AA004001 /* SpotlightCoachOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD004001BB004001BB004001 /* SpotlightCoachOverlay.swift */; };
 		DD002001DD002001DD002001 /* ForgedMedal.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD002002DD002002DD002002 /* ForgedMedal.swift */; };
 		DDDC2955FB27F636CF6E701B /* TourARView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94D53BF0C5CBD6F1C519C022 /* TourARView.swift */; };
 		E5B8D0526E328E4CB8156A47 /* TerminalHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31079B51DA2B47BEAB65E9C /* TerminalHeader.swift */; };
@@ -413,6 +414,7 @@
 		DD001001BB001001BB001001 /* OnboardingCarouselView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingCarouselView.swift; sourceTree = "<group>"; };
 		DD002001BB002001BB002001 /* OnboardingVersion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingVersion.swift; sourceTree = "<group>"; };
 		DD003001BB003001BB003001 /* KitManifestoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitManifestoView.swift; sourceTree = "<group>"; };
+		DD004001BB004001BB004001 /* SpotlightCoachOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotlightCoachOverlay.swift; sourceTree = "<group>"; };
 		DD002002DD002002DD002002 /* ForgedMedal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForgedMedal.swift; sourceTree = "<group>"; };
 		DF97CE1946B049F7B06A2640 /* BuildingCacheService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuildingCacheService.swift; sourceTree = "<group>"; };
 		B1R00001B1R00001B1R00001 /* BuildingImageProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuildingImageProvider.swift; sourceTree = "<group>"; };
@@ -577,6 +579,7 @@
 				DD001001BB001001BB001001 /* OnboardingCarouselView.swift */,
 				DD002001BB002001BB002001 /* OnboardingVersion.swift */,
 				DD003001BB003001BB003001 /* KitManifestoView.swift */,
+				DD004001BB004001BB004001 /* SpotlightCoachOverlay.swift */,
 			);
 			path = Auth;
 			sourceTree = "<group>";
@@ -1063,6 +1066,7 @@
 				DD001001AA001001AA001001 /* OnboardingCarouselView.swift in Sources */,
 				DD002001AA002001AA002001 /* OnboardingVersion.swift in Sources */,
 				DD003001AA003001AA003001 /* KitManifestoView.swift in Sources */,
+				DD004001AA004001AA004001 /* SpotlightCoachOverlay.swift in Sources */,
 				5592A82C2F4D4ADF006AD44E /* AestheticProfile.swift in Sources */,
 				5592A82D2F4D4ADF006AD44E /* SupabaseService.swift in Sources */,
 				PH001001PH001001PH001001 /* PostHogService.swift in Sources */,

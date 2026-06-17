@@ -28,6 +28,7 @@ struct ARScanOverlayView: View {
     @State private var communityMode = false
     @State private var communityPhoto: UIImage? = nil
     @State private var showCommunityPost = false
+    @State private var showCoach = false
 
     var body: some View {
         NavigationStack {
@@ -42,6 +43,26 @@ struct ARScanOverlayView: View {
                     trustBanner
                     if communityMode { communityAffordance }
                     pickerAffordance
+                }
+
+                if showCoach {
+                    SpotlightCoachOverlay(
+                        surfaceKey: "scan",
+                        steps: [
+                            CoachStep(icon: "viewfinder", title: "Point and read",
+                                      body: "Aim at a building. Jink labels what it sees in real time — no shutter needed. Tap a label to confirm and log it to your passport."),
+                            CoachStep(icon: "hand.tap.fill", title: "Not sure? Tap to pick",
+                                      body: "If the label's on the wrong building, use the picker to choose the right one from what's nearby."),
+                            CoachStep(icon: "lightbulb", title: "Community finds",
+                                      body: "Flip on community mode to pin a photo of something worth sharing to the map for everyone.")
+                        ],
+                        isPresented: $showCoach
+                    )
+                }
+            }
+            .onAppear {
+                if showDismissButton == false, SpotlightCoachOverlay.shouldShow("scan") {
+                    showCoach = true
                 }
             }
             .sheet(isPresented: $showPicker) {

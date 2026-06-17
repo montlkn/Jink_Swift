@@ -1,111 +1,277 @@
 import SwiftUI
 import MapKit
 
-// MARK: - KitSearchSheet
+// MARK: - Orb-centric Explore controls
 //
-// One draggable, Google-Maps-style bottom sheet that consolidates what used to
-// be three disconnected pieces on the Explore map: the floating Kit orb, the top
-// search bar, and the bottom result-card strip + JINK AI writeup.
+// The persistent browse bottom-sheet is gone. Two pieces replace it:
 //
-// It's a hand-rolled drag container (NOT a system `.sheet`/`.presentationDetents`)
-// so the map stays fully interactive behind it — a system sheet would eat map
-// gestures. The map is drawn by `MapView`; this view is overlaid at the bottom.
+//   KitOrbPanel    — a big archetype orb anchored bottom-right. Collapsed it's
+//                    JUST the orb (Kit). Tap it and it grows IN PLACE into a
+//                    compact card: a search bar at the TOP, then the mood panel.
+//                    Everything "lives inside the orb" — there is no sheet to
+//                    browse. Picking a mood or running a search collapses it.
 //
-// Detents:
-//   .peek  — Kit prompt + inline search field (+ a one-line AI summary once an
-//            answer exists). The search field IS Kit's entry point.
-//   .half  — search field + AI block + result rows, ~half height.
-//   .full  — same, taller; the state the keyboard raises us to on focus.
+//   KitResultsSheet — a Google/Apple-Maps-style draggable sheet that only
+//                    appears once a search actually returns results. A
+//                    collapsible AI writeup sits at the top, then a scrollable
+//                    LIST of building results; tapping one navigates to detail.
 //
-// All search logic and state stay on `ExploreViewModel`; this view only re-houses
-// the existing components and reports user intent (search / clear / tap result)
-// back to `MapView` through closures.
-struct KitSearchSheet: View {
-    @Binding var searchText: String
-    let vm: ExploreViewModel
+// All search state still lives on `ExploreViewModel`; these views only re-house
+// the existing components and report intent back through closures.
+
+// MARK: - KitOrbPanel
+
+struct KitOrbPanel: View {
     let aesthetic: AestheticProfile
     let activeMood: JinkMood?
-    let photosByBin: [String: String]
 
-    /// User submitted the search field (return key / explicit search).
+    @Binding var searchText: String
+
+    /// Search submitted (return key / explicit search).
     let onSearch: () -> Void
-    /// Live text changed (drives quick client-side suggestions / clear).
+    /// Live text changed (quick client-side suggestions / clear).
     let onTextChange: (String) -> Void
     /// Search field gained focus (warm up interpreter, load hint index).
     let onFocus: () -> Void
-    /// Pan the map to a tapped result's coordinate.
-    let onRecenter: (CLLocationCoordinate2D) -> Void
-    /// Kit identity tapped (open mood sheet / aesthetic nudge).
-    let onKitTap: () -> Void
-    /// Active mood chip tapped to clear it.
+    /// A mood was picked.
+    let onPickMood: (JinkMood) -> Void
+    /// Active mood cleared.
     let onClearMood: () -> Void
+    /// Orb tapped with no aesthetic profile yet (nudge to quiz).
+    let onNeedsProfile: () -> Void
 
-    enum Detent { case peek, half, full }
-
-    @State private var detent: Detent = .peek
-    @State private var dragOffset: CGFloat = 0
+    @State private var expanded = false
     @FocusState private var fieldFocused: Bool
 
-    private let peekHeight: CGFloat = 132
+    // Big orb — the bottom-right anchor. ArchetypeOrb reserves size+80 of glow
+    // buffer internally; we constrain the badge to size+24 so it sits close to
+    // the corner while still letting some halo bleed.
+    private let orbSize: CGFloat = 64
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 10) {
+            if expanded {
+                expandedCard
+                    .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
+            }
+
+            HStack(spacing: 10) {
+                if !expanded, let mood = activeMood {
+                    moodPill(mood)
+                        .transition(.opacity.combined(with: .move(edge: .trailing)))
+                }
+                orbButton
+            }
+        }
+        .padding(.trailing, 16)
+        .padding(.bottom, 14)
+        .animation(.spring(response: 0.4, dampingFraction: 0.82), value: expanded)
+        .animation(.easeOut(duration: 0.25), value: activeMood)
+    }
+
+    // MARK: orb
+
+    private var orbButton: some View {
+        ArchetypeOrb(
+            aesthetic: aesthetic,
+            size: orbSize,
+            tapAction: {
+                if aesthetic.dominant == nil && !expanded {
+                    // No signal yet — nudge toward the quiz instead of opening
+                    // an empty mood panel.
+                    onNeedsProfile()
+                    return
+                }
+                if expanded { fieldFocused = false }
+                expanded.toggle()
+            },
+            animatedGlow: false
+        )
+        .frame(width: orbSize + 24, height: orbSize + 24)
+        .accessibilityLabel(expanded ? "Close Kit" : "Open Kit — search and mood")
+    }
+
+    // MARK: expanded card
+
+    private var expandedCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            header
+            searchField
+            Divider().background(Color.primary.opacity(0.12))
+            moodSection
+        }
+        .padding(16)
+        .frame(width: 300, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.16), radius: 16, y: 4)
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text("ASK KIT")
+                .font(.appMonospacedCaption(size: 12, weight: .bold))
+                .kerning(1.5)
+                .foregroundStyle(.primary)
+            Spacer()
+            if let mood = activeMood {
+                Button(action: onClearMood) {
+                    HStack(spacing: 4) {
+                        Text(mood.label)
+                            .font(.appCaption2)
+                            .foregroundStyle(AppColors.accent)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(AppColors.accent.opacity(0.10), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            } else if let dom = aesthetic.dominant {
+                Text(dom.name)
+                    .font(.appCaption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var searchField: some View {
+        ExploreSearchBar(
+            searchText: $searchText,
+            onSearch: {
+                onSearch()
+                // Collapse into the orb; the results sheet carries it from here.
+                fieldFocused = false
+                expanded = false
+            },
+            onTextChange: onTextChange,
+            onFocus: onFocus
+        )
+        .focused($fieldFocused)
+        .frame(height: 44)
+        .background(.thinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 1))
+    }
+
+    private var moodSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("IN THE MOOD FOR")
+                .font(.appMonospacedCaption(size: 10, weight: .bold))
+                .kerning(1.0)
+                .foregroundStyle(.secondary)
+            ForEach(JinkMood.allCases) { mood in
+                let active = activeMood == mood
+                Button {
+                    onPickMood(mood)
+                    expanded = false
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(mood.label)
+                            .font(.appSubheadlineSemi)
+                            .foregroundStyle(AppColors.accent)
+                        Text(mood.hint)
+                            .font(.appCaption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 12)
+                    .background(AppColors.accent.opacity(active ? 0.16 : 0.06), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(AppColors.accent.opacity(active ? 0.35 : 0.16), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: collapsed mood pill
+
+    private func moodPill(_ mood: JinkMood) -> some View {
+        Button(action: onClearMood) {
+            HStack(spacing: 6) {
+                Text("MOOD")
+                    .font(.appMonospacedCaption(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+                Text(mood.label)
+                    .font(.appFootnote)
+                    .foregroundStyle(.primary)
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.primary, Color.primary.opacity(0.12))
+            }
+            .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 7)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.primary.opacity(0.18), lineWidth: 1))
+            .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Clear \(mood.label) mood")
+    }
+}
+
+// MARK: - KitResultsSheet
+//
+// Appears only when a search returns results. Hand-rolled drag container (NOT a
+// system `.sheet`) so the map stays interactive behind it. A collapsible AI
+// writeup sits at the top, then a vertical list of building results.
+
+struct KitResultsSheet: View {
+    let vm: ExploreViewModel
+    let photosByBin: [String: String]
+    /// Pan the map to a tapped result and open its detail.
+    let onSelect: (Building) -> Void
+    let onRecenter: (CLLocationCoordinate2D) -> Void
+    /// Dismiss the sheet (clears search).
+    let onClose: () -> Void
+
+    enum Detent { case half, full }
+
+    @State private var detent: Detent = .half
+    @State private var dragOffset: CGFloat = 0
+    @State private var aiExpanded = true
+
     private let grabberHeight: CGFloat = 22
 
-    private var hasResults: Bool {
-        (!vm.searchResults.isEmpty || !vm.poiOnlyItems.isEmpty || !vm.venueHits.isEmpty) && !searchText.isEmpty
-    }
     private var hasGrok: Bool { !vm.grokLiveText.isEmpty || vm.grokLiveStreaming }
-
-    /// First sentence of the AI answer — the collapsed summary shown in peek.
-    private var grokSummary: String? {
-        let t = vm.grokLiveText.replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return nil }
-        if let end = t.firstIndex(where: { $0 == "." || $0 == "\n" }) {
-            return String(t[...end]).trimmingCharacters(in: .whitespaces)
-        }
-        return t
+    private var resultCount: Int {
+        if !vm.searchResults.isEmpty { return vm.searchResults.count }
+        if !vm.venueHits.isEmpty { return vm.venueHits.count }
+        return vm.poiOnlyItems.count
     }
 
     var body: some View {
         GeometryReader { geo in
             let maxH = geo.size.height
             let targetHeight = height(for: detent, maxH: maxH)
-            let resolved = max(peekHeight, min(maxH, targetHeight - dragOffset))
+            let minH = maxH * 0.30
+            let resolved = max(minH, min(maxH, targetHeight - dragOffset))
 
             VStack(spacing: 0) {
                 grabber
+                header
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        kitHeader
-                        searchField
-
-                        if detent == .peek {
-                            // Collapsed: show a one-line AI summary if we have one.
-                            if let summary = grokSummary, hasResults || hasGrok {
-                                Button { expand() } label: { peekSummary(summary) }
-                                    .buttonStyle(.plain)
-                            }
-                        } else {
-                            // Expanded: full AI block, then the result rows.
-                            if hasGrok {
-                                GrokLivePanel(text: vm.grokLiveText, isStreaming: vm.grokLiveStreaming)
-                                    .transition(.opacity)
-                            }
-                            if hasResults {
-                                ExploreSearchResultsView(
-                                    buildings: vm.searchResults, vm: vm,
-                                    photosByBin: photosByBin,
-                                    onRecenter: { coord in
-                                        onRecenter(coord)
-                                        collapse()
-                                    }
-                                )
-                                .padding(.horizontal, -16)  // cards manage their own inset
-                            }
+                    VStack(alignment: .leading, spacing: 12) {
+                        if hasGrok {
+                            aiBlock
                         }
+                        KitResultsList(
+                            vm: vm,
+                            photosByBin: photosByBin,
+                            onSelect: onSelect,
+                            onRecenter: onRecenter
+                        )
                     }
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, 28)
                 }
-                .scrollDisabled(detent == .peek)
             }
             .frame(height: resolved, alignment: .top)
             .frame(maxWidth: .infinity)
@@ -120,16 +286,7 @@ struct KitSearchSheet: View {
             .animation(.interactiveSpring(response: 0.3, dampingFraction: 0.9), value: dragOffset)
         }
         .ignoresSafeArea(edges: .bottom)
-        // Auto-expand when results arrive; auto-collapse when search is cleared.
-        .onChange(of: hasResults) { _, now in
-            if now && detent == .peek { detent = .half }
-        }
-        .onChange(of: fieldFocused) { _, focused in
-            if focused { onFocus(); detent = .full }
-        }
     }
-
-    // MARK: pieces
 
     private var grabber: some View {
         Capsule()
@@ -141,74 +298,70 @@ struct KitSearchSheet: View {
             .gesture(dragGesture)
     }
 
-    private var kitHeader: some View {
-        HStack(spacing: 10) {
-            ArchetypeOrb(aesthetic: aesthetic, size: 34, tapAction: onKitTap, animatedGlow: false)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("ASK KIT")
-                    .font(.appMonospacedCaption(size: 11, weight: .bold))
-                    .kerning(1.5)
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text("RESULTS")
+                .font(.appMonospacedCaption(size: 12, weight: .bold))
+                .kerning(1.5)
+                .foregroundStyle(.primary)
+            Text("\(resultCount)")
+                .font(.appMonoCaption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(.secondary)
-                if let mood = activeMood {
-                    Button(action: onClearMood) {
-                        HStack(spacing: 4) {
-                            Text(mood.label)
-                                .font(.appCaption2)
-                                .foregroundStyle(AppColors.accent)
-                            Image(systemName: "xmark")
-                                .font(.system(size: 8, weight: .bold))
-                                .foregroundStyle(.secondary)
-                        }
+                    .frame(width: 28, height: 28)
+                    .background(Color.primary.opacity(0.06), in: Circle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+    }
+
+    private var aiBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { aiExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.appCaptionSemi)
+                        .foregroundStyle(AppColors.accent)
+                    Text("JINK AI")
+                        .font(.appMicroBold)
+                        .foregroundStyle(AppColors.accent)
+                        .kerning(1.5)
+                    Spacer()
+                    if vm.grokLiveStreaming {
+                        ProgressView().scaleEffect(0.6).tint(.secondary)
+                    } else {
+                        Image(systemName: aiExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.tertiary)
                     }
-                    .buttonStyle(.plain)
-                } else if let dom = aesthetic.dominant {
-                    Text(dom.name)
-                        .font(.appCaption2)
-                        .foregroundStyle(.secondary)
                 }
             }
-            Spacer()
+            .buttonStyle(.plain)
+
+            if aiExpanded {
+                GrokLivePanel(text: vm.grokLiveText, isStreaming: vm.grokLiveStreaming)
+                    .padding(.top, 8)
+                    .transition(.opacity)
+            }
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.08), lineWidth: 1))
     }
-
-    private var searchField: some View {
-        ExploreSearchBar(
-            searchText: $searchText,
-            onSearch: onSearch,
-            onTextChange: onTextChange,
-            onFocus: onFocus
-        )
-        .focused($fieldFocused)
-        .padding(.horizontal, 12)
-        .frame(height: 44)
-        .background(.thinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 1))
-    }
-
-    private func peekSummary(_ summary: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "sparkles")
-                .font(.appCaption2)
-                .foregroundStyle(AppColors.accent)
-            Text(summary)
-                .font(.appCaption)
-                .foregroundStyle(.primary.opacity(0.85))
-                .lineLimit(2)
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.up")
-                .font(.appCaption2)
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.vertical, 4)
-    }
-
-    // MARK: detent math + gesture
 
     private func height(for d: Detent, maxH: CGFloat) -> CGFloat {
         switch d {
-        case .peek: return peekHeight
-        case .half: return maxH * 0.52
-        case .full: return maxH * 0.88
+        case .half: return maxH * 0.5
+        case .full: return maxH * 0.9
         }
     }
 
@@ -218,22 +371,11 @@ struct KitSearchSheet: View {
             .onEnded { v in
                 let velocity = v.predictedEndTranslation.height
                 dragOffset = 0
-                // Drag up (negative) promotes; drag down (positive) demotes.
-                if velocity < -60 {
-                    detent = (detent == .peek) ? .half : .full
-                } else if velocity > 60 {
+                if velocity < -60 { detent = .full }
+                else if velocity > 60 {
                     if detent == .full { detent = .half }
-                    else { collapse() }
+                    else { onClose() }
                 }
             }
-    }
-
-    private func expand() {
-        detent = .half
-    }
-
-    private func collapse() {
-        fieldFocused = false
-        detent = .peek
     }
 }

@@ -146,6 +146,15 @@ struct MapView: View {
     @State private var showKitNudgeSheet = false
     @State private var showQuiz = false
     @State private var pendingJinkMood: JinkMood? = nil
+    /// In-flight semantic search. Stored here (the View owns the Task that runs
+    /// the VM's async `search`) so a new search cancels the prior one — without
+    /// this, rapid submits each held an 8s backend timeout open and stale
+    /// network work raced to completion. Cancelling also trips the VM's
+    /// `Task.isCancelled` guards so a stale fetch can't land after a fresh one.
+    @State private var searchTask: Task<Void, Never>? = nil
+    /// True once a search has produced results — drives the Maps-style results
+    /// sheet. The orb panel handles browse + mood; this sheet handles results.
+    @State private var showResultsSheet = false
     // Auto-close timer for the expanded LAYERS panel. Reset on each toggle;
     // fires after a short idle so multi-select stays possible but the panel
     // never sticks open. Tapping the map closes it immediately (see below).
@@ -358,12 +367,7 @@ struct MapView: View {
                 }
                 if let query = initialQuery, !query.isEmpty {
                     searchText = query
-                    liveSearchText = query
-                    await vm.search(query: query, center: region.center)
-                    if let first = vm.searchResults.first, let lat = first.latitude, let lng = first.longitude {
-                        recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
-                                 span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
-                    }
+                    runSearch()
                 }
             }
     }
@@ -403,45 +407,21 @@ struct MapView: View {
             .padding(.trailing, 8)
         }
         #endif
-        // Kit orb — floating overlay anchored to the bottom-trailing corner.
-        // Bottom padding aligns the orb's visible center with the bottom
-        // utility row's button centers at block zoom. The orb's internal
-        // frame is size + 24 = 80pt; visible center sits ~40pt from frame
-        // edge, so a bottom inset of 14pt puts the orb center at ~54pt
-        // from the safe-area edge — matching the 44pt utility buttons
-        // sitting at .padding(.bottom, 48) + 22pt half-height = 70pt.
-        // Tweak by feel.
-        // Kit + search + results are now consolidated into the draggable
-        // KitSearchSheet (Maps-style) overlaid at the bottom. The floating orb
-        // and the top search bar were removed in favor of it.
-        .overlay(alignment: .bottom) {
-            KitSearchSheet(
-                searchText: $searchText,
-                vm: vm,
+        // Kit orb — the bottom-right control. Collapsed it's JUST the orb; tap
+        // it and it grows in place into a card with a search bar at the top and
+        // the mood panel below. There is NO persistent browse sheet anymore.
+        .overlay(alignment: .bottomTrailing) {
+            KitOrbPanel(
                 aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
                 activeMood: appState.activeMood,
-                photosByBin: photosByBin,
-                onSearch: {
-                    guard !searchText.isEmpty else {
-                        vm.clearSearchState()
-                        liveSearchText = ""
-                        return
-                    }
-                    liveSearchText = searchText
-                    Task {
-                        vm.searchSuggestions = []
-                        await vm.search(query: searchText, center: region.center)
-                        if let first = vm.searchResults.first, let lat = first.latitude, let lng = first.longitude {
-                            recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
-                                     span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
-                        }
-                    }
-                },
+                searchText: $searchText,
+                onSearch: { runSearch() },
                 onTextChange: { newValue in
                     liveSearchText = newValue
                     if newValue.isEmpty {
                         vm.clearSearchState()
                         photosByBin = [:]
+                        showResultsSheet = false
                         return
                     }
                     vm.quickSearch(query: newValue)
@@ -452,16 +432,40 @@ struct MapView: View {
                     searchWarmedUp = true
                     Task { await SearchQueryInterpreter.warmUp() }
                 },
-                onRecenter: { coord in
-                    recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
+                onPickMood: { mood in
+                    appState.activeMood = mood
+                    pendingJinkMood = mood
                 },
-                onKitTap: {
-                    if appState.aestheticProfile == nil { showKitNudgeSheet = true }
-                    else { showJinkMoodSheet = true }
-                },
-                onClearMood: { appState.clearMood() }
+                onClearMood: { appState.clearMood() },
+                onNeedsProfile: { showKitNudgeSheet = true }
             )
         }
+        // Results — a Maps-style draggable sheet that only appears once a search
+        // returns something. Collapsible AI writeup on top, scrollable list of
+        // results; tap a row to open that building's detail.
+        .overlay(alignment: .bottom) {
+            if showResultsSheet {
+                KitResultsSheet(
+                    vm: vm,
+                    photosByBin: photosByBin,
+                    onSelect: { building in
+                        vm.selectedBuilding = building
+                    },
+                    onRecenter: { coord in
+                        recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
+                    },
+                    onClose: {
+                        showResultsSheet = false
+                        searchText = ""
+                        liveSearchText = ""
+                        vm.clearSearchState()
+                        photosByBin = [:]
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: showResultsSheet)
         // Fires simultaneously with map gestures — dismisses keyboard on any tap or pan
         .simultaneousGesture(TapGesture().onEnded {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -724,20 +728,33 @@ struct MapView: View {
         VStack(spacing: 8) {
             if !hasResults && isBlockZoom {
                 HStack(alignment: .bottom) {
+                    // Legend + LAYERS share ONE leading-aligned column with ONE
+                    // horizontal margin, so the Key/legend always lines up with
+                    // the LAYERS control's left edge and never sits flush against
+                    // the screen — in both collapsed and expanded states. (The
+                    // legend used to sit at the column's leading edge while
+                    // layerControlsToolbar carried its own .padding(.horizontal),
+                    // pushing them out of alignment and the legend to the edge.)
                     VStack(alignment: .leading, spacing: 8) {
                         if showBuildings && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
+                            // Intrinsic width, leading-aligned in the shared
+                            // column. The column's single .padding(.horizontal,16)
+                            // (in bottomAreaView) keeps both the collapsed "Key"
+                            // pill and the expanded card flush with the LAYERS
+                            // left edge and off the screen side, in both states.
                             MapLegend(entries: legendEntries)
-                                .frame(width: 220)
+                                .frame(maxWidth: 240, alignment: .leading)
                                 .transition(.opacity)
                         }
                         layerControlsToolbar
                     }
                     Spacer()
                 }
+                .padding(.horizontal, 16)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .padding(.bottom, 148)
+        .padding(.bottom, 24)
         .animation(.easeInOut(duration: 0.25), value: isBlockZoom)
     }
 
@@ -944,7 +961,8 @@ struct MapView: View {
                 Spacer()
             }
         }
-        .padding(.horizontal, 16)
+        // Horizontal margin is now owned by the shared legend+LAYERS column in
+        // bottomAreaView, so the legend and this toolbar share one left edge.
     }
 
     /// Restart the LAYERS panel idle timer. Called after every layer toggle so
@@ -1218,6 +1236,34 @@ struct MapView: View {
             latitudeDelta: region.span.latitudeDelta * 0.4,
             longitudeDelta: region.span.longitudeDelta * 0.4
         ))
+    }
+
+    /// Run a semantic search for the current `searchText`. Owns the Task so a
+    /// fresh search cancels the prior one (see `searchTask`). On results, shows
+    /// the Maps-style results sheet and recenters to the strongest hit.
+    private func runSearch() {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            vm.clearSearchState()
+            liveSearchText = ""
+            showResultsSheet = false
+            return
+        }
+        liveSearchText = query
+        searchTask?.cancel()
+        searchTask = Task {
+            vm.searchSuggestions = []
+            await vm.search(query: query, center: region.center)
+            guard !Task.isCancelled else { return }
+            let hasResults = !vm.searchResults.isEmpty || !vm.venueHits.isEmpty || !vm.poiOnlyItems.isEmpty
+            showResultsSheet = hasResults
+            if let first = vm.searchResults.first, let lat = first.latitude, let lng = first.longitude {
+                recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                         span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
+            } else if let v = vm.venueHits.first, let c = v.coordinate {
+                recenter(to: c, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
+            }
+        }
     }
 
     private func recenter(to center: CLLocationCoordinate2D, span: MKCoordinateSpan? = nil, animated: Bool = true) {

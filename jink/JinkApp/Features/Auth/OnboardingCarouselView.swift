@@ -70,12 +70,15 @@ struct OnboardingCarouselView: View {
                     .opacity(tooltipOpacity)
                     .offset(y: tooltipOffset)
                     .padding(.horizontal, 24)
+                    // Top-anchored (.center) card sits a comfortable distance
+                    // below the status bar / Dynamic Island instead of jammed
+                    // against the top. Bottom marks keep their 120pt lift.
+                    .padding(.top, mark.anchor == .bottom ? 0 : 24)
                     .padding(.bottom, mark.anchor == .bottom ? 120 : 0)
 
                 if mark.anchor != .bottom { Spacer() }
             }
         }
-        .ignoresSafeArea()
         .onAppear { animateIn() }
         .fullScreenCover(isPresented: $showQuiz) {
             OnboardingQuizView(isPresented: $isPresented)

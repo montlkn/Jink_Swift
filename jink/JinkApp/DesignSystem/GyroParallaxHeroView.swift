@@ -162,7 +162,8 @@ struct GyroParallaxHeroView: View {
                 address: building.address,
                 borough: building.borough,
                 lat: building.latitude,
-                lng: building.longitude
+                lng: building.longitude,
+                architect: building.architect
             )
             if case .bytes(let img) = result {
                 let processed = await Task.detached(priority: .userInitiated) {

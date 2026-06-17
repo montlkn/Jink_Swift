@@ -78,6 +78,56 @@ enum GrokService {
 
     // MARK: - Raw Generation (for callers that supply their own prompt)
 
+    // MARK: - Special-token sanitizer
+    //
+    // Some models / proxied endpoints occasionally leak raw special tokens into
+    // assistant text — `<|eos|>`, `<|endoftext|>`, `<|im_end|>`, etc. These must
+    // never reach the UI. Defensive iOS-layer guard applied to EVERY string that
+    // leaves GrokService (non-streaming returns AND each streamed chunk), so it
+    // covers lore, scan narratives, AskMore chat, pull quotes, and search blurbs
+    // without each caller having to remember.
+
+    /// Strip any complete `<|...|>` token anywhere, then a trailing unterminated
+    /// opener (token whose closing `|>` was dropped). Shape-based, not an
+    /// allow-list, so a new token name is caught without a code change.
+    static func sanitize(_ text: String) -> String {
+        guard !text.isEmpty else { return text }
+        var out = text.replacingOccurrences(
+            of: #"<\|[^>]*?\|>"#, with: "", options: .regularExpression
+        )
+        out = out.replacingOccurrences(
+            of: #"<\|[^>]*$"#, with: "", options: .regularExpression
+        )
+        return out
+    }
+
+    /// Streaming-safe sanitizer. A token can split across two SSE chunks
+    /// ("...rather<|" then "eos|>"). Caller carries `buffer`: append the chunk,
+    /// emit up to the last potential token start, hold back any trailing
+    /// fragment that could begin a `<|...|>` token until resolved. Returns the
+    /// safe-to-emit text; `buffer` keeps the held-back tail.
+    static func sanitizeStreaming(_ chunk: String, buffer: inout String) -> String {
+        buffer += chunk
+        if let ltRange = buffer.range(of: "<", options: .backwards) {
+            let tail = buffer[ltRange.lowerBound...]
+            if tail == "<" || (tail.hasPrefix("<|") && !tail.contains("|>")) {
+                let emit = sanitize(String(buffer[..<ltRange.lowerBound]))
+                buffer = String(tail)
+                return emit
+            }
+        }
+        let emit = sanitize(buffer)
+        buffer = ""
+        return emit
+    }
+
+    /// Flush whatever remains in a streaming buffer at completion, sanitized.
+    static func flushStreaming(buffer: inout String) -> String {
+        let remainder = sanitize(buffer)
+        buffer = ""
+        return remainder
+    }
+
     static func generate(prompt: String, maxTokens: Int = 300, temperature: Double = 0.1, timeout: TimeInterval = 20) async -> String? {
         guard !apiKey.isEmpty else { return nil }
         guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return nil }
@@ -100,7 +150,7 @@ enum GrokService {
                let choices = json["choices"] as? [[String: Any]],
                let message = choices.first?["message"] as? [String: Any],
                let text = message["content"] as? String {
-                return text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return sanitize(text).trimmingCharacters(in: .whitespacesAndNewlines)
             }
         } catch { print("[GrokService] \(error)") }
         return nil
@@ -130,12 +180,21 @@ enum GrokService {
 
         // Aesthetic prefix gives the narrative a subtle lean toward what the
         // reader's eye is drawn to, without disrupting the grounding rules
-        // below. Uses the dominant archetype's authored bio as framing.
+        // below. SELECTION bias only — it nudges which grounded facts get
+        // *emphasis/order*, never the hook, the length, or how much lore to
+        // surface. The previous version pasted the archetype's full bio
+        // paragraph at the FRONT of the system prompt, which crowded out the
+        // "lead with the most surprising fact" + "name everyone" + "5–8
+        // sentences" directives and read as a shorter, blander, on-theme
+        // writeup (the reported nerf). Now it's a single tail clause that
+        // explicitly yields to those rules.
         let aestheticPrefix: String = aesthetic?.dominant.map { dom in
-            "The reader's eye leans \(dom.name). \(dom.bio) Without inventing anything, "
-                + "lead with and dwell on the facets of this building such a reader would "
-                + "find most compelling — but never at the expense of the single most "
-                + "surprising documented fact.\n\n"
+            "Reader's eye leans \(dom.name): among equally-documented facts, "
+                + "give marginally more room to the ones such a reader would savour. "
+                + "This is an ORDERING nudge only — it must never shorten the piece, "
+                + "displace the single most surprising documented fact from the lead, "
+                + "or stop you naming every specific person, date, and event you find. "
+                + "Write the full, rich 5–8 sentences regardless.\n\n"
         } ?? ""
 
         let messages: [[String: String]] = [
@@ -230,11 +289,13 @@ enum GrokService {
         let body: [String: Any] = [
             "model": "grok-4-1-fast-non-reasoning",
             "messages": messages,
-            // 900 tokens (was 500). 500 forced Grok to abbreviate architect
-            // names after a web-search budget hit. 900 leaves room for both
-            // multi-query search context and a full 5–8 sentence narrative
-            // with full names on first mention.
-            "max_tokens": 900,
+            // 1400 tokens (was 900, was 500). 900 still truncated mid-prose
+            // (narrative ended "...rather<|eos|>") BEFORE the trailing FACTS:
+            // and SOURCES: blocks could be emitted — which is why the Sources
+            // section never rendered. The full output is prose (5–8 sentences)
+            // + a FACTS: block + a SOURCES: block, so it needs headroom beyond
+            // the prose alone. 1400 fits all three with margin.
+            "max_tokens": 1400,
             "temperature": 0.5,
             "stream": false,
             "search_enabled": true
@@ -256,7 +317,7 @@ enum GrokService {
               let text = message["content"] as? String
         else { return nil }
 
-        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw = sanitize(text).trimmingCharacters(in: .whitespacesAndNewlines)
 
         // Post-hoc citation enrichment. The narrative prompt asks for an
         // architect-firm URL when an architect is named, but Grok often
@@ -310,7 +371,7 @@ enum GrokService {
               let message = choices.first?["message"] as? [String: Any],
               let text = message["content"] as? String
         else { return nil }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return sanitize(text).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Best-effort firm-page fetcher. Asks Grok for a single URL matching
@@ -439,6 +500,9 @@ enum GrokService {
                 return
             }
 
+            // Carry a sanitizer buffer across chunks so a special token split
+            // across two SSE frames ("...rather<|" / "eos|>") is still stripped.
+            var sanitizeBuffer = ""
             for try await line in bytes.lines {
                 guard line.hasPrefix("data: ") else { continue }
                 let payload = String(line.dropFirst(6))
@@ -450,8 +514,13 @@ enum GrokService {
                     let delta = choices.first?["delta"] as? [String: Any],
                     let text = delta["content"] as? String
                 else { continue }
-                await MainActor.run { onChunk(text) }
+                let safe = sanitizeStreaming(text, buffer: &sanitizeBuffer)
+                if !safe.isEmpty { await MainActor.run { onChunk(safe) } }
             }
+            // Emit any held-back tail (sanitized — a dangling partial token is
+            // dropped here rather than shown).
+            let tail = flushStreaming(buffer: &sanitizeBuffer)
+            if !tail.isEmpty { await MainActor.run { onChunk(tail) } }
             await MainActor.run { onComplete() }
         } catch {
             await MainActor.run { onError(error.localizedDescription) }

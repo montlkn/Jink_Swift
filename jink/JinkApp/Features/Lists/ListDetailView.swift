@@ -203,20 +203,28 @@ struct ListBuildingCard: View {
 
     @Environment(AppState.self) private var appState
     @State private var userPhotoUrl: String? = nil
+    // Thin DisplayBuildings saved from search carry no architect/borough/coords,
+    // so the image provider's architect + Look Around tiers can't win and the
+    // thumbnail goes blank. Hydrate the full Building once (shared cache) and feed
+    // those enriched params into LookAroundThumb so list rows resolve the SAME
+    // cached image the detail sheet does.
+    @State private var enriched: Building? = nil
 
     var body: some View {
         HStack(spacing: 12) {
             // Building thumbnail — user photo first when available, else
-            // BuildingImageProvider (Look Around → R2).
+            // BuildingImageProvider (architect → Wikipedia → Look Around → R2).
             let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
             let userUrl = userPhotoUrl.flatMap { URL(string: $0) }
+            let thumbLat = enriched?.latitude ?? building.latitude
+            let thumbLng = enriched?.longitude ?? building.longitude
             Group {
                 if let userUrl {
                     CachedFirstAvailableImage(urls: [userUrl], contentMode: .fill) {
-                        LookAroundThumb(bin: cleanBin, name: building.name, address: building.address, lat: building.latitude, lng: building.longitude)
+                        LookAroundThumb(bin: cleanBin, name: building.name, address: building.address, borough: enriched?.borough, lat: thumbLat, lng: thumbLng, architect: enriched?.architect)
                     }
                 } else {
-                    LookAroundThumb(bin: cleanBin, name: building.name, address: building.address, lat: building.latitude, lng: building.longitude)
+                    LookAroundThumb(bin: cleanBin, name: building.name, address: building.address, borough: enriched?.borough, lat: thumbLat, lng: thumbLng, architect: enriched?.architect)
                 }
             }
             .frame(width: 56, height: 56)
@@ -240,6 +248,18 @@ struct ListBuildingCard: View {
                     .value
                 let url = rows?.first?.userPhotoUrl
                 userPhotoUrl = url?.contains("/scans/") == true ? nil : url
+            }
+            // Hydrate the full Building once so the thumbnail has architect /
+            // borough / coords for the provider's higher-priority image tiers.
+            // BuildingCacheService is per-BIN cached, so this is cheap and shared.
+            .task(id: building.bin) {
+                if enriched != nil { return }
+                enriched = await BuildingCacheService.shared.fetch(
+                    bin: building.bin,
+                    name: building.name,
+                    latitude: building.latitude,
+                    longitude: building.longitude
+                )
             }
 
             VStack(alignment: .leading, spacing: 4) {

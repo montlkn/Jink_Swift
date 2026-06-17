@@ -12,10 +12,20 @@ struct PassportView: View {
     @State private var selectedWalk: WalkSummary? = nil
     @State private var showContributions = false
     @State private var lastSeenTrigger = -1
+    @State private var showCoach = false
 
     var body: some View {
         NavigationStack {
             passportContent
+                .overlay {
+                    if showCoach {
+                        SpotlightCoachOverlay(
+                            surfaceKey: "passport",
+                            steps: passportCoachSteps,
+                            isPresented: $showCoach
+                        )
+                    }
+                }
                 .navigationDestination(isPresented: $showProfileDetail) {
                     if let p = vm.profile {
                         let orbAesthetic = appState.aestheticProfile ?? vm.aestheticProfile ?? AestheticProfile.default
@@ -47,8 +57,38 @@ struct PassportView: View {
                 let isForce = trigger > 0 && trigger != lastSeenTrigger
                 lastSeenTrigger = trigger
                 await vm.load(userId: userId, force: isForce)
+                // First-run coach once the profile (and thus counts) exist.
+                if SpotlightCoachOverlay.shouldShow("passport") && vm.profile != nil {
+                    showCoach = true
+                }
             }
         }
+    }
+
+    /// Passport coach steps. Section names are derived from the same live counts
+    /// PassportHeaderView's stat row renders, so the copy never drifts from the UI.
+    private var passportCoachSteps: [CoachStep] {
+        let sections: [String] = [
+            "Scans", "Passages", "Contributions", "Stamps", "Lists"
+        ]
+        let sectionList = sections.joined(separator: ", ")
+        return [
+            CoachStep(
+                icon: "circle.hexagongrid.fill",
+                title: "This orb is you",
+                body: "It's your aesthetic read — the nine archetypes weighted by what you scan and keep. Tap it to see your dominant style and how it's shifting."
+            ),
+            CoachStep(
+                icon: "number",
+                title: "Your tallies",
+                body: "\(sectionList). Tap any to open it — Scans is every building you've logged, Passages are conversations you saved, Stamps are what you've earned."
+            ),
+            CoachStep(
+                icon: "star.square.fill",
+                title: "Today & your jinks",
+                body: "The featured card is Kit's pick for today — scan it for a bonus. Below it sits the history of your past jinks through the city."
+            )
+        ]
     }
 
     @ViewBuilder

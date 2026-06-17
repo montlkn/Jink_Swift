@@ -313,6 +313,7 @@ struct BuildingInfoView: View {
                 borough: vm.building?.borough,
                 lat: lat,
                 lng: lng,
+                architect: vm.building?.architect,
                 contentMode: .fill,
                 snapshotSize: CGSize(width: 1200, height: 760),
                 placeholder: { imagePlaceholder }
