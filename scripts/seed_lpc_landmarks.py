@@ -66,9 +66,16 @@ def lp_to_pdf_url(lp: str) -> str | None:
 
 
 def build_lpc_record(raw: dict) -> dict:
-    geom = raw.get("the_geom") or {}
+    # The dataset's geometry column is `location` (GeoJSON Point); it also
+    # exposes flat `latitude`/`longitude`. (The old `the_geom` column was
+    # removed — reading it silently produced null coords on new inserts.)
+    geom = raw.get("location") or {}
     coords = geom.get("coordinates") if isinstance(geom, dict) else None
-    lng, lat = (coords[0], coords[1]) if coords and len(coords) >= 2 else (None, None)
+    if coords and len(coords) >= 2:
+        lng, lat = coords[0], coords[1]
+    else:
+        lat = raw.get("latitude")
+        lng = raw.get("longitude")
     lm_type = raw.get("lm_type") or ""
     status = raw.get("status") or "DESIGNATED"
     lp = raw.get("lp_number") or None
@@ -99,7 +106,7 @@ async def fetch_all_landmarks(client: httpx.AsyncClient) -> list[dict]:
                         "$where": where,
                         "$limit": PAGE_SIZE,
                         "$offset": offset,
-                        "$select": "lp_number,lm_name,lm_type,pluto_addr,desig_addr,boroughid,bin_number,bbl,the_geom,status",
+                        "$select": "lp_number,lm_name,lm_type,pluto_addr,desig_addr,boroughid,bin_number,bbl,location,latitude,longitude,status",
                     },
                     headers={"User-Agent": UA},
                     timeout=30,
