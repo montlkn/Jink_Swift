@@ -272,7 +272,7 @@ struct FeaturedLandmarkView: View {
             loadingNarrative = true
             grokNarrative = await BuildingNarrativeService.fetch(
                 for: building,
-                userId: appState.currentUser?.id.uuidString
+                aesthetic: appState.aestheticProfile
             )
             loadingNarrative = false
         }

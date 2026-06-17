@@ -10,10 +10,19 @@ final class AppState {
     var aestheticProfile: AestheticProfile? = nil
     var loreTaste: LoreTaste? = nil
     // The mood Kit is currently filtering the canon through, if any. Set by
-    // the JinkMoodSheet and cleared via the mood pill next to the orb. Drives
-    // a vector blend in MapView.loadKitCanon and a system-prompt prefix in
-    // GrokService when present.
+    // the JinkMoodSheet and scoped to a SINGLE walk. Drives a vector blend in
+    // MapView.loadKitCanon (map ranking only — it no longer touches lore prose,
+    // which is now a stable cached function of the durable aesthetic profile).
+    // Cleared via `clearMood()` on every walk-exit path and the mood pill.
     var activeMood: JinkMood? = nil
+
+    /// Single, centralised mood reset. A mood is meant to scope one walk; every
+    /// walk-exit path (finish, cancel, abandon) and the manual pill route
+    /// through here so a mood can never silently linger and keep biasing the
+    /// map after the walk that set it is over. No-op when already nil.
+    func clearMood() {
+        if activeMood != nil { activeMood = nil }
+    }
     var passportRefreshTrigger: Int = 0
     var requestedTab: String? = nil  // "scan" | "walk" | nil
     var passportVM = PassportViewModel()

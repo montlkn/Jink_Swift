@@ -2,6 +2,7 @@ import Foundation
 import ARKit
 import SceneKit
 import CoreLocation
+import UIKit
 
 /// One building the overlay can label: footprint geometry + the display
 /// metadata joined from the buildings cache.
@@ -27,14 +28,23 @@ extension OverlayCandidate: Hashable {
 /// Never show confident labels the geometry can't back up.
 enum OverlayTrust: Equatable {
     case confident
+    /// Heading hasn't settled yet (ARKit still converging, or the compass is
+    /// uncalibrated near steel/water). Labels HIDDEN — placing them now is the
+    /// 180°-off-across-the-river failure. Resolves once heading is trustworthy.
+    case calibrating(String)
     /// Labels shown dimmed; hint the user toward the picker.
     case degraded(String)
     /// Labels hidden entirely; picker is the product.
     case fallback(String)
 
+    /// Only `.confident` and `.degraded` ever paint pills. A heading we can't
+    /// trust means every pill's screen position is wrong, so calibrating and
+    /// fallback both suppress labels entirely.
     var showsLabels: Bool {
-        if case .fallback = self { return false }
-        return true
+        switch self {
+        case .confident, .degraded: return true
+        case .calibrating, .fallback: return false
+        }
     }
     var isConfident: Bool { self == .confident }
 }
@@ -72,6 +82,12 @@ final class ARBuildingOverlayController: NSObject {
 
     private var candidates: [OverlayCandidate] = []
     private var candidatesByBin: [String: OverlayCandidate] = [:]
+    /// Every footprint near the user, including ones too anonymous to label
+    /// (no name, no address). They never get a pill but they DO occlude — a
+    /// blank warehouse still hides the building behind it. Without this the
+    /// occlusion test only saw labelable buildings and let far targets show
+    /// through anonymous near ones.
+    private var occluderFootprints: [FootprintBuilding] = []
 
     /// World positions cached per anchor epoch.
     private var cachedWorldPositions: [String: SCNVector3] = [:]
@@ -81,9 +97,12 @@ final class ARBuildingOverlayController: NSObject {
     private var anchorGPS: CLLocation?
     private var shownNodes: [String: SCNNode] = [:]
 
-    // Tuning. Derived from the same field constraints as the backend's old
-    // cone (150m max usable identification range at street level).
-    private let maxLabelDistanceM = 150.0
+    // Tuning. Street-level identification range. 120m covers what you can
+    // actually read down a NYC street/avenue; 150m reached across the East
+    // River and labeled buildings a block behind the user (Transmitter Park
+    // field test). Paired with the first-wall occlusion gate below, not relied
+    // on alone.
+    private let maxLabelDistanceM = 120.0
     private let halfFOVDegrees = 50.0
     /// Bigger AR cards mean fewer fit on screen before they stack.
     private let maxVisibleLabels = 5
@@ -95,8 +114,15 @@ final class ARBuildingOverlayController: NSObject {
     /// wall hidden behind the building's own bulk.
     private let maxFacadeAwayDegrees = 75.0
     private let reAnchorThresholdM = 8.0
+    /// ARKit needs a beat after `run` for `.gravityAndHeading` to settle its
+    /// north. Until tracking has been `.normal` for this long we stay in
+    /// `.calibrating` and show no labels.
+    private let headingSettleSeconds: TimeInterval = 1.5
     private let refreshInterval: TimeInterval = 0.5
     private var lastRefreshTime: TimeInterval = 0
+    /// Timestamp tracking is first continuously `.normal`; nil whenever we're
+    /// not in normal tracking. Drives the settling window.
+    private var trackingNormalSince: TimeInterval? = nil
     /// Delegate frames arrive at 60Hz on ARKit's queue; hop to the main
     /// actor at most 10Hz — heading/trust don't need more, and per-frame
     /// MainActor tasks starve the UI. (Atomic-enough single Double, same
@@ -134,19 +160,29 @@ final class ARBuildingOverlayController: NSObject {
         clearAllNodes()
         anchorGPS = nil
         cachedWorldPositions = [:]
+        trackingNormalSince = nil
         // Clear any compass override we were feeding.
         locationService?.updateARKitHeading(nil)
     }
 
-    /// Camera-with-labels snapshot at the moment of selection — becomes the
-    /// scan photo the user can opt into saving.
+    /// Raw camera frame at the moment of selection — becomes the scan photo
+    /// the user can opt into saving. Reads the ARKit pixel buffer directly
+    /// (not `scnView.snapshot()`) so the label pills never get baked in.
     func snapshot() -> UIImage? {
-        scnView?.snapshot()
+        guard let frame = session.currentFrame else { return nil }
+        let ciImage = CIImage(cvPixelBuffer: frame.capturedImage)
+        let oriented = ciImage.oriented(.right)
+        let context = CIContext(options: [.useSoftwareRenderer: false])
+        guard let cg = context.createCGImage(oriented, from: oriented.extent) else { return nil }
+        return UIImage(cgImage: cg)
     }
 
-    func setCandidates(_ new: [OverlayCandidate]) {
+    /// `occluders` is every footprint near the user (labelable or not); pass
+    /// the full tile set so anonymous buildings still block what's behind them.
+    func setCandidates(_ new: [OverlayCandidate], occluders: [FootprintBuilding] = []) {
         candidates = new
         candidatesByBin = Dictionary(uniqueKeysWithValues: new.map { ($0.bin, $0) })
+        occluderFootprints = occluders
         // Force re-anchor + re-place on next frame.
         anchorGPS = nil
         cachedWorldPositions = [:]
@@ -156,11 +192,28 @@ final class ARBuildingOverlayController: NSObject {
 
     // MARK: - Trust
 
-    private func computeTrust(gps: CLLocation?) -> OverlayTrust {
+    private func computeTrust(gps: CLLocation?, now: TimeInterval) -> OverlayTrust {
         guard worldTrackingNormal else { return .fallback("TRACKING") }
         guard let gps else { return .fallback("NO GPS") }
         guard !candidates.isEmpty else { return .fallback("NO DATA") }
         let acc = gps.horizontalAccuracy
+
+        // Settling: even with normal tracking, ARKit's gravityAndHeading north
+        // needs a beat to converge. Don't paint pills onto a heading that's
+        // still swinging — that's the across-the-river ghost.
+        if let since = trackingNormalSince, now - since < headingSettleSeconds {
+            return .calibrating("ALIGNING")
+        }
+
+        // The independent heading-quality signal. The ARKit↔compass delta below
+        // CANNOT catch the worst case: near steel/water a cold compass is biased
+        // (e.g. 180° off) AND ARKit seeds its north from that same compass, so
+        // the two AGREE on a wrong value. headingAccuracy (when bad) is the only
+        // tell. `needsCompassCalibration` is >15° or invalid (see LocationService
+        // — the LIC courthouse case reported 13° while truly ~50° off).
+        if locationService?.needsCompassCalibration == true {
+            return .calibrating("COMPASS — SWEEP PHONE IN A FIGURE-8")
+        }
 
         var delta: Double? = nil
         if let ar = arHeadingDegrees, let compass = locationService?.smoothedHeading {
@@ -170,9 +223,14 @@ final class ARBuildingOverlayController: NSObject {
         }
 
         if acc > 50 { return .fallback("GPS \(Int(acc))M") }
-        if let d = delta, d > 60 { return .fallback("COMPASS") }
+        // A >60° ARKit↔compass split means one of them is badly wrong and we
+        // can't tell which — hide labels rather than dim them. (Was fallback;
+        // kept hiding, now via calibrating so the copy points at the fix.)
+        if let d = delta, d > 60 { return .calibrating("COMPASS — SWEEP PHONE IN A FIGURE-8") }
         if acc > 35 { return .degraded("GPS \(Int(acc))M") }
-        if let d = delta, d > 30 { return .degraded("COMPASS Δ\(Int(d))°") }
+        // >30° split: previously shown dimmed. A 30°+ heading error throws a
+        // 120m-distant label ~60m sideways — onto the wrong building. Hide.
+        if let d = delta, d > 30 { return .calibrating("COMPASS Δ\(Int(d))° — SWEEP TO RE-ALIGN") }
         return .confident
     }
 
@@ -182,7 +240,7 @@ final class ARBuildingOverlayController: NSObject {
         guard let ls = locationService else { return }
         let gps = ls.smoothedLocation ?? ls.location
 
-        trust = computeTrust(gps: gps)
+        trust = computeTrust(gps: gps, now: frame.timestamp)
         guard trust.showsLabels, let gps else {
             labelRoot?.isHidden = true
             visibleLabelCount = 0
@@ -193,7 +251,14 @@ final class ARBuildingOverlayController: NSObject {
         let cam = frame.camera.transform.columns.3
         let cameraWorld = SIMD3<Float>(cam.x, cam.y, cam.z)
 
-        // Re-anchor epoch: first placement, or GPS corrected by >8m.
+        // Re-anchor epoch: first placement, or GPS corrected by >8m. Heading is
+        // deliberately NOT a re-anchor trigger: world positions come purely from
+        // GPS→ENU mapped onto ARKit's gravityAndHeading axes (see
+        // GeoProjection.worldPosition — no heading term), so re-seeding with the
+        // same GPS reproduces identical positions. A wrong session-start north
+        // rotates the whole world frame and can't be corrected by re-anchoring;
+        // it's handled upstream by the calibrating gate, which withholds labels
+        // until heading is trustworthy and ARKit has refined its north.
         if anchorGPS == nil || anchorGPS!.distance(from: gps) > reAnchorThresholdM {
             anchorGPS = gps
             cachedWorldPositions = [:]
@@ -230,7 +295,28 @@ final class ARBuildingOverlayController: NSObject {
             let bearing: Double
         }
         var inRange: [Placed] = []
+
+        // Occluder set: EVERY footprint near the user, not just labelable
+        // candidates. An anonymous building (no name/address) is dropped from
+        // `candidates` upstream but must still block what's behind it. Falls
+        // back to the labelable set when no occluder tiles were supplied (the
+        // centroid-only path, where rings are empty anyway).
+        let occluderSource = occluderFootprints.isEmpty
+            ? candidates.map(\.footprint)
+            : occluderFootprints
         var occluders: [(bin: String, facadeDistance: Double, rings: [[(Double, Double)]])] = []
+        for fp in occluderSource where !fp.rings.isEmpty {
+            let facadeCoord = GeoProjection.nearestFacade(
+                rings: fp.rings, centroid: fp.centroid, from: gps.coordinate
+            ).coordinate
+            let (fe, fn) = GeoProjection.enuOffset(from: gps.coordinate, to: facadeCoord)
+            let fdist = (fe * fe + fn * fn).squareRoot()
+            guard fdist <= maxLabelDistanceM + 30 else { continue }
+            let rings = fp.rings.map { ring in
+                ring.map { GeoProjection.enuOffset(from: gps.coordinate, to: $0) }
+            }
+            occluders.append((bin: fp.bin, facadeDistance: fdist, rings: rings))
+        }
 
         for c in candidates {
             // Distance/bearing are measured to the facade point so the number
@@ -239,12 +325,6 @@ final class ARBuildingOverlayController: NSObject {
             let target = facade?.coordinate ?? c.footprint.centroid
             let (e, n) = GeoProjection.enuOffset(from: gps.coordinate, to: target)
             let dist = (e * e + n * n).squareRoot()
-            guard dist <= maxLabelDistanceM + 30 else { continue }
-
-            let rings = c.footprint.rings.map { ring in
-                ring.map { GeoProjection.enuOffset(from: gps.coordinate, to: $0) }
-            }
-            occluders.append((bin: c.bin, facadeDistance: dist, rings: rings))
 
             guard dist <= maxLabelDistanceM, dist > 5 else { continue }
             var bearing = atan2(e, n) * 180 / .pi
@@ -420,9 +500,16 @@ extension ARBuildingOverlayController: ARSessionDelegate {
         }()
 
         let timestamp = frame.timestamp
-        Task { @MainActor [headingDeg, normal] in
+        Task { @MainActor [headingDeg, normal, timestamp] in
             self.arHeadingDegrees = headingDeg
             self.worldTrackingNormal = normal
+            // Track the start of a continuous-normal run for the settling gate.
+            // Any drop out of normal resets the clock so we re-settle.
+            if normal {
+                if self.trackingNormalSince == nil { self.trackingNormalSince = timestamp }
+            } else {
+                self.trackingNormalSince = nil
+            }
             // Keep the app-wide compass override alive (LocationService uses
             // it for everything heading-dependent, same as the old scan path).
             self.locationService?.updateARKitHeading(normal ? headingDeg : nil)

@@ -116,6 +116,9 @@ struct MapView: View {
     // In-flight base-layer reload (nearby_buildings) triggered by panning. Held
     // so a slow fetch from a stale viewport can be cancelled before it lands.
     @State private var baseLoadTask: Task<Void, Never>? = nil
+    // In-flight Kit canon RPC. Cancelled before a new fetch so a slow stale
+    // fetch can't land after a fresh one and wipe the picks visible now.
+    @State private var kitCanonTask: Task<Void, Never>? = nil
     @State private var selectedPost: CommunityPost? = nil
     @State private var showBuildings = true
     @State private var showCommunityPosts = false  // off by default — opt-in at block zoom
@@ -408,39 +411,56 @@ struct MapView: View {
         // from the safe-area edge — matching the 44pt utility buttons
         // sitting at .padding(.bottom, 48) + 22pt half-height = 70pt.
         // Tweak by feel.
-        .overlay(alignment: .bottomTrailing) {
-            KitOrbBadge(
+        // Kit + search + results are now consolidated into the draggable
+        // KitSearchSheet (Maps-style) overlaid at the bottom. The floating orb
+        // and the top search bar were removed in favor of it.
+        .overlay(alignment: .bottom) {
+            KitSearchSheet(
+                searchText: $searchText,
+                vm: vm,
                 aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
-                action: {
-                    if appState.aestheticProfile == nil {
-                        showKitNudgeSheet = true
-                    } else {
-                        showJinkMoodSheet = true
+                activeMood: appState.activeMood,
+                photosByBin: photosByBin,
+                onSearch: {
+                    guard !searchText.isEmpty else {
+                        vm.clearSearchState()
+                        liveSearchText = ""
+                        return
+                    }
+                    liveSearchText = searchText
+                    Task {
+                        vm.searchSuggestions = []
+                        await vm.search(query: searchText, center: region.center)
+                        if let first = vm.searchResults.first, let lat = first.latitude, let lng = first.longitude {
+                            recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                                     span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
+                        }
                     }
                 },
-                bubbleText: kitBubbleText,
-                onBubbleTap: kitBubbleBin.flatMap { bin in
-                    // Bubbles can refer to picks loaded from KitCanonService
-                    // that aren't in vm.buildings yet (e.g. low-zoom views
-                    // where only canon picks render). Fall back to the canon
-                    // pools so tapping a bubble always opens the building.
-                    let b = vm.buildings.first(where: { $0.bin == bin })
-                        ?? kitPickBuildings.first(where: { $0.bin == bin })
-                        ?? kitGhostBuildings.first(where: { $0.bin == bin })
-                    return b.map { building in { vm.selectedBuilding = building } }
+                onTextChange: { newValue in
+                    liveSearchText = newValue
+                    if newValue.isEmpty {
+                        vm.clearSearchState()
+                        photosByBin = [:]
+                        return
+                    }
+                    vm.quickSearch(query: newValue)
                 },
-                onBubbleDismiss: {
-                    kitBubbleClearTask?.cancel()
-                    kitBubbleText = nil
-                    kitBubbleBin = nil
+                onFocus: {
+                    Task { await vm.loadHintIndex() }
+                    guard !searchWarmedUp else { return }
+                    searchWarmedUp = true
+                    Task { await SearchQueryInterpreter.warmUp() }
                 },
-                activeMood: appState.activeMood,
-                onClearMood: { appState.activeMood = nil },
-                layerPanelOpen: showLayersPanel
+                onRecenter: { coord in
+                    recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
+                },
+                onKitTap: {
+                    if appState.aestheticProfile == nil { showKitNudgeSheet = true }
+                    else { showJinkMoodSheet = true }
+                },
+                onClearMood: { appState.clearMood() }
             )
-            .padding(.trailing, 8)
-            .padding(.bottom, 30)
-            .zIndex(99)
         }
         // Fires simultaneously with map gestures — dismisses keyboard on any tap or pan
         .simultaneousGesture(TapGesture().onEnded {
@@ -465,9 +485,18 @@ struct MapView: View {
             onSelectCluster: { handleClusterTap($0) },
             onMemoryTap: { openSavedConversation(forBin: $0) },
             loreItems: (vm.showWikipedia && vm.searchResults.isEmpty) ? vm.loreItems : [],
-            loreMapItems: (vm.showLoreEvents && vm.searchResults.isEmpty) ? loreMapItems : [],
-            plaques: (vm.showPlaques && vm.searchResults.isEmpty) ? vm.plaques : [],
-            communityPosts: showCommunityPosts ? communityPosts : [],
+            // During a cross-layer search, matched layers light up regardless of
+            // their toggle, narrowed to the search hits (loreMapItems is already
+            // filtered via vm.filteredLoreEvents; plaques/posts filtered here).
+            loreMapItems: vm.layerSearchActive
+                ? (vm.matchedLoreIds.isEmpty ? [] : loreMapItems)
+                : ((vm.showLoreEvents && vm.searchResults.isEmpty) ? loreMapItems : []),
+            plaques: vm.layerSearchActive
+                ? vm.searchedPlaques
+                : ((vm.showPlaques && vm.searchResults.isEmpty) ? vm.plaques : []),
+            communityPosts: vm.layerSearchActive
+                ? communityPosts.filter { vm.matchedContributionIds.contains($0.id) }
+                : (showCommunityPosts ? communityPosts : []),
             raEvents: (vm.showResidentAdvisor && vm.searchResults.isEmpty) ? vm.raEvents : [],
             droppedPin: droppedPin,
             onSelectLoreItem: { selectedLoreItem = $0 },
@@ -514,7 +543,7 @@ struct MapView: View {
         Task { await loadKitCanon() }
         reloadBaseLayerIfDrifted()
         if vm.showWikipedia || vm.showLoreEvents || vm.showPlaques || vm.showResidentAdvisor {
-            Task { await vm.loadLoreItems(near: endRegion.center) }
+            Task { await vm.loadLoreItems(near: endRegion.center, span: endRegion.span) }
         }
         // First time the user pinches into the tactical register, Kit mentions
         // the archive is here. One-time, locked copy.
@@ -542,6 +571,7 @@ struct MapView: View {
             showWishlist: showWishlist,
             activeEras: vm.activeEras,
             buildingSelected: vm.selectedBuilding == nil,
+            layerSearchKey: vm.layerSearchSignature,
             onSpanChange: { recomputeMapItems(force: false); recomputeLoreMapItems() },
             onBuildingsChange: { recomputeMapItems() },
             onSearchResultsChange: {
@@ -563,7 +593,8 @@ struct MapView: View {
             onUserChange: { Task { await refreshSavedBins(); await refreshWishlist() } },
             onWishlistChange: { recomputeMapItems() },
             onErasChange: { recomputeMapItems() },
-            onSelectionCleared: { Task { await refreshWishlist() } }
+            onSelectionCleared: { Task { await refreshWishlist() } },
+            onLayerSearchChange: { recomputeLoreMapItems() }
         )
     }
 
@@ -628,106 +659,8 @@ struct MapView: View {
 
     @ViewBuilder
     private var topBarView: some View {
-        VStack(spacing: 0) {
-            // Row 1: search bar
-            HStack(spacing: 10) {
-                ExploreSearchBar(searchText: $searchText, onSearch: {
-                    guard !searchText.isEmpty else {
-                        vm.searchResults = []
-                        vm.searchSuggestions = []
-                        liveSearchText = ""
-                        return
-                    }
-                    liveSearchText = searchText
-                    Task {
-                        vm.searchSuggestions = []
-                        await vm.search(query: searchText, center: region.center)
-                        if let first = vm.searchResults.first, let lat = first.latitude, let lng = first.longitude {
-                            recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
-                                     span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
-                        }
-                    }
-                }, onTextChange: { newValue in
-                    liveSearchText = newValue
-                    if newValue.isEmpty {
-                        vm.searchSuggestions = []
-                        vm.searchResults = []
-                        photosByBin = [:]
-                        return
-                    }
-                    // quickSearch is now synchronous client-side — fires immediately
-                    vm.quickSearch(query: newValue)
-                }, onFocus: {
-                    // Load hint index for instant suggestions; warm interpreter in background
-                    Task { await vm.loadHintIndex() }
-                    guard !searchWarmedUp else { return }
-                    searchWarmedUp = true
-                    Task { await SearchQueryInterpreter.warmUp() }
-                })
-            }
-            .padding(.horizontal, 16).padding(.top, 8)
-
-            if liveSearchText.isEmpty {
-                Text("Drop a pin and ask anything")
-                    .font(.appCaption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.horizontal, 20)
-                    .transition(.opacity)
-            }
-
-            // Prediction dropdown
-            if !vm.searchSuggestions.isEmpty && !liveSearchText.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(vm.searchSuggestions.prefix(6)) { building in
-                        Button {
-                            searchText = building.name ?? building.address ?? ""
-                            vm.searchSuggestions = []
-                            if let lat = building.latitude, let lng = building.longitude {
-                                recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
-                                         span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
-                                vm.selectedBuilding = building
-                            }
-                            Task { await vm.search(query: searchText, center: region.center) }
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "building.2")
-                                    .font(.appCaption)
-                                    .foregroundStyle(.secondary)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(building.displayName)
-                                        .font(.appFootnoteBold)
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    if let style = building.style ?? building.primaryAesthetic {
-                                        Text(style)
-                                            .font(.appCaption2)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                Spacer()
-                                Image(systemName: "arrow.up.left")
-                                    .font(.appCaption2)
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                        }
-                        .buttonStyle(.plain)
-
-                        if building.id != vm.searchSuggestions.prefix(6).last?.id {
-                            Divider().padding(.leading, 42)
-                        }
-                    }
-                }
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                .shadow(color: .black.opacity(0.12), radius: 8, y: 4)
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
+        // Search moved into KitSearchSheet (bottom). topBarView now carries only
+        // the map's transient chrome: "search this area" and the GPS banner.
 
         // Search Here button
         if showBuildings && (showSearchHere || vm.isLoading) {
@@ -783,27 +716,18 @@ struct MapView: View {
     @ViewBuilder
     private var bottomAreaView: some View {
         let hasResults = (!vm.searchResults.isEmpty || !vm.poiOnlyItems.isEmpty || !vm.venueHits.isEmpty) && !searchText.isEmpty
-        let hasGrok = !vm.grokLiveText.isEmpty || vm.grokLiveStreaming
 
+        // Result cards + grounded JINK AI now live in KitSearchSheet. Here we
+        // keep only the map's own layer controls (legend + LAYERS panel +
+        // location), at block zoom, when no search is active. Bottom inset
+        // clears the collapsed Kit sheet (~132pt peek).
         VStack(spacing: 8) {
-            if hasResults {
-                ExploreSearchResultsView(buildings: vm.searchResults, vm: vm, photosByBin: photosByBin, onRecenter: { coord in
-                    recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
-                })
-            }
-
-            if hasResults && hasGrok {
-                GrokLivePanel(text: vm.grokLiveText, isStreaming: vm.grokLiveStreaming)
-                    .padding(.horizontal, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
-            // Layer controls only at block zoom (tactical register).
             if !hasResults && isBlockZoom {
                 HStack(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 8) {
                         if showBuildings && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
                             MapLegend(entries: legendEntries)
+                                .frame(width: 220)
                                 .transition(.opacity)
                         }
                         layerControlsToolbar
@@ -813,7 +737,7 @@ struct MapView: View {
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .padding(.bottom, 16)
+        .padding(.bottom, 148)
         .animation(.easeInOut(duration: 0.25), value: isBlockZoom)
     }
 
@@ -821,6 +745,7 @@ struct MapView: View {
         [showBuildings, showCommunityPosts, vm.showWikipedia, vm.showLoreEvents, vm.showPlaques, vm.showResidentAdvisor]
             .filter { $0 }.count
     }
+
 
     @ViewBuilder
     private var layerControlsToolbar: some View {
@@ -848,6 +773,20 @@ struct MapView: View {
                                     .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
                                     .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
                                 }
+                            }
+                            Button {
+                                vm.showForgottenCity.toggle()
+                                recomputeLoreMapItems()
+                                bumpLayerPanelIdleTimer()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("🌑").font(.system(size: 11))
+                                    Text("ghosts").font(.appMicroSemi)
+                                }
+                                .foregroundStyle(vm.showForgottenCity ? .white : .secondary)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(vm.showForgottenCity ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
+                                .overlay(Capsule().stroke(vm.showForgottenCity ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
                             }
                         }
                         .padding(.horizontal, 2).padding(.vertical, 2)
@@ -906,7 +845,7 @@ struct MapView: View {
                     }
                     LayerRow(icon: "globe", label: "wikipedia", on: vm.showWikipedia) {
                         vm.showWikipedia.toggle()
-                        if vm.showWikipedia { Task { await vm.loadLoreItems(near: region.center) } }
+                        if vm.showWikipedia { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
                         else { vm.loreItems = [] }
                         bumpLayerPanelIdleTimer()
                     }
@@ -916,34 +855,19 @@ struct MapView: View {
                     }
                     LayerRow(icon: "flame.fill", label: "lore", on: vm.showLoreEvents) {
                         vm.showLoreEvents.toggle()
-                        if vm.showLoreEvents { Task { await vm.loadLoreItems(near: region.center) } }
-                        else { vm.loreEvents = [] }
-                        bumpLayerPanelIdleTimer()
-                    }
-                    LayerRow(icon: "moon.stars.fill", label: "forgotten city", on: vm.showForgottenCity) {
-                        vm.showForgottenCity.toggle()
-                        // Forgotten City entries live in the same `loreEvents`
-                        // array, gated by the filter. If the user enables it
-                        // while the lore layer is off (or hasn't loaded for
-                        // the current cell), turn the lore layer on so they
-                        // see something — empty toggles feel broken.
-                        if vm.showForgottenCity && (!vm.showLoreEvents || vm.loreEvents.isEmpty) {
-                            vm.showLoreEvents = true
-                            Task { await vm.loadLoreItems(near: region.center) }
-                        } else {
-                            recomputeLoreMapItems()
-                        }
+                        if vm.showLoreEvents { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
+                        else { vm.loreEvents = []; vm.showForgottenCity = false }
                         bumpLayerPanelIdleTimer()
                     }
                     LayerRow(icon: "signpost.right.fill", label: "plaques", on: vm.showPlaques) {
                         vm.showPlaques.toggle()
-                        if vm.showPlaques { Task { await vm.loadLoreItems(near: region.center) } }
+                        if vm.showPlaques { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
                         else { vm.plaques = [] }
                         bumpLayerPanelIdleTimer()
                     }
                     LayerRow(icon: "headphones", label: "music", on: vm.showResidentAdvisor) {
                         vm.showResidentAdvisor.toggle()
-                        if vm.showResidentAdvisor { Task { await vm.loadLoreItems(near: region.center) } }
+                        if vm.showResidentAdvisor { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
                         else { vm.raEvents = [] }
                         bumpLayerPanelIdleTimer()
                     }
@@ -1382,6 +1306,16 @@ struct MapView: View {
     /// Debounced via `kitCanonCenter` + `kitCanonRefreshMeters` so small pans
     /// don't thrash the RPC.
     private func loadKitCanon() async {
+        // Cancel any in-flight canon fetch. Without this, a slow fetch from a
+        // prior viewport can land AFTER a fresh one and overwrite the picks
+        // visible now — same root cause as the community-posts task above.
+        kitCanonTask?.cancel()
+        let task = Task { @MainActor in await self.loadKitCanonInner() }
+        kitCanonTask = task
+        _ = await task.value
+    }
+
+    private func loadKitCanonInner() async {
         let center = region.center
         if let last = kitCanonCenter {
             let dx = (center.latitude - last.latitude) * 111_000  // m per deg lat
@@ -1399,10 +1333,13 @@ struct MapView: View {
         }()
         let radiusMeters = max(800, min(4000, Int(halfDiagMeters)))
 
-        // Blend the user's archetype vector with the active mood vector before
-        // the RPC ranks. No SQL change required — the existing
-        // `in_user_vector` parameter handles the cosine-distance bias and
-        // mood is just a synthetic point in the same archetype basis.
+        // Picks are AESTHETIC-FIRST: the RPC ranks by the user's durable
+        // archetype vector via cosine distance. An active mood is an OPTIONAL,
+        // CLEARABLE bias blended on top (alpha 0.4) — when no mood is set (the
+        // default), ranking is purely the aesthetic profile. Clearing a stuck
+        // mood via `clearMood()` therefore restores pure-aesthetic picks with
+        // no extra logic. No SQL change required — mood is just a synthetic
+        // point in the same archetype basis fed through `in_user_vector`.
         let userVector = MoodInterpreter.blend(
             userVector: appState.aestheticProfile?.normalizedVector,
             mood: appState.activeMood
@@ -1430,11 +1367,56 @@ struct MapView: View {
         // instead of pills. The *buildings* filters below still compare against
         // the raw `result.picks` (same source as result.buildings[].bin).
         func clean(_ s: String) -> String { s.replacingOccurrences(of: ".0", with: "") }
+
+        // MERGE-AND-PRUNE instead of wholesale replace. A fresh canon fetch
+        // at a new viewport should ADD new picks at the leading edge while
+        // existing on-screen picks stay until they leave the prune zone.
+        // Replacing was causing all 60 pills to fade out and back in across
+        // the 800m debounce edge — the visible "all 4 layers flash" bug.
+        let pruneRadius = Double(radiusMeters) * 1.5
+        let pruneRadiusSq = pruneRadius * pruneRadius
+        func withinPruneZone(_ b: Building) -> Bool {
+            guard let lat = b.latitude, let lng = b.longitude else { return false }
+            let dx = (lat - center.latitude) * 111_000
+            let dy = (lng - center.longitude) * 85_000
+            return (dx * dx + dy * dy) < pruneRadiusSq
+        }
+
+        let newPicks = Set(result.picks.map(clean))
+        let newGhosts = Set(result.ghosts.map(clean))
+        let newPickBuildings = result.buildings.filter { result.picks.contains($0.bin) }
+        let newGhostBuildings = result.buildings.filter { result.ghosts.contains($0.bin) }
+
+        // Keep prior buildings that are still inside the prune zone and not
+        // overridden by a fresh result (incoming wins on conflict).
+        let newPickBins = Set(newPickBuildings.map { clean($0.bin) })
+        let newGhostBins = Set(newGhostBuildings.map { clean($0.bin) })
+        let keptPicks = kitPickBuildings.filter {
+            withinPruneZone($0) && !newPickBins.contains(clean($0.bin))
+        }
+        let keptGhosts = kitGhostBuildings.filter {
+            withinPruneZone($0) && !newGhostBins.contains(clean($0.bin))
+        }
+        let mergedPickBuildings = newPickBuildings + keptPicks
+        let mergedGhostBuildings = newGhostBuildings + keptGhosts
+
+        // BIN sets follow the same prune rule via membership in the merged
+        // building arrays — guarantees mapItems' kitRole lookup stays in
+        // sync with what's actually rendered.
+        let mergedPickBinsClean = Set(mergedPickBuildings.map { clean($0.bin) })
+        let mergedGhostBinsClean = Set(mergedGhostBuildings.map { clean($0.bin) })
+        let mergedPicksSet = newPicks.union(kitPicks.filter { bin in
+            mergedPickBinsClean.contains(clean(bin))
+        })
+        let mergedGhostsSet = newGhosts.union(kitGhosts.filter { bin in
+            mergedGhostBinsClean.contains(clean(bin))
+        })
+
         withAnimation(.easeOut(duration: 0.25)) {
-            kitPicks = Set(result.picks.map(clean))
-            kitGhosts = Set(result.ghosts.map(clean))
-            kitPickBuildings = result.buildings.filter { result.picks.contains($0.bin) }
-            kitGhostBuildings = result.buildings.filter { result.ghosts.contains($0.bin) }
+            kitPicks = mergedPicksSet
+            kitGhosts = mergedGhostsSet
+            kitPickBuildings = mergedPickBuildings
+            kitGhostBuildings = mergedGhostBuildings
         }
         // Components live outside the animation — they're metadata, not
         // visual state, and animating a dictionary swap has no effect.
@@ -1452,13 +1434,34 @@ struct MapView: View {
                 mood: mood
             )
             let rerankedGhostsRaw = result.ghosts.union(reranked.demoted)
+            // Same merge-and-prune as the base case: rerank ADDS picks at
+            // the current viewport; existing on-screen picks outside the
+            // rerank's pool stay until they leave the prune zone.
+            let newRPicks = result.buildings.filter { reranked.picks.contains($0.bin) }
+            let newRGhosts = result.buildings.filter {
+                rerankedGhostsRaw.contains($0.bin) && !reranked.picks.contains($0.bin)
+            }
+            let newRPickBins = Set(newRPicks.map { clean($0.bin) })
+            let newRGhostBins = Set(newRGhosts.map { clean($0.bin) })
+            let keptR = kitPickBuildings.filter {
+                withinPruneZone($0) && !newRPickBins.contains(clean($0.bin))
+            }
+            let keptRG = kitGhostBuildings.filter {
+                withinPruneZone($0) && !newRGhostBins.contains(clean($0.bin))
+            }
+            let mergedR = newRPicks + keptR
+            let mergedRG = newRGhosts + keptRG
+            let mergedRBinsClean = Set(mergedR.map { clean($0.bin) })
+            let mergedRGBinsClean = Set(mergedRG.map { clean($0.bin) })
             withAnimation(.easeOut(duration: 0.25)) {
-                kitPicks = Set(reranked.picks.map(clean))
-                kitPickBuildings = result.buildings.filter { reranked.picks.contains($0.bin) }
-                kitGhosts = Set(rerankedGhostsRaw.map(clean))
-                kitGhostBuildings = result.buildings.filter {
-                    rerankedGhostsRaw.contains($0.bin) && !reranked.picks.contains($0.bin)
-                }
+                kitPicks = Set(reranked.picks.map(clean)).union(
+                    kitPicks.filter { mergedRBinsClean.contains(clean($0)) }
+                )
+                kitGhosts = Set(rerankedGhostsRaw.map(clean)).union(
+                    kitGhosts.filter { mergedRGBinsClean.contains(clean($0)) }
+                )
+                kitPickBuildings = mergedR
+                kitGhostBuildings = mergedRG
             }
         }
 
@@ -1587,6 +1590,9 @@ private struct MapReactiveModifier: ViewModifier {
     let showWishlist: Bool
     let activeEras: Set<Era>
     let buildingSelected: Bool
+    /// Signature of the cross-layer search state — changes when a search lights
+    /// up / narrows / clears the matched lore set, so the lore map recomputes.
+    let layerSearchKey: Int
 
     let onSpanChange: () -> Void
     let onBuildingsChange: () -> Void
@@ -1599,6 +1605,7 @@ private struct MapReactiveModifier: ViewModifier {
     let onWishlistChange: () -> Void
     let onErasChange: () -> Void
     let onSelectionCleared: () -> Void
+    let onLayerSearchChange: () -> Void
 
     func body(content: Content) -> some View {
         content
@@ -1613,6 +1620,7 @@ private struct MapReactiveModifier: ViewModifier {
             .onChange(of: showWishlist) { _, _ in onWishlistChange() }
             .onChange(of: activeEras) { _, _ in onErasChange() }
             .onChange(of: buildingSelected) { _, becameNil in if becameNil { onSelectionCleared() } }
+            .onChange(of: layerSearchKey) { _, _ in onLayerSearchChange() }
     }
 }
 
@@ -2238,8 +2246,7 @@ private struct ExploreSheetsModifier: ViewModifier {
             .sheet(item: $vm.selectedBuilding) { b in
                 BuildingDetailSheet(
                     inputBuilding: b,
-                    vm: vm,
-                    kitComponents: kitScoreComponents[b.bin]
+                    vm: vm
                 )
                     .environment(appState)
                     .presentationDetents([.medium, .large])

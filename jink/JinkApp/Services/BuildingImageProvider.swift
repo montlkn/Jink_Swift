@@ -220,6 +220,14 @@ actor BuildingImageProvider {
               let parsed = try? JSONDecoder().decode(FacadeResponse.self, from: data),
               let imgStr = parsed.image_url, let imgUrl = URL(string: imgStr)
         else { print("[JINKDIAG] facade no usable image_url"); return nil }
+        // Belt-and-suspenders: the Worker already filters logo/wordmark og:images,
+        // but reject here too in case of a stale cached Worker response — a wrong
+        // confident logo (e.g. a developer's company branding) is worse than
+        // falling through to Wikipedia/Look Around.
+        if isNonPhotoPageImage(imgStr) {
+            print("[JINKDIAG] facade REJECT non-photo image_url=\(imgStr)")
+            return nil
+        }
         let img = await RemoteImageCache.loadImage(from: imgUrl)
         print("[JINKDIAG] facade image_url=\(imgStr) loadImage=\(img != nil ? "OK" : "FAILED")")
         return img

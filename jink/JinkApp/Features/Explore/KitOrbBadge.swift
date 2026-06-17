@@ -102,28 +102,30 @@ private struct MoodPill: View {
     let onClear: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text("MOOD")
-                .font(.appMonospacedCaption(size: 10, weight: .bold))
-                .foregroundStyle(.secondary)
-            Text(label.lowercased())
-                .font(.appFootnote)
-                .foregroundStyle(.primary)
-            Button(action: onClear) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
+        // Whole pill is the clear target — not just a tiny ×. Tapping anywhere
+        // on it removes the mood, so a stuck mood is always one obvious tap away.
+        Button(action: onClear) {
+            HStack(spacing: 6) {
+                Text("MOOD")
+                    .font(.appMonospacedCaption(size: 10, weight: .bold))
                     .foregroundStyle(.secondary)
-                    .padding(4)
+                Text(label.lowercased())
+                    .font(.appFootnote)
+                    .foregroundStyle(.primary)
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.primary, Color.primary.opacity(0.12))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Clear mood")
+            .padding(.leading, 12)
+            .padding(.trailing, 8)
+            .padding(.vertical, 7)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Color.primary.opacity(0.18), lineWidth: 1))
+            .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 4)
-        .padding(.vertical, 5)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12), lineWidth: 1))
-        .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Clear \(label) mood")
+        .accessibilityHint("Removes the active mood filter")
     }
 }
 

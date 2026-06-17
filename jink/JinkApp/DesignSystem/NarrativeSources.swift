@@ -235,16 +235,18 @@ struct SourcesDisclosure: View {
         return out
     }
 
+    // Sources to show: if probing is done use live results, otherwise show
+    // the raw parsed sources immediately so the section is never invisible.
+    private var displaySources: [(label: String, url: URL)] {
+        if probed { return liveSources }
+        var out = sources
+        if let f = facadeSource, !out.contains(where: { $0.url == f.url }) { out.append(f) }
+        return out
+    }
+
     var body: some View {
         Group {
-            if !probed {
-                // Hidden during probe so dead links never flash in.
-                EmptyView()
-            } else if !liveSources.isEmpty {
-                // Citations are part of the writeup — shown expanded, styled to
-                // the Dossier register (monospaced eyebrow over a hairline, the
-                // links listed beneath). No tap-to-reveal: the whole point is
-                // that the reader sees Kit's receipts.
+            if !displaySources.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Rectangle().fill(Color.primary.opacity(0.85)).frame(height: 1)
                     Text("SOURCES")
@@ -252,7 +254,7 @@ struct SourcesDisclosure: View {
                         .tracking(2)
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 5) {
-                        ForEach(liveSources, id: \.url) { src in
+                        ForEach(displaySources, id: \.url) { src in
                             Link(destination: src.url) {
                                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                                     Text("↗")

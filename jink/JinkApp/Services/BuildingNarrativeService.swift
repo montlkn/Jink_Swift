@@ -16,33 +16,26 @@ enum BuildingNarrativeService {
     /// generated fresh and cached. Returns nil only if generation fails AND no
     /// cache row exists. Callers must NOT fall back to `building.description` —
     /// the stale `storytelling` column is no longer ground truth.
+    ///
+    /// The narrative is a STABLE, cacheable function of the building plus the
+    /// user's durable aesthetic profile. It deliberately does NOT take the
+    /// transient `activeMood` or live conversation memory: those skip the cache
+    /// and re-generate non-deterministically on every open, which made the same
+    /// building read differently across surfaces (scan vs map popup) and on
+    /// re-open. Mood remains a map-ranking signal only; conversation memory
+    /// lives on the Kit chat surface (`AskMoreSheet`), not the static lore.
     static func fetch(
         for building: Building,
         perception: GrokContext.PerceptionAttributes? = nil,
-        mood: JinkMood? = nil,
-        userId: String? = nil
+        aesthetic: AestheticProfile? = nil
     ) async -> String? {
         let bin = building.bin
 
-        // Phase 4.3 — orb memory. When we know who the user is, look up the
-        // most recent saved conversation about this building so the narrative
-        // can reference it. Skipping the cache is required when memory is
-        // present: a cached prose paragraph has no memory in it, and we want
-        // Kit's voice to acknowledge the prior thread.
-        let memoryMessage: String? = await {
-            guard let userId else { return nil }
-            return await GrokContext.priorConversations(forBin: bin, userId: userId)
-        }()
-
         // In-memory hit — instant, no network.
-        if mood == nil && memoryMessage == nil, let inMem = memoryCache[bin] {
+        if let inMem = memoryCache[bin] {
             return inMem
         }
 
-        // Always check the DB cache. Even when mood or memory is active we
-        // want the baseline cached so re-taps are instant. Mood/memory-tinted
-        // prose is generated on top of (or instead of) the cached baseline but
-        // never evicts it.
         struct NarrativeRow: Decodable { let narrative: String }
         let cachedBaselineRows: [NarrativeRow]? = try? await SupabaseService.shared.client
             .from("grok_narratives")
@@ -53,22 +46,18 @@ enum BuildingNarrativeService {
             .value
         let cachedBaseline: String? = cachedBaselineRows?.first?.narrative
 
-        // Populate in-memory cache from DB hit.
+        // Serve the DB cache immediately — it is the single source of truth.
         if let cached = cachedBaseline {
             memoryCache[bin] = cached
-        }
-
-        // Serve DB cache immediately when nothing overrides it.
-        if mood == nil && memoryMessage == nil, let cached = cachedBaseline {
             print("[JINKDIAG] narrative bin=\(bin) SOURCE=db-cache hasSOURCES=\(cached.range(of: "SOURCES:", options: .caseInsensitive) != nil) preview=\(cached.prefix(160))")
             return cached
         }
 
         guard let raw = await GrokService.generateBuildingNarrative(
-            for: building, perception: perception, mood: mood, memoryMessage: memoryMessage
+            for: building, perception: perception, aesthetic: aesthetic
         ) else {
-            // Generation failed — fall back to cached baseline if we have one.
-            return cachedBaseline
+            // Generation failed and no cache exists.
+            return nil
         }
 
         // Keep markdown intact — `narrativeAttributed` parses inline **bold** /
@@ -77,51 +66,29 @@ enum BuildingNarrativeService {
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
 
         print("[JINKDIAG] narrative bin=\(bin) SOURCE=fresh-grok hasSOURCES=\(cleaned.range(of: "SOURCES:", options: .caseInsensitive) != nil) preview=\(cleaned.prefix(220))")
-        guard isUsable(cleaned) else { return cachedBaseline }
+        guard isUsable(cleaned) else { return nil }
 
-        // Always persist the baseline on first generation (mood == nil &&
-        // memoryMessage == nil). Mood/memory-tinted prose is returned to the
-        // caller but not cached — the baseline survives intact for future taps.
-        if mood == nil && memoryMessage == nil {
-            struct NarrativeInsert: Encodable {
-                let bin: String
-                let narrative: String
-            }
-            do {
-                _ = try await SupabaseService.shared.client
-                    .from("grok_narratives")
-                    .upsert(NarrativeInsert(bin: bin, narrative: cleaned))
-                    .execute()
-                memoryCache[bin] = cleaned
-            } catch {
-                print("[BuildingNarrativeService] upsert failed bin=\(bin): \(error)")
-            }
-
-            // Phase 3.3.y — DB fact enrichment. Parse the FACTS: tail and
-            // backfill nulls on the buildings row. Only run on baseline
-            // (mood == nil) so mood-tinted prose doesn't risk laundering a
-            // hallucinated detail into the canonical row. Fire-and-forget;
-            // the RPC is idempotent and COALESCE-protected.
-            let parts = NarrativeParser.split(cleaned)
-            await enrichBuildingFactsIfNeeded(building: building, facts: parts.facts)
-        } else if cachedBaseline == nil {
-            // No baseline cached yet and we're in mood/memory mode — write the
-            // cleaned text as the baseline so the next mood-free tap is instant.
-            // The mood/memory tint is still returned to the caller this session.
-            struct NarrativeInsert: Encodable {
-                let bin: String
-                let narrative: String
-            }
-            do {
-                _ = try await SupabaseService.shared.client
-                    .from("grok_narratives")
-                    .upsert(NarrativeInsert(bin: bin, narrative: cleaned))
-                    .execute()
-                memoryCache[bin] = cleaned
-            } catch {
-                print("[BuildingNarrativeService] upsert (mood-mode baseline) failed bin=\(bin): \(error)")
-            }
+        // Persist as the canonical narrative — there was no cached baseline, so
+        // this becomes the single source of truth served to every surface.
+        struct NarrativeInsert: Encodable {
+            let bin: String
+            let narrative: String
         }
+        do {
+            _ = try await SupabaseService.shared.client
+                .from("grok_narratives")
+                .upsert(NarrativeInsert(bin: bin, narrative: cleaned))
+                .execute()
+            memoryCache[bin] = cleaned
+        } catch {
+            print("[BuildingNarrativeService] upsert failed bin=\(bin): \(error)")
+        }
+
+        // Phase 3.3.y — DB fact enrichment. Parse the FACTS: tail and backfill
+        // nulls on the buildings row. Fire-and-forget; the RPC is idempotent
+        // and COALESCE-protected.
+        let parts = NarrativeParser.split(cleaned)
+        await enrichBuildingFactsIfNeeded(building: building, facts: parts.facts)
 
         return cleaned
     }

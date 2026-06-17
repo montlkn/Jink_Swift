@@ -137,6 +137,13 @@ struct StampCard: View {
 struct LockedStampCard: View {
     let stamp: StampWithDefinition
 
+    private var progressFraction: Double {
+        guard let p = stamp.progress, let g = stamp.goal, g > 0 else { return 0 }
+        return Double(p) / Double(g)
+    }
+
+    private var hasProgress: Bool { stamp.progress != nil && stamp.goal != nil }
+
     var body: some View {
         ZStack {
             // Ghost parchment background clipped to stamp shape
@@ -148,9 +155,9 @@ struct LockedStampCard: View {
                 .stroke(Color(red: 0.55, green: 0.45, blue: 0.35).opacity(0.25),
                         style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 .frame(width: 56, height: 56)
-                .offset(y: -8)
+                .offset(y: hasProgress ? -14 : -8)
 
-            VStack(spacing: 5) {
+            VStack(spacing: 4) {
                 Spacer()
                 Image(systemName: "lock.fill")
                     .font(.appBodySM)
@@ -161,7 +168,33 @@ struct LockedStampCard: View {
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .padding(.horizontal, 8)
-                Spacer().frame(height: 6)
+
+                if hasProgress {
+                    Text("\(stamp.progress!) / \(stamp.goal!)")
+                        .font(.appMonospacedCaption(size: 9, weight: .bold))
+                        .foregroundStyle(Color(red: 0.45, green: 0.35, blue: 0.28).opacity(0.6))
+                        .padding(.top, 1)
+                }
+                Spacer().frame(height: hasProgress ? 2 : 6)
+            }
+
+            // Progress bar pinned to bottom inside perforated shape
+            if hasProgress {
+                VStack {
+                    Spacer()
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Color(red: 0.55, green: 0.45, blue: 0.35).opacity(0.15)
+                            Color(red: 0.55, green: 0.38, blue: 0.25).opacity(0.45)
+                                .frame(width: geo.size.width * progressFraction)
+                        }
+                        .frame(height: 2)
+                        .clipShape(Capsule())
+                    }
+                    .frame(height: 2)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
+                }
             }
         }
         .clipShape(PerforatedStampShape(perforationRadius: 4.0))

@@ -316,7 +316,7 @@ async function handleWikipedia(url: URL): Promise<Response> {
     generator: "geosearch",
     ggscoord: `${lat}|${lng}`,
     ggsradius: String(radius),
-    ggslimit: "30",
+    ggslimit: "500",
     prop: "pageimages|extracts|coordinates|info",
     pithumbsize: "300",
     exintro: "true",

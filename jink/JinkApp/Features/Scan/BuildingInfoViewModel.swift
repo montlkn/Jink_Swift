@@ -16,6 +16,19 @@ final class BuildingInfoViewModel {
     var carouselPage: Int = 0
     var grokNarrative: String? = nil
     var isGeneratingNarrative = false
+    /// Most recent saved Kit conversation about this building, if any. Rendered
+    /// as the distinct "YOUR PASSAGE" card (PriorFragmentCard) — the memory
+    /// layer is additive and separate from the stable cached lore prose.
+    var priorConversation: SavedConversation? = nil
+
+    /// Fetch the most recent saved conversation for this building so the scan
+    /// view can surface the same memory card the map popup shows.
+    func fetchPriorConversation(userId: String) async {
+        guard let bin = building?.bin, !bin.isEmpty else { return }
+        priorConversation = await SavedConversationBinsService.fetchMostRecent(
+            forBin: bin, userId: userId
+        )
+    }
 
     func fetchUserPhotoUrl(userId: String, bin: String) async {
         struct ScanRow: Decodable {
@@ -87,11 +100,13 @@ final class BuildingInfoViewModel {
         }
     }
 
-    func fetchGrokNarrative(userId: String? = nil) async {
+    func fetchGrokNarrative(aesthetic: AestheticProfile? = nil) async {
         guard let building else { return }
         isGeneratingNarrative = true
         defer { isGeneratingNarrative = false }
-        grokNarrative = await BuildingNarrativeService.fetch(for: building, userId: userId)
+        grokNarrative = await BuildingNarrativeService.fetch(
+            for: building, aesthetic: aesthetic
+        )
     }
 
     private func fetchContributedMaterials() async {

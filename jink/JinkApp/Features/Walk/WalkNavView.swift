@@ -140,7 +140,14 @@ struct WalkNavView: View {
             Text(vm.errorMessage ?? "")
         })
         .onAppear { locationService.startUpdating() }
-        .onDisappear { locationService.startLowPowerUpdating() }
+        .onDisappear {
+            locationService.startLowPowerUpdating()
+            // The nav view leaving the screen means the walk is over by ANY
+            // path — finished, paused, or abandoned. Clear the mood here so it
+            // can never linger past the walk it was scoped to. (completeWalk()
+            // also clears, but a paused/abandoned walk never reaches it.)
+            appState.clearMood()
+        }
     }
 
     private func refreshAppState() {
@@ -172,7 +179,7 @@ struct WalkNavView: View {
     private func completeWalk() async {
         guard let userId = appState.currentUser?.id.uuidString else { return }
         await vm.completeWalk(userId: userId, appState: appState)
-        appState.activeMood = nil
+        appState.clearMood()
     }
 
     // MARK: - XP Map Section

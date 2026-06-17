@@ -8,6 +8,10 @@ import Auth
 /// fully on-device (footprint tiles + GPS + ARKit heading) — no backend on
 /// the critical path.
 struct ARScanOverlayView: View {
+    /// Hide the close button when hosted as a tab (nothing to dismiss to);
+    /// shown when presented modally (the walk/verify covers).
+    var showDismissButton: Bool = true
+
     @Environment(LocationService.self) private var locationService
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -18,6 +22,12 @@ struct ARScanOverlayView: View {
     @State private var capturedPhoto: UIImage? = nil
     @State private var currentScanId: String? = nil
     @State private var showPicker = false
+    /// Community mode — OFF by default keeps the surface clean (pure labeling).
+    /// ON turns a capture into a community "find" pinned to the map, exactly as
+    /// the shutter flow's lightbulb did before the AR merge.
+    @State private var communityMode = false
+    @State private var communityPhoto: UIImage? = nil
+    @State private var showCommunityPost = false
 
     var body: some View {
         NavigationStack {
@@ -30,6 +40,7 @@ struct ARScanOverlayView: View {
                     if showDebugHUD { debugHUD }
                     Spacer()
                     trustBanner
+                    if communityMode { communityAffordance }
                     pickerAffordance
                 }
             }
@@ -66,6 +77,18 @@ struct ARScanOverlayView: View {
                     confirmedBin: candidate.bin
                 )
             }
+            .sheet(isPresented: $showCommunityPost) {
+                if let image = communityPhoto,
+                   let loc = locationService.smoothedLocation ?? locationService.location {
+                    CommunityPostSheet(
+                        image: image,
+                        latitude: loc.coordinate.latitude,
+                        longitude: loc.coordinate.longitude
+                    )
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                }
+            }
         }
         .onAppear {
             locationService.startUpdating()
@@ -74,7 +97,7 @@ struct ARScanOverlayView: View {
             controller.start()
             Task {
                 await vm.loadCandidates(locationService: locationService)
-                controller.setCandidates(vm.candidates)
+                controller.setCandidates(vm.candidates, occluders: vm.occluderFootprints)
             }
         }
         .onDisappear {
@@ -113,14 +136,30 @@ struct ARScanOverlayView: View {
 
     private var topBar: some View {
         HStack {
-            Button(action: { dismiss() }) {
-                Image(systemName: "xmark")
-                    .font(.appCaption)
-                    .foregroundStyle(.white)
-                    .padding(10)
-                    .background(.black.opacity(0.5), in: Circle())
+            if showDismissButton {
+                Button(action: { dismiss() }) {
+                    Image(systemName: "xmark")
+                        .font(.appCaption)
+                        .foregroundStyle(.white)
+                        .padding(10)
+                        .background(.black.opacity(0.5), in: Circle())
+                }
             }
             Spacer()
+            Button(action: {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                    communityMode.toggle()
+                }
+            }) {
+                Image(systemName: communityMode ? "lightbulb.fill" : "lightbulb")
+                    .font(.appCaption)
+                    .foregroundStyle(communityMode ? AppColors.accent : .white.opacity(0.6))
+                    .padding(10)
+                    .background(communityMode ? AppColors.accent.opacity(0.2) : .black.opacity(0.5), in: Circle())
+                    .overlay(Circle().stroke(communityMode ? AppColors.accent.opacity(0.6) : .white.opacity(0.0), lineWidth: 1))
+            }
+            .accessibilityLabel(communityMode ? "Exit community mode" : "Community mode")
+            .accessibilityHint("Toggle between labeling buildings and posting community finds")
             Button(action: { showDebugHUD.toggle() }) {
                 Text("DBG")
                     .font(.appCaption)
@@ -156,6 +195,7 @@ struct ARScanOverlayView: View {
     private var trustLabel: String {
         switch controller.trust {
         case .confident: return "confident"
+        case .calibrating(let r): return "calibrating(\(r))"
         case .degraded(let r): return "degraded(\(r))"
         case .fallback(let r): return "fallback(\(r))"
         }
@@ -166,6 +206,27 @@ struct ARScanOverlayView: View {
         switch controller.trust {
         case .confident:
             EmptyView()
+        case .calibrating(let reason):
+            // Labels are withheld while heading settles — tell the user what's
+            // happening and how to speed it up, plus the map escape hatch.
+            VStack(spacing: 10) {
+                Text("// CALIBRATING — \(reason)")
+                    .font(.appCaption)
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(10)
+                    .background(.black.opacity(0.7), in: Capsule())
+                Button(action: { showPicker = true }) {
+                    Text("PICK FROM MAP")
+                        .font(.appSubheadlineSemi)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 12)
+                        .background(AppColors.accent, in: Capsule())
+                }
+                .disabled(vm.candidates.isEmpty)
+            }
+            .padding(.bottom, 16)
         case .degraded:
             Text("// ALIGNMENT UNCERTAIN — LABELS APPROXIMATE")
                 .font(.appCaption)
@@ -194,6 +255,23 @@ struct ARScanOverlayView: View {
         }
     }
 
+    /// Shown only in community mode. Captures the current frame and opens the
+    /// post-compose sheet, pinning the find to the user's current location.
+    private var communityAffordance: some View {
+        Button(action: {
+            communityPhoto = controller.snapshot()
+            if communityPhoto != nil { showCommunityPost = true }
+        }) {
+            Label("POST A FIND TO THE MAP", systemImage: "lightbulb.fill")
+                .font(.appSubheadlineSemi)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 12)
+                .background(AppColors.accent, in: Capsule())
+        }
+        .padding(.bottom, 12)
+    }
+
     /// Always-available escape hatch — even with confident labels, the
     /// building you want may be occluded or unnamed.
     @ViewBuilder
@@ -219,6 +297,9 @@ struct ARScanOverlayView: View {
 @Observable
 final class ScanOverlayViewModel {
     private(set) var candidates: [OverlayCandidate] = []
+    /// Every footprint tile near the user, before the labelable filter. Used
+    /// as the occluder set so anonymous buildings still block what's behind.
+    private(set) var occluderFootprints: [FootprintBuilding] = []
     private(set) var isLoading = false
 
     /// Footprint tiles (geometry) joined with the buildings grid cache
@@ -254,6 +335,10 @@ final class ScanOverlayViewModel {
             }
             print("[AROverlay] tiles empty — centroid fallback with \(tiles.count) cached buildings")
         }
+
+        // Keep the full tile set (with rings) for occlusion; candidates below
+        // is the labelable subset only.
+        occluderFootprints = tiles.filter { !$0.rings.isEmpty }
 
         candidates = tiles.compactMap { fp in
             let cached = GPSGridCacheService.shared.findByBIN(fp.bin)

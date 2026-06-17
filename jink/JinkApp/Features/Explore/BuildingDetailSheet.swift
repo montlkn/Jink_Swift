@@ -1,5 +1,6 @@
 import SwiftUI
 import Supabase
+import CoreLocation
 
 // MARK: - Building Detail Sheet
 //
@@ -19,9 +20,9 @@ struct BuildingDetailSheet: View {
     /// hydrate the full row by BIN on appear (see `hydrated` / `building`).
     let inputBuilding: Building
     let vm: ExploreViewModel
-    var kitComponents: KitCanonService.ScoreComponents? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
+    @Environment(LocationService.self) private var locationService
 
     /// Full building row fetched by BIN once the sheet opens. Until it lands we
     /// fall back to whatever the caller passed. This is the single fix for
@@ -43,9 +44,33 @@ struct BuildingDetailSheet: View {
     @State private var showPriorConversation = false
     @State private var showAllMeta = false
     @State private var loreExpanded = true
+    @State private var showVerifyScan = false
 
     private var score: Double { vm.matchScore(for: building) }
     private var accentColor: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
+
+    /// Distance from the user to this building, in metres. Nil if either
+    /// location is unavailable.
+    private var distanceToBuildingM: Double? {
+        guard let lat = building.latitude, let lng = building.longitude,
+              let userLoc = locationService.smoothedLocation ?? locationService.location else { return nil }
+        let buildingCoord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+        return userLoc.coordinate.distance(to: buildingCoord)
+    }
+
+    /// Same proximity gate WalkNavView uses for its AR verify prompt.
+    private let verifyProximityThresholdM: Double = 150
+
+    private var canVerify: Bool {
+        guard let dist = distanceToBuildingM else { return false }
+        return dist <= verifyProximityThresholdM
+    }
+
+    private var verifyDistanceLabel: String {
+        guard let dist = distanceToBuildingM else { return "VERIFY" }
+        if dist >= 1000 { return String(format: "%.1fKM AWAY", dist / 1000) }
+        return "\(Int(dist))M AWAY"
+    }
 
     private var displayName: String {
         guard let name = building.name, !name.isEmpty, name != "0" else {
@@ -216,12 +241,6 @@ struct BuildingDetailSheet: View {
                         metadataLedger
                     }
 
-                    // ── Kit's read ───────────────────────────────────────
-                    if let line = kitComponents?.kitReadLine(for: building) {
-                        sectionRule
-                        kitReadView(line: line)
-                    }
-
                     // ── Prior passage ────────────────────────────────────
                     if let convo = priorConversation {
                         sectionRule
@@ -281,8 +300,7 @@ struct BuildingDetailSheet: View {
             loadingNarrative = true
             grokNarrative = await BuildingNarrativeService.fetch(
                 for: building,
-                mood: appState.activeMood,
-                userId: appState.currentUser?.id.uuidString
+                aesthetic: appState.aestheticProfile
             )
             loadingNarrative = false
             let hasRealName = building.name.map { !$0.isEmpty && $0 != "0" && $0 != "Building" } ?? false
@@ -298,6 +316,21 @@ struct BuildingDetailSheet: View {
                     SavedConversationDetailView(conversation: convo)
                 }
             }
+        }
+        .fullScreenCover(isPresented: $showVerifyScan) {
+            ScanView(showDismissButton: true, onVerified: { match in
+                Task {
+                    guard let userId = appState.currentUser?.id.uuidString else { return }
+                    await ProgressService.shared.processScan(userId: userId, match: match)
+                    await MainActor.run {
+                        appState.passportRefreshTrigger += 1
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        showVerifyScan = false
+                    }
+                }
+            })
+            .environment(appState)
+            .environment(locationService)
         }
     }
 
@@ -356,25 +389,6 @@ struct BuildingDetailSheet: View {
         }
     }
 
-    // MARK: - Kit's read (letterpress quote framing)
-
-    @ViewBuilder
-    private func kitReadView(line: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            eyebrow("Kit's read")
-            HStack(alignment: .top, spacing: 8) {
-                Rectangle()
-                    .fill(accentColor)
-                    .frame(width: 3)
-                Text("\u{275D}\(line)\u{275E}")
-                    .font(.appCallout.italic())
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     // MARK: - Narrative
 
     private var narrativeSection: some View {
@@ -398,8 +412,8 @@ struct BuildingDetailSheet: View {
                 }
                 .buttonStyle(.plain)
 
+                let parts = NarrativeParser.split(narrative)
                 if loreExpanded {
-                    let parts = NarrativeParser.split(narrative)
                     let paragraphs = narrativeParagraphs(parts.prose)
                     VStack(alignment: .leading, spacing: 14) {
                         ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, para in
@@ -410,13 +424,13 @@ struct BuildingDetailSheet: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    SourcesDisclosure(
-                        sources: parts.sources,
-                        facadeHint: facadeHint(fallbackArchitect: parts.facts["architect"]),
-                        subject: building.displayName,
-                        accent: accentColor
-                    )
                 }
+                SourcesDisclosure(
+                    sources: parts.sources,
+                    facadeHint: facadeHint(fallbackArchitect: parts.facts["architect"]),
+                    subject: building.displayName,
+                    accent: accentColor
+                )
             } else {
                 eyebrow("Lore")
                 Text("Kit doesn't have anything on this one yet.")
@@ -533,6 +547,20 @@ struct BuildingDetailSheet: View {
                         }
                     }
                 }
+
+                if building.latitude != nil, building.longitude != nil {
+                    utilityDivider
+                    utilityButton(
+                        glyph: AnyView(DossierGlyphs.Crosshair()
+                            .stroke(Color.primary, lineWidth: 1.6)
+                            .frame(width: 16, height: 16)),
+                        label: canVerify ? "VERIFY" : verifyDistanceLabel,
+                        active: false,
+                        disabled: !canVerify
+                    ) {
+                        showVerifyScan = true
+                    }
+                }
             }
             .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
 
@@ -571,7 +599,7 @@ struct BuildingDetailSheet: View {
     }
 
     @ViewBuilder
-    private func utilityButton(glyph: AnyView, label: String, active: Bool, action: @escaping () -> Void) -> some View {
+    private func utilityButton(glyph: AnyView, label: String, active: Bool, disabled: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
                 glyph
@@ -587,6 +615,8 @@ struct BuildingDetailSheet: View {
             .background(active ? accentColor.opacity(0.07) : Color.clear)
         }
         .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.4 : 1)
     }
 
     // MARK: - Helpers
@@ -718,6 +748,26 @@ enum DossierGlyphs {
             p.move(to: CGPoint(x: r.maxX - r.width * 0.42, y: r.midY - r.height * 0.22))
             p.addLine(to: CGPoint(x: r.maxX, y: r.midY))
             p.addLine(to: CGPoint(x: r.maxX - r.width * 0.42, y: r.midY + r.height * 0.22))
+            return p
+        }
+    }
+
+    /// "Verify" — a crosshair, echoing the AR scan reticle.
+    struct Crosshair: Shape {
+        func path(in r: CGRect) -> Path {
+            var p = Path()
+            let cx = r.midX, cy = r.midY
+            let radius = min(r.width, r.height) / 2
+            p.addEllipse(in: CGRect(x: cx - radius, y: cy - radius, width: radius * 2, height: radius * 2))
+            let tick = radius * 0.45
+            p.move(to: CGPoint(x: cx, y: r.minY))
+            p.addLine(to: CGPoint(x: cx, y: r.minY + tick))
+            p.move(to: CGPoint(x: cx, y: r.maxY - tick))
+            p.addLine(to: CGPoint(x: cx, y: r.maxY))
+            p.move(to: CGPoint(x: r.minX, y: cy))
+            p.addLine(to: CGPoint(x: r.minX + tick, y: cy))
+            p.move(to: CGPoint(x: r.maxX - tick, y: cy))
+            p.addLine(to: CGPoint(x: r.maxX, y: cy))
             return p
         }
     }
@@ -872,7 +922,11 @@ extension String {
 
 // MARK: - Prior Fragment Card (squared archival annotation)
 
-private struct PriorFragmentCard: View {
+/// Shared "YOUR PASSAGE" memory card — the distinct, additive layer that lets
+/// Kit reference a prior saved conversation about a building WITHOUT baking that
+/// memory into the stable, cached lore prose. Used by both the map popup
+/// (`BuildingDetailSheet`) and the post-scan view (`BuildingInfoView`).
+struct PriorFragmentCard: View {
     let conversation: SavedConversation
     let accent: Color
     let onTap: () -> Void

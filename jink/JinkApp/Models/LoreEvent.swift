@@ -37,7 +37,7 @@ struct LoreEvent: Identifiable, Decodable, Sendable {
     }
 
     enum Category: String, Decodable, Sendable, CaseIterable {
-        case crime, popcult, history, weird, disaster, supernatural, industrial
+        case crime, popcult, history, weird, disaster, supernatural, industrial, skybridge
 
         var label: String {
             switch self {
@@ -48,6 +48,7 @@ struct LoreEvent: Identifiable, Decodable, Sendable {
             case .disaster: return "Disaster"
             case .supernatural: return "Supernatural"
             case .industrial: return "Industrial"
+            case .skybridge: return "Skybridge"
             }
         }
 
@@ -60,6 +61,7 @@ struct LoreEvent: Identifiable, Decodable, Sendable {
             case .disaster: return "💥"
             case .supernatural: return "👻"
             case .industrial: return "⚙️"
+            case .skybridge: return "🌉"
             }
         }
     }

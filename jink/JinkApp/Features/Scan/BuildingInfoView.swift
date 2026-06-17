@@ -30,6 +30,7 @@ struct BuildingInfoView: View {
     @State private var shareImage: UIImage? = nil
     @State private var showShare = false
     @State private var showAskMore = false
+    @State private var showPriorConversation = false
     @State private var loreExpanded = true
     @State private var showPhotoBanner = false
     @State private var photoBannerDismissed = false
@@ -42,6 +43,8 @@ struct BuildingInfoView: View {
     @State private var lastForegroundTime: Date? = nil
     @Environment(\.scenePhase) private var scenePhase
     @State private var processScanTask: Task<Void, Never>? = nil
+    @State private var newlyAwardedStampSlugs: [String] = []
+    @State private var showStampToast = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -73,6 +76,27 @@ struct BuildingInfoView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 .animation(.easeInOut(duration: 0.3), value: showPhotoBanner)
+            }
+
+            // Stamp unlock toast — slides up when stamps are awarded post-scan
+            if showStampToast && !newlyAwardedStampSlugs.isEmpty {
+                VStack {
+                    Spacer()
+                    StampUnlockToast(
+                        slugs: newlyAwardedStampSlugs,
+                        onTap: {
+                            withAnimation { showStampToast = false }
+                            appState.requestedTab = "passport"
+                        },
+                        onDismiss: {
+                            withAnimation { showStampToast = false }
+                        }
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showStampToast)
+                // Sit above the photo banner when both are present
+                .zIndex(10)
             }
         }
         .navigationBarHidden(true)
@@ -140,6 +164,17 @@ struct BuildingInfoView: View {
             FilteredBuildingsView(filter: filter)
         }
         .task {
+            // Independent of the load/narrative chain below so it isn't
+            // delayed by a slow (uncached) Grok call eating into its own
+            // auto-dismiss window.
+            if fromScan, scanId != nil {
+                withAnimation { showPhotoBanner = true }
+                // Auto-dismiss after 20s — defaults to Keep Private
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                withAnimation { photoBannerDismissed = true }
+            }
+        }
+        .task {
             if let match = scanMatch { vm.loadFromMatch(match) }
             let lat = latitude ?? preloadedBuilding?.latitude
             let lng = longitude ?? preloadedBuilding?.longitude
@@ -156,14 +191,8 @@ struct BuildingInfoView: View {
                 }
             }()
             _ = await (loadTask, photoTask)
-            await vm.fetchGrokNarrative(userId: userId)
-            // Show photo banner if this is a scan with a backend scanId
-            if fromScan, scanId != nil {
-                withAnimation { showPhotoBanner = true }
-                // Auto-dismiss after 12s — defaults to Keep Private
-                try? await Task.sleep(nanoseconds: 12_000_000_000)
-                withAnimation { photoBannerDismissed = true }
-            }
+            if let uid = userId { await vm.fetchPriorConversation(userId: uid) }
+            await vm.fetchGrokNarrative(aesthetic: appState.aestheticProfile)
         }
         .onAppear {
             viewStartTime = Date()
@@ -173,10 +202,16 @@ struct BuildingInfoView: View {
                 processScanTask = Task {
                     try? await Task.sleep(nanoseconds: 3_000_000_000)
                     guard !Task.isCancelled else { return }
-                    await ProgressService.shared.processScan(userId: userId, match: match)
+                    let awarded = await ProgressService.shared.processScan(userId: userId, match: match)
                     await MainActor.run {
                         appState.passportRefreshTrigger += 1
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        if !awarded.isEmpty {
+                            newlyAwardedStampSlugs = awarded
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                                showStampToast = true
+                            }
+                        }
                     }
                     await appState.refreshAestheticProfile()
                 }
@@ -548,6 +583,16 @@ struct BuildingInfoView: View {
                 }
             }
 
+            // ── Your passage (prior conversation memory) ─────────────
+            if let convo = vm.priorConversation {
+                sectionRule
+                PriorFragmentCard(
+                    conversation: convo,
+                    accent: accentColor,
+                    onTap: { showPriorConversation = true }
+                )
+            }
+
             // ── Lore ─────────────────────────────────────────────────
             sectionRule
             loreSection(building)
@@ -585,6 +630,13 @@ struct BuildingInfoView: View {
             .sheet(isPresented: $showAskMore) {
                 AskMoreSheet(context: .fullBuilding(building: building, perception: scanPerception))
                     .environment(appState)
+            }
+            .sheet(isPresented: $showPriorConversation) {
+                if let convo = vm.priorConversation {
+                    NavigationStack {
+                        SavedConversationDetailView(conversation: convo)
+                    }
+                }
             }
 
             Spacer(minLength: 40)
@@ -685,8 +737,8 @@ struct BuildingInfoView: View {
                 }
                 .redacted(reason: .placeholder)
             } else if let text = displayText {
+                let parts = NarrativeParser.split(text)
                 if loreExpanded {
-                    let parts = NarrativeParser.split(text)
                     VStack(alignment: .leading, spacing: 14) {
                         ForEach(Array(narrativeParagraphs(parts.prose).enumerated()), id: \.offset) { _, para in
                             Text(narrativeAttributed(para))
@@ -696,17 +748,33 @@ struct BuildingInfoView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    SourcesDisclosure(
-                        sources: parts.sources,
-                        subject: building.displayName
-                    )
                 }
+                SourcesDisclosure(
+                    sources: parts.sources,
+                    facadeHint: facadeHint(building: building, fallbackArchitect: parts.facts["architect"]),
+                    subject: building.displayName
+                )
             } else {
                 Text("Kit doesn't have anything on this one yet.")
                     .font(.appBody)
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func facadeHint(building: Building, fallbackArchitect: String? = nil) -> (architect: String, subject: String)? {
+        var architect = (building.architect ?? "").trimmingCharacters(in: .whitespaces)
+        let lower = architect.lowercased()
+        if architect.isEmpty || lower == "unknown" || architect == "0" {
+            architect = (fallbackArchitect ?? "").trimmingCharacters(in: .whitespaces)
+        }
+        guard !architect.isEmpty, architect.lowercased() != "unknown", architect != "0" else { return nil }
+        let subject: String = {
+            if let n = building.name, !n.isEmpty, n != "0" { return n }
+            return building.address ?? ""
+        }()
+        guard !subject.isEmpty else { return nil }
+        return (architect, subject)
     }
 
     /// "LORE" eyebrow with a `[ − ]` / `[ + ]` collapse toggle (dossier idiom).

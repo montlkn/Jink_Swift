@@ -198,8 +198,8 @@ struct WalkStartView: View {
         .animation(.default, value: navigateToNav)
         .onDisappear {
             // Clear mood when the user dismisses without starting a jink.
-            // If a walk is active, WalkNavView.completeWalk() clears it instead.
-            if !vm.isWalkActive { appState.activeMood = nil }
+            // If a walk is active, WalkNavView clears it on its own disappear.
+            if !vm.isWalkActive { appState.clearMood() }
         }
     }
 

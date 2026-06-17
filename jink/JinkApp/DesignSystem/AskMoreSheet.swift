@@ -293,6 +293,7 @@ enum KitSuggestedPrompts {
         case .disaster:     return "Has \(subject) survived any disasters?"
         case .supernatural: return "Any ghost stories or hauntings tied to \(subject)?"
         case .industrial:   return "What's the industrial or structural backstory of \(subject)?"
+        case .skybridge:    return "What's the engineering story behind \(subject)?"
         }
     }
 

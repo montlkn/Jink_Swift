@@ -190,6 +190,24 @@ function parseDuckDuckGoResults(html: string): string[] {
   return out;
 }
 
+/**
+ * Substrings/extensions that mark an og:image as a logo/wordmark/icon rather
+ * than a façade photo. Mirrors the iOS BuildingImageProvider Wikipedia filter
+ * (`nonPhotoPageImageMarkers`) — a firm's homepage og:image is very often its
+ * brand mark, not a project photo, and there's no equivalent filter on this
+ * Worker path today.
+ */
+const NON_PHOTO_IMAGE_MARKERS = [
+  "logo", "icon", "favicon", "seal", "crest", "coat_of_arms",
+  "wordmark", "monogram", "emblem", "symbol", "brandmark", "og-default"
+];
+
+function isNonPhotoImageUrl(src: string): boolean {
+  const lower = src.toLowerCase();
+  if (lower.endsWith(".svg")) return true;
+  return NON_PHOTO_IMAGE_MARKERS.some((m) => lower.includes(m));
+}
+
 /** Extract the best og:image (or twitter:image) URL from a page's HTML. */
 function extractOgImage(html: string, pageUrl: string): string | null {
   const patterns = [
@@ -204,7 +222,11 @@ function extractOgImage(html: string, pageUrl: string): string | null {
     if (m && m[1]) {
       let src = m[1].trim();
       try { src = new URL(src, pageUrl).toString(); } catch { continue; }
-      if (/^https?:\/\//.test(src)) return src;
+      if (!/^https?:\/\//.test(src)) continue;
+      // Reject logos/wordmarks/icons — a wrong confident logo is worse than
+      // falling through to Wikipedia/Look Around.
+      if (isNonPhotoImageUrl(src)) continue;
+      return src;
     }
   }
   return null;
@@ -276,7 +298,7 @@ async function handleFacade(url: URL, _request: Request): Promise<Response> {
     }
     const imageUrl = extractOgImage(pageHtml, pageUrl);
     if (!imageUrl) {
-      return json(404, { error: "no og:image on firm page", bin, page_url: pageUrl }, 21600);
+      return json(404, { error: "no og:image or only logo-like image on firm page", bin, page_url: pageUrl }, 21600);
     }
 
     // Cache positive answers hard (30 days) — firm pages rarely change.

@@ -109,13 +109,16 @@ enum GrokService {
     // MARK: - Building Narratives
 
     /// Generate a building narrative (non-streaming). Returns nil on failure.
-    /// `mood`, when non-nil, prepends Kit's mood-specific framing to the
-    /// system prompt so the prose tone matches the active register.
+    /// `aesthetic`, when non-nil, prepends a light tonal lean toward the
+    /// reader's dominant archetype. This is the user's DURABLE taste signal —
+    /// it evolves slowly, so the resulting narrative stays cacheable. (The
+    /// transient mood and live conversation memory were deliberately removed
+    /// from this path: they re-rolled the prose on every open and made the same
+    /// building read differently across surfaces.)
     static func generateBuildingNarrative(
         for building: Building,
         perception: GrokContext.PerceptionAttributes? = nil,
-        mood: JinkMood? = nil,
-        memoryMessage: String? = nil
+        aesthetic: AestheticProfile? = nil
     ) async -> String? {
         guard !apiKey.isEmpty else { return nil }
         guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return nil }
@@ -125,21 +128,20 @@ enum GrokService {
         )
         let context = GrokContext.buildingContext(building, perception: perception, neighborhood: neighborhood)
 
-        // Mood prefix steers the narrative tone without disrupting the
-        // grounding rules below. The MoodBias.narrativePrompt was authored
-        // for exactly this insertion point.
-        let moodPrefix: String = mood.map { MoodInterpreter.bias(for: $0).narrativePrompt + "\n\n" } ?? ""
+        // Aesthetic prefix gives the narrative a subtle lean toward what the
+        // reader's eye is drawn to, without disrupting the grounding rules
+        // below. Uses the dominant archetype's authored bio as framing.
+        let aestheticPrefix: String = aesthetic?.dominant.map { dom in
+            "The reader's eye leans \(dom.name). \(dom.bio) Without inventing anything, "
+                + "lead with and dwell on the facets of this building such a reader would "
+                + "find most compelling — but never at the expense of the single most "
+                + "surprising documented fact.\n\n"
+        } ?? ""
 
-        var messages: [[String: String]] = [
-            ["role": "system", "content": moodPrefix + narrativeSystemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction],
-            ["role": "system", "content": "Building context:\n\(context)"]
-        ]
-        // Phase 4.3 — orb memory. Optional system message sits after the
-        // structured facts so Grok reads it as commentary, not ground truth.
-        if let mem = memoryMessage {
-            messages.append(["role": "system", "content": mem])
-        }
-        messages.append(["role": "user", "content": """
+        let messages: [[String: String]] = [
+            ["role": "system", "content": aestheticPrefix + narrativeSystemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction],
+            ["role": "system", "content": "Building context:\n\(context)"],
+            ["role": "user", "content": """
             Write a 5 to 8 sentence lore narrative for this building. Web search is REQUIRED, not optional — \
             even when the supplied context is rich, search to surface niche facts the context doesn't carry. \
             If context is sparse (no architect, no style, no description), web search is your primary source: \
@@ -222,7 +224,8 @@ enum GrokService {
 
             Example facts tail:
             FACTS: {"architect":"Philip Johnson and John Burgee","year_built":"1984","mat_prim":"pink granite"}
-            """])
+            """]
+        ]
 
         let body: [String: Any] = [
             "model": "grok-4-1-fast-non-reasoning",

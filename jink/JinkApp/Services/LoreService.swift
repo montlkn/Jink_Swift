@@ -17,10 +17,18 @@ final class LoreService {
 
     // MARK: - Lore Items (Wikipedia)
 
-    func fetchLoreItems(near coord: CLLocationCoordinate2D) async -> [LoreItem] {
-        let key = cacheKey(for: coord)
+    /// Fetches Wikipedia geo-items near a coordinate at a given radius.
+    /// Radius defaults to 600m for backwards-compat; callers that know their
+    /// viewport size pass a derived value so the firehose actually fills the
+    /// visible map. Cache keys include radius so 350m and 2000m queries don't
+    /// collide.
+    func fetchLoreItems(
+        near coord: CLLocationCoordinate2D,
+        radiusMeters: Int = 600
+    ) async -> [LoreItem] {
+        let key = cacheKey(for: coord, radius: radiusMeters)
         if let cached = loreCache[key] { return cached }
-        let items = await fetchWikipedia(near: coord)
+        let items = await fetchWikipedia(near: coord, radiusMeters: radiusMeters)
         loreCache[key] = items
         return items
     }
@@ -186,18 +194,22 @@ final class LoreService {
 
     // MARK: - Private
 
-    private func fetchWikipedia(near coord: CLLocationCoordinate2D) async -> [LoreItem] {
+    private func fetchWikipedia(
+        near coord: CLLocationCoordinate2D,
+        radiusMeters: Int
+    ) async -> [LoreItem] {
         var comps = URLComponents(string: "\(workerBase)")!
         comps.queryItems = [
             URLQueryItem(name: "source", value: "wikipedia"),
             URLQueryItem(name: "lat", value: String(coord.latitude)),
             URLQueryItem(name: "lng", value: String(coord.longitude)),
-            // 350m radius is intentionally small and dense. The wikipedia
-            // layer is the "everything Wikipedia has within a block of you"
-            // experience — undirected, noisy, and indiscriminate. Curated
-            // thematic content lives in the separate `lore` layer backed by
-            // the lore_events table; this layer is the random-firehose vibe.
-            URLQueryItem(name: "radius", value: "350")
+            // Radius is supplied by the caller from the viewport half-diagonal
+            // so the firehose actually fills the visible map at the current
+            // zoom (350m used to be hard-coded — fine at block zoom, empty at
+            // city zoom). The wikipedia layer is the "everything Wikipedia
+            // has near you" experience: undirected, noisy, indiscriminate.
+            // Thematic curated content lives in the separate `lore` layer.
+            URLQueryItem(name: "radius", value: String(radiusMeters))
         ]
         guard let url = comps.url else { return [] }
         let items = await fetchLoreItems(from: url)
@@ -218,10 +230,21 @@ final class LoreService {
         }
     }
 
+    /// Cache key for lore_events / plaques (no radius).
     private func cacheKey(for coord: CLLocationCoordinate2D) -> String {
         let lat = (coord.latitude * 100).rounded() / 100
         let lng = (coord.longitude * 100).rounded() / 100
         return "\(lat),\(lng)"
+    }
+
+    /// Cache key for wiki — includes radius bucket since a 350m fetch is not
+    /// the same content as a 2000m fetch at the same center. Radius is
+    /// bucketed to 250m steps so tiny zoom wiggles still cache-hit.
+    private func cacheKey(for coord: CLLocationCoordinate2D, radius: Int) -> String {
+        let lat = (coord.latitude * 1000).rounded() / 1000  // ~110m cell
+        let lng = (coord.longitude * 1000).rounded() / 1000
+        let bucket = (radius / 250) * 250
+        return "\(lat),\(lng),r\(bucket)"
     }
 
 }

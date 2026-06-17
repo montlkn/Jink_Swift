@@ -16,8 +16,6 @@ struct ScanView: View {
     @State private var profileLoaded = false
     @State private var useUltraWide = false
     @State private var communityMode = false
-    /// Phase 0 spike: AR label registration field test (see AROverlay/ARLabelSpikeView).
-    @State private var showARSpike = false
     @State private var showCommunityPost = false
     @State private var cameraPermission: AVAuthorizationStatus = .notDetermined
     @State private var vmConfigured = false
@@ -151,22 +149,6 @@ struct ScanView: View {
                                     .background(.black.opacity(0.5), in: Circle())
                             }
                             .accessibilityLabel(useUltraWide ? "Switch to standard lens" : "Switch to ultra-wide lens")
-
-                            // Phase 0 spike entry — AR label registration test.
-                            // Release the camera BEFORE presenting: only one
-                            // live ARSession may exist or both freeze.
-                            Button(action: {
-                                arController.isSuspended = true
-                                arController.stop()
-                                showARSpike = true
-                            }) {
-                                Text("AR//")
-                                    .font(.appCaption)
-                                    .foregroundStyle(AppColors.accent)
-                                    .frame(width: 44, height: 44)
-                                    .background(.black.opacity(0.5), in: Circle())
-                            }
-                            .accessibilityLabel("Open AR label spike")
                         }
 
                         // Scan button — ArchetypeOrb if profile loaded, else fallback camera circle
@@ -321,12 +303,6 @@ struct ScanView: View {
                     location: locationService.location,
                     buildingBin: vm.scanResult?.topMatch?.bin ?? ""
                 )
-            }
-            .fullScreenCover(isPresented: $showARSpike, onDismiss: {
-                arController.isSuspended = false
-                arController.start()
-            }) {
-                ARScanOverlayView()
             }
             .sheet(isPresented: $showCommunityPost) {
                 if let image = capturedImage {

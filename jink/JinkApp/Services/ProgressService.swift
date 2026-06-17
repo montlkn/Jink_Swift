@@ -5,9 +5,11 @@ final class ProgressService {
     static let shared = ProgressService()
     private init() {}
 
-    /// Triggered after a successful building scan
-    func processScan(userId: String, match: ScanMatch?) async {
+    /// Triggered after a successful building scan. Returns slugs of any stamps awarded during this scan.
+    @discardableResult
+    func processScan(userId: String, match: ScanMatch?) async -> [String] {
         let bin = match?.bin ?? ""
+        var awardedSlugs: [String] = []
 
         // 1. Check if this building was already scanned (scans are on buildingsClient)
         var isNewScan = true
@@ -26,25 +28,45 @@ final class ProgressService {
         } else {
             print("[ProgressService] Skipped XP — already scanned bin=\(bin)")
         }
-        
-        // 2b. Award Daily Featured Bonus (even if already scanned before, but only once per day?)
-        // Let's award it every time they scan the featured building today, or just once?
-        // Usually, quest-like bonuses are once per day.
-        await checkAndAwardDailyFeaturedBonus(userId: userId, bin: bin)
+
+        // 2b. Write enriched building metadata to main DB (needed for server-side achievement checks)
+        if !bin.isEmpty {
+            await upsertScanMetadata(userId: userId, bin: bin, match: match)
+        }
+
+        // 2c. Award Daily Featured Bonus — once per day
+        if let slug = await checkAndAwardDailyFeaturedBonus(userId: userId, bin: bin) {
+            awardedSlugs.append(slug)
+        }
 
         // 3. Update daily streak
         await callRPC("update_daily_streak", params: [
             "p_user_id": AnyJSON.string(userId)
         ])
 
-        // 4. Check achievements client-side
-        _ = await checkAndAwardAchievements(userId: userId, triggerBin: bin.isEmpty ? nil : bin)
+        // 4. Check scan_count achievements client-side (buildings DB count can't cross projects)
+        let clientSlugs = await checkAndAwardAchievements(userId: userId, triggerBin: bin.isEmpty ? nil : bin)
+        awardedSlugs.append(contentsOf: clientSlugs)
 
-        // 5. Recalculate aesthetic profile
+        // 5. Check building-property achievements server-side (landmark, style, borough, specific_bin, etc.)
+        // Snapshot user_stamps before, then diff after to find what the server awarded.
+        if !bin.isEmpty {
+            let before = await fetchUserStampSlugs(userId: userId)
+            await callRPC("check_building_achievements", params: [
+                "p_user_id": AnyJSON.string(userId)
+            ])
+            let after = await fetchUserStampSlugs(userId: userId)
+            let serverAwarded = after.subtracting(before)
+            awardedSlugs.append(contentsOf: serverAwarded)
+        }
+
+        // 6. Recalculate aesthetic profile
         await callRPC("process_aesthetic_events_for_user", params: [
             "p_user_id": AnyJSON.string(userId),
             "p_batch_size": AnyJSON.integer(50)
         ])
+
+        return awardedSlugs
     }
 
     /// Triggered after a completed walk
@@ -109,18 +131,20 @@ final class ProgressService {
         }
     }
 
-    /// Public entry point for retroactive achievement check. Returns number of newly awarded achievements.
+    /// Public entry point for retroactive achievement check.
+    /// Returns the number of achievements newly awarded, so callers can skip a
+    /// count re-fetch when nothing changed.
     @discardableResult
     func checkAndAwardAchievementsPublic(userId: String) async -> Int {
-        return await checkAndAwardAchievements(userId: userId, triggerBin: nil)
+        await checkAndAwardAchievements(userId: userId, triggerBin: nil).count
     }
 
-    /// Client-side achievement check since scans and achievements are on different DBs. Returns count of newly awarded.
-    private func checkAndAwardAchievements(userId: String, triggerBin: String?) async -> Int {
-        var newlyAwarded = 0
+    /// Client-side scan_count achievement check. Returns slugs of any stamps awarded.
+    private func checkAndAwardAchievements(userId: String, triggerBin: String?) async -> [String] {
+        var awardedStampSlugs: [String] = []
         do {
-            // Count scans from buildings Supabase
-            struct CountRow: Decodable { let confirmedBin: String?
+            struct CountRow: Decodable {
+                let confirmedBin: String?
                 enum CodingKeys: String, CodingKey { case confirmedBin = "confirmed_bin" }
             }
             let scanRows: [CountRow] = try await SupabaseService.shared.buildingsClient
@@ -130,18 +154,14 @@ final class ProgressService {
                 .not("confirmed_bin", operator: .is, value: "null")
                 .execute()
                 .value
-            let uniqueBins = Set(scanRows.compactMap { $0.confirmedBin })
-            let scanCount = uniqueBins.count
+            let scanCount = Set(scanRows.compactMap { $0.confirmedBin }).count
             print("[ProgressService] Achievement check: scanCount=\(scanCount)")
 
-            // Fetch achievement definitions from main Supabase
             let response = try await SupabaseService.shared.client
                 .from("achievements_def")
                 .select("id, slug, condition_type, condition_value, xp_reward, stamp_slug")
                 .execute()
 
-            // Parse manually since condition_value is JSONB
-            // Note: achievements_def.id may be UUID or bigint — decode flexibly
             struct RawAch: Decodable {
                 let id: FlexId
                 let slug: String
@@ -150,76 +170,58 @@ final class ProgressService {
                 let xp_reward: Int
                 let stamp_slug: String?
             }
-
-            struct ConditionValue: Decodable {
-                let min: Int?
-            }
+            struct ConditionValue: Decodable { let min: Int? }
 
             let defs = try JSONDecoder().decode([RawAch].self, from: response.data)
-            print("[ProgressService] Found \(defs.count) achievement definitions")
 
-            // Get already-awarded achievements — achievement_id may be bigint or UUID
             let awardedResponse = try await SupabaseService.shared.client
                 .from("user_achievements")
                 .select("achievement_id")
                 .eq("user_id", value: userId)
                 .execute()
             struct AwardedRaw: Decodable { let achievement_id: FlexId }
-            let awarded = try JSONDecoder().decode([AwardedRaw].self, from: awardedResponse.data)
-            let awardedIds = Set(awarded.map { $0.achievement_id })
-            print("[ProgressService] Already awarded: \(awardedIds.count) achievements")
+            let awardedIds = Set(
+                try JSONDecoder().decode([AwardedRaw].self, from: awardedResponse.data).map { $0.achievement_id }
+            )
 
-            // Check each achievement
             for def in defs {
                 guard !awardedIds.contains(def.id) else { continue }
+                guard def.condition_type == "scan_count", let minVal = def.condition_value.min, scanCount >= minVal else { continue }
 
-                var met = false
-                if def.condition_type == "scan_count", let minVal = def.condition_value.min {
-                    met = scanCount >= minVal
-                    if met {
-                        print("[ProgressService] Achievement '\(def.slug)' condition met: \(scanCount) >= \(minVal)")
+                do {
+                    try await SupabaseService.shared.client
+                        .from("user_achievements")
+                        .insert(["user_id": AnyJSON.string(userId), "achievement_id": def.id.jsonValue])
+                        .execute()
+                    print("[ProgressService] ✅ Awarded achievement: \(def.slug)")
+                } catch {
+                    print("[ProgressService] ❌ Failed to insert achievement '\(def.slug)': \(error)")
+                    continue
+                }
+
+                if let stampSlug = def.stamp_slug, !stampSlug.isEmpty {
+                    if await awardStampBySlug(userId: userId, slug: stampSlug, sourceId: def.id, bin: triggerBin) {
+                        awardedStampSlugs.append(stampSlug)
                     }
                 }
 
-                if met {
-                    // Award achievement
-                    do {
-                        try await SupabaseService.shared.client
-                            .from("user_achievements")
-                            .insert([
-                                "user_id": AnyJSON.string(userId),
-                                "achievement_id": def.id.jsonValue
-                            ])
-                            .execute()
-                        print("[ProgressService] ✅ Awarded achievement: \(def.slug)")
-                        newlyAwarded += 1
-                    } catch {
-                        print("[ProgressService] ❌ Failed to insert achievement '\(def.slug)': \(error)")
-                        continue
-                    }
-
-                    // Award stamp if linked
-                    if let slug = def.stamp_slug, !slug.isEmpty {
-                        await awardStampBySlug(userId: userId, slug: slug, sourceId: def.id, bin: triggerBin)
-                    }
-
-                    // Award XP for achievement
-                    if def.xp_reward > 0 {
-                        await callRPC("award_xp", params: [
-                            "p_user_id": AnyJSON.string(userId),
-                            "p_amount": AnyJSON.integer(def.xp_reward),
-                            "p_reason": AnyJSON.string("achievement_unlock")
-                        ])
-                    }
+                if def.xp_reward > 0 {
+                    await callRPC("award_xp", params: [
+                        "p_user_id": AnyJSON.string(userId),
+                        "p_amount": AnyJSON.integer(def.xp_reward),
+                        "p_reason": AnyJSON.string("achievement_unlock")
+                    ])
                 }
             }
         } catch {
             print("[ProgressService] ❌ checkAndAwardAchievements failed: \(error)")
         }
-        return newlyAwarded
+        return awardedStampSlugs
     }
 
-    private func awardStampBySlug(userId: String, slug: String, sourceId: FlexId, bin: String?) async {
+    /// Returns true if the stamp was newly inserted (false if already owned or error).
+    @discardableResult
+    private func awardStampBySlug(userId: String, slug: String, sourceId: FlexId, bin: String?) async -> Bool {
         do {
             let response = try await SupabaseService.shared.client
                 .from("stamps_def")
@@ -230,75 +232,186 @@ final class ProgressService {
             let stamps = try JSONDecoder().decode([StampDef].self, from: response.data)
             guard let stampId = stamps.first?.id else {
                 print("[ProgressService] No stamp_def found for slug=\(slug)")
-                return
+                return false
             }
 
             var metadata: AnyJSON = .object([:])
-            if let bin {
-                metadata = .object(["bin": .string(bin)])
-            }
+            if let bin { metadata = .object(["bin": .string(bin)]) }
 
-            try await SupabaseService.shared.client
+            // upsert with ignoreDuplicates so we can detect whether it was new
+            let result = try await SupabaseService.shared.client
                 .from("user_stamps")
-                .insert([
+                .upsert([
                     "user_id": AnyJSON.string(userId),
                     "stamp_id": stampId.jsonValue,
                     "source_type": AnyJSON.string("achievement_unlock"),
                     "source_id": sourceId.jsonValue,
                     "metadata": metadata
-                ])
+                ], onConflict: "user_id,stamp_id", ignoreDuplicates: true)
                 .execute()
-            print("[ProgressService] ✅ Awarded stamp: \(slug), bin=\(bin ?? "nil")")
+            let inserted = (result.count ?? 0) > 0 || result.data.count > 2 // non-empty response = new row
+            print("[ProgressService] \(inserted ? "✅ Awarded" : "⏭ Already had") stamp: \(slug)")
+            return inserted
         } catch {
             print("[ProgressService] ❌ awardStampBySlug failed for '\(slug)': \(error)")
+            return false
         }
     }
 
-    private func checkAndAwardDailyFeaturedBonus(userId: String, bin: String) async {
-        guard !bin.isEmpty else { return }
-        
+    /// Returns the set of stamp slugs the user currently owns.
+    private func fetchUserStampSlugs(userId: String) async -> Set<String> {
         do {
-            // 1. Fetch the list of possible daily buildings (matches ViewModel logic)
-            let fields = "bin"
+            struct Row: Decodable {
+                let slug: String
+                enum CodingKeys: String, CodingKey { case slug }
+            }
+            // Join via stamps_def to get slug
+            let rows: [Row] = try await SupabaseService.shared.client
+                .from("user_stamps")
+                .select("stamps_def(slug)")
+                .eq("user_id", value: userId)
+                .execute()
+                .value
+            return Set(rows.map { $0.slug })
+        } catch {
+            // Fallback: parse manually
+            do {
+                let response = try await SupabaseService.shared.client
+                    .from("user_stamps")
+                    .select("stamps_def(slug)")
+                    .eq("user_id", value: userId)
+                    .execute()
+                // Parse [{stamps_def: {slug: "..."}}]
+                struct Outer: Decodable {
+                    struct Inner: Decodable { let slug: String }
+                    let stamps_def: Inner?
+                }
+                let rows = try JSONDecoder().decode([Outer].self, from: response.data)
+                return Set(rows.compactMap { $0.stamps_def?.slug })
+            } catch {
+                print("[ProgressService] fetchUserStampSlugs failed: \(error)")
+                return []
+            }
+        }
+    }
+
+    // MARK: - Scan Metadata
+
+    /// Upsert enriched building fields into main DB so server-side achievement checks can query them.
+    /// Uses data already in ScanMatch; fires async fetch from buildings DB to fill borough/district/architect.
+    private func upsertScanMetadata(userId: String, bin: String, match: ScanMatch?) async {
+        do {
+            // Write what we have immediately from ScanMatch
+            let isLandmark = match?.isLandmark ?? false
+            let style = match?.style
+            var row: [String: AnyJSON] = [
+                "user_id":    .string(userId),
+                "bin":        .string(bin),
+                "is_landmark": .bool(isLandmark)
+            ]
+            if let style { row["style"] = .string(style) }
+
+            try await SupabaseService.shared.client
+                .from("scan_metadata")
+                .upsert(row, onConflict: "user_id,bin", ignoreDuplicates: false)
+                .execute()
+            print("[ProgressService] Upserted scan_metadata bin=\(bin) landmark=\(isLandmark) style=\(style ?? "nil")")
+
+            // Enrich with borough/district/architect from buildings DB asynchronously
+            await enrichScanMetadata(userId: userId, bin: bin)
+        } catch {
+            print("[ProgressService] upsertScanMetadata error: \(error)")
+        }
+    }
+
+    /// Fetches borough, historic_district, architect, year_built from buildings DB and patches scan_metadata.
+    private func enrichScanMetadata(userId: String, bin: String) async {
+        do {
+            struct BuildingMeta: Decodable {
+                let borough: String?
+                let historic_district: String?
+                let architect: String?
+                let year_built: String?
+                enum CodingKeys: String, CodingKey {
+                    case borough
+                    case historic_district
+                    case architect
+                    case year_built = "year_built"
+                }
+            }
+            let rows: [BuildingMeta] = try await SupabaseService.shared.buildingsClient
+                .from("buildings_full_merge_scanning")
+                .select("borough, historic_district, architect, year_built")
+                .eq("bin", value: bin)
+                .limit(1)
+                .execute()
+                .value
+            guard let meta = rows.first else { return }
+
+            var patch: [String: AnyJSON] = [
+                "user_id": .string(userId),
+                "bin":     .string(bin)
+            ]
+            if let b = meta.borough,           !b.isEmpty  { patch["borough"]           = .string(b) }
+            if let d = meta.historic_district, !d.isEmpty  { patch["historic_district"] = .string(d) }
+            if let a = meta.architect,         !a.isEmpty  { patch["architect"]          = .string(a) }
+            if let y = meta.year_built,        !y.isEmpty  { patch["year_built"]         = .string(y) }
+
+            try await SupabaseService.shared.client
+                .from("scan_metadata")
+                .upsert(patch, onConflict: "user_id,bin", ignoreDuplicates: false)
+                .execute()
+            print("[ProgressService] Enriched scan_metadata bin=\(bin) borough=\(meta.borough ?? "nil") district=\(meta.historic_district ?? "nil")")
+        } catch {
+            print("[ProgressService] enrichScanMetadata error: \(error)")
+        }
+    }
+
+    // MARK: - Daily Featured Bonus
+
+    /// Returns "daily_find" stamp slug if it was newly awarded, else nil.
+    private func checkAndAwardDailyFeaturedBonus(userId: String, bin: String) async -> String? {
+        guard !bin.isEmpty else { return nil }
+
+        do {
             let rows: [Building] = try await SupabaseService.shared.buildingsClient
                 .from("buildings_full_merge_scanning")
-                .select(fields)
+                .select("bin")
                 .not("storytelling", operator: .is, value: "null")
                 .limit(50)
                 .execute()
                 .value
-            
-            guard !rows.isEmpty else { return }
-            
-            // 2. Determine daily BIN
+
+            guard !rows.isEmpty else { return nil }
+
             let dayOfYear = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 0
-            let index = dayOfYear % rows.count
-            let dailyBin = rows[index].bin.replacingOccurrences(of: ".0", with: "")
-            
-            // 3. Check for match
-            if bin.replacingOccurrences(of: ".0", with: "") == dailyBin {
-                // 4. Check if already awarded TODAY (prevent spam)
-                let today = ISO8601DateFormatter().string(from: Calendar.current.startOfDay(for: Date()))
-                let check: [AnyJSON]? = try? await SupabaseService.shared.client
-                    .from("xp_transactions")
-                    .select("id")
-                    .eq("user_id", value: userId)
-                    .eq("reason", value: "daily_featured_bonus")
-                    .gte("created_at", value: today)
-                    .execute()
-                    .value
-                
-                if check?.isEmpty ?? true {
-                    await callRPC("award_xp", params: [
-                        "p_user_id": AnyJSON.string(userId),
-                        "p_amount": AnyJSON.integer(75),
-                        "p_reason": AnyJSON.string("daily_featured_bonus")
-                    ])
-                    print("[ProgressService] ✅ Awarded Daily Featured Bonus! (+75 XP)")
-                }
-            }
+            let dailyBin = rows[dayOfYear % rows.count].bin.replacingOccurrences(of: ".0", with: "")
+            guard bin.replacingOccurrences(of: ".0", with: "") == dailyBin else { return nil }
+
+            let today = ISO8601DateFormatter().string(from: Calendar.current.startOfDay(for: Date()))
+            let check: [AnyJSON]? = try? await SupabaseService.shared.client
+                .from("xp_transactions")
+                .select("id")
+                .eq("user_id", value: userId)
+                .eq("reason", value: "daily_featured_bonus")
+                .gte("created_at", value: today)
+                .execute()
+                .value
+
+            guard check?.isEmpty ?? true else { return nil }
+
+            await callRPC("award_xp", params: [
+                "p_user_id": AnyJSON.string(userId),
+                "p_amount": AnyJSON.integer(75),
+                "p_reason": AnyJSON.string("daily_featured_bonus")
+            ])
+            print("[ProgressService] ✅ Awarded Daily Featured Bonus! (+75 XP)")
+
+            let awarded = await awardStampBySlug(userId: userId, slug: "daily_find", sourceId: FlexId.string(userId), bin: bin)
+            return awarded ? "daily_find" : nil
         } catch {
             print("[ProgressService] checkAndAwardDailyFeaturedBonus error: \(error)")
+            return nil
         }
     }
 

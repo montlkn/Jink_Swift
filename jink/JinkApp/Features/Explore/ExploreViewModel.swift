@@ -118,24 +118,182 @@ final class ExploreViewModel {
     // "original midcentury bar" moat. Leads the carousel for POI/venue queries.
     var venueHits: [VenueHit] = []
 
+    // Cross-layer semantic search — a query also reaches lore events, plaques,
+    // and community contributions (embedded server-side). These hold the matched
+    // source-row ids per layer; the map LIGHTS UP + FILTERS the layer to just
+    // these pins (no new card types). Empty when no search / no matches.
+    var matchedLoreIds: Set<String> = []
+    var matchedPlaqueIds: Set<String> = []
+    var matchedContributionIds: Set<String> = []
+    /// True while a search with layer matches is active — gates the filtered
+    /// layer computeds so normal (browse) layer behavior is untouched.
+    var layerSearchActive: Bool = false
+
+    /// Hashable signature of the cross-layer search state. Bumps whenever the
+    /// matched-layer sets or active flag change, so the map's reactive modifier
+    /// recomputes the (filtered) lore pins even when the lore array itself is
+    /// unchanged (matched rows already loaded).
+    var layerSearchSignature: Int {
+        var h = Hasher()
+        h.combine(layerSearchActive)
+        h.combine(matchedLoreIds)
+        h.combine(matchedPlaqueIds)
+        h.combine(matchedContributionIds)
+        return h.finalize()
+    }
+
+    /// Lore events narrowed to the current search's matches. When a layer search
+    /// is active, the map shows ONLY these; otherwise the full fetched set.
+    var searchedLoreEvents: [LoreEvent] {
+        guard layerSearchActive, !matchedLoreIds.isEmpty else { return [] }
+        return loreEvents.filter { matchedLoreIds.contains($0.id) }
+    }
+    var searchedPlaques: [PlaqueMark] {
+        guard layerSearchActive, !matchedPlaqueIds.isEmpty else { return [] }
+        return plaques.filter { matchedPlaqueIds.contains($0.id) }
+    }
+
     var filteredLoreEvents: [LoreEvent] {
-        loreEvents.filter {
+        // During an active cross-layer search, narrow to the matched lore — the
+        // map lights up only the search hits, not the whole-area firehose.
+        if layerSearchActive && !matchedLoreIds.isEmpty {
+            return loreEvents.filter { matchedLoreIds.contains($0.id) }
+        }
+        return loreEvents.filter {
             activeLoreCategories.contains($0.category)
                 && (showForgottenCity || !$0.status.isGhost)
         }
     }
 
-    func loadLoreItems(near coord: CLLocationCoordinate2D) async {
+    /// Soft caps on accumulated lore-layer pins. Big enough to cover several
+    /// pans worth of Manhattan before we start dropping the furthest from the
+    /// current center. Without the caps, memory + annotation churn would grow
+    /// unbounded as the user explores.
+    private static let wikiAccumulationCap = 500
+    private static let loreEventAccumulationCap = 800
+    private static let plaqueAccumulationCap = 600
+    private static let raEventAccumulationCap = 300
+
+    /// Cancellable handle for the in-flight layer fetch. We cancel-and-reissue
+    /// on each call so a slow stale fetch from a previous viewport can't land
+    /// AFTER a fresh one and overwrite it (the disappear/reappear bug).
+    private var layerFetchTask: Task<Void, Never>?
+
+    func loadLoreItems(near coord: CLLocationCoordinate2D, span: MKCoordinateSpan? = nil) async {
         guard showWikipedia || showLoreEvents || showPlaques || showResidentAdvisor else { return }
-        async let wikipedia = LoreService.shared.fetchLoreItems(near: coord)
+
+        // Cancel any in-flight fetch from a stale viewport. Without this, a
+        // slow fetch from the prior pan can land AFTER a fresh one from the
+        // current viewport and overwrite the visible set — mirrors the
+        // pattern at MapView.swift::loadCommunityPosts.
+        layerFetchTask?.cancel()
+        let task = Task { @MainActor in
+            await self._loadLoreItemsInner(near: coord, span: span)
+        }
+        layerFetchTask = task
+        _ = await task.value
+    }
+
+    private func _loadLoreItemsInner(near coord: CLLocationCoordinate2D, span: MKCoordinateSpan?) async {
+
+        // Viewport-proportional radius for the wiki firehose. At default city
+        // zoom this lands ~1200m so the visible map actually fills with pins.
+        // 350m used to be hard-coded — fine at block zoom, sparse otherwise.
+        let wikiRadius: Int = {
+            guard let span = span else { return 600 }
+            let latM = span.latitudeDelta * 111_000
+            let lngM = span.longitudeDelta * 85_000
+            let halfDiag = (latM * latM + lngM * lngM).squareRoot() / 2.0
+            return max(400, min(2500, Int(halfDiag)))
+        }()
+
+        async let wikipedia = LoreService.shared.fetchLoreItems(near: coord, radiusMeters: wikiRadius)
         async let events   = LoreService.shared.fetchLoreEvents(near: coord)
         async let plaquesFetch = LoreService.shared.fetchPlaques(near: coord)
         async let raFetch = RAService.shared.fetchEvents(near: coord)
 
-        if showWikipedia   { loreItems = await wikipedia }     else { _ = await wikipedia }
-        if showLoreEvents  { loreEvents = await events }       else { _ = await events }
-        if showPlaques     { plaques = await plaquesFetch }    else { _ = await plaquesFetch }
-        if showResidentAdvisor { raEvents = await raFetch }    else { _ = await raFetch }
+        if showWikipedia {
+            // MERGE, don't replace. A fresh fetch at a new pan should ADD new
+            // pins on top of what's already on the map — replacing wipes pins
+            // around the old center on every pan, causing the disappear/
+            // reappear glitch. Dedup by id; cap to keep memory bounded.
+            let fetched = await wikipedia
+            var byId: [String: LoreItem] = Dictionary(
+                uniqueKeysWithValues: loreItems.map { ($0.id, $0) }
+            )
+            for item in fetched { byId[item.id] = item }
+            var merged = Array(byId.values)
+            if merged.count > Self.wikiAccumulationCap {
+                // Keep the items closest to the current center so we drop the
+                // furthest-away (likely off-screen) pins first.
+                merged.sort { a, b in
+                    let da = haversineSq(a.coordinate, coord)
+                    let db = haversineSq(b.coordinate, coord)
+                    return da < db
+                }
+                merged = Array(merged.prefix(Self.wikiAccumulationCap))
+            }
+            loreItems = merged
+        } else { _ = await wikipedia }
+
+        // MERGE, don't replace — same reasoning as the wiki block above.
+        // Each layer dedupes by id and prunes furthest-from-center beyond
+        // its cap, so the visible set keeps growing as the user pans
+        // instead of yanking on every fetch.
+        if showLoreEvents {
+            let fetched = await events
+            loreEvents = mergeAndPrune(
+                existing: loreEvents, fetched: fetched,
+                id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
+                center: coord, cap: Self.loreEventAccumulationCap
+            )
+        } else { _ = await events }
+
+        if showPlaques {
+            let fetched = await plaquesFetch
+            plaques = mergeAndPrune(
+                existing: plaques, fetched: fetched,
+                id: \.id, coord: { $0.coordinate },
+                center: coord, cap: Self.plaqueAccumulationCap
+            )
+        } else { _ = await plaquesFetch }
+
+        if showResidentAdvisor {
+            let fetched = await raFetch
+            // RA events have optional coordinates; treat missing as "far away"
+            // so pruning drops them first.
+            raEvents = mergeAndPrune(
+                existing: raEvents, fetched: fetched,
+                id: \.id,
+                coord: { $0.coordinate ?? CLLocationCoordinate2D(latitude: 0, longitude: 0) },
+                center: coord, cap: Self.raEventAccumulationCap
+            )
+        } else { _ = await raFetch }
+    }
+
+    /// Generic merge-and-prune for layer arrays. Dedupes incoming items by id
+    /// into the existing set, then sorts by distance from `center` and keeps
+    /// the closest `cap` items so off-screen pins drop first.
+    private func mergeAndPrune<T>(
+        existing: [T],
+        fetched: [T],
+        id: (T) -> String,
+        coord: (T) -> CLLocationCoordinate2D,
+        center: CLLocationCoordinate2D,
+        cap: Int
+    ) -> [T] {
+        var byId: [String: T] = Dictionary(uniqueKeysWithValues: existing.map { (id($0), $0) })
+        for item in fetched { byId[id(item)] = item }
+        var merged = Array(byId.values)
+        guard merged.count > cap else { return merged }
+        merged.sort { haversineSq(coord($0), center) < haversineSq(coord($1), center) }
+        return Array(merged.prefix(cap))
+    }
+
+    private func haversineSq(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+        let dx = (a.latitude - b.latitude) * 111_000
+        let dy = (a.longitude - b.longitude) * 85_000
+        return dx * dx + dy * dy
     }
 
     func load(near coordinate: CLLocationCoordinate2D, userId: String? = nil) async {
@@ -455,6 +613,10 @@ final class ExploreViewModel {
         defer { if currentToken == token { isLoading = false } }
         poiOnlyItems = []
         venueHits = []
+        matchedLoreIds = []
+        matchedPlaqueIds = []
+        matchedContributionIds = []
+        layerSearchActive = false
 
         let searchCenter = center ?? loadCenter ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
         let cleanQuery = query.trimmingCharacters(in: .whitespaces)
@@ -510,31 +672,31 @@ final class ExploreViewModel {
             .not("geocoded_lat", operator: .is, value: AnyJSON.null)
             .limit(40).execute().value) ?? []
 
+        // For obvious venue queries ("bar", "cafe"…) the cheap keyword classifier
+        // already knows it's a POI search — so fire the semantic venue fetch NOW,
+        // in parallel with the (slower) Grok interpretation, instead of waiting on
+        // it. The year filter is refined once interpretation lands (below).
+        let isKeywordPOI = SearchQueryInterpreter.needsGrokLiveCard(cleanQuery)
+        async let earlyVenuesFetch: [VenueHit]? = isKeywordPOI
+            ? SearchService.shared.searchVenues(query: cleanQuery, center: searchCenter, radiusMeters: 1500, limit: 20)
+            : nil
+        // Cross-layer search — fire in parallel; reaches lore/plaques/contributions.
+        async let layerHitsFetch: [LayerHit]? = SearchService.shared.searchLayers(
+            query: cleanQuery, center: searchCenter, radiusMeters: 4000, limit: 30
+        )
+        // Await once, unconditionally — Swift requires every `async let` be
+        // consumed on all paths. The POI branch below reuses this value.
+        let earlyVenues = await earlyVenuesFetch
+        let layerHits = await layerHitsFetch
+
         let interpretation = await interpretFetch
         let aestheticVec = interpretation.aestheticVector
 
-        // Fire Grok live card in parallel for venue/POI queries — does not block DB tracks
-        if SearchQueryInterpreter.needsGrokLiveCard(cleanQuery) {
-            let liveQuery = cleanQuery
-            let liveCenter = searchCenter
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.grokLiveText = ""
-                self.grokLiveStreaming = true
-                // Reverse geocode to neighborhood name so Grok answers about the right area
-                let neighborhood = await resolveNeighborhood(liveCenter)
-                await GrokService.streamResponse(
-                    messages: [["role": "user", "content": "What are the best \(liveQuery) near \(neighborhood)? Name specific venues, their address, and the building they're in. Be concise."]],
-                    maxTokens: 200,
-                    onChunk: { @MainActor [weak self] chunk in self?.grokLiveText += chunk },
-                    onComplete: { @MainActor [weak self] in self?.grokLiveStreaming = false },
-                    onError: { @MainActor [weak self] _ in self?.grokLiveStreaming = false }
-                )
-            }
-        } else {
-            grokLiveText = ""
-            grokLiveStreaming = false
-        }
+        // Reset the live card; it's populated AFTER results are known so the
+        // writeup describes the cards actually shown (grounded, not a fresh
+        // web search that names unrelated places).
+        grokLiveText = ""
+        grokLiveStreaming = false
 
         // Track A: architectural/style ilike on Grok-expanded terms
         async let trackA: [Building] = {
@@ -682,10 +844,17 @@ final class ExploreViewModel {
                 // each carrying its host building's era. yearFrom/yearTo come from
                 // the query interpretation ("midcentury"/"pre-war") → the moat: a
                 // venue HARD-filtered to a building of that era.
-                if let vh = await SearchService.shared.searchVenues(
-                    query: cleanQuery, center: searchCenter, radiusMeters: 1500,
-                    yearFrom: interpretation.yearFrom, yearTo: interpretation.yearTo, limit: 20
-                ), currentToken == token {
+                //
+                // If the interpretation produced an era filter, re-fetch with it
+                // (the early parallel fetch ran before interpretation, unfiltered);
+                // otherwise reuse the early result so we don't pay a second round-trip.
+                let needsEraFilter = interpretation.yearFrom != nil || interpretation.yearTo != nil
+                let vh: [VenueHit]? = needsEraFilter
+                    ? await SearchService.shared.searchVenues(
+                        query: cleanQuery, center: searchCenter, radiusMeters: 1500,
+                        yearFrom: interpretation.yearFrom, yearTo: interpretation.yearTo, limit: 20)
+                    : earlyVenues
+                if let vh, currentToken == token {
                     venueHits = vh
                     print("[ExploreViewModel] semantic venues: \(vh.count) (era \(interpretation.yearFrom?.description ?? "-")–\(interpretation.yearTo?.description ?? "-"))")
                 }
@@ -802,11 +971,167 @@ final class ExploreViewModel {
             searchResults = Array(results.prefix(20))
         }
         loreSearchResults = searchLore(query: cleanQuery)
+
+        // Cross-layer matches — light up + filter lore/plaque/contribution layers
+        // to just these pins. The matched rows may not be in the currently-loaded
+        // area sets, so fetch the area's lore/plaques if any layer matched.
+        await applyLayerHits(layerHits, center: searchCenter, token: token)
+
+        // Grounded JINK AI writeup — fires AFTER results are known so it
+        // describes the EXACT places shown in the carousel, not a fresh web
+        // search that names unrelated venues. Only for venue/POI queries.
+        if isKeywordPOI || interpretation.poiCategory != nil {
+            // Pass up to 3 matched lore titles so the writeup can tie a venue to
+            // the lore on the same block.
+            let loreContext = searchedLoreEvents.prefix(3).map { $0.title }
+            startGroundedLiveCard(
+                query: cleanQuery,
+                center: searchCenter,
+                venues: venueHits,
+                buildings: searchResults,
+                loreTitles: Array(loreContext),
+                token: token
+            )
+        }
+    }
+
+    /// Build the live-card prompt from the result set the user can actually see
+    /// (venues first, else POI-matched buildings), so Grok narrates the cards
+    /// instead of inventing a parallel list. Falls back to a neighborhood
+    /// web-search prompt only when nothing was shown (e.g. an unseeded area).
+    private func startGroundedLiveCard(
+        query: String,
+        center: CLLocationCoordinate2D,
+        venues: [VenueHit],
+        buildings: [Building],
+        loreTitles: [String] = [],
+        token: UUID
+    ) {
+        // Compose the "places shown" list from whatever the carousel is rendering.
+        let lines: [String]
+        if !venues.isEmpty {
+            lines = venues.prefix(6).map { v in
+                let yr = v.buildingYear.map { ", in a \($0) building" } ?? ""
+                let cat = v.category.map { " (\($0))" } ?? ""
+                return "- \(v.name)\(cat)\(yr)"
+            }
+        } else {
+            lines = buildings.prefix(6).map { b in
+                let yr = (b.yearBuilt.flatMap { Int($0.prefix(while: { $0.isNumber })) }).map { ", a \($0) building" } ?? ""
+                let where_ = b.address.map { " at \($0)" } ?? ""
+                let poi = b.poiName.map { "\($0)\(where_)" } ?? "\(b.displayName)\(where_)"
+                return "- \(poi)\(yr)"
+            }
+        }
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard self.currentToken == token else { return }
+            self.grokLiveText = ""
+            self.grokLiveStreaming = true
+
+            let prompt: String
+            if lines.isEmpty {
+                // Nothing shown (unseeded area) — fall back to a wider web search
+                // so the panel still says something useful.
+                let neighborhood = await self.resolveNeighborhood(center)
+                prompt = "What are the best \(query) near \(neighborhood)? Name specific venues, their address, and the building they're in. Be concise — 2–3 sentences."
+            } else {
+                let loreBlock = loreTitles.isEmpty ? "" : """
+
+
+                Nearby lore on these blocks (weave in only if it fits naturally):
+                \(loreTitles.map { "- \($0)" }.joined(separator: "\n"))
+                """
+                prompt = """
+                These are the places shown to the user for the search "\(query)":
+                \(lines.joined(separator: "\n"))\(loreBlock)
+
+                Write 2–3 sentences on why these fit "\(query)", focusing on their \
+                architecture and the buildings they occupy. Only discuss THESE \
+                places — do not introduce any others. Be concise and specific.
+                """
+            }
+
+            await GrokService.streamResponse(
+                messages: [["role": "user", "content": prompt]],
+                maxTokens: 220,
+                onChunk: { @MainActor [weak self] chunk in
+                    guard let self, self.currentToken == token else { return }
+                    self.grokLiveText += chunk
+                },
+                onComplete: { @MainActor [weak self] in self?.grokLiveStreaming = false },
+                onError: { @MainActor [weak self] _ in self?.grokLiveStreaming = false }
+            )
+        }
     }
 
     func searchLore(query: String) -> [LoreItem] {
         let q = query.lowercased()
         return loreItems.filter { $0.title.lowercased().contains(q) || $0.summary.lowercased().contains(q) }
+    }
+
+    /// Reset all search-derived state, including the cross-layer matches, so the
+    /// map returns to its normal browse behavior. Called when the search clears.
+    func clearSearchState() {
+        currentSearchTask?.cancel()
+        currentToken = UUID()
+        searchResults = []
+        searchSuggestions = []
+        venueHits = []
+        poiOnlyItems = []
+        grokLiveText = ""
+        grokLiveStreaming = false
+        matchedLoreIds = []
+        matchedPlaqueIds = []
+        matchedContributionIds = []
+        layerSearchActive = false
+    }
+
+    /// Apply cross-layer semantic hits: bucket matched ids by layer, ensure the
+    /// underlying lore/plaque rows are loaded for the area (so the filtered map
+    /// computeds can resolve them), and flip `layerSearchActive` so the map shows
+    /// only the matched pins. Contributions are filtered by id at the map layer.
+    private func applyLayerHits(_ hits: [LayerHit]?, center: CLLocationCoordinate2D, token: UUID) async {
+        guard let hits, !hits.isEmpty else { return }
+        var lore = Set<String>(), plaque = Set<String>(), contrib = Set<String>()
+        for h in hits {
+            switch h.layer {
+            case "lore":         lore.insert(h.rawId)
+            case "plaque":       plaque.insert(h.rawId)
+            case "contribution": contrib.insert(h.rawId)
+            default: break
+            }
+        }
+        // Make sure the rows behind the matched ids are loaded for this area —
+        // a wide radius so matches up to the search radius resolve. fetch* are
+        // grid-cached, so this is usually free.
+        if !lore.isEmpty, !lore.isSubset(of: Set(loreEvents.map { $0.id })) {
+            let fetched = await LoreService.shared.fetchLoreEvents(near: center, radiusKm: 8.0)
+            if currentToken == token {
+                loreEvents = mergeAndPrune(
+                    existing: loreEvents, fetched: fetched,
+                    id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
+                    center: center, cap: Self.loreEventAccumulationCap
+                )
+            }
+        }
+        if !plaque.isEmpty, !plaque.isSubset(of: Set(plaques.map { $0.id })) {
+            let fetched = await LoreService.shared.fetchPlaques(near: center, radiusKm: 5.0)
+            if currentToken == token {
+                plaques = mergeAndPrune(
+                    existing: plaques, fetched: fetched,
+                    id: \.id, coord: { $0.coordinate },
+                    center: center, cap: Self.plaqueAccumulationCap
+                )
+            }
+        }
+        guard currentToken == token else { return }
+        matchedLoreIds = lore
+        matchedPlaqueIds = plaque
+        matchedContributionIds = contrib
+        layerSearchActive = !(lore.isEmpty && plaque.isEmpty && contrib.isEmpty)
+        print("[ExploreViewModel] layer hits: lore=\(lore.count) plaque=\(plaque.count) contrib=\(contrib.count)")
     }
 
     nonisolated private func buildAestheticProfile(from val: AnyValue?) -> AestheticProfile? {

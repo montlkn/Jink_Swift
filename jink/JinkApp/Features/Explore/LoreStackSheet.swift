@@ -88,6 +88,7 @@ private struct LoreStackRow: View {
         case .disaster:     return "🔥"
         case .supernatural: return "👻"
         case .industrial:   return "⚙️"
+        case .skybridge:    return "🌉"
         }
     }
 
@@ -100,6 +101,7 @@ private struct LoreStackRow: View {
         case .disaster:     return Color(hex: "#7C2D12")
         case .supernatural: return Color(hex: "#3B0764")
         case .industrial:   return Color(hex: "#7F1D1D")
+        case .skybridge:    return Color(hex: "#0E7490")
         }
     }
 

@@ -164,14 +164,26 @@ struct VenueResultCard: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 0) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(Color(.systemGray5))
-                    Image(systemName: iconName)
-                        .font(.system(size: 28))
-                        .foregroundStyle(AppColors.accent.opacity(0.6))
+                // Look Around at the venue's own coordinate (the storefront),
+                // falling back to the host building's BIN imagery, then a
+                // category glyph. VenueHit already carries lat/lng + host bin.
+                LookAroundThumb(
+                    bin: venue.bin ?? "",
+                    name: venue.name,
+                    address: nil,
+                    borough: nil,
+                    lat: venue.lat,
+                    lng: venue.lng
+                ) {
+                    ZStack {
+                        Color(.systemGray5)
+                        Image(systemName: iconName)
+                            .font(.system(size: 28))
+                            .foregroundStyle(AppColors.accent.opacity(0.6))
+                    }
                 }
                 .frame(width: 148, height: 88)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(venue.name)

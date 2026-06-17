@@ -49,6 +49,32 @@ struct VenueHit: Decodable, Identifiable {
     }
 }
 
+/// One semantic hit from a NON-building map layer (lore event / plaque /
+/// community contribution) via `/api/search/layers`. `id` carries the layer
+/// prefix ("lore:<uuid>"); `rawId` strips it to match the source row's id so the
+/// app can light up + filter that layer's existing pins.
+struct LayerHit: Decodable, Identifiable {
+    let id: String          // "lore:<uuid>" | "plaque:<uuid>" | "contribution:<uuid>"
+    let layer: String       // "lore" | "plaque" | "contribution"
+    let title: String?
+    let snippet: String?
+    let score: Double?
+    let lat: Double?
+    let lng: Double?
+    let year: Int?
+    let category: String?
+
+    /// The source-row id with the layer prefix stripped (matches lore_events.id etc).
+    var rawId: String {
+        guard let range = id.range(of: ":") else { return id }
+        return String(id[range.upperBound...])
+    }
+    var coordinate: CLLocationCoordinate2D? {
+        guard let lat, let lng else { return nil }
+        return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+    }
+}
+
 final class SearchService {
     static let shared = SearchService()
     private init() {}
@@ -166,6 +192,52 @@ final class SearchService {
             return try JSONDecoder().decode([VenueHit].self, from: data)
         } catch {
             print("[SearchService] venues request failed: \(error)")
+            return nil
+        }
+    }
+
+    /// Semantic search over the OTHER map layers (lore events, plaques, community
+    /// contributions). Returns hits the caller uses to light up + filter the
+    /// matching map layer. `nil` on backend failure (those layers just don't
+    /// surface — no fallback path, they're additive). `layer` optionally restricts
+    /// to one of "lore" | "plaque" | "contribution".
+    func searchLayers(
+        query: String,
+        center: CLLocationCoordinate2D? = nil,
+        radiusMeters: Double? = nil,
+        layer: String? = nil,
+        limit: Int = 30
+    ) async -> [LayerHit]? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        let base = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var comps = URLComponents(string: "\(base)/api/search/layers")
+        var items: [URLQueryItem] = [
+            URLQueryItem(name: "q", value: trimmed),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ]
+        if let center {
+            items.append(URLQueryItem(name: "lat", value: String(center.latitude)))
+            items.append(URLQueryItem(name: "lng", value: String(center.longitude)))
+        }
+        if let radiusMeters { items.append(URLQueryItem(name: "radius_m", value: String(radiusMeters))) }
+        if let layer { items.append(URLQueryItem(name: "layer", value: layer)) }
+        comps?.queryItems = items
+
+        guard let url = comps?.url else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                print("[SearchService] layers non-2xx for \"\(trimmed)\"")
+                return nil
+            }
+            return try JSONDecoder().decode([LayerHit].self, from: data)
+        } catch {
+            print("[SearchService] layers request failed: \(error)")
             return nil
         }
     }
