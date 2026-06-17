@@ -55,14 +55,14 @@ struct BetaFeedbackView: View {
                 ScrollView {
                     VStack(spacing: 20) {
                         feedbackField(
-                            label: "WHAT WOULD YOU BUILD?",
-                            placeholder: "Feature ideas, missing pieces, dream features...",
+                            label: "HOW DOES THE MAP FEEL?",
+                            placeholder: "Kit's picks, zooming in for the archive, starting a jink, the way Kit talks — what works, what you'd build...",
                             text: $featureIdea
                         )
 
                         feedbackField(
                             label: "WHAT'S FRUSTRATING?",
-                            placeholder: "Bugs, friction, things that don't make sense...",
+                            placeholder: "Anything confusing, slow, or that doesn't make sense — the map, search, scanning, your passport...",
                             text: $painPoint
                         )
                     }

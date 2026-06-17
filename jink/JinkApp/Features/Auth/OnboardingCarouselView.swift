@@ -12,29 +12,29 @@ private struct CoachMark {
 
 private let coachMarks: [CoachMark] = [
     CoachMark(
-        title: "Time to Jink 👋",
-        body: "Your personal architectural passport. Discover the city built around you.",
+        title: "Your city, with the noise removed.",
+        body: "Jink reads New York spatially and aesthetically. I'm Kit — I'll point you at what's worth your twenty minutes.",
         icon: "building.columns.fill",
         anchor: .center,
         highlightTab: nil
     ),
     CoachMark(
-        title: "Scan any building",
-        body: "Point your camera at a building to reveal its history, style, and secrets.",
+        title: "The map has an opinion",
+        body: "It leads. At a distance I pick what matters; zoom in and the whole archive opens up. Tap me anytime for a jink.",
+        icon: "map",
+        anchor: .bottom,
+        highlightTab: 1
+    ),
+    CoachMark(
+        title: "Scan what's in front of you",
+        body: "Point your camera at a building to surface its history, style, and the stories no one's written down.",
         icon: "camera.viewfinder",
         anchor: .bottom,
         highlightTab: 0
     ),
     CoachMark(
-        title: "Walk the city",
-        body: "Generate personalized routes based on your architectural taste and time.",
-        icon: "figure.walk",
-        anchor: .bottom,
-        highlightTab: 1
-    ),
-    CoachMark(
-        title: "Build your passport",
-        body: "Earn stamps, unlock achievements, and map your unique aesthetic profile.",
+        title: "Your passport, your fragments",
+        body: "What you've found, asked, and kept — assembled into your own map of the city. Claim stamps as you go.",
         icon: "book.closed.fill",
         anchor: .bottom,
         highlightTab: 2
@@ -119,17 +119,13 @@ struct OnboardingCarouselView: View {
             // Buttons
             if isLast {
                 VStack(spacing: 10) {
-                    Button(action: { showQuiz = true }) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "star.fill")
-                                .font(.appCaptionBold)
-                            Text("Find My Aesthetic  +150 XP")
-                                .font(.appSubheadlineBold)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 13)
-                        .background(AppColors.accent, in: Capsule())
-                        .foregroundStyle(.white)
+                    Button(action: { markOnboardingSeen(); showQuiz = true }) {
+                        Text("Tune your lens")
+                            .font(.appSubheadlineBold)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 13)
+                            .background(AppColors.accent, in: Capsule())
+                            .foregroundStyle(.white)
                     }
 
                     Button(action: dismiss) {
@@ -200,6 +196,6 @@ struct OnboardingCarouselView: View {
     }
 
     private func markOnboardingSeen() {
-        UserDefaults.standard.set(true, forKey: "onboarding_seen")
+        OnboardingVersion.markSeen()
     }
 }

@@ -7,17 +7,22 @@ struct RootView: View {
     @State private var locationService = LocationService()
     @State private var selectedTab: Tab = .map
     @State private var showOnboarding = false
+    @State private var showManifesto = false
     @State private var showFeedback = false
 
-    // DEBUG: set true to force onboarding overlay without signing out
-    private let debugForceOnboarding = false
+    // DEBUG: set true to force onboarding overlay without signing out.
+    // .none = respect stored version; .fullOnboarding / .manifesto force that path.
+    private let debugForceOnboarding: OnboardingVersion.Presentation? = nil
 
     enum Tab { case scan, map, passport }
 
     var body: some View {
         ZStack {
             TabView(selection: $selectedTab) {
-                ScanView()
+                // The scan tab is now the AR label overlay (passive labeling +
+                // tap-to-confirm). The shutter ScanView is kept only for the
+                // walk/verify flows that need its onVerified callback.
+                ARScanOverlayView(showDismissButton: false)
                     .tabItem { Label("Scan", systemImage: "camera.viewfinder") }
                     .tag(Tab.scan)
 
@@ -35,6 +40,13 @@ struct RootView: View {
             // Coach marks overlay — sits on top of the real app
             if showOnboarding {
                 OnboardingCarouselView(isPresented: $showOnboarding)
+                    .transition(.opacity)
+            }
+
+            // Returning-user manifesto — shown once when the app has changed
+            // under a user who already onboarded on an older version.
+            if showManifesto {
+                KitManifestoView(isPresented: $showManifesto)
                     .transition(.opacity)
             }
         }
@@ -70,28 +82,27 @@ struct RootView: View {
         }
         .onAppear { locationService.requestPermission() }
         .task {
-            if debugForceOnboarding {
-                showOnboarding = true
+            if let forced = debugForceOnboarding {
+                present(forced)
                 return
             }
-            if let userId = appState.currentUser?.id.uuidString {
-                await checkOnboarding(userId: userId)
-            }
+            await checkOnboarding()
         }
     }
 
-    private func checkOnboarding(userId: String) async {
-        // Check local UserDefaults first — skip RPC if already seen
-        if UserDefaults.standard.bool(forKey: "onboarding_seen") { return }
+    /// Decide what (if anything) to present on launch based on the stored
+    /// onboarding version. The client-side version is the source of truth —
+    /// the legacy `user_needs_onboarding` RPC can't express "the app changed
+    /// under an already-onboarded user", so it's no longer consulted.
+    private func checkOnboarding() async {
+        present(OnboardingVersion.presentation)
+    }
 
-        do {
-            let result: Bool = try await SupabaseService.shared.client
-                .rpc("user_needs_onboarding", params: ["p_user_id": AnyJSON.string(userId)])
-                .execute()
-                .value
-            if result { showOnboarding = true }
-        } catch {
-            print("[RootView] Onboarding check error: \(error)")
+    private func present(_ presentation: OnboardingVersion.Presentation) {
+        switch presentation {
+        case .none: break
+        case .fullOnboarding: showOnboarding = true
+        case .manifesto: showManifesto = true
         }
     }
 }
