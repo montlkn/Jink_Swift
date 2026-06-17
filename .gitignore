@@ -19,6 +19,14 @@ __pycache__/
 .build/
 .swiftpm/
 
+## Node (Cloudflare Workers proxies)
+node_modules/
+.wrangler/
+.mf/
+
+## Xcode debugger/user state
+*.xcbkptlist
+
 ## Secrets
 **/Secrets.xcconfig
 Secrets.xcconfig
