@@ -154,7 +154,6 @@ struct MapView: View {
     @State private var searchTask: Task<Void, Never>? = nil
     /// True once a search has produced results — drives the Maps-style results
     /// sheet. The orb panel handles browse + mood; this sheet handles results.
-    @State private var showResultsSheet = false
     // Auto-close timer for the expanded LAYERS panel. Reset on each toggle;
     // fires after a short idle so multi-select stays possible but the panel
     // never sticks open. Tapping the map closes it immediately (see below).
@@ -408,20 +407,29 @@ struct MapView: View {
         }
         #endif
         // Kit orb — the bottom-right control. Collapsed it's JUST the orb; tap
-        // it and it grows in place into a card with a search bar at the top and
-        // the mood panel below. There is NO persistent browse sheet anymore.
+        // it and it grows in place into a card with a search bar at the top.
+        // When a search returns results they appear inline in the same card —
+        // the panel never collapses on search submit. Clearing the text returns
+        // to the mood section. There is no separate results sheet.
         .overlay(alignment: .bottomTrailing) {
             KitOrbPanel(
                 aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
                 activeMood: appState.activeMood,
                 searchText: $searchText,
+                vm: vm,
+                photosByBin: photosByBin,
+                onSelectResult: { building in
+                    vm.selectedBuilding = building
+                },
+                onRecenter: { coord in
+                    recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
+                },
                 onSearch: { runSearch() },
                 onTextChange: { newValue in
                     liveSearchText = newValue
                     if newValue.isEmpty {
                         vm.clearSearchState()
                         photosByBin = [:]
-                        showResultsSheet = false
                         return
                     }
                     vm.quickSearch(query: newValue)
@@ -440,32 +448,6 @@ struct MapView: View {
                 onNeedsProfile: { showKitNudgeSheet = true }
             )
         }
-        // Results — a Maps-style draggable sheet that only appears once a search
-        // returns something. Collapsible AI writeup on top, scrollable list of
-        // results; tap a row to open that building's detail.
-        .overlay(alignment: .bottom) {
-            if showResultsSheet {
-                KitResultsSheet(
-                    vm: vm,
-                    photosByBin: photosByBin,
-                    onSelect: { building in
-                        vm.selectedBuilding = building
-                    },
-                    onRecenter: { coord in
-                        recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
-                    },
-                    onClose: {
-                        showResultsSheet = false
-                        searchText = ""
-                        liveSearchText = ""
-                        vm.clearSearchState()
-                        photosByBin = [:]
-                    }
-                )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: showResultsSheet)
         // Fires simultaneously with map gestures — dismisses keyboard on any tap or pan
         .simultaneousGesture(TapGesture().onEnded {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -1255,7 +1237,6 @@ struct MapView: View {
         guard !query.isEmpty else {
             vm.clearSearchState()
             liveSearchText = ""
-            showResultsSheet = false
             return
         }
         liveSearchText = query
@@ -1264,8 +1245,7 @@ struct MapView: View {
             vm.searchSuggestions = []
             await vm.search(query: query, center: region.center)
             guard !Task.isCancelled else { return }
-            let hasResults = !vm.searchResults.isEmpty || !vm.venueHits.isEmpty || !vm.poiOnlyItems.isEmpty
-            showResultsSheet = hasResults
+            // Recenter map to strongest hit — results display inline in KitOrbPanel.
             if let first = vm.searchResults.first, let lat = first.latitude, let lng = first.longitude {
                 recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
                          span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
@@ -2395,7 +2375,7 @@ private struct ContributePickerWrapper: UIViewControllerRepresentable {
                 onCancel()
                 return
             }
-            
+
             // Try to load the raw data for EXIF extraction
             provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, error in
                 var location: CLLocationCoordinate2D? = nil
@@ -2403,18 +2383,18 @@ private struct ContributePickerWrapper: UIViewControllerRepresentable {
                    let source = CGImageSourceCreateWithData(data as CFData, nil),
                    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
                    let gps = properties[kCGImagePropertyGPSDictionary as String] as? [String: Any] {
-                   
+
                     if let lat = gps[kCGImagePropertyGPSLatitude as String] as? Double,
                        let latRef = gps[kCGImagePropertyGPSLatitudeRef as String] as? String,
                        let lon = gps[kCGImagePropertyGPSLongitude as String] as? Double,
                        let lonRef = gps[kCGImagePropertyGPSLongitudeRef as String] as? String {
-                       
+
                         let latitude = latRef == "N" ? lat : -lat
                         let longitude = lonRef == "E" ? lon : -lon
                         location = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
                     }
                 }
-                
+
                 provider.loadObject(ofClass: UIImage.self) { [weak self] image, _ in
                     DispatchQueue.main.async {
                         if let image = image as? UIImage {

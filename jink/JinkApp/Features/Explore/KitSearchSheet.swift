@@ -27,6 +27,15 @@ struct KitOrbPanel: View {
 
     @Binding var searchText: String
 
+    /// The search / explore view-model — drives results display inline.
+    let vm: ExploreViewModel
+    /// Pre-fetched user photos keyed by clean BIN.
+    var photosByBin: [String: String] = [:]
+    /// A result row was tapped — open its detail.
+    let onSelectResult: (Building) -> Void
+    /// Pan the map to a coordinate (used by result rows).
+    let onRecenter: (CLLocationCoordinate2D) -> Void
+
     /// Search submitted (return key / explicit search).
     let onSearch: () -> Void
     /// Live text changed (quick client-side suggestions / clear).
@@ -41,7 +50,19 @@ struct KitOrbPanel: View {
     let onNeedsProfile: () -> Void
 
     @State private var expanded = false
+    @State private var aiExpanded = true
     @FocusState private var fieldFocused: Bool
+
+    private var hasResults: Bool {
+        !vm.searchResults.isEmpty || !vm.venueHits.isEmpty || !vm.poiOnlyItems.isEmpty
+    }
+    private var hasGrok: Bool { !vm.grokLiveText.isEmpty || vm.grokLiveStreaming }
+
+    private var resultCount: Int {
+        if !vm.searchResults.isEmpty { return vm.searchResults.count }
+        if !vm.venueHits.isEmpty { return vm.venueHits.count }
+        return vm.poiOnlyItems.count
+    }
 
     // Big orb — the bottom-right anchor. ArchetypeOrb reserves size+80 of glow
     // buffer internally; we constrain the badge to size+24 so it sits close to
@@ -72,6 +93,10 @@ struct KitOrbPanel: View {
         .padding(.bottom, 14)
         .animation(.spring(response: 0.4, dampingFraction: 0.82), value: expanded)
         .animation(.easeOut(duration: 0.25), value: activeMood)
+        .onChange(of: hasResults) { _, newValue in
+            // When results clear (text erased), reset AI expanded for next search.
+            if !newValue { aiExpanded = true }
+        }
     }
 
     // MARK: orb
@@ -99,13 +124,42 @@ struct KitOrbPanel: View {
     // MARK: expanded card
 
     private var expandedCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            header
-            searchField
-            Divider().background(Color.primary.opacity(0.12))
-            moodSection
+        VStack(alignment: .leading, spacing: 0) {
+            // Header + search bar are always pinned at top
+            VStack(alignment: .leading, spacing: 14) {
+                header
+                searchField
+            }
+            .padding(16)
+
+            if hasResults {
+                // Results section — scrollable, capped at ~50% screen height so
+                // the orb + search bar always remain visible above.
+                Divider().background(Color.primary.opacity(0.12)).padding(.horizontal, 16)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if hasGrok {
+                            aiBlock
+                                .padding(.horizontal, 16)
+                        }
+                        KitResultsList(
+                            vm: vm,
+                            photosByBin: photosByBin,
+                            onSelect: onSelectResult,
+                            onRecenter: onRecenter
+                        )
+                        .padding(.horizontal, 16)
+                    }
+                    .padding(.top, 12)
+                    .padding(.bottom, 16)
+                }
+                .frame(maxHeight: UIScreen.main.bounds.height * 0.45)
+            } else {
+                // No results yet — show mood picker
+                Divider().background(Color.primary.opacity(0.12)).padding(.horizontal, 16)
+                moodSection.padding(16)
+            }
         }
-        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
@@ -115,12 +169,56 @@ struct KitOrbPanel: View {
         .shadow(color: .black.opacity(0.16), radius: 16, y: 4)
     }
 
+    // MARK: AI block (collapsible, matches KitResultsSheet style)
+
+    private var aiBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { aiExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.appCaptionSemi)
+                        .foregroundStyle(AppColors.accent)
+                    Text("JINK AI")
+                        .font(.appMicroBold)
+                        .foregroundStyle(AppColors.accent)
+                        .kerning(1.5)
+                    Spacer()
+                    if vm.grokLiveStreaming {
+                        ProgressView().scaleEffect(0.6).tint(.secondary)
+                    } else {
+                        Image(systemName: aiExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+
+            if aiExpanded {
+                GrokLivePanel(text: vm.grokLiveText, isStreaming: vm.grokLiveStreaming)
+                    .padding(.top, 8)
+                    .transition(.opacity)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+    }
+
     private var header: some View {
         HStack(spacing: 8) {
-            Text("ASK KIT")
+            Text(hasResults ? "RESULTS" : "ASK KIT")
                 .font(.appMonospacedCaption(size: 12, weight: .bold))
                 .kerning(1.5)
                 .foregroundStyle(.primary)
+            if hasResults {
+                Text("\(resultCount)")
+                    .font(.appMonoCaption)
+                    .foregroundStyle(.secondary)
+            }
             Spacer()
             if let mood = activeMood {
                 Button(action: onClearMood) {
@@ -149,9 +247,8 @@ struct KitOrbPanel: View {
             searchText: $searchText,
             onSearch: {
                 onSearch()
-                // Collapse into the orb; the results sheet carries it from here.
+                // Keep panel open — results appear inline below the search bar.
                 fieldFocused = false
-                expanded = false
             },
             onTextChange: onTextChange,
             onFocus: onFocus
