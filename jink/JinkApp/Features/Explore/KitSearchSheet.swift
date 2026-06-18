@@ -51,8 +51,13 @@ struct KitOrbPanel: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 10) {
             if expanded {
+                // Full-width search surface — no longer a small bottom-right
+                // popover. Spans the screen with standard 16pt side margins so
+                // the search field and mood rows have real room.
                 expandedCard
-                    .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             HStack(spacing: 10) {
@@ -62,8 +67,8 @@ struct KitOrbPanel: View {
                 }
                 orbButton
             }
+            .padding(.trailing, 16)
         }
-        .padding(.trailing, 16)
         .padding(.bottom, 14)
         .animation(.spring(response: 0.4, dampingFraction: 0.82), value: expanded)
         .animation(.easeOut(duration: 0.25), value: activeMood)
@@ -101,7 +106,7 @@ struct KitOrbPanel: View {
             moodSection
         }
         .padding(16)
-        .frame(width: 300, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
