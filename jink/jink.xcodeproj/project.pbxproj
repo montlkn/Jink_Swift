@@ -70,6 +70,7 @@
 		6B9E620B436F4970B49C130E /* PlaqueMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0C562FC43C34D40A6010787 /* PlaqueMark.swift */; };
 		6FB6AD5C05B50F71D735EEAA /* GrokContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6239C9BFFB0C3EB01929CEAC /* GrokContext.swift */; };
 		7026D44E55D24C24A5B13764 /* MetalOrbView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B87067BA19B54B16B37B128B /* MetalOrbView.swift */; };
+		7C70ABC93EBF7C6B7E14EC63 /* DossierPrimitives.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0187C1662C5BD3455D18F66 /* DossierPrimitives.swift */; };
 		7DE4931484D8A350386A8CF0 /* CheckpointCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55CD72D1CA7D3B23946CCCA8 /* CheckpointCard.swift */; };
 		8BC62AE20C164941B340D78E /* PlaquePin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B489FD96BC042F1840456F0 /* PlaquePin.swift */; };
 		907CB0093BCD4F18B8879259 /* ScanMatchPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300B993FF5C144C78771909F /* ScanMatchPickerView.swift */; };
@@ -330,6 +331,7 @@
 		96EA5392966EFFB7FE88E9A5 /* AppSection.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppSection.swift; sourceTree = "<group>"; };
 		9ADCCE9DC05363D3BF703541 /* NotFoundViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundViewModel.swift; sourceTree = "<group>"; };
 		9F7B732A2957D92CF9083340 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
+		A0187C1662C5BD3455D18F66 /* DossierPrimitives.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DossierPrimitives.swift; sourceTree = "<group>"; };
 		A0A20F0000000000000000B2 /* GeoProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoProjection.swift; sourceTree = "<group>"; };
 		A0A20F0000000000000000B6 /* ScanFootprintService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanFootprintService.swift; sourceTree = "<group>"; };
 		A0A20F0000000000000000B8 /* ARBuildingLabelNode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARBuildingLabelNode.swift; sourceTree = "<group>"; };
@@ -583,6 +585,7 @@
 				8F5E797DE627B0C2B2741E57 /* AppTexture.swift */,
 				D52ED7F9173CB39614007B7D /* AppSurface.swift */,
 				96EA5392966EFFB7FE88E9A5 /* AppSection.swift */,
+				959580342709E613F3067B81 /* Dossier */,
 			);
 			path = DesignSystem;
 			sourceTree = "<group>";
@@ -826,6 +829,15 @@
 				TUNE05BB05TUNE05BB05TUNE /* TuneKitSheet.swift */,
 			);
 			path = Profile;
+			sourceTree = "<group>";
+		};
+		959580342709E613F3067B81 /* Dossier */ = {
+			isa = PBXGroup;
+			children = (
+				A0187C1662C5BD3455D18F66 /* DossierPrimitives.swift */,
+			);
+			name = Dossier;
+			path = Dossier;
 			sourceTree = "<group>";
 		};
 		A0A20F0000000000000000B1 /* AROverlay */ = {
@@ -1250,6 +1262,7 @@
 				0E64D56C301EB44E47FF4F29 /* AppTexture.swift in Sources */,
 				AF0E5AE90D96866062EDAB46 /* AppSurface.swift in Sources */,
 				290525389C19FACC017BFA2E /* AppSection.swift in Sources */,
+				7C70ABC93EBF7C6B7E14EC63 /* DossierPrimitives.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
