@@ -10,12 +10,27 @@ struct FeaturedLandmarkView: View {
     @State private var archivalImages: [ArchiveImage] = []
     @State private var loadingArchival = true
     @State private var showScanVerify = false
-    @State private var xpAwarded = false
+    @State private var verified = false
     @State private var grokNarrative: String? = nil
     @State private var loadingNarrative = false
-    
+
     private var accentColor: Color {
         AppColors.archetypeColor(for: building.primaryAesthetic ?? building.style ?? "")
+    }
+
+    private func facadeHint(fallbackArchitect: String? = nil) -> (architect: String, subject: String)? {
+        var architect = (building.architect ?? "").trimmingCharacters(in: .whitespaces)
+        let lower = architect.lowercased()
+        if architect.isEmpty || lower == "unknown" || architect == "0" {
+            architect = (fallbackArchitect ?? "").trimmingCharacters(in: .whitespaces)
+        }
+        guard !architect.isEmpty, architect.lowercased() != "unknown", architect != "0" else { return nil }
+        let subject = building.name.flatMap { n -> String? in
+            let t = n.trimmingCharacters(in: .whitespaces)
+            return (t.isEmpty || t == "0") ? nil : t
+        } ?? building.address ?? ""
+        guard !subject.isEmpty else { return nil }
+        return (architect, subject)
     }
 
     private var badgeLabel: String {
@@ -184,7 +199,9 @@ struct FeaturedLandmarkView: View {
                                 }
                                 SourcesDisclosure(
                                     sources: parts.sources,
-                                    subject: building.displayName
+                                    facadeHint: facadeHint(fallbackArchitect: parts.facts["architect"]),
+                                    subject: building.displayName,
+                                    accent: accentColor
                                 )
                             }
                         }
@@ -237,24 +254,24 @@ struct FeaturedLandmarkView: View {
                             } label: {
                                 HStack(spacing: 8) {
                                     DossierGlyphs.Spark()
-                                        .fill(xpAwarded ? AppColors.accent : Color.white)
+                                        .fill(verified ? AppColors.accent : Color.white)
                                         .frame(width: 15, height: 15)
-                                    Text(xpAwarded ? "VERIFIED" : "VERIFY +75 XP")
+                                    Text(verified ? "VERIFIED" : "VERIFY")
                                         .font(.appMonospacedCaption(size: 15, weight: .bold))
                                         .tracking(2)
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 16)
-                                .foregroundStyle(xpAwarded ? AppColors.accent : .white)
-                                .background(xpAwarded ? Color.clear : AppColors.accent)
+                                .foregroundStyle(verified ? AppColors.accent : .white)
+                                .background(verified ? Color.clear : AppColors.accent)
                                 .overlay(
-                                    xpAwarded
+                                    verified
                                         ? Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1)
                                         : nil
                                 )
                             }
                             .buttonStyle(.plain)
-                            .disabled(xpAwarded)
+                            .disabled(verified)
                         }
 
                         Spacer(minLength: 40)
@@ -281,20 +298,20 @@ struct FeaturedLandmarkView: View {
                 .environment(appState)
                 .environment(locationService)
                 .onDisappear {
-                    // Check if the featured building was scanned and bonus awarded today
+                    // Check if the featured building was scanned today
                     Task {
                         guard let userId = appState.currentUser?.id.uuidString else { return }
                         let today = ISO8601DateFormatter().string(from: Calendar.current.startOfDay(for: Date()))
-                        let check: [AnyJSON]? = try? await SupabaseService.shared.client
-                            .from("xp_transactions")
+                        let check: [AnyJSON]? = try? await SupabaseService.shared.buildingsClient
+                            .from("scans")
                             .select("id")
                             .eq("user_id", value: userId)
-                            .eq("reason", value: "daily_featured_bonus")
+                            .eq("confirmed_bin", value: building.bin)
                             .gte("created_at", value: today)
                             .execute()
                             .value
                         if check?.isEmpty == false {
-                            xpAwarded = true
+                            verified = true
                         }
                     }
                 }

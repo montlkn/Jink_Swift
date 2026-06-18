@@ -174,6 +174,20 @@ struct GyroParallaxHeroView: View {
                 withAnimation(.easeOut(duration: 0.4)) { appeared = true }
                 return
             }
+            // Look Around scenes can't be rendered as static images — fall through
+            // to R2 aerial so the hero isn't dark when Look Around won the cache.
+            for str in Self.r2URLs(for: cleanBin).map(\.absoluteString) {
+                guard let url = URL(string: str) else { continue }
+                if let img = await RemoteImageCache.loadImage(from: url) {
+                    let processed = await Task.detached(priority: .userInitiated) {
+                        Self.processImage(img)
+                    }.value
+                    heroImage = processed
+                    isLoading = false
+                    withAnimation(.easeOut(duration: 0.4)) { appeared = true }
+                    return
+                }
+            }
             isLoading = false
         }
     }
