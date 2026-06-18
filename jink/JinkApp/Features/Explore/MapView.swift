@@ -488,7 +488,12 @@ struct MapView: View {
             onSelectBuilding: { vm.selectedBuilding = $0 },
             onSelectCluster: { handleClusterTap($0) },
             onMemoryTap: { openSavedConversation(forBin: $0) },
-            loreItems: (vm.showWikipedia && vm.searchResults.isEmpty) ? vm.loreItems : [],
+            // Wikipedia is a user-toggled overlay independent of Kit/building
+            // search. Do NOT suppress it when searchResults is non-empty — the
+            // user explicitly enabled the layer and expects to see pins. Other
+            // layers (lore, plaques) participate in cross-layer search and
+            // correctly gate on searchResults; wikipedia does not.
+            loreItems: vm.showWikipedia ? vm.loreItems : [],
             // During a cross-layer search, matched layers light up regardless of
             // their toggle, narrowed to the search hits (loreMapItems is already
             // filtered via vm.filteredLoreEvents; plaques/posts filtered here).

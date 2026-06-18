@@ -29,7 +29,10 @@ final class LoreService {
         let key = cacheKey(for: coord, radius: radiusMeters)
         if let cached = loreCache[key] { return cached }
         let items = await fetchWikipedia(near: coord, radiusMeters: radiusMeters)
-        loreCache[key] = items
+        // Only cache non-empty results — a transient fetch failure (network
+        // error, worker hiccup) returning [] must not be cached, or the cell
+        // is permanently blank for the entire session.
+        if !items.isEmpty { loreCache[key] = items }
         return items
     }
 
