@@ -569,9 +569,8 @@ struct CommunityPostSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
+            AppHeader(
                 title: "COMMUNITY_POST",
-                status: "SYNCED",
                 context: .sheet
             )
 
@@ -685,7 +684,7 @@ struct CommunityPostSheet: View {
             }
         }
         .background(Color(.systemBackground))
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
         .fullScreenCover(isPresented: $imageExpanded) {
             FullScreenImageViewer(image: Image(uiImage: image), onDismiss: { imageExpanded = false })
         }

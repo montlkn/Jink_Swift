@@ -19,10 +19,9 @@ struct ListDetailView: View {
     var body: some View {
         if let list {
         VStack(spacing: 0) {
-            TerminalHeader(
+            AppHeader(
                 title: list.name,
                 count: list.buildings.count,
-                status: "SYNCED",
                 backAction: { dismiss() },
                 rightView: {
                     AnyView(
@@ -81,7 +80,7 @@ struct ListDetailView: View {
             .background(Color(uiColor: .systemBackground))
             .environment(\.editMode, .constant(.inactive)) // Keep interactive links
         }
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
         .fullScreenCover(isPresented: $showAddBuilding) {
             AddBuildingSheet(list: list, vm: vm) { building in
                 vm.addBuilding(building, to: list.id)
@@ -303,6 +302,8 @@ struct AddBuildingSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                AppHeader(title: "ADD BUILDING", backAction: { dismiss() }, context: .sheet)
+
                 // Search field
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
@@ -404,13 +405,7 @@ struct AddBuildingSheet: View {
                     }
                 }
             }
-            .navigationTitle("Add Building")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
+            .appHeaderScreenChrome()
             .onAppear {
                 // Delay focus until fullScreenCover presentation animation completes
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {

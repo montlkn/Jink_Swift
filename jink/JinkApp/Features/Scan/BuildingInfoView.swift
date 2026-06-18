@@ -100,7 +100,7 @@ struct BuildingInfoView: View {
             }
         }
         .navigationBarHidden(true)
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
         .sheet(isPresented: $showCorrectionPicker) {
             WrongBuildingPickerView(
                 candidates: allScanMatches.filter { $0.bin != bin },

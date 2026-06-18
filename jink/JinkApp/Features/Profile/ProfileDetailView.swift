@@ -25,7 +25,7 @@ struct ProfileDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
+            AppHeader(
                 title: "Your lens",
                 backAction: { dismiss() },
                 context: .screen
@@ -247,7 +247,7 @@ struct ProfileDetailView: View {
             }
         }
         .background(Color.clear)
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
         .sheet(item: $selectedArchetype) { info in
             ArchetypeDetailSheet(info: info)
                 .presentationDetents([.medium, .large])

@@ -40,10 +40,9 @@ struct ScanMapPickerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
+            AppHeader(
                 title: "Tap the Building",
                 count: matches.count,
-                status: "you're looking at",
                 backAction: { dismissPicker() },
                 context: .sheet
             )

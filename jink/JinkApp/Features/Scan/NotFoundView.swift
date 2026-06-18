@@ -27,7 +27,7 @@ struct NotFoundView: View {
             }
         }
         .navigationBarHidden(true)
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
     }
 
     private var initialScreen: some View {

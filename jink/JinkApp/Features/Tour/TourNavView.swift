@@ -24,7 +24,8 @@ struct TourNavView: View {
     }
 
     private var tourActiveBody: some View {
-        ZStack(alignment: .bottom) {
+        ZStack(alignment: .top) {
+            ZStack(alignment: .bottom) {
             // Background ambient glow or Map/AR
             if useARMode {
                 TourARView(checkpoint: vm.currentCheckpoint, isNear: vm.isNearCurrentCheckpoint)
@@ -131,31 +132,32 @@ struct TourNavView: View {
                     .shadow(color: .black.opacity(0.1), radius: 10, y: -5)
                 }
             }
-        }
-        .navigationTitle(vm.tour?.name ?? "Tour")
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(true)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button(action: { dismiss() }) {
-                    Image(systemName: "xmark")
-                }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                HStack(spacing: 16) {
-                    Button(action: { withAnimation { useARMode.toggle() } }) {
-                        Image(systemName: useARMode ? "map.fill" : "arkit")
-                            .foregroundStyle(AppColors.accent)
-                    }
-                    if !useARMode {
-                        Button(action: recenterMap) {
-                            Image(systemName: "location.fill")
+
+            AppHeader(
+                title: (vm.tour?.name ?? "Tour").uppercased(),
+                backAction: { dismiss() },
+                context: .screen
+            ) {
+                AnyView(
+                    HStack(spacing: Spacing.m) {
+                        Button(action: { withAnimation { useARMode.toggle() } }) {
+                            Image(systemName: useARMode ? "map.fill" : "arkit")
                                 .foregroundStyle(AppColors.accent)
                         }
+                        if !useARMode {
+                            Button(action: recenterMap) {
+                                Image(systemName: "location.fill")
+                                    .foregroundStyle(AppColors.accent)
+                            }
+                        }
                     }
-                }
+                )
             }
+            .background(.ultraThinMaterial)
         }
+        .navigationBarBackButtonHidden(true)
+        .appHeaderScreenChrome()
         .sheet(isPresented: $vm.showAboutSheet) {
             if let checkpoint = vm.currentCheckpoint {
                 AboutCheckpointSheet(checkpoint: checkpoint)

@@ -11,7 +11,7 @@ struct SavedConversationsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
+            AppHeader(
                 title: "Passages",
                 backAction: { dismiss() }
             )
@@ -68,7 +68,7 @@ struct SavedConversationsView: View {
             }
         }
         .navigationBarHidden(true)
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
         .task {
             await loadConversations()
         }

@@ -9,10 +9,9 @@ struct TourSelectView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
+            AppHeader(
                 title: "TOURS",
                 count: tours.count,
-                status: "SYNCED",
                 backAction: { dismiss() }
             )
 
@@ -29,7 +28,7 @@ struct TourSelectView: View {
                 .padding()
             }
         }
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
         .navigationDestination(item: $selectedTour) { _ in
             TourNavView(vm: vm)
         }

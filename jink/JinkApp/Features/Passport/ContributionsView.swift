@@ -11,7 +11,7 @@ struct ContributionsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
+            AppHeader(
                 title: "Contributions",
                 count: vm.contributions.count,
                 backAction: { dismiss() }
@@ -73,7 +73,7 @@ struct ContributionsView: View {
             }
             Button("Cancel", role: .cancel) { contributionToDelete = nil }
         }
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
     }
 }
 
@@ -90,6 +90,8 @@ private struct ContributionDetailSheet: View {
 
     var body: some View {
         NavigationStack {
+            VStack(spacing: 0) {
+            AppHeader(title: "CONTRIBUTION", backAction: { dismiss() }, context: .sheet)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     let encodedUrl: URL? = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
@@ -158,13 +160,8 @@ private struct ContributionDetailSheet: View {
                 }
                 .padding(.vertical)
             }
-            .navigationTitle("Contribution")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
             }
+            .appHeaderScreenChrome()
         }
         .sheet(isPresented: $imageExpanded) {
             let encodedUrl: URL? = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")

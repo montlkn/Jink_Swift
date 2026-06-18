@@ -29,10 +29,9 @@ struct LocalBuildingPickerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
+            AppHeader(
                 title: "ARCHIVE // PICK YOUR BUILDING",
                 count: shown.count,
-                status: statusText,
                 backAction: { dismiss() },
                 context: .sheet
             )

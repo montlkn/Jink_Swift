@@ -146,7 +146,6 @@
 		D6045A7FE5BCAE69A2E63F8C /* NotFoundViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34B11A5F1549A516E0871F62 /* NotFoundViewModel.swift */; };
 		D809FEB26EAEF19360D35D78 /* MapKitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46895D82EC2ACD650B92DE7B /* MapKitView.swift */; };
 		D8212746CEC34CDAB9E99772 /* ArchivalPhotoSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50EAD2805FAAC1E77677FE7D /* ArchivalPhotoSection.swift */; };
-		DC62B66D7D372F4EDE721E90 /* WalkNavHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B3598E0EC6F08C246B416E /* WalkNavHeader.swift */; };
 		DD001001AA001001AA001001 /* OnboardingCarouselView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD001001BB001001BB001001 /* OnboardingCarouselView.swift */; };
 		DD002001AA002001AA002001 /* OnboardingVersion.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD002001BB002001BB002001 /* OnboardingVersion.swift */; };
 		DD002001DD002001DD002001 /* ForgedMedal.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD002002DD002002DD002002 /* ForgedMedal.swift */; };
@@ -374,7 +373,6 @@
 		AE398129521FE1E061166289 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		B069AD7BA1A83B505B2523D9 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		B0931A607FA42862096256AB /* NotFoundViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundViewModel.swift; sourceTree = "<group>"; };
-		B1B3598E0EC6F08C246B416E /* WalkNavHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkNavHeader.swift; sourceTree = "<group>"; };
 		B1R00001B1R00001B1R00001 /* BuildingImageProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuildingImageProvider.swift; sourceTree = "<group>"; };
 		B1R00002B1R00002B1R00002 /* LookAroundThumb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookAroundThumb.swift; sourceTree = "<group>"; };
 		B2C3D4E5F6A1B2C3D4E5F6A1 /* ShareSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareSheet.swift; sourceTree = "<group>"; };
@@ -675,7 +673,6 @@
 				AA002002BB002002BB002002 /* WalkActivityAttributes.swift */,
 				A7D63DCECBADFE5F0989092E /* WalkStopInsightsView.swift */,
 				19C74FDFCD4B0DCC1EB56075 /* WalkARProximityView.swift */,
-				B1B3598E0EC6F08C246B416E /* WalkNavHeader.swift */,
 				0BDDCF181E43FF2D8109D942 /* WalkBuildingCard.swift */,
 				C8D14EF492588D16492CFC69 /* WalkNavFooter.swift */,
 				7D3467F162102267EEF5E11B /* WalkGlassCompass.swift */,
@@ -1178,7 +1175,6 @@
 				2DB996DEABCA63E3254A5822 /* ExploreSearchResultsView.swift in Sources */,
 				0367253611E5820683D1E126 /* BuildingDetailSheet.swift in Sources */,
 				D8212746CEC34CDAB9E99772 /* ArchivalPhotoSection.swift in Sources */,
-				DC62B66D7D372F4EDE721E90 /* WalkNavHeader.swift in Sources */,
 				63A0DD98888CD2BC786B7988 /* WalkBuildingCard.swift in Sources */,
 				FE8F26A58EEED185D4C5E86C /* WalkNavFooter.swift in Sources */,
 				4769EBFFB47EC73B2950D75E /* WalkGlassCompass.swift in Sources */,

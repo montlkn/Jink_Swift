@@ -10,9 +10,8 @@ struct ListingDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
+            AppHeader(
                 title: "PROPERTY_LISTING",
-                status: "SYNCED",
                 backAction: { dismiss() }
             )
             
@@ -95,7 +94,7 @@ struct ListingDetailView: View {
             }
         }
         }
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
         .sheet(isPresented: $showTourRequestForm) {
             TourRequestFormView(listing: listing, userId: appState.currentUser?.id.uuidString ?? "")
         }
@@ -214,9 +213,8 @@ struct TourRequestFormView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if !didSubmit {
-                    TerminalHeader(
+                    AppHeader(
                         title: "REQUEST_ACCESS",
-                        status: isSubmitting ? "TRANSMITTING" : "READY",
                         backAction: { dismiss() },
                         rightView: {
                             AnyView(
@@ -274,7 +272,7 @@ struct TourRequestFormView: View {
                     }
                 }
             }
-            .terminalHeaderScreenChrome()
+            .appHeaderScreenChrome()
         }
     }
 

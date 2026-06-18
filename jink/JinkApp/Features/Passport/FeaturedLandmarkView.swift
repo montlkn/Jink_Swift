@@ -100,7 +100,7 @@ struct FeaturedLandmarkView: View {
     
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
+            AppHeader(
                 title: "Today",
                 backAction: { dismiss() },
                 context: .sheet
@@ -263,7 +263,7 @@ struct FeaturedLandmarkView: View {
                     .padding(.top, 16)
                 }
             }
-            .terminalHeaderScreenChrome()
+            .appHeaderScreenChrome()
         }
         .task {
             await loadArchivalData()

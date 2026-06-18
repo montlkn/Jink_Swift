@@ -6,7 +6,7 @@ struct SavedConversationDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
+            AppHeader(
                 title: "Passage",
                 backAction: { dismiss() }
             )
@@ -59,7 +59,7 @@ struct SavedConversationDetailView: View {
             }
         }
         .navigationBarHidden(true)
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
     }
 }
 

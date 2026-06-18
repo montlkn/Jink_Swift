@@ -85,7 +85,7 @@ struct BuildingListingsView: View {
             }
             }
         }
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
         .navigationDestination(item: $selectedListing) { listing in
             ListingDetailView(listing: listing)
         }

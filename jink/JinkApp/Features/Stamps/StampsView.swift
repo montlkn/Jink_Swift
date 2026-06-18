@@ -27,10 +27,9 @@ struct StampsView: View {
             } else {
                 VStack(spacing: 0) {
                     // Custom Terminal Header
-                    TerminalHeader(
+                    AppHeader(
                         title: "STAMP_COLLECTION",
                         count: vm.stamps.count,
-                        status: vm.isLoading ? "SYNCING" : "SYNCED",
                         backAction: { dismiss() }
                     )
 
@@ -101,7 +100,7 @@ struct StampsView: View {
             }
             }
         }
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
         .task {
             if let userId = appState.currentUser?.id.uuidString {
                 await vm.load(userId: userId)
@@ -231,9 +230,8 @@ struct StampDetailSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
+            AppHeader(
                 title: "STAMP_DETAIL",
-                status: "SYNCED",
                 backAction: { dismiss() },
                 rightView: {
                     AnyView(
@@ -397,7 +395,7 @@ struct StampDetailSheet: View {
                 }
             }
         }
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
         .sheet(isPresented: $showShare) {
             if let img = shareItem {
                 ShareSheet(items: [img])

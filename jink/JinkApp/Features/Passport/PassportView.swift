@@ -49,7 +49,7 @@ struct PassportView: View {
                         await vm.load(userId: userId, force: true)
                     }
                 }
-                .terminalHeaderScreenChrome()
+                .appHeaderScreenChrome()
         }
         .task(id: "\(appState.passportRefreshTrigger)-\(appState.currentUser?.id.uuidString ?? "")") {
             if let userId = appState.currentUser?.id.uuidString {
@@ -284,7 +284,7 @@ struct ScannedBuildingsSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
+            AppHeader(
                 title: "Buildings",
                 count: buildings.count,
                 context: .sheet
@@ -731,7 +731,7 @@ struct WalkSummaryDetailSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                TerminalHeader(
+                AppHeader(
                     title: "Walk summary",
                     backAction: { dismiss() },
                     rightView: { AnyView(Button("Done") { dismiss() }.fontWeight(.semibold)) }
@@ -801,7 +801,7 @@ struct WalkSummaryDetailSheet: View {
                     .padding(20)
                 }
             }
-            .terminalHeaderScreenChrome()
+            .appHeaderScreenChrome()
             .task(id: walk.id) {
                 await generateSummary()
             }

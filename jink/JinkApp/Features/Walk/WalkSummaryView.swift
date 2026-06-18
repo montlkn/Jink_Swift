@@ -14,7 +14,7 @@ struct WalkSummaryView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                TerminalHeader(
+                AppHeader(
                     title: "Walk summary",
                     backAction: {
                         onDone()
@@ -143,7 +143,7 @@ struct WalkSummaryView: View {
                 .padding(.top, 24)
                 }
             }
-            .terminalHeaderScreenChrome()
+            .appHeaderScreenChrome()
         }
     }
 

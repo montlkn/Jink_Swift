@@ -45,10 +45,9 @@ struct AchievementsView: View {
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
-                TerminalHeader(
+                AppHeader(
                     title: "ACHIEVEMENTS",
                     count: vm.achievements.count,
-                    status: "SYNCED",
                     backAction: { dismiss() }
                 )
                 
@@ -87,7 +86,7 @@ struct AchievementsView: View {
                 }
             }
         }
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
         .task {
             if let userId = appState.currentUser?.id.uuidString {
                 await vm.load(userId: userId)

@@ -213,6 +213,8 @@ private struct ManualBuildingSearchView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            AppHeader(title: "FIND BUILDING", context: .screen)
+
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
@@ -274,8 +276,7 @@ private struct ManualBuildingSearchView: View {
                     .padding(.vertical, 14)
             }
         }
-        .navigationTitle("Find Building")
-        .navigationBarTitleDisplayMode(.inline)
+        .appHeaderScreenChrome()
         .onAppear {
             if let loc = locationService.location {
                 searcher.setRegion(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude)

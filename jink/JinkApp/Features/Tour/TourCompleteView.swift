@@ -89,7 +89,7 @@ struct TourCompleteView: View {
                 .padding(.bottom, 32)
             }
         }
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
         .navigationBarBackButtonHidden(true)
     }
 }

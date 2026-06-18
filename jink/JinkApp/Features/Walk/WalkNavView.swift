@@ -29,9 +29,33 @@ struct WalkNavView: View {
         ZStack {
             Color(.systemBackground).ignoresSafeArea()
             VStack(spacing: 0) {
-                WalkNavHeader(vm: vm, onPause: { dismiss() }, xpScale: xpBumpScale)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
+                AppHeader(title: "WALK", backAction: { dismiss() }, context: .screen) {
+                    AnyView(
+                        HStack(spacing: Spacing.s) {
+                            if vm.walkXP > 0 {
+                                Text("+\(vm.walkXP) XP")
+                                    .font(.appCaptionBold)
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, Spacing.s + 2)
+                                    .padding(.vertical, Spacing.xs + 2)
+                                    .background(AppColors.accent, in: Capsule())
+                                    .scaleEffect(xpBumpScale)
+                                    .transition(.scale.combined(with: .opacity))
+                            }
+
+                            if !vm.buildings.isEmpty {
+                                Text("\(vm.currentBuildingIndex + 1) of \(vm.buildings.count)")
+                                    .font(.appCaptionBold)
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, Spacing.m + 2)
+                                    .padding(.vertical, Spacing.xs + 2)
+                                    .background(.regularMaterial, in: Capsule())
+                                    .overlay(Capsule().stroke(Color.primary.opacity(0.15), lineWidth: 1))
+                            }
+                        }
+                        .animation(.spring(duration: 0.3), value: vm.walkXP)
+                    )
+                }
 
                 WalkBuildingCard(vm: vm)
                     .padding(.horizontal, 20)

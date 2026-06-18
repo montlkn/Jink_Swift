@@ -14,7 +14,7 @@ struct TuneKitSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
+            AppHeader(
                 title: "Tune Kit",
                 count: selected.count,
                 backAction: { dismiss() },

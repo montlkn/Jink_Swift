@@ -39,7 +39,7 @@ struct AboutCheckpointSheet: View {
                 }
                 .padding(.vertical)
             }
-            .terminalHeaderScreenChrome()
+            .appHeaderScreenChrome()
         }
     }
 }

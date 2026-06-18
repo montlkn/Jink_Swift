@@ -79,7 +79,7 @@ struct OnboardingQuizView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                TerminalHeader(
+                AppHeader(
                     title: "Aesthetic Quiz",
                     context: .sheet,
                     rightView: {
@@ -90,7 +90,7 @@ struct OnboardingQuizView: View {
                 )
                 quizContent
             }
-            .terminalHeaderScreenChrome()
+            .appHeaderScreenChrome()
             .navigationDestination(isPresented: $showResults) {
                 QuizResultsView(isFirstTime: vm.isFirstQuizSubmission, onComplete: { isPresented = false })
             }

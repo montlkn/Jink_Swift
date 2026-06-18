@@ -11,28 +11,11 @@ struct ArchetypeDetailSheet: View {
     var body: some View {
         VStack(spacing: 0) {
 
-            // ── HEADER ──────────────────────────────────────────
-            VStack(spacing: 0) {
-                Divider()
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(info.tagline.uppercased())
-                            .font(.appCaptionBold)
-                            .foregroundStyle(.secondary)
-                            .kerning(2)
-                        Text(info.name.uppercased())
-                            .font(.system(size: 30, weight: .black))
-                            .tracking(-0.5)
-                    }
-                    Spacer()
-                    Text(String(format: "%.0f%%", info.score * 100))
-                        .font(.system(size: 42, weight: .black, design: .monospaced))
-                        .foregroundStyle(info.color)
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 16)
-                Divider()
-            }
+            AppHeader(
+                title: info.name.uppercased(),
+                dateline: info.tagline.uppercased(),
+                context: .sheet
+            )
 
             ScrollView {
                 VStack(spacing: 0) {
@@ -182,7 +165,7 @@ struct ArchetypeDetailSheet: View {
                 }
             }
         }
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
         .task(id: info.name) {
             guard info.score > 0 else { return }
             loadingBio = true

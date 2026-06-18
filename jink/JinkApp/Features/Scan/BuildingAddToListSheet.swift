@@ -18,9 +18,8 @@ struct AddToListSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                TerminalHeader(
+                AppHeader(
                     title: "ADD_TO_LIST",
-                    status: "SYNCED",
                     backAction: { dismiss() },
                     rightView: { AnyView(Button("Done") { dismiss() }) }
                 )
@@ -73,7 +72,7 @@ struct AddToListSheet: View {
                     }
                 }
             }
-            .terminalHeaderScreenChrome()
+            .appHeaderScreenChrome()
             .onAppear { vm.load() }
         }
     }

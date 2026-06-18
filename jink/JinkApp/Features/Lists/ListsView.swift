@@ -13,10 +13,9 @@ struct ListsView: View {
             Color(uiColor: .systemBackground).ignoresSafeArea()
             
             VStack(spacing: 0) {
-                TerminalHeader(
+                AppHeader(
                     title: "SAVED_LISTS",
                     count: vm.lists.count,
-                    status: "SYNCED",
                     backAction: { dismiss() },
                     rightView: {
                         AnyView(
@@ -85,7 +84,7 @@ struct ListsView: View {
                 }
             }
         }
-        .terminalHeaderScreenChrome()
+        .appHeaderScreenChrome()
         .sheet(isPresented: $vm.showCreateSheet) {
             CreateListSheet(vm: vm)
         }
@@ -224,7 +223,9 @@ struct CreateListSheet: View {
         NavigationStack {
             ZStack {
                 Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
-                
+
+                VStack(spacing: 0) {
+                AppHeader(title: "NEW LIST", backAction: { dismiss() }, context: .sheet)
                 VStack(spacing: 24) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("LIST DETAILS")
@@ -263,14 +264,9 @@ struct CreateListSheet: View {
                     .disabled(vm.newListName.isEmpty)
                     .padding(20)
                 }
-            }
-            .navigationTitle("New List")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
                 }
             }
+            .appHeaderScreenChrome()
         }
     }
 }

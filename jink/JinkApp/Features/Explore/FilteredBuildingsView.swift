@@ -78,6 +78,13 @@ struct FilteredBuildingsView: View {
 
     var body: some View {
         NavigationStack {
+            VStack(spacing: 0) {
+            AppHeader(
+                title: filter.field.uppercased(),
+                dateline: filter.value,
+                backAction: { dismiss() },
+                context: .screen
+            )
             Group {
                 if vm.isLoading {
                     ProgressView()
@@ -110,19 +117,8 @@ struct FilteredBuildingsView: View {
                     .listStyle(.plain)
                 }
             }
-            .navigationTitle(filter.field)
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
-                ToolbarItem(placement: .principal) {
-                    Text(filter.value)
-                        .font(.appCaption)
-                        .foregroundStyle(AppColors.accent)
-                        .lineLimit(1)
-                }
             }
+            .appHeaderScreenChrome()
         }
         .task { await vm.load(field: filter.field, value: filter.value) }
     }
