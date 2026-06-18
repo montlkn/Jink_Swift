@@ -148,10 +148,10 @@ struct BuildingResultRow: View {
                 Group {
                     if let userUrl {
                         CachedFirstAvailableImage(urls: [userUrl], contentMode: .fill) {
-                            LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude)
+                            LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude, architect: building.architect)
                         }
                     } else {
-                        LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude)
+                        LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude, architect: building.architect)
                     }
                 }
                 .frame(width: 64, height: 64)
@@ -191,6 +191,13 @@ struct BuildingResultRow: View {
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
+        // Prime the image as the row scrolls into view so the thumbnail is ready
+        // without opening detail. Provider de-dupes by BIN, so this is cheap.
+        .onAppear {
+            if let lat = building.latitude, let lng = building.longitude {
+                BuildingImageProvider.shared.prime(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: lat, lng: lng, architect: building.architect)
+            }
+        }
     }
 }
 
@@ -374,6 +381,11 @@ struct VenueResultCard: View {
             .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
         }
         .buttonStyle(.plain)
+        .onAppear {
+            if let bin = venue.bin, let lat = venue.lat, let lng = venue.lng {
+                BuildingImageProvider.shared.prime(bin: bin, name: venue.name, address: nil, borough: nil, lat: lat, lng: lng)
+            }
+        }
     }
 
     private var iconName: String {
@@ -405,10 +417,10 @@ struct SearchResultCard: View {
                 Group {
                     if let userUrl {
                         CachedFirstAvailableImage(urls: [userUrl], contentMode: .fill) {
-                            LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude)
+                            LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude, architect: building.architect)
                         }
                     } else {
-                        LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude)
+                        LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude, architect: building.architect)
                     }
                 }
                 .frame(width: 148, height: 88)
@@ -463,5 +475,10 @@ struct SearchResultCard: View {
             .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
         }
         .buttonStyle(.plain)
+        .onAppear {
+            if let lat = building.latitude, let lng = building.longitude {
+                BuildingImageProvider.shared.prime(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: lat, lng: lng, architect: building.architect)
+            }
+        }
     }
 }
