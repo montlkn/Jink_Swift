@@ -282,10 +282,19 @@ async function handleFacade(url: URL, _request: Request): Promise<Response> {
     const results = parseDuckDuckGoResults(searchHtml);
     let pageUrl: string | null = null;
     for (const r of results) {
-      let host: string;
-      try { host = new URL(r).host.toLowerCase(); } catch { continue; }
+      let parsed: URL;
+      try { parsed = new URL(r); } catch { continue; }
+      const host = parsed.host.toLowerCase();
       if (FACADE_HOST_DENYLIST.some((d) => host.endsWith(d))) continue;
-      if (hostMatchesArchitect(host, architect)) { pageUrl = r; break; }
+      if (!hostMatchesArchitect(host, architect)) continue;
+      // Require a DEEP project page — reject the bare firm homepage (path "/" or
+      // a single segment). The homepage's og:image is the brand logo (e.g.
+      // big.dk → BIG monogram) and the homepage is a useless citation. A deep
+      // path (/projects/via-57, /work/foo) is the actual project page.
+      const segs = parsed.pathname.split("/").filter(Boolean);
+      if (segs.length < 2) continue;
+      pageUrl = r;
+      break;
     }
     if (!pageUrl) {
       return json(404, { error: "no firm-domain result", bin, query }, 21600);
@@ -382,26 +391,46 @@ function subjectTokens(subject: string): string[] {
     .filter((t) => t.length >= 4 && !stop.has(t));
 }
 
+/** Leading street number of a numbered address ("85 Leonard Street" → "85"),
+ *  or null when the subject is a name rather than a numbered address. */
+function streetNumber(subject: string): string | null {
+  const m = subject.trim().match(/^(\d{1,5})\b/);
+  return m ? m[1] : null;
+}
+
 /**
  * Is `candidate` a relevant repair for `subject`? A same-host search returns
- * plenty of unrelated pages (e.g. site:nyc.gov yields a generic ACRIS page),
- * so we only accept a result whose URL path carries a subject token. The
- * exception is a designation-report PDF under an LPC path — those filenames
- * are abbreviated/uppercased and rarely contain a clean token, but the path
- * shape (.../lpc/.../*.pdf) is itself strong evidence.
+ * plenty of unrelated pages (e.g. site:nyc.gov yields a generic ACRIS page, or
+ * a DIFFERENT building's LPC report), so we accept a result only when its path
+ * carries real evidence it's about THIS subject:
+ *
+ *  - Numbered address ("85 Leonard Street"): the street number MUST appear in
+ *    the path. This is what blocks the 85-Leonard-for-a-different-building bug —
+ *    previously ANY LPC PDF was accepted blindly via a path-shape escape hatch.
+ *  - Named subject: at least one significant subject token must appear in the
+ *    decoded path. An LPC designation PDF still needs that token — the bare
+ *    ".../lpc/.../*.pdf" shape alone is NOT enough.
  */
-function repairIsRelevant(candidate: string, tokens: string[]): boolean {
+function repairIsRelevant(candidate: string, tokens: string[], number: string | null): boolean {
   let path: string;
   try { path = new URL(candidate).pathname.toLowerCase(); } catch { return false; }
-  if (/\/lpc\//.test(path) && path.endsWith(".pdf")) return true;
   const decoded = decodeURIComponent(path);
+  // Numbered address: require the street number in the path, full stop.
+  if (number) {
+    // Word-boundary match so "85" doesn't match "385" or "0085123".
+    return new RegExp(`(^|[^0-9])${number}([^0-9]|$)`).test(decoded);
+  }
+  // Named subject: require a real token match (no path-shape escape hatch).
   return tokens.some((t) => decoded.includes(t));
 }
 
 /** Find the first live, relevant result on `host` for `subject`. */
 async function repairOnHost(host: string, subject: string): Promise<string | null> {
   const tokens = subjectTokens(subject);
-  if (tokens.length === 0) return null;
+  const number = streetNumber(subject);
+  // Need SOMETHING to disambiguate — a token or a street number. Otherwise a
+  // host search would substitute an arbitrary same-host page (the wrong-report bug).
+  if (tokens.length === 0 && !number) return null;
   const query = `site:${host} ${subject}`;
   const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
   const html = await fetchText(searchUrl, 7000);
@@ -410,7 +439,7 @@ async function repairOnHost(host: string, subject: string): Promise<string | nul
   for (const r of results) {
     const h = hostOf(r);
     if (!h || h !== host) continue;
-    if (!repairIsRelevant(r, tokens)) continue;
+    if (!repairIsRelevant(r, tokens, number)) continue;
     if (await urlIsLive(r)) return r;
   }
   return null;
