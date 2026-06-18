@@ -30,19 +30,18 @@ struct ProfileDetailView: View {
                 backAction: { dismiss() },
                 context: .screen
             )
-            Divider()
 
             ScrollView {
                 VStack(spacing: 0) {
 
                     // ── ORB ──────────────────────────────────────
                     ArchetypeOrb(aesthetic: aestheticProfile)
-                        .padding(.vertical, 28)
-                        .padding(.horizontal, 20)
+                        .padding(.vertical, Spacing.xxl)       // intentional: orb breathes more than text sections
+                        .padding(.horizontal, Inset.screenH)
                     Divider()
 
                     // ── SUMMARY ──────────────────────────────────
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: Spacing.s + 2) {
                         Text("ESSENCE")
                             .font(.appCaptionBold)
                             .kerning(2)
@@ -52,22 +51,13 @@ struct ProfileDetailView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 20)
+                    .padding(.horizontal, Inset.screenH)
+                    .padding(.vertical, Inset.screenV + 4)
                     Divider()
 
                     // ── TOP 3 ─────────────────────────────────────
                     VStack(spacing: 0) {
-                        HStack {
-                            Text("LEAD ARCHETYPES")
-                                .font(.appCaptionBold)
-                                .kerning(2)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 20)
-                        .padding(.bottom, 4)
+                        sectionLabel("LEAD ARCHETYPES")
 
                         ForEach(sortedArchetypes.prefix(3).indices, id: \.self) { idx in
                             let arch = sortedArchetypes[idx]
@@ -95,24 +85,11 @@ struct ProfileDetailView: View {
                             Divider()
                         }
                     }
-                    .padding(.bottom, 4)
                     Divider()
 
                     // ── FULL LIST ─────────────────────────────────
                     VStack(spacing: 0) {
-                        HStack {
-                            Text("FULL READING")
-                                .font(.appCaptionBold)
-                                .kerning(2)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Text("\(sortedArchetypes.count)")
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 20)
-                        .padding(.bottom, 4)
+                        sectionLabel("FULL READING", trailing: "\(sortedArchetypes.count)")
 
                         ForEach(sortedArchetypes.indices, id: \.self) { idx in
                             let arch = sortedArchetypes[idx]
@@ -126,7 +103,7 @@ struct ProfileDetailView: View {
                                     )
                                 }
                             } label: {
-                                HStack(spacing: 12) {
+                                HStack(spacing: Spacing.m) {
                                     Text(String(format: "%02d", idx + 1))
                                         .font(.system(.caption, design: .monospaced))
                                         .foregroundStyle(.tertiary)
@@ -152,21 +129,20 @@ struct ProfileDetailView: View {
                                         .foregroundStyle(.secondary)
                                         .frame(width: 34, alignment: .trailing)
                                 }
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 12)
+                                .padding(.horizontal, Inset.screenH)
+                                .padding(.vertical, Inset.rowV)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             if idx < sortedArchetypes.count - 1 {
-                                Divider().padding(.leading, 20)
+                                Divider().padding(.leading, Inset.screenH)
                             }
                         }
-                        .padding(.bottom, 4)
                     }
                     Divider()
 
                     // ── EXPLORE ───────────────────────────────────
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: Spacing.m) {
                         Text("ASK KIT")
                             .font(.appCaptionBold)
                             .kerning(2)
@@ -174,16 +150,16 @@ struct ProfileDetailView: View {
                         AskMoreButton(context: .aestheticProfile(profile: aestheticProfile))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 20)
+                    .padding(.horizontal, Inset.screenH)
+                    .padding(.vertical, Inset.screenV + 4)
                     Divider()
 
                     // ── TUNE KIT ──────────────────────────────────
                     Button {
                         showTuneKit = true
                     } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: Spacing.m) {
+                            VStack(alignment: .leading, spacing: Spacing.xs) {
                                 Text("Tune Kit")
                                     .font(.appSubheadlineBold)
                                 tuneKitSubtitle
@@ -195,8 +171,8 @@ struct ProfileDetailView: View {
                             Image(systemName: "slider.horizontal.3")
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 16)
+                        .padding(.horizontal, Inset.screenH)
+                        .padding(.vertical, Inset.screenV)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -213,8 +189,8 @@ struct ProfileDetailView: View {
                                 Spacer()
                                 Image(systemName: "plus.bubble")
                             }
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 16)
+                            .padding(.horizontal, Inset.screenH)
+                            .padding(.vertical, Inset.screenV)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -231,8 +207,8 @@ struct ProfileDetailView: View {
                                 Image(systemName: "rectangle.portrait.and.arrow.right")
                                     .foregroundStyle(.red)
                             }
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 16)
+                            .padding(.horizontal, Inset.screenH)
+                            .padding(.vertical, Inset.screenV)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -242,7 +218,7 @@ struct ProfileDetailView: View {
                         }
                     }
 
-                    Spacer().frame(height: 48)
+                    Spacer().frame(height: Spacing.xxxl + Spacing.s)
                 }
             }
         }
@@ -270,6 +246,27 @@ struct ProfileDetailView: View {
         }
         return Text(picks.map { "\($0.icon) \($0.label)" }.joined(separator: " · "))
     }
+
+    /// Consistent section eyebrow — replaces the repeated `.top,20`/`.bottom,4`
+    /// orphan padding pattern. Optional trailing count, right-aligned.
+    @ViewBuilder
+    private func sectionLabel(_ title: String, trailing: String? = nil) -> some View {
+        HStack {
+            Text(title)
+                .font(.appCaptionBold)
+                .kerning(2)
+                .foregroundStyle(.secondary)
+            Spacer()
+            if let trailing {
+                Text(trailing)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, Inset.screenH)
+        .padding(.top, Inset.screenV + 4)
+        .padding(.bottom, Spacing.s)
+    }
 }
 
 // MARK: - Primary Archetype Row (top 3)
@@ -284,11 +281,11 @@ private struct PrimaryArchetypeRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.s + 2) {
                 Text(String(format: "%02d", rank))
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.tertiary)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: Spacing.xs - 1) {
                     Text(name.uppercased())
                         .font(.appSubheadlineBold)
                         .kerning(0.5)
@@ -301,16 +298,16 @@ private struct PrimaryArchetypeRow: View {
                     .font(.system(size: 22, weight: .black, design: .monospaced))
                     .foregroundStyle(color)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 16)
+            .padding(.horizontal, Inset.screenH)
+            .padding(.top, Inset.screenV)
 
             if !bio.isEmpty {
                 Text(bio)
                     .font(.appCaption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
+                    .padding(.horizontal, Inset.screenH)
+                    .padding(.top, Spacing.s)
             }
 
             // score bar
@@ -321,9 +318,9 @@ private struct PrimaryArchetypeRow: View {
                 }
             }
             .frame(height: 2)
-            .padding(.top, 14)
+            .padding(.top, Spacing.m + 2)
         }
-        .padding(.bottom, 16)
+        .padding(.bottom, Inset.screenV)
         .contentShape(Rectangle())
     }
 }

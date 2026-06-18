@@ -22,13 +22,13 @@ struct ArchetypeDetailSheet: View {
 
                     // ── VIBE TAGS ────────────────────────────────
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: Spacing.xs + 2) {
                             ForEach(info.vibes, id: \.self) { vibe in
                                 Text(vibe.uppercased())
                                     .font(.appCaptionBold)
                                     .kerning(1.2)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
+                                    .padding(.horizontal, Spacing.s + 2)
+                                    .padding(.vertical, Spacing.xs + 1)
                                     .overlay(
                                         Rectangle()
                                             .stroke(info.color, lineWidth: 1)
@@ -36,8 +36,8 @@ struct ArchetypeDetailSheet: View {
                                     .foregroundStyle(info.color)
                             }
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 16)
+                        .padding(.horizontal, Inset.screenH)
+                        .padding(.vertical, Inset.screenV)
                     }
                     Divider()
 
@@ -53,8 +53,8 @@ struct ArchetypeDetailSheet: View {
                                 .font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 12)
+                        .padding(.horizontal, Inset.screenH)
+                        .padding(.vertical, Inset.rowV)
 
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
@@ -67,13 +67,13 @@ struct ArchetypeDetailSheet: View {
                             }
                         }
                         .frame(height: 3)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 16)
+                        .padding(.horizontal, Inset.screenH)
+                        .padding(.bottom, Inset.screenV)
                     }
                     Divider()
 
                     // ── CORE CONCEPT ─────────────────────────────
-                    RawSection(label: "01 — CORE CONCEPT") {
+                    AppSection(label: "01 — CORE CONCEPT") {
                         Text(info.coreConcept)
                             .font(.appBody)
                             .foregroundStyle(.primary)
@@ -82,7 +82,7 @@ struct ArchetypeDetailSheet: View {
                     Divider()
 
                     // ── YOUR PROFILE ─────────────────────────────
-                    RawSection(label: "02 — YOUR PROFILE") {
+                    AppSection(label: "02 — YOUR PROFILE") {
                         if let bio = personalBio {
                             Text(bio)
                                 .font(.appBody)
@@ -105,15 +105,15 @@ struct ArchetypeDetailSheet: View {
                                 .foregroundStyle(.secondary)
                             Spacer()
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 20)
-                        .padding(.bottom, 14)
+                        .padding(.horizontal, Inset.screenH)
+                        .padding(.top, Inset.screenV + 4)
+                        .padding(.bottom, Spacing.m)
 
                         VStack(spacing: 0) {
                             ForEach(info.coreQualities.indices, id: \.self) { i in
                                 let q = info.coreQualities[i]
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: Spacing.xs) {
+                                    HStack(spacing: Spacing.s) {
                                         Text(String(format: "%02d", i + 1))
                                             .font(.system(.caption, design: .monospaced))
                                             .foregroundStyle(.tertiary)
@@ -125,27 +125,27 @@ struct ArchetypeDetailSheet: View {
                                         .font(.appCaption)
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
-                                        .padding(.leading, 26)
+                                        .padding(.leading, Spacing.xxl - 2)
                                 }
-                                .padding(.horizontal, 20)
-                                .padding(.vertical, 12)
+                                .padding(.horizontal, Inset.screenH)
+                                .padding(.vertical, Inset.rowV)
                                 if i < info.coreQualities.count - 1 {
-                                    Divider().padding(.leading, 20)
+                                    Divider().padding(.leading, Inset.screenH)
                                 }
                             }
                         }
-                        .padding(.bottom, 16)
+                        .padding(.bottom, Inset.screenV)
                     }
                     Divider()
 
                     // ── MOVEMENTS ────────────────────────────────
-                    RawSection(label: "04 — MOVEMENTS") {
-                        FlowLayout(spacing: 6) {
+                    AppSection(label: "04 — MOVEMENTS") {
+                        FlowLayout(spacing: Spacing.xs + 2) {
                             ForEach(info.movements, id: \.self) { m in
                                 Text(m)
                                     .font(.appCaption)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
+                                    .padding(.horizontal, Spacing.s)
+                                    .padding(.vertical, Spacing.xs)
                                     .background(Color(.secondarySystemBackground))
                                     .foregroundStyle(.primary)
                             }
@@ -154,14 +154,14 @@ struct ArchetypeDetailSheet: View {
                     Divider()
 
                     // ── URBAN EXPRESSION ─────────────────────────
-                    RawSection(label: "05 — URBAN EXPRESSION") {
+                    AppSection(label: "05 — URBAN EXPRESSION") {
                         Text(info.urbanExpression)
                             .font(.appBody)
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    Spacer().frame(height: 48)
+                    Spacer().frame(height: Spacing.xxxl + Spacing.s)
                 }
             }
         }
@@ -180,22 +180,4 @@ struct ArchetypeDetailSheet: View {
     }
 }
 
-// MARK: - Raw Section Container
-
-private struct RawSection<Content: View>: View {
-    let label: String
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(label)
-                .font(.appCaptionBold)
-                .kerning(2)
-                .foregroundStyle(.secondary)
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 20)
-    }
-}
+// RawSection lifted to the shared `AppSection` in DesignSystem/AppSection.swift.
