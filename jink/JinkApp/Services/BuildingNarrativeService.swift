@@ -46,11 +46,16 @@ enum BuildingNarrativeService {
             .value
         let cachedBaseline: String? = cachedBaselineRows?.first?.narrative
 
-        // Serve the DB cache immediately — it is the single source of truth.
-        if let cached = cachedBaseline {
+        // Serve the DB cache only when it passes the same usability gate applied
+        // at write time. Empty strings, refusal stubs, or truncated rows that
+        // pre-date the isUsable check are treated as cache misses so generation
+        // is retried rather than served forever.
+        if let cached = cachedBaseline, isUsable(cached) {
             memoryCache[bin] = cached
             print("[JINKDIAG] narrative bin=\(bin) SOURCE=db-cache hasSOURCES=\(cached.range(of: "SOURCES:", options: .caseInsensitive) != nil) preview=\(cached.prefix(160))")
             return cached
+        } else if cachedBaseline != nil {
+            print("[JINKDIAG] narrative bin=\(bin) SOURCE=db-cache REJECTED (failed isUsable) — will regenerate")
         }
 
         guard let raw = await GrokService.generateBuildingNarrative(

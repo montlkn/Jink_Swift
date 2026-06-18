@@ -289,13 +289,14 @@ enum GrokService {
         let body: [String: Any] = [
             "model": "grok-4-1-fast-non-reasoning",
             "messages": messages,
-            // 1400 tokens (was 900, was 500). 900 still truncated mid-prose
-            // (narrative ended "...rather<|eos|>") BEFORE the trailing FACTS:
-            // and SOURCES: blocks could be emitted — which is why the Sources
-            // section never rendered. The full output is prose (5–8 sentences)
-            // + a FACTS: block + a SOURCES: block, so it needs headroom beyond
-            // the prose alone. 1400 fits all three with margin.
-            "max_tokens": 1400,
+            // 1200 tokens (was 1400, was 900, was 500).
+            // 900 still truncated mid-prose (narrative ended "...rather<|eos|>")
+            // BEFORE the trailing FACTS: and SOURCES: blocks could be emitted.
+            // 1400 was set to fix that but may exceed the per-call cap on the
+            // search-enabled endpoint, causing a 422 that silently returns nil.
+            // 1200 is a safe headroom: enough for 5–8 sentence prose + FACTS: +
+            // SOURCES: with margin, below the observed truncation limit.
+            "max_tokens": 1200,
             "temperature": 0.5,
             "stream": false,
             "search_enabled": true
@@ -305,13 +306,26 @@ enum GrokService {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        req.timeoutInterval = 30
+        // 60 s: search-enabled calls run web queries before responding — 30 s was
+        // tight enough to produce intermittent timeouts on cold buildings.
+        req.timeoutInterval = 60
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         req.httpBody = data
 
-        guard let (respData, response) = try? await URLSession.shared.data(for: req),
-              let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
+        let (respData, response): (Data, URLResponse)
+        do {
+            (respData, response) = try await URLSession.shared.data(for: req)
+        } catch {
+            print("[GrokService] narrative network error bin=\(building.bin): \(error)")
+            return nil
+        }
+        guard let http = response as? HTTPURLResponse else { return nil }
+        guard http.statusCode == 200 else {
+            let preview = String(data: respData.prefix(300), encoding: .utf8) ?? "<unreadable>"
+            print("[GrokService] narrative API error bin=\(building.bin) status=\(http.statusCode) body=\(preview)")
+            return nil
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
               let choices = json["choices"] as? [[String: Any]],
               let message = choices.first?["message"] as? [String: Any],
               let text = message["content"] as? String
