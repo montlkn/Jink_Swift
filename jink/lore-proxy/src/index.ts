@@ -354,6 +354,15 @@ async function handleWikipedia(url: URL): Promise<Response> {
   // one page in the whole viewport would carry a summary. Keyed by pageid.
   const extractByPageId = await fetchExtracts(pageIds);
 
+  // ── Batched coordinates pass ──────────────────────────────────────────────
+  // The `coordinates` prop has the SAME per-request cap as extracts (colimit
+  // default 10) when it rides along on a generator query — so the geosearch
+  // returned 500 page stubs but only the first 10 carried a `coordinates`
+  // entry, and the item loop dropped the other 490 via `if (!coord) continue`.
+  // That was the real ~2% ceiling (the empty-summary filter was only part of
+  // it). Fetch coordinates for ALL pageids in 50-id batches and merge by id.
+  const coordByPageId = await fetchCoordinates(pageIds);
+
   // Fetch inline images for all pages in one batch call
   const imageParams = new URLSearchParams({
     action: "query",
@@ -414,7 +423,9 @@ async function handleWikipedia(url: URL): Promise<Response> {
   for (const pid of pageIds) {
     const page = pages[pid];
     if (!page) continue;
-    const coord = page.coordinates?.[0];
+    // Prefer the batched coordinate (covers all 500 pages); fall back to the
+    // generator's inline coordinate for the first ~10 it did return.
+    const coord = coordByPageId[pid] ?? page.coordinates?.[0];
     if (!coord) continue;
 
     const thumbnail = page.thumbnail?.source ?? null;
@@ -517,6 +528,48 @@ async function fetchExtracts(pageIds: string[]): Promise<Record<string, string>>
       return out;
     } catch {
       return {} as Record<string, string>;
+    }
+  }));
+
+  return Object.assign({}, ...results);
+}
+
+// ─── Batched coordinates ─────────────────────────────────────────────────────
+// `coordinates` has the same low per-request cap as extracts on a generator
+// query, so coordinates for a 500-page geosearch must be chunked (50 ids per
+// request, colimit=50). Runs chunks concurrently; returns pageid → {lat, lon}.
+async function fetchCoordinates(pageIds: string[]): Promise<Record<string, { lat: number; lon: number }>> {
+  const CHUNK = 50;
+  const chunks: string[][] = [];
+  for (let i = 0; i < pageIds.length; i += CHUNK) {
+    chunks.push(pageIds.slice(i, i + CHUNK));
+  }
+
+  const results = await Promise.all(chunks.map(async (chunk) => {
+    const params = new URLSearchParams({
+      action: "query",
+      format: "json",
+      pageids: chunk.join("|"),
+      prop: "coordinates",
+      colimit: "50",
+      origin: "*"
+    });
+    try {
+      const resp = await fetch(`https://en.wikipedia.org/w/api.php?${params}`, {
+        headers: { "User-Agent": "JinkApp/1.0 (architecture exploration; contact@jinkapp.co)" }
+      });
+      if (!resp.ok) return {} as Record<string, { lat: number; lon: number }>;
+      const json = await resp.json() as { query?: { pages?: Record<string, { coordinates?: { lat: number; lon: number }[] }> } };
+      const out: Record<string, { lat: number; lon: number }> = {};
+      for (const [pid, page] of Object.entries(json?.query?.pages ?? {})) {
+        const c = page.coordinates?.[0];
+        if (c && typeof c.lat === "number" && typeof c.lon === "number") {
+          out[pid] = { lat: c.lat, lon: c.lon };
+        }
+      }
+      return out;
+    } catch {
+      return {} as Record<string, { lat: number; lon: number }>;
     }
   }));
 
