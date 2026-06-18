@@ -771,72 +771,76 @@ struct MapView: View {
             if showLayersPanel {
                 // Lore category filter chips — topmost, shown when lore layer is active
                 if vm.showLoreEvents {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(LoreEvent.Category.allCases, id: \.self) { cat in
-                                let active = vm.activeLoreCategories.contains(cat)
-                                Button {
-                                    if active && vm.activeLoreCategories.count == 1 { return }
-                                    if active { vm.activeLoreCategories.remove(cat) }
-                                    else { vm.activeLoreCategories.insert(cat) }
-                                    bumpLayerPanelIdleTimer()
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Text(cat.icon).font(.system(size: 11))
-                                        Text(cat.label).font(.appMicroSemi)
-                                    }
-                                    .foregroundStyle(active ? .white : .secondary)
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
-                                    .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
-                                }
-                            }
+                    // Wrapping flow so all category chips + the ghosts toggle are
+                    // visible across multiple rows instead of one endless
+                    // horizontal scroll. Width matches the LAYERS card below.
+                    FlowLayout(spacing: 6) {
+                        ForEach(LoreEvent.Category.allCases, id: \.self) { cat in
+                            let active = vm.activeLoreCategories.contains(cat)
                             Button {
-                                vm.showForgottenCity.toggle()
-                                recomputeLoreMapItems()
+                                if active && vm.activeLoreCategories.count == 1 { return }
+                                if active { vm.activeLoreCategories.remove(cat) }
+                                else { vm.activeLoreCategories.insert(cat) }
                                 bumpLayerPanelIdleTimer()
                             } label: {
                                 HStack(spacing: 4) {
-                                    Text("🌑").font(.system(size: 11))
-                                    Text("ghosts").font(.appMicroSemi)
+                                    Text(cat.icon).font(.system(size: 11))
+                                    Text(cat.label).font(.appMicroSemi)
                                 }
-                                .foregroundStyle(vm.showForgottenCity ? .white : .secondary)
+                                .foregroundStyle(active ? .white : .secondary)
                                 .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(vm.showForgottenCity ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
-                                .overlay(Capsule().stroke(vm.showForgottenCity ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
+                                .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
+                                .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
                             }
                         }
-                        .padding(.horizontal, 2).padding(.vertical, 2)
+                        Button {
+                            vm.showForgottenCity.toggle()
+                            recomputeLoreMapItems()
+                            bumpLayerPanelIdleTimer()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("🌑").font(.system(size: 11))
+                                Text("ghosts").font(.appMicroSemi)
+                            }
+                            .foregroundStyle(vm.showForgottenCity ? .white : .secondary)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(vm.showForgottenCity ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
+                            .overlay(Capsule().stroke(vm.showForgottenCity ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
+                        }
                     }
+                    .frame(width: 220)
+                    .padding(.vertical, 2)
                     .transition(.opacity.combined(with: .offset(y: 8)))
                 }
 
                 // Era filter chips — shown when the buildings layer is active.
                 // Narrows the map to selected construction eras.
                 if showBuildings {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(Era.allCases, id: \.self) { era in
-                                let active = vm.activeEras.contains(era)
-                                Button {
-                                    if active && vm.activeEras.count == 1 { return }
-                                    if active { vm.activeEras.remove(era) }
-                                    else { vm.activeEras.insert(era) }
-                                    bumpLayerPanelIdleTimer()
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: era.icon).font(.system(size: 10))
-                                        Text(era.label).font(.appMicroSemi)
-                                    }
-                                    .foregroundStyle(active ? .white : .secondary)
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
-                                    .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
+                    // Wrapping flow so all era chips are visible across rows
+                    // instead of one endless horizontal scroll. Width matches
+                    // the LAYERS card below.
+                    FlowLayout(spacing: 6) {
+                        ForEach(Era.allCases, id: \.self) { era in
+                            let active = vm.activeEras.contains(era)
+                            Button {
+                                if active && vm.activeEras.count == 1 { return }
+                                if active { vm.activeEras.remove(era) }
+                                else { vm.activeEras.insert(era) }
+                                bumpLayerPanelIdleTimer()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: era.icon).font(.system(size: 10))
+                                    Text(era.label).font(.appMicroSemi)
                                 }
+                                .foregroundStyle(active ? .white : .secondary)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
+                                .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
                             }
                         }
-                        .padding(.horizontal, 2).padding(.vertical, 2)
                     }
+                    .frame(width: 220)
+                    .padding(.vertical, 2)
                     .transition(.opacity.combined(with: .offset(y: 8)))
                 }
 
@@ -873,7 +877,7 @@ struct MapView: View {
                     LayerRow(icon: "flame.fill", label: "lore", on: vm.showLoreEvents) {
                         vm.showLoreEvents.toggle()
                         if vm.showLoreEvents { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
-                        else { vm.loreEvents = []; vm.showForgottenCity = false }
+                        else { vm.loreEvents = []; vm.ghostLoreEvents = []; vm.showForgottenCity = false }
                         bumpLayerPanelIdleTimer()
                     }
                     LayerRow(icon: "signpost.right.fill", label: "plaques", on: vm.showPlaques) {

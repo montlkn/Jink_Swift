@@ -411,6 +411,16 @@ enum GrokService {
               host.contains(".")
         else { return narrative }
 
+        // Reject the bare firm homepage — the citation must be a DEEP project
+        // page (path with ≥2 non-empty segments). The prompt asks for a deep
+        // link but Grok occasionally returns the homepage (e.g. big.dk for Via
+        // 57), which is a useless citation and pairs with a logo hero image.
+        let pathSegments = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+        guard pathSegments.count >= 2 else {
+            print("[GrokService] enrichWithFirmURL REJECT homepage url=\(url.absoluteString)")
+            return narrative
+        }
+
         // Don't trust the URL until it actually resolves.
         guard await SourceLivenessCache.shared.isLive(url) else { return narrative }
 

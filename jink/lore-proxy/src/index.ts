@@ -309,7 +309,16 @@ async function handleWikipedia(url: URL): Promise<Response> {
     return new Response(JSON.stringify({ error: "Missing lat/lng" }), { status: 400, headers: CORS });
   }
 
-  // Geosearch + page metadata in one call
+  // Geosearch + page metadata in one call.
+  //
+  // NOTE: `extracts` is deliberately NOT requested here. MediaWiki's TextExtracts
+  // extension silently caps `exlimit` at 1 when `extracts` rides along on a
+  // generator query (max 20 even with exintro) — so with geosearch returning up
+  // to 500 pages, only the FIRST page got a summary and every other page came
+  // back with an empty `extract`. The Swift client then dropped all empty-summary
+  // items (LoreService `.filter { !$0.summary.isEmpty }`), which is why ~98% of
+  // nearby Wikipedia articles never surfaced. We now fetch extracts in a separate
+  // batched pass (20 ids/request) and merge them in by pageid below.
   const geoParams = new URLSearchParams({
     action: "query",
     format: "json",
@@ -317,10 +326,8 @@ async function handleWikipedia(url: URL): Promise<Response> {
     ggscoord: `${lat}|${lng}`,
     ggsradius: String(radius),
     ggslimit: "500",
-    prop: "pageimages|extracts|coordinates|info",
+    prop: "pageimages|coordinates|info",
     pithumbsize: "300",
-    exintro: "true",
-    explaintext: "true",
     inprop: "url",
     origin: "*"
   });
@@ -340,6 +347,12 @@ async function handleWikipedia(url: URL): Promise<Response> {
   if (pageIds.length === 0) {
     return new Response(JSON.stringify([]), { headers: CORS });
   }
+
+  // ── Batched extracts pass ────────────────────────────────────────────────
+  // Fetch intro extracts for ALL geosearch pages, 20 ids per request (the
+  // TextExtracts intro cap), running the batches concurrently. Without this only
+  // one page in the whole viewport would carry a summary. Keyed by pageid.
+  const extractByPageId = await fetchExtracts(pageIds);
 
   // Fetch inline images for all pages in one batch call
   const imageParams = new URLSearchParams({
@@ -422,7 +435,7 @@ async function handleWikipedia(url: URL): Promise<Response> {
       id: `wikipedia-${page.pageid}`,
       source: "wikipedia",
       title: page.title,
-      summary: (page.extract ?? "").trim(),
+      summary: (extractByPageId[pid] ?? page.extract ?? "").trim(),
       thumbnailUrl: thumbnail,
       imageUrls: extraImgs,
       lat: coord.lat,
@@ -464,6 +477,50 @@ async function handleWikipedia(url: URL): Promise<Response> {
   return new Response(JSON.stringify(items), {
     headers: { ...CORS, "Cache-Control": "public, max-age=3600" }
   });
+}
+
+// ─── Batched intro extracts ──────────────────────────────────────────────────
+// TextExtracts caps intro extracts at 20 per request, so fetching summaries for
+// a 500-page geosearch must be chunked. Runs the chunks concurrently and returns
+// a pageid → plain-text intro map. Missing/failed pages simply stay absent (the
+// caller falls back to "" and the empty-summary filter drops only truly summary-
+// less pages — not the 480 that the single-request cap used to silently strip).
+async function fetchExtracts(pageIds: string[]): Promise<Record<string, string>> {
+  const CHUNK = 20;
+  const chunks: string[][] = [];
+  for (let i = 0; i < pageIds.length; i += CHUNK) {
+    chunks.push(pageIds.slice(i, i + CHUNK));
+  }
+
+  const results = await Promise.all(chunks.map(async (chunk) => {
+    const params = new URLSearchParams({
+      action: "query",
+      format: "json",
+      pageids: chunk.join("|"),
+      prop: "extracts",
+      exintro: "true",
+      explaintext: "true",
+      exlimit: "20",      // max for intro extracts; one full request per chunk
+      origin: "*"
+    });
+    try {
+      const resp = await fetch(`https://en.wikipedia.org/w/api.php?${params}`, {
+        headers: { "User-Agent": "JinkApp/1.0 (architecture exploration; contact@jinkapp.co)" }
+      });
+      if (!resp.ok) return {} as Record<string, string>;
+      const json = await resp.json() as { query?: { pages?: Record<string, { extract?: string }> } };
+      const out: Record<string, string> = {};
+      for (const [pid, page] of Object.entries(json?.query?.pages ?? {})) {
+        const ex = (page.extract ?? "").trim();
+        if (ex) out[pid] = ex;
+      }
+      return out;
+    } catch {
+      return {} as Record<string, string>;
+    }
+  }));
+
+  return Object.assign({}, ...results);
 }
 
 // ─── Two-pass: category article fetch ────────────────────────────────────────

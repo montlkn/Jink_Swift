@@ -228,8 +228,19 @@ actor BuildingImageProvider {
             print("[JINKDIAG] facade REJECT non-photo image_url=\(imgStr)")
             return nil
         }
-        let img = await RemoteImageCache.loadImage(from: imgUrl)
-        print("[JINKDIAG] facade image_url=\(imgStr) loadImage=\(img != nil ? "OK" : "FAILED")")
+        guard let img = await RemoteImageCache.loadImage(from: imgUrl) else {
+            print("[JINKDIAG] facade image_url=\(imgStr) loadImage=FAILED")
+            return nil
+        }
+        // Decoded-image logo guard — same as the Wikipedia path. The Worker's
+        // og:image for a firm page is frequently the header wordmark/logo (e.g.
+        // big.dk → BIG monogram) which the filename filter can't catch. A wrong
+        // confident logo hero is worse than falling through to Look Around.
+        if isLikelyLogo(img) {
+            print("[JINKDIAG] facade REJECT logo-heuristic image_url=\(imgStr)")
+            return nil
+        }
+        print("[JINKDIAG] facade image_url=\(imgStr) loadImage=OK")
         return img
     }
 
@@ -245,7 +256,12 @@ actor BuildingImageProvider {
     /// Returns nil on any miss; the caller falls through to the next source.
     private static func wikimediaImage(name: String?) async -> UIImage? {
         guard let name, let url = await wikipediaPageImageURL(title: name) else { return nil }
-        return await RemoteImageCache.loadImage(from: url)
+        guard let img = await RemoteImageCache.loadImage(from: url) else { return nil }
+        if isLikelyLogo(img) {
+            print("[JINKDIAG] wikimedia REJECT logo-heuristic url=\(url.absoluteString)")
+            return nil
+        }
+        return img
     }
 
     /// Substrings that mark a Wikipedia page-image as a logo / crest / icon
@@ -256,7 +272,8 @@ actor BuildingImageProvider {
     /// `Woolworth_Building_logo.svg` (a "W" monogram) as its page-image.
     private static let nonPhotoPageImageMarkers = [
         "logo", "icon", "seal", "crest", "coat_of_arms",
-        "wordmark", "monogram", "emblem", "symbol"
+        "wordmark", "brandmark", "monogram", "emblem", "symbol",
+        "favicon", "sprite"
     ]
 
     /// True when a Wikipedia `pageimage` filename looks like a logo/crest/icon
@@ -265,6 +282,50 @@ actor BuildingImageProvider {
         let lower = filename.lowercased()
         if lower.hasSuffix(".svg") { return true }
         return nonPhotoPageImageMarkers.contains { lower.contains($0) }
+    }
+
+    /// Heuristic: does this decoded UIImage look like a logo/wordmark rather than
+    /// a building photograph? Applied to BOTH architect-site AND Wikipedia bytes
+    /// after download — a wrong confident logo is worse than falling through.
+    ///
+    /// Three rejection criteria:
+    ///   (a) Extreme aspect ratio (w/h > 3 or h/w > 3) — wordmark banners.
+    ///   (b) Very small intrinsic size (< 200px on the short side) — icons.
+    ///   (c) Near-flat / low-color — downscale to 16x16, quantize to 6-bit RGB;
+    ///       if <= 6 distinct color buckets OR one bucket covers > 85% of pixels,
+    ///       it's a flat logo/wordmark.
+    private static func isLikelyLogo(_ img: UIImage) -> Bool {
+        let w = img.size.width * img.scale
+        let h = img.size.height * img.scale
+        guard w > 0, h > 0 else { return true }
+        // (a) Extreme aspect ratio
+        if w / h > 3.0 || h / w > 3.0 { return true }
+        // (b) Too small — icon or favicon
+        if min(w, h) < 200 { return true }
+        // (c) Color flatness — render to 16x16 bitmap and count distinct
+        //     quantized colors. Flat logos are near-monochrome.
+        let thumbSize = CGSize(width: 16, height: 16)
+        let renderer = UIGraphicsImageRenderer(size: thumbSize)
+        let thumb = renderer.image { _ in img.draw(in: CGRect(origin: .zero, size: thumbSize)) }
+        guard let cgImg = thumb.cgImage else { return false }
+        guard let dataProvider = cgImg.dataProvider,
+              let rawData = dataProvider.data,
+              let ptr = CFDataGetBytePtr(rawData) else { return false }
+        let bpp = max(cgImg.bitsPerPixel / 8, 3)
+        let pixelCount = 16 * 16
+        var buckets = [UInt32: Int]()
+        for i in 0..<pixelCount {
+            let offset = i * bpp
+            let r = UInt32(ptr[offset]) >> 2       // 6-bit
+            let g = UInt32(ptr[offset + 1]) >> 2
+            let b = UInt32(ptr[offset + 2]) >> 2
+            let key = (r << 12) | (g << 6) | b
+            buckets[key, default: 0] += 1
+        }
+        if buckets.count <= 6 { return true }
+        let maxBucket = buckets.values.max() ?? 0
+        if Double(maxBucket) / Double(pixelCount) > 0.85 { return true }
+        return false
     }
 
     /// Wikipedia REST: thumbnail for the page titled `title`, if it has one.

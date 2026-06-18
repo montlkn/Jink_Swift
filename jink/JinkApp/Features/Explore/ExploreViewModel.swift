@@ -74,7 +74,15 @@ final class ExploreViewModel {
 
     // Lore layer
     var loreItems: [LoreItem] = []
+    /// Extant lore events only — never contains ghost-status rows. Ghost events
+    /// live in `ghostLoreEvents` (separate bucket, separate cap) so they never
+    /// compete with extant events for the shared 800-slot accumulation limit.
     var loreEvents: [LoreEvent] = []
+    /// Demolished / unbuilt / transformed lore events — kept in a dedicated
+    /// bucket so they are never evicted by pan-history displacement of extant
+    /// events. Fills as the user pans while the lore layer is on, and survives
+    /// Forgotten-City toggles so the ghost set is complete & stable each time.
+    var ghostLoreEvents: [LoreEvent] = []
     var plaques: [PlaqueMark] = []
     var raEvents: [RAEvent] = []
     var showWikipedia = false
@@ -146,7 +154,8 @@ final class ExploreViewModel {
     /// is active, the map shows ONLY these; otherwise the full fetched set.
     var searchedLoreEvents: [LoreEvent] {
         guard layerSearchActive, !matchedLoreIds.isEmpty else { return [] }
-        return loreEvents.filter { matchedLoreIds.contains($0.id) }
+        // Union both buckets so ghost events are searchable too.
+        return (loreEvents + ghostLoreEvents).filter { matchedLoreIds.contains($0.id) }
     }
     var searchedPlaques: [PlaqueMark] {
         guard layerSearchActive, !matchedPlaqueIds.isEmpty else { return [] }
@@ -157,12 +166,17 @@ final class ExploreViewModel {
         // During an active cross-layer search, narrow to the matched lore — the
         // map lights up only the search hits, not the whole-area firehose.
         if layerSearchActive && !matchedLoreIds.isEmpty {
-            return loreEvents.filter { matchedLoreIds.contains($0.id) }
+            return (loreEvents + ghostLoreEvents).filter { matchedLoreIds.contains($0.id) }
         }
-        return loreEvents.filter {
-            activeLoreCategories.contains($0.category)
-                && (showForgottenCity || !$0.status.isGhost)
-        }
+        // Normal browse: extant events always shown (subject to category filter);
+        // ghost events appended only when Forgotten City is enabled. The two
+        // arrays are separate buckets with separate caps, so they never displace
+        // each other — toggling ghosts on/off yields the same complete ghost set
+        // every time regardless of pan history.
+        let extant = loreEvents.filter { activeLoreCategories.contains($0.category) }
+        guard showForgottenCity else { return extant }
+        let ghosts = ghostLoreEvents.filter { activeLoreCategories.contains($0.category) }
+        return extant + ghosts
     }
 
     /// Soft caps on accumulated lore-layer pins. Big enough to cover several
@@ -171,6 +185,9 @@ final class ExploreViewModel {
     /// unbounded as the user explores.
     private static let wikiAccumulationCap = 500
     private static let loreEventAccumulationCap = 800
+    /// Separate cap for the ghost (Forgotten City) bucket so ghosts never compete
+    /// with extant events for slots. Generous without bloating memory.
+    private static let ghostEventAccumulationCap = 400
     private static let plaqueAccumulationCap = 600
     private static let raEventAccumulationCap = 300
 
@@ -241,11 +258,23 @@ final class ExploreViewModel {
         // its cap, so the visible set keeps growing as the user pans
         // instead of yanking on every fetch.
         if showLoreEvents {
+            // Ghost split: partition incoming events by `status.isGhost` into two
+            // separate accumulators. Extant events go into `loreEvents` (cap 800);
+            // ghost events go into `ghostLoreEvents` (cap 400). The two buckets
+            // never compete, so toggling `showForgottenCity` on/off always reveals
+            // the same complete ghost set regardless of pan history.
             let fetched = await events
+            let fetchedExtant = fetched.filter { !$0.status.isGhost }
+            let fetchedGhosts = fetched.filter { $0.status.isGhost }
             loreEvents = mergeAndPrune(
-                existing: loreEvents, fetched: fetched,
+                existing: loreEvents, fetched: fetchedExtant,
                 id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
                 center: coord, cap: Self.loreEventAccumulationCap
+            )
+            ghostLoreEvents = mergeAndPrune(
+                existing: ghostLoreEvents, fetched: fetchedGhosts,
+                id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
+                center: coord, cap: Self.ghostEventAccumulationCap
             )
         } else { _ = await events }
 
@@ -641,13 +670,28 @@ final class ExploreViewModel {
         }()
         if looksLikePlainName {
             let pName = "%\(cleanQuery)%"
+            // Include `architect` in the fast-path OR so a bare architect/firm
+            // name ("bjarke ingels", "renzo piano") snaps to that firm's
+            // buildings via the indexed ILIKE. Previously architect was omitted
+            // here, so an architect query fell through to the semantic track —
+            // whose embeddings don't carry firm names well and returned loosely-
+            // related junk (e.g. "bjarke ingels" → unrelated synagogues). The
+            // architect-bearing rows are sorted to the FRONT so they lead the
+            // result list ahead of any name/address coincidences.
             let fast: [Building] = (try? await SupabaseService.shared.buildingsClient
                 .from(table).select(fields)
-                .or("building_name.ilike.\(pName),address.ilike.\(pName),colloquial_names_text.ilike.\(pName)")
+                .or("building_name.ilike.\(pName),address.ilike.\(pName),architect.ilike.\(pName),colloquial_names_text.ilike.\(pName)")
                 .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-                .limit(20).execute().value) ?? []
+                .limit(40).execute().value) ?? []
             if fast.count >= 3, currentToken == token {
-                let deduped = fast.dedupedByLot()
+                let ql = cleanQuery.lowercased()
+                let ranked = fast.sorted { lhs, rhs in
+                    let la = (lhs.architect ?? "").lowercased().contains(ql)
+                    let ra = (rhs.architect ?? "").lowercased().contains(ql)
+                    if la != ra { return la }   // architect matches lead
+                    return false
+                }
+                let deduped = ranked.dedupedByLot()
                 buildings = deduped
                 searchResults = Array(deduped.prefix(20))
                 for b in deduped { BuildingCacheService.shared.prime(b) }
@@ -730,6 +774,20 @@ final class ExploreViewModel {
             var seenKeys = Set<String>()
             for building in sDedup + aDedup + bDedup + dDedup {
                 if seenKeys.insert(building.dedupeKey).inserted { results.append(building) }
+            }
+            // Architect-name guard: when the raw query matches an architect/firm
+            // name, hoist those exact-architect rows to the FRONT regardless of
+            // which track produced them. The semantic track leads by default, but
+            // its embeddings don't carry firm names well — so for a bare
+            // architect query ("bjarke ingels") the genuinely-correct ILIKE rows
+            // would otherwise sit behind loosely-related semantic junk. Stable
+            // partition preserves each group's existing relevance order.
+            let archMatchCount = results.filter { ($0.architect ?? "").lowercased().contains(queryLower) }.count
+            if archMatchCount > 0 {
+                let archHits = results.filter { ($0.architect ?? "").lowercased().contains(queryLower) }
+                let rest = results.filter { !(($0.architect ?? "").lowercased().contains(queryLower)) }
+                results = archHits + rest
+                print("[ExploreViewModel] architect-name guard hoisted \(archHits.count) firm matches to front")
             }
             print("[ExploreViewModel] merged \(results.count) unique buildings")
 

@@ -167,9 +167,15 @@ actor SourceLivenessCache {
         // that hid every SOURCES block. So: only a definitive "not found"
         // (404/410) or a total connection failure counts as dead. Bot-blocks
         // and other non-404 statuses are treated as live.
+        //
+        // Soft-404 detection: some hosts (notably NYTimes) return HTTP 200 for
+        // "Page Not Found" error pages. For 2xx responses we fetch the first
+        // ~8KB of the body and scan for tell-tale markers. 403/405/429 bot-
+        // blocks are intentionally NOT body-scanned — a live page hiding behind
+        // bot protection would be incorrectly killed.
         let browserUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 
-        func status(method: String) async -> Int? {
+        func httpStatus(method: String) async -> Int? {
             var req = URLRequest(url: url)
             req.httpMethod = method
             req.timeoutInterval = 6
@@ -180,27 +186,70 @@ actor SourceLivenessCache {
             return http.statusCode
         }
 
+        /// Fetch up to 8KB of the response body and scan for soft-404 markers.
+        /// Only called after a confirmed 2xx — NOT for bot-block codes.
+        func bodyScanLive() async -> Bool {
+            var req = URLRequest(url: url)
+            req.httpMethod = "GET"
+            req.timeoutInterval = 8
+            req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+            req.setValue("bytes=0-8191", forHTTPHeaderField: "Range")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200..<400).contains(http.statusCode)
+            else { return true } // can't read body — assume live
+            let snippet = (String(data: data, encoding: .utf8)
+                ?? String(data: data, encoding: .isoLatin1) ?? "").lowercased()
+            // Markers that indicate a soft-404 error page.
+            let soft404Markers = [
+                "page not found",
+                "<title>not found",
+                "<title>page not found",
+                "404 not found",
+                "error 404",
+                "this page doesn't exist",
+                "this page does not exist",
+                "the page you requested was not found",
+                "we couldn't find that page",
+                "sorry, the page you were looking for"
+            ]
+            let isSoft404 = soft404Markers.contains { snippet.contains($0) }
+            if isSoft404 {
+                print("[SourceLiveness] soft-404 url=\(url.absoluteString)")
+            }
+            return !isSoft404
+        }
+
         // Definitive-dead status codes — the page genuinely isn't there.
         let deadCodes: Set<Int> = [404, 410]
+        // Bot-block codes: server is alive but hostile to automation.
+        let botBlockCodes: Set<Int> = [403, 405, 429]
 
-        let headCode = await status(method: "HEAD")
+        let headCode = await httpStatus(method: "HEAD")
         if let code = headCode {
             if deadCodes.contains(code) { return false }
-            if (200..<400).contains(code) { return true }
-            // Non-2xx/3xx, non-404 (e.g. 403/405/429): the server is being
-            // hostile, not telling us the page is gone. Confirm with a ranged
-            // GET; if that also isn't a hard 404, keep the link.
-            if let getCode = await status(method: "GET") {
+            if (200..<300).contains(code) {
+                // 2xx — body-scan to catch soft-404s (e.g. NYTimes returning 200
+                // for "Page Not Found"). Bot-blocks are deliberately skipped here.
+                return await bodyScanLive()
+            }
+            if (300..<400).contains(code) { return true } // redirect — live
+            if botBlockCodes.contains(code) {
+                // Server is hostile to bots but the page is real. Do NOT body-scan.
+                return true
+            }
+            // Other non-2xx/3xx: confirm with a ranged GET.
+            if let getCode = await httpStatus(method: "GET") {
                 return !deadCodes.contains(getCode)
             }
-            // GET failed to connect but HEAD reached the server — host is real.
             return true
         }
 
-        // HEAD didn't even connect. Try GET once before giving up; a transient
-        // HEAD failure shouldn't permanently kill a real link.
-        if let getCode = await status(method: "GET") {
-            return !deadCodes.contains(getCode)
+        // HEAD didn't even connect. Try GET once before giving up.
+        if let getCode = await httpStatus(method: "GET") {
+            if deadCodes.contains(getCode) { return false }
+            if (200..<300).contains(getCode) { return await bodyScanLive() }
+            return true // bot-block or redirect = live
         }
         return false
     }
@@ -353,6 +402,16 @@ enum FacadeSourceService {
         return tokens.contains { bare.contains($0) }
     }
 
+    /// True when the URL points to a deep project page (path has ≥2 non-empty
+    /// segments), not a bare homepage. e.g. "/projects/via57" passes;
+    /// "/" or a single-segment path does not.
+    static func isDeepProjectPage(_ url: URL) -> Bool {
+        let path = url.path
+        if path.isEmpty || path == "/" { return false }
+        let segments = path.split(separator: "/", omittingEmptySubsequences: true)
+        return segments.count >= 2
+    }
+
     static func firmPageURL(architect: String, subject: String) async -> URL? {
         // Always production — /facade is a public read-only route; no need for a
         // local Worker just to surface a citation in the simulator.
@@ -370,6 +429,12 @@ enum FacadeSourceService {
               let parsed = try? JSONDecoder().decode(FacadeResponse.self, from: data),
               let str = parsed.page_url, let pageURL = URL(string: str)
         else { return nil }
+        // Task 4: reject bare firm homepage — a homepage is useless as a citation
+        // and means the Worker found the domain but not a specific project page.
+        guard isDeepProjectPage(pageURL) else {
+            print("[FacadeSource] REJECT homepage page_url=\(str)")
+            return nil
+        }
         return pageURL
     }
 }
