@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 9-archetype aesthetic profile with normalized scores (0.0–1.0)
 /// DB stores scores as 0–100; we divide by 100 on decode.
-struct AestheticProfile: Codable {
+struct AestheticProfile: Codable, Sendable {
     var classicist: Double
     var romantic: Double
     var stylist: Double

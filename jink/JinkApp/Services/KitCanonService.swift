@@ -11,10 +11,59 @@ import Supabase
 // At city zoom we pull a wide radius (~4km) so a Manhattan-scale view has
 // enough buildings for both picks and ghosts to render coherently.
 
-@MainActor
-final class KitCanonService {
+// An `actor` (not `@MainActor`): the RPC decode + the up-to-500-row build loop
+// are heavy and used to run on the main thread, stalling pill resolution. As an
+// actor, fetchCanon's body runs on a background executor; the only caller hops
+// back to @MainActor at assignment. The actor also serialises the result cache.
+actor KitCanonService {
     static let shared = KitCanonService()
     private init() {}
+
+    // MARK: - Result cache
+    // Panning past the 800m debounce used to refetch from scratch every time,
+    // including returning to a just-viewed area. Cache the last few results
+    // keyed by a quantised tile + radius bucket + user-vector identity, so a
+    // pan-back is instant. Eviction is simple LRU by insertion order.
+    private struct CacheKey: Hashable {
+        let latCell: Int
+        let lngCell: Int
+        let radiusBucket: Int
+        let vectorHash: Int
+    }
+    private var cache: [CacheKey: CanonResult] = [:]
+    private var cacheOrder: [CacheKey] = []  // oldest first
+    private let cacheCapacity = 16
+
+    /// ~400m grid (half the 800m debounce) so adjacent settles share a cell.
+    private static let cacheCellDeg = 0.004
+
+    private func makeCacheKey(lat: Double, lng: Double, radiusMeters: Int, userVector: [Double]?) -> CacheKey {
+        CacheKey(
+            latCell: Int((lat / Self.cacheCellDeg).rounded()),
+            lngCell: Int((lng / Self.cacheCellDeg).rounded()),
+            radiusBucket: radiusMeters / 500,
+            vectorHash: userVector?.map { ($0 * 1000).rounded() }.hashValue ?? 0
+        )
+    }
+
+    private func cachedResult(for key: CacheKey) -> CanonResult? { cache[key] }
+
+    private func store(_ result: CanonResult, for key: CacheKey) {
+        if cache[key] == nil { cacheOrder.append(key) }
+        cache[key] = result
+        while cacheOrder.count > cacheCapacity {
+            let evict = cacheOrder.removeFirst()
+            cache.removeValue(forKey: evict)
+        }
+    }
+
+    /// Drop all cached results. Call when the ranking inputs change (active
+    /// mood or aesthetic profile), since those re-rank picks and would
+    /// otherwise be served stale from cache.
+    func invalidateCache() {
+        cache.removeAll()
+        cacheOrder.removeAll()
+    }
 
     /// Result row from the kit_canon_near RPC.
     /// Per-pick component breakdown returned by `kit_canon_near`. Used to
@@ -319,7 +368,7 @@ final class KitCanonService {
         }
     }
 
-    struct CanonResult {
+    struct CanonResult: Sendable {
         let buildings: [Building]
         let picks: Set<String>   // BINs flagged is_pick
         let ghosts: Set<String>  // BINs flagged is_ghost
@@ -351,6 +400,14 @@ final class KitCanonService {
             let literal = "[" + v.map { String(format: "%.6f", $0) }.joined(separator: ",") + "]"
             params["in_user_vector"] = .string(literal)
             params["in_archetype_weight"] = .double(0.6)
+        }
+
+        // Cache lookup — a pan-back to a recently-viewed tile is instant and
+        // skips the RPC entirely. Keyed by quantised tile + radius + vector.
+        let cacheKey = makeCacheKey(lat: coord.lat, lng: coord.lng, radiusMeters: radiusMeters, userVector: userVector)
+        if let hit = cachedResult(for: cacheKey) {
+            print("[KitCanonService] cache hit (\(hit.buildings.count) buildings) — skipping RPC")
+            return hit
         }
 
         do {
@@ -414,7 +471,9 @@ final class KitCanonService {
             }
 
             print("[KitCanonService] fetched \(buildings.count) buildings: \(picks.count) picks, \(ghosts.count) ghosts, \(components.count) scored")
-            return CanonResult(buildings: buildings, picks: picks, ghosts: ghosts, components: components)
+            let result = CanonResult(buildings: buildings, picks: picks, ghosts: ghosts, components: components)
+            store(result, for: cacheKey)
+            return result
         } catch {
             print("[KitCanonService] ❌ kit_canon_near RPC failed — map will render with no picks. Run supabase/buildings_kit_canon.sql. Error: \(error)")
             return nil

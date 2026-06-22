@@ -1,6 +1,6 @@
 import Foundation
 
-struct Building: Identifiable, Codable {
+struct Building: Identifiable, Codable, Sendable {
     let bin: String
     let bbl: String?
     let name: String?
