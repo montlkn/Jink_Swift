@@ -142,6 +142,7 @@ struct KitOrbPanel: View {
                             aiBlock
                                 .padding(.horizontal, 16)
                         }
+                        SearchFacetChips(vm: vm, center: vm.loadCenter)
                         KitResultsList(
                             vm: vm,
                             photosByBin: photosByBin,
@@ -364,6 +365,7 @@ struct KitResultsSheet: View {
                         if hasGrok {
                             aiBlock
                         }
+                        SearchFacetChips(vm: vm, center: vm.loadCenter)
                         KitResultsList(
                             vm: vm,
                             photosByBin: photosByBin,

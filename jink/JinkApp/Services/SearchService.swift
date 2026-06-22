@@ -102,6 +102,26 @@ final class SearchService {
         ) else { return nil }
 
         if hits.isEmpty { return [] }
+        return await hydrate(hits: hits).map { $0.building }
+    }
+
+    /// Like `search`, but pairs each hydrated `Building` with its backend cosine
+    /// score (clean-BIN keyed). The caller uses the score to GATE weak semantic
+    /// hits — below ~0.58 the embedding is guessing, so those shouldn't lead
+    /// over an exact name/ILIKE match. `nil` on backend failure (same contract).
+    func searchScored(
+        query: String,
+        center: CLLocationCoordinate2D? = nil,
+        radiusMeters: Double? = nil,
+        yearFrom: Int? = nil,
+        yearTo: Int? = nil,
+        limit: Int = 30
+    ) async -> [(building: Building, score: Double)]? {
+        guard let hits = await fetchHits(
+            query: query, center: center, radiusMeters: radiusMeters,
+            yearFrom: yearFrom, yearTo: yearTo, limit: limit
+        ) else { return nil }
+        if hits.isEmpty { return [] }
         return await hydrate(hits: hits)
     }
 
@@ -243,7 +263,9 @@ final class SearchService {
     }
 
     /// Hydrate full `Building` rows from Supabase by BIN, preserving rank order.
-    private func hydrate(hits: [SearchHit]) async -> [Building] {
+    /// Each row is paired with its hit's cosine score so callers can gate weak
+    /// hits without a second lookup.
+    private func hydrate(hits: [SearchHit]) async -> [(building: Building, score: Double)] {
         let bins = hits.map { $0.bin }
         // Match both raw and .0-suffixed BINs in one round-trip (DB stores both).
         let allBins = bins + bins.map { "\($0).0" }
@@ -267,6 +289,9 @@ final class SearchService {
             let clean = b.bin.replacingOccurrences(of: ".0", with: "")
             if !clean.isEmpty { byBin[clean] = b }
         }
-        return hits.compactMap { byBin[$0.bin] }
+        return hits.compactMap { hit in
+            guard let b = byBin[hit.bin] else { return nil }
+            return (b, hit.score ?? 0)
+        }
     }
 }

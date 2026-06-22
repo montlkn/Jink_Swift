@@ -10,6 +10,23 @@ private extension Double {
     }
 }
 
+/// One parsed facet of the query, shown as a removable chip. `kind` keys the
+/// removal back to the interpreter field; `label` is the display text.
+struct SearchFacet: Identifiable, Equatable {
+    enum Kind: String { case architect, style, material, year, place }
+    let kind: Kind
+    let label: String
+    /// The term to strip from the query when the user taps ✕.
+    let term: String
+    var id: String { "\(kind.rawValue):\(term)" }
+}
+
+/// Which search track surfaced a result — drives the provenance badge.
+enum ResultSource: String {
+    case name, architect, style, semantic, lore, venue
+    var badge: String { rawValue }
+}
+
 struct BuildingHint: Identifiable {
     let id: String  // bin
     let name: String
@@ -60,6 +77,16 @@ final class ExploreViewModel {
     var searchSuggestions: [Building] = []
     var selectedBuilding: Building? = nil
     var isLoading = false
+    /// True between the instant S+D early paint and the interpreter-refined
+    /// merge — drives the "refining…" shimmer so the list reads as alive, not
+    /// stalled, while Grok-dependent tracks land.
+    var isRefining = false
+    /// How the query parsed, surfaced as removable chips above results so a long
+    /// prose query reads as understood. nil = no structured facets detected.
+    var searchFacets: [SearchFacet] = []
+    /// Which track surfaced each result (clean-BIN keyed) — drives provenance
+    /// badges. .name/.architect/.style = lexical, .semantic = meaning match.
+    var resultProvenance: [String: ResultSource] = [:]
     var userAestheticVector: [String: Double] = [:]
     var loadCenter: CLLocationCoordinate2D?
 
@@ -67,6 +94,8 @@ final class ExploreViewModel {
     private var currentSearchTask: Task<Void, Never>?
     private var currentSuggestionTask: Task<Void, Never>?
     private var currentToken: UUID = UUID()
+    /// The most recent query string — used to re-search when a facet chip is removed.
+    private(set) var lastQuery: String = ""
 
     // Client-side name index for instant suggestions
     private var hintIndex: [BuildingHint] = []
@@ -91,11 +120,11 @@ final class ExploreViewModel {
     var showResidentAdvisor = false
     var activeLoreCategories: Set<LoreEvent.Category> = Set(LoreEvent.Category.allCases)
 
-    // Forgotten City layer. When false (default), demolished/unbuilt/
-    // transformed entries are hidden from the map even if `showLoreEvents`
-    // is on. When true, ghost entries render alongside extant ones with the
-    // dashed-outline pin treatment.
-    var showForgottenCity = false
+    // Forgotten City / ghosts layer. A standalone top-level map layer (not a
+    // sub-filter of lore): when on, demolished/unbuilt/transformed entries
+    // render on the map regardless of whether `showLoreEvents` is on, and they
+    // are NOT narrowed by `activeLoreCategories` — every ghost in view shows.
+    var showGhosts = false
 
     // Map building filter — construction era. All-on means no filtering.
     var activeEras: Set<Era> = Set(Era.allCases)
@@ -168,15 +197,20 @@ final class ExploreViewModel {
         if layerSearchActive && !matchedLoreIds.isEmpty {
             return (loreEvents + ghostLoreEvents).filter { matchedLoreIds.contains($0.id) }
         }
-        // Normal browse: extant events always shown (subject to category filter);
-        // ghost events appended only when Forgotten City is enabled. The two
-        // arrays are separate buckets with separate caps, so they never displace
-        // each other — toggling ghosts on/off yields the same complete ghost set
-        // every time regardless of pan history.
-        let extant = loreEvents.filter { activeLoreCategories.contains($0.category) }
-        guard showForgottenCity else { return extant }
-        let ghosts = ghostLoreEvents.filter { activeLoreCategories.contains($0.category) }
-        return extant + ghosts
+        // Normal browse: lore and ghosts are independent layers, each gated on
+        // its own flag. Extant lore (subject to the category filter) shows when
+        // `showLoreEvents` is on; ghost events show when `showGhosts` is on and
+        // are deliberately NOT narrowed by category — every ghost in view shows.
+        // The two arrays are separate buckets with separate caps, so they never
+        // displace each other.
+        var out: [LoreEvent] = []
+        if showLoreEvents {
+            out += loreEvents.filter { activeLoreCategories.contains($0.category) }
+        }
+        if showGhosts {
+            out += ghostLoreEvents
+        }
+        return out
     }
 
     /// Soft caps on accumulated lore-layer pins. Big enough to cover several
@@ -197,7 +231,7 @@ final class ExploreViewModel {
     private var layerFetchTask: Task<Void, Never>?
 
     func loadLoreItems(near coord: CLLocationCoordinate2D, span: MKCoordinateSpan? = nil) async {
-        guard showWikipedia || showLoreEvents || showPlaques || showResidentAdvisor else { return }
+        guard showWikipedia || showLoreEvents || showGhosts || showPlaques || showResidentAdvisor else { return }
 
         // Cancel any in-flight fetch from a stale viewport. Without this, a
         // slow fetch from the prior pan can land AFTER a fresh one from the
@@ -257,25 +291,29 @@ final class ExploreViewModel {
         // Each layer dedupes by id and prunes furthest-from-center beyond
         // its cap, so the visible set keeps growing as the user pans
         // instead of yanking on every fetch.
-        if showLoreEvents {
-            // Ghost split: partition incoming events by `status.isGhost` into two
-            // separate accumulators. Extant events go into `loreEvents` (cap 800);
-            // ghost events go into `ghostLoreEvents` (cap 400). The two buckets
-            // never compete, so toggling `showForgottenCity` on/off always reveals
-            // the same complete ghost set regardless of pan history.
+        // The lore-events RPC returns both extant and ghost rows in one call.
+        // `lore` (extant) and `ghosts` are now independent top-level layers, so
+        // we populate each bucket only when its own flag is on — the buckets are
+        // separate accumulators with separate caps and never compete. Fetch once
+        // when EITHER layer is on, then partition.
+        if showLoreEvents || showGhosts {
             let fetched = await events
-            let fetchedExtant = fetched.filter { !$0.status.isGhost }
-            let fetchedGhosts = fetched.filter { $0.status.isGhost }
-            loreEvents = mergeAndPrune(
-                existing: loreEvents, fetched: fetchedExtant,
-                id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
-                center: coord, cap: Self.loreEventAccumulationCap
-            )
-            ghostLoreEvents = mergeAndPrune(
-                existing: ghostLoreEvents, fetched: fetchedGhosts,
-                id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
-                center: coord, cap: Self.ghostEventAccumulationCap
-            )
+            if showLoreEvents {
+                let fetchedExtant = fetched.filter { !$0.status.isGhost }
+                loreEvents = mergeAndPrune(
+                    existing: loreEvents, fetched: fetchedExtant,
+                    id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
+                    center: coord, cap: Self.loreEventAccumulationCap
+                )
+            }
+            if showGhosts {
+                let fetchedGhosts = fetched.filter { $0.status.isGhost }
+                ghostLoreEvents = mergeAndPrune(
+                    existing: ghostLoreEvents, fetched: fetchedGhosts,
+                    id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
+                    center: coord, cap: Self.ghostEventAccumulationCap
+                )
+            }
         } else { _ = await events }
 
         if showPlaques {
@@ -646,10 +684,13 @@ final class ExploreViewModel {
         matchedPlaqueIds = []
         matchedContributionIds = []
         layerSearchActive = false
+        searchFacets = []
+        resultProvenance = [:]
 
         let searchCenter = center ?? loadCenter ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
         let cleanQuery = query.trimmingCharacters(in: .whitespaces)
         let queryLower = cleanQuery.lowercased()
+        lastQuery = cleanQuery
 
         let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, colloquial_names"
         let table = "buildings_full_merge_scanning"
@@ -707,7 +748,9 @@ final class ExploreViewModel {
         // Track S: semantic search (pgvector cosine over bge-small, server-side).
         // Ranks by MEANING, not substring luck. nil = backend down → tracks below
         // carry the search unchanged; [] = backend up, no hits → also harmless.
-        async let trackS: [Building]? = SearchService.shared.search(
+        // Scored variant: each hit carries its cosine so we can gate weak guesses
+        // (below ~0.58 the embedding is loosely related — see semanticGate below).
+        async let trackSScored: [(building: Building, score: Double)]? = SearchService.shared.searchScored(
             query: cleanQuery, center: searchCenter, limit: 40
         )
         async let trackD: [Building] = (try? await SupabaseService.shared.buildingsClient
@@ -732,6 +775,46 @@ final class ExploreViewModel {
         // consumed on all paths. The POI branch below reuses this value.
         let earlyVenues = await earlyVenuesFetch
         let layerHits = await layerHitsFetch
+
+        // Decouple Grok from the critical path. Tracks S (semantic) and D
+        // (ILIKE) need no interpretation, so await them FIRST and paint results
+        // immediately — the user sees buildings without waiting on the Grok
+        // interpreter (which 403s when xAI credits run out, and is slow on
+        // mobile). The interpreter-dependent merge (Track A/B + structured
+        // filters, below) then refines and replaces, token-guarded. A dead or
+        // slow Grok now degrades gracefully instead of blanking/stalling search.
+        let sScored = (await trackSScored ?? [])
+        let sEarly = sScored.map { $0.building }
+        let dEarly = await trackD
+        // Cosine-score map (clean-BIN keyed) for the gate below.
+        func cleanBinKey(_ s: String) -> String { s.replacingOccurrences(of: ".0", with: "") }
+        var semanticScore: [String: Double] = [:]
+        for hit in sScored { semanticScore[cleanBinKey(hit.building.bin)] = hit.score }
+        // Below this cosine, a semantic hit is "loosely related" noise — the
+        // audit showed "chrysler" returning RCA Building at ~0.69 and architect
+        // queries bottoming at ~0.49. A sub-threshold semantic-ONLY hit must not
+        // lead over an exact name/ILIKE match (gate applied in the merge below).
+        let semanticGate = 0.58
+        if currentToken == token, searchResults.isEmpty || !sEarly.isEmpty || !dEarly.isEmpty {
+            // Early paint prefers ILIKE/name matches, then strong semantic hits;
+            // weak semantic-only hits are held back so the instant first paint
+            // isn't led by noise. (The full merge below re-applies the gate.)
+            let dKeys = Set(dEarly.map { cleanBinKey($0.bin) })
+            let strongS = sEarly.filter { (semanticScore[cleanBinKey($0.bin)] ?? 0) >= semanticGate || dKeys.contains(cleanBinKey($0.bin)) }
+            var earlySeen = Set<String>()
+            var early: [Building] = []
+            for building in dEarly.dedupedByLot() + strongS.dedupedByLot() {
+                if earlySeen.insert(building.dedupeKey).inserted { early.append(building) }
+            }
+            if !early.isEmpty {
+                searchResults = Array(early.prefix(20))
+                for bld in early { BuildingCacheService.shared.prime(bld) }
+                print("[ExploreViewModel] early paint (D+strongS, pre-interpreter): \(early.count) [gate \(semanticGate)]")
+                // Results are now on screen; the interpreter-dependent merge
+                // below sharpens them — show the shimmer until it lands.
+                isRefining = true
+            }
+        }
 
         let interpretation = await interpretFetch
         let aestheticVec = interpretation.aestheticVector
@@ -758,21 +841,49 @@ final class ExploreViewModel {
                 .limit(60).execute().value) ?? []
         }()
 
-        // Await all tracks and merge — arch results rank first
-        let (a, b, d) = await (trackA, trackB, trackD)
+        // Await all tracks and merge — arch results rank first.
+        // trackS/trackD were already consumed above (early paint); reuse them.
+        let (a, b) = await (trackA, trackB)
+        let d = dEarly
             print("[ExploreViewModel] tracks: A=\(a.count) B=\(b.count) D=\(d.count)")
             // Dedup within each track first so the A-track winner locks its lot slot before B/D add siblings.
             // Semantic hits lead — they're ranked by meaning, so they're the
             // strongest signal when the backend is up. ILIKE tracks (A/B/D)
             // follow as refinement + fallback. sDedup is [] if backend down.
-            let sDedup = (await trackS ?? []).dedupedByLot()
+            let sDedup = sEarly.dedupedByLot()
             let aDedup = a.dedupedByLot()
             let bDedup = b.dedupedByLot()
             let dDedup = d.dedupedByLot()
             print("[ExploreViewModel] semantic track S=\(sDedup.count)")
+            // Score-gate + ILIKE lead. Lexical tracks (D/A/B) match on real
+            // tokens (name, architect, style) so they lead. Semantic hits then
+            // fill in — but a semantic-ONLY hit below the cosine gate is dropped,
+            // because below ~0.58 it's loosely-related noise that would otherwise
+            // outrank the genuinely-correct name match (the "chrysler → RCA
+            // Building" failure). Semantic hits a lexical track ALSO found, or
+            // above the gate, are kept. Track ordering still favours semantic
+            // among the kept hits (meaning-ranked), so strong concept queries
+            // ("art deco lobbies") are unaffected.
+            let lexicalKeys = Set((dDedup + aDedup + bDedup).map { cleanBinKey($0.bin) })
+            let sKept = sDedup.filter { b in
+                let k = cleanBinKey(b.bin)
+                return lexicalKeys.contains(k) || (semanticScore[k] ?? 0) >= semanticGate
+            }
+            let sDropped = sDedup.count - sKept.count
+            if sDropped > 0 { print("[ExploreViewModel] gate dropped \(sDropped) weak semantic-only hits (<\(semanticGate))") }
+            // Lead order depends on semantic CONFIDENCE. When the top semantic
+            // hit clears the gate, this is a concept query ("art deco lobbies")
+            // and semantic — meaning-ranked — should lead, preserving the
+            // backend's strength. When the top semantic hit is below the gate,
+            // it's a proper-noun/architect query the embeddings handle poorly,
+            // so the lexical tracks (exact name/architect) lead instead.
+            let topSemantic = sDedup.first.map { semanticScore[cleanBinKey($0.bin)] ?? 0 } ?? 0
+            let ordered: [Building] = topSemantic >= semanticGate
+                ? sKept + dDedup + aDedup + bDedup
+                : dDedup + aDedup + bDedup + sKept
             var results: [Building] = []
             var seenKeys = Set<String>()
-            for building in sDedup + aDedup + bDedup + dDedup {
+            for building in ordered {
                 if seenKeys.insert(building.dedupeKey).inserted { results.append(building) }
             }
             // Architect-name guard: when the raw query matches an architect/firm
@@ -1030,6 +1141,32 @@ final class ExploreViewModel {
         }
         loreSearchResults = searchLore(query: cleanQuery)
 
+        // The refined merge is done — drop the shimmer.
+        isRefining = false
+
+        // Query chips: surface how the prose parsed so it reads as understood.
+        searchFacets = Self.facets(from: interpretation, rawQuery: cleanQuery)
+
+        // Provenance: tag each shown result with the track that surfaced it.
+        // Lexical keys win the label (a name/architect match is more meaningful
+        // to show than "semantic"); everything else shown is semantic.
+        let nameArchKeys = Set((d + a).map { cleanBinKey($0.bin) })
+        let styleKeys = Set(b.map { cleanBinKey($0.bin) })
+        var prov: [String: ResultSource] = [:]
+        for bld in searchResults {
+            let k = cleanBinKey(bld.bin)
+            if (bld.architect ?? "").lowercased().contains(queryLower) {
+                prov[k] = .architect
+            } else if nameArchKeys.contains(k) {
+                prov[k] = .name
+            } else if styleKeys.contains(k) {
+                prov[k] = .style
+            } else {
+                prov[k] = .semantic
+            }
+        }
+        resultProvenance = prov
+
         // Cross-layer matches — light up + filter lore/plaque/contribution layers
         // to just these pins. The matched rows may not be in the currently-loaded
         // area sets, so fetch the area's lore/plaques if any layer matched.
@@ -1038,7 +1175,14 @@ final class ExploreViewModel {
         // Grounded JINK AI writeup — fires AFTER results are known so it
         // describes the EXACT places shown in the carousel, not a fresh web
         // search that names unrelated venues. Only for venue/POI queries.
-        if isKeywordPOI || interpretation.poiCategory != nil {
+        // Fire the grounded writeup for POI queries (as before) OR when the
+        // structured result set is thin (<2) — a near-empty answer ("neil denari
+        // buildings" → 1 row) reads as a dead end, so lead with an honest Grok
+        // sentence + whatever card we did find instead of a blank list. Grounded
+        // on searchResults so it never invents buildings beyond the DB; degrades
+        // to the plain zero-state if Grok is down.
+        let thinResults = searchResults.count < 2
+        if isKeywordPOI || interpretation.poiCategory != nil || thinResults {
             // Pass up to 3 matched lore titles so the writeup can tie a venue to
             // the lore on the same block.
             let loreContext = searchedLoreEvents.prefix(3).map { $0.title }
@@ -1051,6 +1195,50 @@ final class ExploreViewModel {
                 token: token
             )
         }
+    }
+
+    /// Remove a facet chip: strip its term from the last query and re-search.
+    /// Best-effort — drops the matched words; the interpreter re-parses the rest.
+    func removeFacet(_ facet: SearchFacet, center: CLLocationCoordinate2D?) {
+        searchFacets.removeAll { $0.id == facet.id }
+        let stripped = lastQuery
+            .replacingOccurrences(of: facet.term, with: "", options: .caseInsensitive)
+            .trimmingCharacters(in: .whitespaces)
+        guard !stripped.isEmpty else { return }
+        currentSearchTask = Task { await search(query: stripped, center: center) }
+    }
+
+    /// Map the interpreter's structured fields to display chips. Only includes
+    /// facets that were actually detected. Reused by 1c (query chips UI).
+    static func facets(from interp: SearchQueryInterpreter.Interpretation, rawQuery: String) -> [SearchFacet] {
+        var out: [SearchFacet] = []
+        // Architect/firm — the architecturalQuery carries the expanded firm name
+        // for a name query; only chip it when the raw query reads like a person
+        // (so we don't chip a style expansion). Heuristic: 1-3 word raw query.
+        if let arch = interp.architecturalQuery, !arch.isEmpty {
+            let wordCount = rawQuery.split(whereSeparator: { $0.isWhitespace }).count
+            if wordCount <= 3, interp.styleFamily == nil {
+                out.append(SearchFacet(kind: .architect, label: "Architect: \(rawQuery.capitalized)", term: rawQuery))
+            }
+        }
+        if let sf = interp.styleFamily {
+            let pretty = sf.replacingOccurrences(of: "_", with: " ").capitalized
+            out.append(SearchFacet(kind: .style, label: "Style: \(pretty)", term: sf))
+        }
+        for m in interp.materialKeywords.prefix(2) {
+            out.append(SearchFacet(kind: .material, label: "Material: \(m.capitalized)", term: m))
+        }
+        if let yf = interp.yearFrom, let yt = interp.yearTo {
+            out.append(SearchFacet(kind: .year, label: "\(yf)–\(yt)", term: "\(yf)-\(yt)"))
+        } else if let yf = interp.yearFrom {
+            out.append(SearchFacet(kind: .year, label: "After \(yf)", term: "\(yf)"))
+        } else if let yt = interp.yearTo {
+            out.append(SearchFacet(kind: .year, label: "Before \(yt)", term: "\(yt)"))
+        }
+        if let poi = interp.poiQuery, !poi.isEmpty {
+            out.append(SearchFacet(kind: .place, label: poi.capitalized, term: poi))
+        }
+        return out
     }
 
     /// Build the live-card prompt from the result set the user can actually see

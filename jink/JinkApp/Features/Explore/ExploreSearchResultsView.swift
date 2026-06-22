@@ -103,6 +103,12 @@ struct KitResultsList: View {
 
     var body: some View {
         LazyVStack(spacing: 8) {
+            // NB: the Grok-blurb lead for thin/empty results is rendered by the
+            // host's `aiBlock` (KitSearchSheet), which already shows GrokLivePanel
+            // whenever grokLiveText is non-empty. The VM now fires that writeup
+            // when searchResults.count < 2, so a dead-end query ("neil denari
+            // buildings") reads as an answer instead of a blank list — no extra
+            // panel needed here (would double-show).
             if vm.searchResults.isEmpty && !vm.venueHits.isEmpty {
                 ForEach(vm.venueHits) { venue in
                     VenueResultRow(venue: venue) {
@@ -125,6 +131,47 @@ struct KitResultsList: View {
                         onSelect(building)
                     }
                 }
+            }
+        }
+        // Refining shimmer — results are on screen from the instant S+D paint;
+        // while the interpreter-dependent merge sharpens them, pulse the list
+        // so it reads as alive rather than stalled.
+        .opacity(vm.isRefining ? 0.55 : 1)
+        .animation(vm.isRefining
+            ? .easeInOut(duration: 0.7).repeatForever(autoreverses: true)
+            : .easeOut(duration: 0.2), value: vm.isRefining)
+    }
+}
+
+// MARK: - Query facet chips
+
+/// Removable chips showing how the prose query parsed (architect / style /
+/// material / year / place). Tapping ✕ re-runs the search without that facet.
+struct SearchFacetChips: View {
+    let vm: ExploreViewModel
+    let center: CLLocationCoordinate2D?
+
+    var body: some View {
+        if !vm.searchFacets.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(vm.searchFacets) { facet in
+                        HStack(spacing: 4) {
+                            Text(facet.label)
+                                .font(.appMonospacedCaption(size: 10, weight: .bold))
+                                .lineLimit(1)
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8, weight: .bold))
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(.thinMaterial, in: Capsule())
+                        .contentShape(Capsule())
+                        .onTapGesture { vm.removeFacet(facet, center: center) }
+                    }
+                }
+                .padding(.horizontal, 16)
             }
         }
     }
@@ -172,6 +219,14 @@ struct BuildingResultRow: View {
                         Text("\(Int(score * 100))% MATCH")
                             .font(.appMonospacedCaption(size: 9, weight: .bold))
                             .foregroundStyle(color)
+                        // Provenance badge — why this row matched (name / architect
+                        // / style / semantic). Plain caption tag, no accent bar.
+                        if let src = vm.resultProvenance[building.bin.replacingOccurrences(of: ".0", with: "")] {
+                            Text("·").foregroundStyle(.tertiary)
+                            Text(src.badge.uppercased())
+                                .font(.appMonospacedCaption(size: 9))
+                                .foregroundStyle(.tertiary)
+                        }
                         if let center = vm.loadCenter {
                             let dist = CLLocation(latitude: building.latitude ?? 0, longitude: building.longitude ?? 0)
                                 .distance(from: CLLocation(latitude: center.latitude, longitude: center.longitude))

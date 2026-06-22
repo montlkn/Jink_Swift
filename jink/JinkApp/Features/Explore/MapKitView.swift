@@ -165,12 +165,37 @@ struct MapKitView: UIViewRepresentable {
         // Never echo the user's own gesture-driven region back into the map.
         if programmaticMoveToken != context.coordinator.lastProgrammaticToken {
             context.coordinator.lastProgrammaticToken = programmaticMoveToken
-            context.coordinator.isProgrammaticMove = true
-            map.setRegion(region, animated: animateProgrammaticMove)
+            // If the target is effectively where the map already is, MKMapView
+            // won't fire `regionDidChangeAnimated` — which is the ONLY place
+            // `isProgrammaticMove` is cleared. Setting the flag here would then
+            // strand it `true` forever, and the next real user pan would take
+            // the early-return branch in regionDidChangeAnimated and never call
+            // `onCameraChangeEnd` → lore/wikipedia layers stop reloading on pan.
+            // (Reproduces on device, where the startup recenter resolves to the
+            // live-GPS camera that's already current; never on the simulator,
+            // where GPS is static so the recenter actually moves the camera.)
+            // So only arm the flag + setRegion when a real move will occur.
+            if Self.regionsDiffer(map.region, region) {
+                context.coordinator.armProgrammaticMove()
+                map.setRegion(region, animated: animateProgrammaticMove)
+            }
         }
 
         context.coordinator.syncBuildingAnnotations(on: map)
         context.coordinator.syncOverlayAnnotations(on: map)
+    }
+
+    /// True only when the target region is far enough from the current one
+    /// that `setRegion` will actually move the camera (and therefore fire
+    /// `regionDidChangeAnimated`). Epsilon is ~a few metres of center drift and
+    /// a small fraction of span, well below any deliberate recenter.
+    static func regionsDiffer(_ a: MKCoordinateRegion, _ b: MKCoordinateRegion) -> Bool {
+        let centerEps = 0.00005   // ~5.5m latitude
+        let spanEps = 0.0005
+        return abs(a.center.latitude - b.center.latitude) > centerEps
+            || abs(a.center.longitude - b.center.longitude) > centerEps
+            || abs(a.span.latitudeDelta - b.span.latitudeDelta) > spanEps
+            || abs(a.span.longitudeDelta - b.span.longitudeDelta) > spanEps
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -185,8 +210,25 @@ struct MapKitView: UIViewRepresentable {
         var isProgrammaticMove = false
         var lastProgrammaticToken = 0
         private var liveThrottle: Date = .distantPast
+        /// Monotonic id for the in-flight programmatic move, so a stale timeout
+        /// can't clear a flag belonging to a newer move.
+        private var programmaticMoveID = 0
 
         init(_ parent: MapKitView) { self.parent = parent }
+
+        /// Arm the programmatic-move flag with a timeout self-heal. If
+        /// `regionDidChangeAnimated` never fires (MKMapView occasionally drops
+        /// it), the flag would otherwise stay `true` forever and suppress every
+        /// future pan's end-handler. The timeout clears it defensively.
+        func armProgrammaticMove() {
+            isProgrammaticMove = true
+            programmaticMoveID &+= 1
+            let id = programmaticMoveID
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, self.programmaticMoveID == id, self.isProgrammaticMove else { return }
+                self.isProgrammaticMove = false
+            }
+        }
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             let region = mapView.region
@@ -194,6 +236,7 @@ struct MapKitView: UIViewRepresentable {
                 // The programmatic move settled — sync region out once so the
                 // SwiftUI mirror matches, but skip the heavy end handler.
                 isProgrammaticMove = false
+                programmaticMoveID &+= 1   // invalidate any pending timeout self-heal
                 parent.onCameraChangeLive(region)
                 return
             }

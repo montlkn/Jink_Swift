@@ -481,7 +481,7 @@ struct MapView: View {
             // filtered via vm.filteredLoreEvents; plaques/posts filtered here).
             loreMapItems: vm.layerSearchActive
                 ? (vm.matchedLoreIds.isEmpty ? [] : loreMapItems)
-                : ((vm.showLoreEvents && vm.searchResults.isEmpty) ? loreMapItems : []),
+                : (((vm.showLoreEvents || vm.showGhosts) && vm.searchResults.isEmpty) ? loreMapItems : []),
             plaques: vm.layerSearchActive
                 ? vm.searchedPlaques
                 : ((vm.showPlaques && vm.searchResults.isEmpty) ? vm.plaques : []),
@@ -533,7 +533,7 @@ struct MapView: View {
         loadCommunityPosts()
         Task { await loadKitCanon() }
         reloadBaseLayerIfDrifted()
-        if vm.showWikipedia || vm.showLoreEvents || vm.showPlaques || vm.showResidentAdvisor {
+        if vm.showWikipedia || vm.showLoreEvents || vm.showGhosts || vm.showPlaques || vm.showResidentAdvisor {
             Task { await vm.loadLoreItems(near: endRegion.center, span: endRegion.span) }
         }
         // First time the user pinches into the tactical register, Kit mentions
@@ -579,9 +579,19 @@ struct MapView: View {
             },
             onLoreEventsChange: { recomputeLoreMapItems() },
             onLoreCategoriesChange: { recomputeLoreMapItems() },
-            onMoodChange: { kitCanonCenter = nil; Task { await loadKitCanon() } },
+            onMoodChange: {
+                // Mood re-ranks picks, so cached results are now stale. Clear
+                // the canon cache and force a refetch from the current center.
+                kitCanonCenter = nil
+                Task { await KitCanonService.shared.invalidateCache(); await loadKitCanon() }
+            },
             onPassportRefresh: { Task { await refreshSavedBins() } },
-            onUserChange: { Task { await refreshSavedBins(); await refreshWishlist() } },
+            onUserChange: {
+                // A different user has a different aesthetic vector → picks
+                // re-rank. Drop the canon cache so we don't serve the prior
+                // user's picks.
+                Task { await KitCanonService.shared.invalidateCache(); await refreshSavedBins(); await refreshWishlist() }
+            },
             onWishlistChange: { recomputeMapItems() },
             onErasChange: { recomputeMapItems() },
             onSelectionCleared: { Task { await refreshWishlist() } },
@@ -700,35 +710,42 @@ struct MapView: View {
     }
 
     /// Block-zoom threshold: span < this value = tactical register (archive
-    /// view, layer controls available). Span > this value = strategic register
-    /// (clean city-zoom view, Kit's constellation only, no layer noise).
+    /// view). Span > this value = strategic register (city-zoom view, Kit's
+    /// constellation). NOTE: the LAYERS control is no longer gated on this —
+    /// it's always available (collapsed chip) at every zoom when no search is
+    /// active. This flag now only governs incidental block-only affordances.
     private var isBlockZoom: Bool { region.span.latitudeDelta < 0.012 }
+
+    /// The Key/legend explains the ghost + default-landmark tiers, which only
+    /// render once the map crosses into the tactical register. Gate it on the
+    /// SAME threshold the tiers use (blockThreshold in `registerStrength`) so
+    /// the Key never appears before the dots it describes, nor lingers after.
+    private var isTierKeyZoom: Bool { region.span.latitudeDelta <= 0.005 }
 
     @ViewBuilder
     private var bottomAreaView: some View {
         let hasResults = (!vm.searchResults.isEmpty || !vm.poiOnlyItems.isEmpty || !vm.venueHits.isEmpty) && !searchText.isEmpty
 
         // Result cards + grounded JINK AI now live in KitSearchSheet. Here we
-        // keep only the map's own layer controls (legend + LAYERS panel +
-        // location), at block zoom, when no search is active. Bottom inset
-        // clears the collapsed Kit sheet (~132pt peek).
+        // keep only the map's own layer controls. The LAYERS panel is ALWAYS
+        // available (collapsed chip) at every zoom when no search is active —
+        // the user can always toggle layers. The Key/legend is on-demand and
+        // only appears once zoomed into the tactical register (block tier),
+        // since it explains the ghost/landmark dots that only exist there.
+        // Bottom inset clears the collapsed Kit sheet (~132pt peek).
         VStack(spacing: 8) {
-            if !hasResults && isBlockZoom {
+            if !hasResults {
                 HStack(alignment: .bottom) {
                     // Legend + LAYERS share ONE leading-aligned column with ONE
                     // horizontal margin, so the Key/legend always lines up with
                     // the LAYERS control's left edge and never sits flush against
-                    // the screen — in both collapsed and expanded states. (The
-                    // legend used to sit at the column's leading edge while
-                    // layerControlsToolbar carried its own .padding(.horizontal),
-                    // pushing them out of alignment and the legend to the edge.)
+                    // the screen — in both collapsed and expanded states.
                     VStack(alignment: .leading, spacing: 8) {
-                        if showBuildings && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
+                        if isTierKeyZoom && showBuildings && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
                             // Intrinsic width, leading-aligned in the shared
                             // column. The column's single .padding(.horizontal,16)
-                            // (in bottomAreaView) keeps both the collapsed "Key"
-                            // pill and the expanded card flush with the LAYERS
-                            // left edge and off the screen side, in both states.
+                            // keeps both the collapsed "Key" pill and the
+                            // expanded card flush with the LAYERS left edge.
                             MapLegend(entries: legendEntries)
                                 .frame(maxWidth: 240, alignment: .leading)
                                 .transition(.opacity)
@@ -742,11 +759,11 @@ struct MapView: View {
             }
         }
         .padding(.bottom, 24)
-        .animation(.easeInOut(duration: 0.25), value: isBlockZoom)
+        .animation(.easeInOut(duration: 0.25), value: isTierKeyZoom)
     }
 
     private var activeLayerCount: Int {
-        [showBuildings, showCommunityPosts, vm.showWikipedia, vm.showLoreEvents, vm.showPlaques, vm.showResidentAdvisor]
+        [showBuildings, showCommunityPosts, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor]
             .filter { $0 }.count
     }
 
@@ -758,9 +775,10 @@ struct MapView: View {
             if showLayersPanel {
                 // Lore category filter chips — topmost, shown when lore layer is active
                 if vm.showLoreEvents {
-                    // Wrapping flow so all category chips + the ghosts toggle are
-                    // visible across multiple rows instead of one endless
-                    // horizontal scroll. Width matches the LAYERS card below.
+                    // Wrapping flow so all category chips are visible across
+                    // multiple rows instead of one endless horizontal scroll.
+                    // Width matches the LAYERS card below. Ghosts is its own
+                    // top-level layer now (see LayerRow), not a chip here.
                     FlowLayout(spacing: 6) {
                         ForEach(LoreEvent.Category.allCases, id: \.self) { cat in
                             let active = vm.activeLoreCategories.contains(cat)
@@ -779,20 +797,6 @@ struct MapView: View {
                                 .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
                                 .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
                             }
-                        }
-                        Button {
-                            vm.showForgottenCity.toggle()
-                            recomputeLoreMapItems()
-                            bumpLayerPanelIdleTimer()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text("🌑").font(.system(size: 11))
-                                Text("ghosts").font(.appMicroSemi)
-                            }
-                            .foregroundStyle(vm.showForgottenCity ? .white : .secondary)
-                            .padding(.horizontal, 10).padding(.vertical, 6)
-                            .background(vm.showForgottenCity ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
-                            .overlay(Capsule().stroke(vm.showForgottenCity ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
                         }
                     }
                     .frame(width: 220)
@@ -864,7 +868,15 @@ struct MapView: View {
                     LayerRow(icon: "flame.fill", label: "lore", on: vm.showLoreEvents) {
                         vm.showLoreEvents.toggle()
                         if vm.showLoreEvents { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
-                        else { vm.loreEvents = []; vm.ghostLoreEvents = []; vm.showForgottenCity = false }
+                        else { vm.loreEvents = [] }
+                        recomputeLoreMapItems()
+                        bumpLayerPanelIdleTimer()
+                    }
+                    LayerRow(icon: "moon.fill", label: "ghosts", on: vm.showGhosts) {
+                        vm.showGhosts.toggle()
+                        if vm.showGhosts { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
+                        else { vm.ghostLoreEvents = [] }
+                        recomputeLoreMapItems()
                         bumpLayerPanelIdleTimer()
                     }
                     LayerRow(icon: "signpost.right.fill", label: "plaques", on: vm.showPlaques) {
@@ -1081,8 +1093,18 @@ struct MapView: View {
             // Saved-conversation injection — always included so dog-ear pins
             // never flicker when the viewport shifts or the canon reloads.
             // dedupComplexes (with savedBins in protectedBins) handles duplicates.
+            // BBL-aware dedup BEFORE the name+grid dedupComplexes pass. The
+            // injected canon picks/ghosts were never run through dedupTwoPass
+            // (only the base layer was, at fetch), so multiple BINs sharing one
+            // BBL — e.g. the three "McCarren Play Center" rows, same BBL,
+            // different BIN — survived to the map as stacked duplicate pins.
+            // dedupComplexes only catches them if same-name AND within ~33m, so
+            // grid-boundary straddling or a slightly-different name left them
+            // doubled. dedupedByLot collapses same-BBL rows the way the search
+            // list already does, so map and list now agree.
             let prefiltered = (source + extraPicks + extraGhosts + extraWishlist + savedConversationBuildings)
                 .filter { $0.latitude != nil && $0.longitude != nil }
+                .dedupedByLot()
             let span = region.span
             // Pass picks in the order KitCanonService returned them
             // (jink_score DESC) so per-cell dominant-pick selection is
