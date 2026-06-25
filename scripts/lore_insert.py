@@ -32,6 +32,7 @@ SOURCE_PRIORITY = [
     "cinema_treasures",
     "forgotten_ny",
     "ephemeral_ny",
+    "untapped",
     "atlas_obscura",
     "nypl",
     "nypd_archive",
@@ -379,31 +380,50 @@ class LoreInserter:
     # ── Pre-load ──────────────────────────────────────────────────────────────
 
     async def _load_existing(self):
-        headers = {"apikey": self._key, "Authorization": f"Bearer {self._key}"}
-        r = await self._client.get(
-            f"{self._url}/rest/v1/lore_events",
-            params={"select": "id,title,lat,lng,image_url,source_url,source", "limit": "10000"},
-            headers=headers,
-        )
-        if r.status_code != 200:
-            print(f"  [lore_insert] warning: could not load existing ({r.status_code})")
-            return
+        # PostgREST caps a single response at its server max-rows (1000 here),
+        # so the `limit` param alone silently truncates — leaving the dedup
+        # blind to everything past row 1000 and letting dups 409 the flush.
+        # Page through with Range headers until a short page comes back.
+        select = "id,title,lat,lng,image_url,source_url,source"
+        page = 1000
+        offset = 0
+        loaded = 0
+        while True:
+            headers = {
+                "apikey": self._key,
+                "Authorization": f"Bearer {self._key}",
+                "Range-Unit": "items",
+                "Range": f"{offset}-{offset + page - 1}",
+            }
+            r = await self._client.get(
+                f"{self._url}/rest/v1/lore_events",
+                params={"select": select, "order": "id"},
+                headers=headers,
+            )
+            if r.status_code not in (200, 206):
+                if offset == 0:
+                    print(f"  [lore_insert] warning: could not load existing ({r.status_code})")
+                break
+            rows = r.json()
+            for row in rows:
+                fp = _fingerprint(row.get("title", ""))
+                self._fingerprints.add(fp)
+                self._geo_index.append(_GeoEntry(
+                    id=row["id"],
+                    title=row.get("title", ""),
+                    lat=float(row.get("lat") or 0),
+                    lng=float(row.get("lng") or 0),
+                    has_image=bool(row.get("image_url")),
+                    has_source=bool(row.get("source_url")),
+                    source=row.get("source", ""),
+                    fingerprint=fp,
+                ))
+            loaded += len(rows)
+            if len(rows) < page:
+                break
+            offset += page
 
-        for row in r.json():
-            fp = _fingerprint(row.get("title", ""))
-            self._fingerprints.add(fp)
-            self._geo_index.append(_GeoEntry(
-                id=row["id"],
-                title=row.get("title", ""),
-                lat=float(row.get("lat") or 0),
-                lng=float(row.get("lng") or 0),
-                has_image=bool(row.get("image_url")),
-                has_source=bool(row.get("source_url")),
-                source=row.get("source", ""),
-                fingerprint=fp,
-            ))
-
-        print(f"  [lore_insert] loaded {len(self._geo_index)} existing entries")
+        print(f"  [lore_insert] loaded {loaded} existing entries")
 
     # ── Dedup checks ──────────────────────────────────────────────────────────
 
@@ -613,5 +633,23 @@ class LoreInserter:
         if r.status_code in (200, 201, 204):
             print(f"  [lore_insert] ✓ flushed {len(events)}")
             return len(events)
+        # A batch POST is all-or-nothing: a single row violating the DB's
+        # (title, lat, lng) unique constraint 409s the WHOLE batch. The
+        # in-memory dedup can miss these (the existing-rows preload caps at
+        # 1000). Fall back to per-row inserts so one dup doesn't drop the rest.
+        if r.status_code == 409:
+            print(f"  [lore_insert] batch 409 — retrying {len(events)} rows individually")
+            ok = 0
+            for ev in events:
+                rr = await self._client.post(
+                    f"{self._url}/rest/v1/lore_events",
+                    json=ev, headers=headers, timeout=30,
+                )
+                if rr.status_code in (200, 201, 204):
+                    ok += 1
+                elif rr.status_code != 409:
+                    print(f"  [lore_insert] row error {rr.status_code}: {rr.text[:120]}")
+            print(f"  [lore_insert] ✓ flushed {ok}/{len(events)} (dups skipped)")
+            return ok
         print(f"  [lore_insert] flush error {r.status_code}: {r.text[:200]}")
         return 0

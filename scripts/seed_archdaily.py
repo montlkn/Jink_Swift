@@ -55,23 +55,32 @@ NYC_BBOX = (40.49, 40.92, -74.27, -73.68)  # (lat_min, lat_max, lng_min, lng_max
 
 # Search matches TITLE text, not location — over-fetch then location-filter.
 #
-# IMPORTANT: a plain "New York" / "Manhattan" query returns ArchDaily's
-# recent-PROJECTS feed — new condos and offices that the lore quality gate
-# (rightly) rejects as "dry real-estate factoids". The lore-worthy content is
-# the "AD Classics" series: famous landmarks with real architectural history
-# (Woolworth, Empire State, TWA Flight Center, Lever House, Seagram, MoMA …).
-# Query that series explicitly, plus a couple of history angles.
+# Two angles, both paged DEEP (the index has ~3,900 US projects; q='New York'
+# alone surfaces 450+ NYC results across ~40 pages):
+#   1. AD Classics series — famous landmarks with real history (Woolworth,
+#      Empire State, TWA, MoMA). Highest lore value, but a finite set, and most
+#      are already in a mature DB (→ merge/enrich, not new pins).
+#   2. Broad borough queries — catch the long tail. Many are recent condos the
+#      quality gate rejects as "dry real-estate factoids", but the historically
+#      interesting ones (renovations of old buildings, adaptive reuse) get
+#      through. Net new-lore yield is the subset that's interesting AND not
+#      already in the DB.
 SEARCH_QUERIES = [
     "AD Classics New York",
     "AD Classics Manhattan",
     "AD Classics Brooklyn",
-    "Classics New York",
-    "Classics Manhattan",
-    "AD Classics building",  # broad — bbox+location filter culls non-NYC
+    "New York",
+    "Manhattan",
+    "Brooklyn",
+    "Queens New York",
+    "Bronx New York",
 ]
 
 PAGE_CONCURRENCY = 4
-MAX_PAGES_PER_QUERY = 10  # ArchDaily search paginates ~18/page
+# ArchDaily search paginates ~18/page; deep enough to exhaust the NYC long tail
+# (q='New York' returns results past page 40). Per-query empty-page guard stops
+# each query early once results dry up, so the high cap costs nothing.
+MAX_PAGES_PER_QUERY = 45
 
 
 def in_nyc(lat: float, lng: float) -> bool:
@@ -84,7 +93,10 @@ NYC_LOCATION_RE = re.compile(
     r'\b(new york|nyc|manhattan|brooklyn|queens|the bronx|staten island)\b', re.I,
 )
 NON_US_TAIL_RE = re.compile(
-    r',\s*(brazil|united kingdom|canada|australia|china|japan|france|germany|spain|italy|mexico|india)\s*$',
+    r',\s*(brazil|united kingdom|canada|australia|china|japan|france|germany|'
+    r'spain|italy|mexico|india|taiwan|colombia|chile|panama|argentina|peru|'
+    r'portugal|netherlands|belgium|sweden|norway|denmark|poland|turkey|'
+    r'south korea|korea|thailand|vietnam|indonesia|philippines)\s*$',
     re.I,
 )
 

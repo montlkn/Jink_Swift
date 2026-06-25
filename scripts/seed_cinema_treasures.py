@@ -85,7 +85,7 @@ async def discover_theater_ids(client: httpx.AsyncClient) -> list[int]:
         print(f"  page {page}: +{len(new)} (total {len(ids)})")
         page += 1
         await asyncio.sleep(0.4)
-        if page > 80:  # safety cap; CT NY-state ~50 pages
+        if page > 200:  # CT NY-state runs 120+ pages; bbox filter culls upstate
             print("  (hit safety page cap)")
             break
     return sorted(ids)
