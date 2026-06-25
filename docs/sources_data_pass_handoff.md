@@ -106,9 +106,34 @@ Ran ArchDaily (full) + Cinema Treasures (full) against MAIN with the service key
   deleted; Zodiac / Air France robbery / A Very Merry Cricket summaries
   regenerated from their Wikipedia source).
 
-DB: 1,613 → **1,623** net, plus enrichment of existing famous-building rows.
-For real volume gains, the next lever is a fresh lore-voice source (Untapped
-Cities "Secrets of NYC") rather than more architecture-press scraping.
+DB after ArchDaily+CT: 1,613 → 1,623 net, plus enrichment of existing rows.
+
+### Untapped Cities (`scripts/seed_untapped.py`) — the volume win
+
+Ran the full Untapped run after the architecture-press pass. This is the best
+new-lore source by a wide margin — lore-voiced by nature (Cloud Club atop the
+Chrysler, Buell Hall's 1816 asylum, the Penn Station eagle, Grand Central's
+"Kissing Gallery"), every row image-bearing.
+
+- **inserted=177, merged=32, rejected=68** (rejects = dups + quality gate).
+- **202 untapped rows; DB 1,623 → 1,804 (+177 net).**
+
+Three fixes landed making this fast + correct (all in commits on the branch):
+- **Concurrency** — Grok extraction (~10s/call) was serial → 8-way concurrent,
+  geocode gated behind a 1/sec lock. ~6h → ~18min.
+- **Dedup/flush** (`lore_insert.py`) — preload now pages past PostgREST's
+  1000-row cap (was blind to 600+ rows); a batch 409 falls back to per-row
+  insert so one dup no longer sinks 25 rows.
+- **Precise geocoding** — Nominatim returned the Fifth-Avenue road centroid for
+  "1000 Fifth Avenue, Manhattan", stacking 11 distinct entries on one pin.
+  Normalize to "1000 5th Ave, New York, NY" + reject road-level matches when a
+  house number is present. Re-geocoded the stacked rows in place; remaining
+  co-located clusters (the Met, the World's Fair grounds) are legitimately one
+  site.
+
+**Final source ranking:** Untapped Cities >> Cinema Treasures > ArchDaily. Dezeen
+skipped (403 bot-block + no coordinates). To add more volume, re-run Untapped
+periodically (new articles; dedup makes re-runs safe) or widen its TAG_INDEXES.
 
 ---
 
