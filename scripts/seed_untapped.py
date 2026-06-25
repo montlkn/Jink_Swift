@@ -208,18 +208,34 @@ async def extract_entry(client: httpx.AsyncClient, grok_key: str,
     }
 
 
-async def _geocode_once(client: httpx.AsyncClient, query: str) -> Optional[tuple[float, float]]:
+async def _geocode_once(client: httpx.AsyncClient, query: str,
+                        require_precise: bool = False) -> Optional[tuple[float, float]]:
+    """Geocode via Nominatim. When `require_precise`, reject street-centroid
+    results (addresstype=road/secondary/etc) — a bare-street match collapses
+    many distinct house numbers onto one point, which is what stacked 11 Fifth
+    Avenue lore entries on a single pin. Accept only building/house/amenity/
+    point-of-interest precision."""
     await asyncio.sleep(1.1)
     try:
         r = await client.get(
             NOMINATIM,
-            params={"q": query, "format": "json", "limit": "1", "countrycodes": "us"},
+            params={"q": query, "format": "json", "limit": "1",
+                    "countrycodes": "us", "addressdetails": "1"},
             headers={"User-Agent": UA}, timeout=10,
         )
         results = r.json()
         if not results:
             return None
-        lat, lng = float(results[0]["lat"]), float(results[0]["lon"])
+        top = results[0]
+        if require_precise:
+            atype = top.get("addresstype", "")
+            has_house = bool(top.get("address", {}).get("house_number"))
+            # Roads/suburbs/cities are too coarse — only accept a real point.
+            coarse = {"road", "residential", "secondary", "tertiary", "primary",
+                      "suburb", "neighbourhood", "city", "town", "state"}
+            if atype in coarse and not has_house:
+                return None
+        lat, lng = float(top["lat"]), float(top["lon"])
         if in_nyc(lat, lng):
             return lat, lng
     except Exception:
@@ -227,11 +243,46 @@ async def _geocode_once(client: httpx.AsyncClient, query: str) -> Optional[tuple
     return None
 
 
+_ORDINAL_AVE = {
+    "first": "1st", "second": "2nd", "third": "3rd", "fourth": "4th",
+    "fifth": "5th", "sixth": "6th", "seventh": "7th", "eighth": "8th",
+    "ninth": "9th", "tenth": "10th", "eleventh": "11th", "twelfth": "12th",
+}
+
+
+def _normalize_for_geocode(address: str) -> str:
+    """Nominatim resolves "1000 5th Ave, New York, NY" to a precise house point
+    but "1000 Fifth Avenue, Manhattan" only to the road centroid (which stacks
+    every Fifth-Ave entry on one pin). Normalize: spell-out ordinals → ordinal
+    digits, "Avenue"→"Ave", borough → ", New York, NY"."""
+    s = address
+    for word, num in _ORDINAL_AVE.items():
+        s = re.sub(rf"\b{word}\s+avenue\b", f"{num} Ave", s, flags=re.I)
+    s = re.sub(r"\bAvenue\b", "Ave", s, flags=re.I)
+    s = re.sub(r"\bStreet\b", "St", s, flags=re.I)
+    # Replace a trailing borough with the NY,NY suffix Nominatim resolves best.
+    s = re.sub(r",?\s*(manhattan|brooklyn|queens|the bronx|bronx|staten island)\s*$",
+               ", New York, NY", s, flags=re.I)
+    if "new york" not in s.lower():
+        s = f"{s}, New York, NY"
+    return s
+
+
 async def geocode(client: httpx.AsyncClient, address: str) -> Optional[tuple[float, float]]:
-    base = address
-    if "new york" not in base.lower() and "nyc" not in base.lower():
-        base = f"{address}, New York City"
-    geo = await _geocode_once(client, base)
+    has_number = bool(re.match(r"^\s*\d+\s", address))
+    norm = _normalize_for_geocode(address)
+    # Try the normalized form first, demanding precision when there's a house
+    # number — this avoids the Fifth-Avenue road-centroid stacking.
+    geo = await _geocode_once(client, norm, require_precise=has_number)
+    if geo:
+        return geo
+    # Original form (named sites like "Ellis Island" geocode fine as-is).
+    base = address if "new york" in address.lower() else f"{address}, New York City"
+    geo = await _geocode_once(client, base, require_precise=has_number)
+    if geo:
+        return geo
+    # Last resort: accept a coarse match (better a street-level pin than none).
+    geo = await _geocode_once(client, norm, require_precise=False)
     if geo:
         return geo
     simplified = re.split(r"\s+(?:between|at|near|, corner of)\s+", address, maxsplit=1)[0]
