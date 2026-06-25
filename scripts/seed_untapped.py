@@ -263,6 +263,31 @@ async def run(dry_run: bool, limit: Optional[int]):
 
     print("\nFetching bodies + extracting + geocoding...")
     sem = asyncio.Semaphore(PAGE_CONCURRENCY)
+    # Grok extraction is the bottleneck (~10s/call). Run it CONCURRENTLY across
+    # candidates; the only serial constraint is Nominatim (1 req/sec), gated by
+    # a shared lock so concurrent extractors don't violate its rate limit.
+    geo_lock = asyncio.Lock()
+    EXTRACT_CONCURRENCY = 8
+
+    async def process(client, a) -> Optional[dict]:
+        entry = await extract_entry(client, grok, a["title"], a["body"])
+        if not entry:
+            return {"_skip": "no_extract"}
+        async with geo_lock:  # serialize geocoding for Nominatim's 1/sec policy
+            geo = await geocode(client, entry["address"])
+        if not geo:
+            print(f"  [no_geo] {entry['name'][:40]} → {entry['address']}")
+            return {"_skip": "no_geo"}
+        lat, lng = geo
+        print(f"  [ok] {entry['name'][:40]} ({entry['category']}/{entry['status']}) "
+              f"→ {entry['address']} ({lat:.4f},{lng:.4f})")
+        return {
+            "title": entry["name"], "summary": entry["summary"],
+            "category": entry["category"], "status": entry["status"],
+            "lat": lat, "lng": lng, "address": entry["address"], "year": None,
+            "source_url": a["url"], "image_url": a["image_url"], "media": [],
+        }
+
     events: list[dict] = []
     skipped_no_extract = 0
     skipped_no_geo = 0
@@ -270,34 +295,18 @@ async def run(dry_run: bool, limit: Optional[int]):
     async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
         arts = await asyncio.gather(*(fetch_article(client, sem, u) for u in urls))
         arts = [a for a in arts if a]
-        for i, a in enumerate(arts):
-            if i > 0:
-                await asyncio.sleep(0.6)  # gentle Grok pacing
-            entry = await extract_entry(client, grok, a["title"], a["body"])
-            if not entry:
+        # Bounded-concurrency extraction.
+        esem = asyncio.Semaphore(EXTRACT_CONCURRENCY)
+        async def guarded(a):
+            async with esem:
+                return await process(client, a)
+        for res in await asyncio.gather(*(guarded(a) for a in arts)):
+            if res.get("_skip") == "no_extract":
                 skipped_no_extract += 1
-                continue
-            geo = await geocode(client, entry["address"])
-            if not geo:
+            elif res.get("_skip") == "no_geo":
                 skipped_no_geo += 1
-                print(f"  [no_geo] {entry['name'][:40]} → {entry['address']}")
-                continue
-            lat, lng = geo
-            events.append({
-                "title": entry["name"],
-                "summary": entry["summary"],
-                "category": entry["category"],
-                "status": entry["status"],
-                "lat": lat,
-                "lng": lng,
-                "address": entry["address"],
-                "year": None,
-                "source_url": a["url"],
-                "image_url": a["image_url"],
-                "media": [],
-            })
-            print(f"  [ok] {entry['name'][:40]} ({entry['category']}/{entry['status']}) "
-                  f"→ {entry['address']} ({lat:.4f},{lng:.4f})")
+            else:
+                events.append(res)
 
     print(f"\nExtracted {len(events)} entries "
           f"(skipped: no_extract={skipped_no_extract} no_geo={skipped_no_geo})")
