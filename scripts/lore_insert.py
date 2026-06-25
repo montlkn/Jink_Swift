@@ -28,6 +28,8 @@ SOURCE_PRIORITY = [
     "reddit",
     "epa",
     "wikipedia_seed",
+    "archdaily",
+    "cinema_treasures",
     "forgotten_ny",
     "ephemeral_ny",
     "atlas_obscura",
@@ -79,6 +81,26 @@ def _fingerprint(title: str) -> str:
     t = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
     t = re.sub(r"[^\w\s]", "", t.lower())
     return re.sub(r"\s+", " ", t).strip()
+
+
+# Generic words that don't distinguish one piece of lore from another — ignored
+# when deciding whether two nearby titles refer to the same subject.
+_TITLE_STOPWORDS = {
+    "the", "of", "and", "at", "in", "on", "a", "an", "new", "york", "nyc",
+    "theatre", "theater", "building", "house", "center", "centre", "company",
+    "club", "hall", "cinema", "cinemas", "apartments", "apartment", "tower",
+    "manhattan", "brooklyn", "queens", "bronx", "street", "avenue",
+}
+
+
+def _significant_tokens(title: str) -> set:
+    """Distinguishing lowercase tokens (4+ chars, not stopwords) from a title.
+    Used to gate geo-merges: nearby entries are only the same subject if they
+    share at least one of these."""
+    return {
+        t for t in _fingerprint(title).split()
+        if len(t) >= 4 and t not in _TITLE_STOPWORDS
+    }
 
 
 def _haversine_m(lat1, lng1, lat2, lng2) -> float:
@@ -266,22 +288,44 @@ async def _verify_urls(
     client: httpx.AsyncClient,
     events: list[dict],
 ) -> None:
-    """Null out dead source_url / image_url fields in-place. Run concurrently."""
+    """Null out dead source_url / image_url fields and drop dead media[] items
+    in-place. Run concurrently. Every external URL the app can render must be
+    verified here so a moved/404 link never reaches the DB — the client-side
+    liveness guard in LoreEventSheet is the second line of defence, not the
+    first."""
     tasks = []
-    keyed: list[tuple[dict, str]] = []
+    # Each keyed entry: (event, field_name, media_index) — media_index is the
+    # index into ev["media"] for media URLs, or None for top-level fields.
+    keyed: list[tuple[dict, str, Optional[int]]] = []
     for ev in events:
         for field_name in ("source_url", "image_url"):
             url = ev.get(field_name)
             if url:
                 tasks.append(_url_alive(client, url))
-                keyed.append((ev, field_name))
+                keyed.append((ev, field_name, None))
+        for i, item in enumerate(ev.get("media") or []):
+            url = item.get("url") if isinstance(item, dict) else None
+            if url:
+                tasks.append(_url_alive(client, url))
+                keyed.append((ev, "media", i))
     if not tasks:
         return
     results = await asyncio.gather(*tasks, return_exceptions=True)
-    for (ev, field_name), alive in zip(keyed, results):
-        if alive is not True:
+    dead_media: dict[int, set[int]] = {}  # id(ev) -> set of dead media indices
+    for (ev, field_name, idx), alive in zip(keyed, results):
+        if alive is True:
+            continue
+        if field_name == "media":
+            print(f"  [dead_url] {ev.get('title', '?')[:40]} → media[{idx}]")
+            dead_media.setdefault(id(ev), set()).add(idx)
+        else:
             print(f"  [dead_url] {ev.get('title', '?')[:40]} → {field_name}")
             ev[field_name] = None
+    # Prune dead media items (rebuild lists so surviving indices stay valid).
+    for ev in events:
+        dead = dead_media.get(id(ev))
+        if dead:
+            ev["media"] = [m for i, m in enumerate(ev["media"]) if i not in dead]
 
 
 # ── Main class ─────────────────────────────────────────────────────────────────
@@ -366,18 +410,36 @@ class LoreInserter:
     def _title_dup(self, title: str) -> bool:
         return _fingerprint(title) in self._fingerprints
 
-    def _geo_dup(self, lat: float, lng: float) -> Optional[_GeoEntry]:
-        """Return closest existing entry within GEO_MERGE_METERS, or None."""
+    def _geo_dup(self, lat: float, lng: float, title: str = "") -> Optional[_GeoEntry]:
+        """Return the closest existing entry within GEO_MERGE_METERS that is
+        plausibly the SAME subject, or None.
+
+        Proximity alone is not identity: a demolished theater and a Zodiac
+        Killer letter can sit at the same address but are different lore. A
+        blind geo-merge would patch the new summary/source onto the unrelated
+        existing row while keeping its title — producing Frankenstein rows
+        ("Zodiac Killer's NYC Letter" with a theater summary). So a geo-match
+        only counts as a dup when the titles share a significant token."""
         # Bounding box pre-filter (~0.001 deg ≈ 111m)
         delta = 0.0005
         candidates = [
             e for e in self._geo_index
             if abs(e.lat - lat) < delta and abs(e.lng - lng) < delta
         ]
+        new_tokens = _significant_tokens(title)
+        best: Optional[_GeoEntry] = None
+        best_dist = GEO_MERGE_METERS + 1
         for e in candidates:
-            if _haversine_m(lat, lng, e.lat, e.lng) <= GEO_MERGE_METERS:
-                return e
-        return None
+            d = _haversine_m(lat, lng, e.lat, e.lng)
+            if d > GEO_MERGE_METERS:
+                continue
+            # Require a shared significant title token (when we have a title to
+            # compare). No overlap → treat as distinct lore, not a dup.
+            if new_tokens and _significant_tokens(e.title).isdisjoint(new_tokens):
+                continue
+            if d < best_dist:
+                best, best_dist = e, d
+        return best
 
     # ── Merge ─────────────────────────────────────────────────────────────────
 
@@ -475,7 +537,7 @@ class LoreInserter:
                 continue
 
             # ── Geo dedup / merge ─────────────────────────────────────
-            geo_match = None if self._skip_geo_merge else self._geo_dup(lat, lng)
+            geo_match = None if self._skip_geo_merge else self._geo_dup(lat, lng, title)
             if geo_match:
                 merged = await self._merge(geo_match, ev)
                 if merged:
