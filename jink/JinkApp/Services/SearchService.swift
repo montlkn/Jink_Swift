@@ -36,6 +36,16 @@ struct VenueHit: Decodable, Identifiable {
     let bin: String?
     let bbl: String?
     let buildingYear: Int?
+    /// Foursquare place photo URL. Populated once the `/api/search/venues`
+    /// backend joins FSQ's photos endpoint; nil today (decodes harmlessly).
+    /// When present the row shows the real venue photo instead of borrowing the
+    /// host building's façade or the category SF-Symbol.
+    let photoUrl: String?
+    /// Free FSQ Open Source Places fields (in the parquet, ingested into `venues`).
+    /// `instagram` is a bare handle; `website`/`tel` are link-outs on the detail.
+    let instagram: String?
+    let website: String?
+    let tel: String?
 
     var id: String { fsqId }
     var coordinate: CLLocationCoordinate2D? {
@@ -45,7 +55,8 @@ struct VenueHit: Decodable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case fsqId = "fsq_id", name, category, snippet, score, lat, lng
-        case bin, bbl, buildingYear = "building_year"
+        case bin, bbl, buildingYear = "building_year", photoUrl = "photo_url"
+        case instagram, website, tel
     }
 }
 

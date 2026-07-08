@@ -130,13 +130,15 @@ struct MapView: View {
     @State private var loreMapItems: [LoreMapItem] = []
     @State private var loreClusterDebounceTask: Task<Void, Never>? = nil
     @State private var clusterDebounceTask: Task<Void, Never>? = nil
-    @State private var searchWarmedUp = false
     @State private var photosByBin: [String: String] = [:]
     @State private var photoFetchTask: Task<Void, Never>? = nil
     @State private var droppedPin: CLLocationCoordinate2D? = nil
     @State private var showPinAskMore = false
     @State private var droppedPinNearby: [String] = []
     @State private var droppedPinAddress: String? = nil
+    /// Nearest building to the dropped pin, resolved from the in-memory set (or a
+    /// one-shot RPC fallback). Anchors the pin chat + the "add to map" contribution.
+    @State private var droppedPinBuilding: Building? = nil
     @State private var showLayersPanel = false
     @State private var showContributeFlow = false
     @State private var contributePickedImage: UIImage? = nil
@@ -261,8 +263,12 @@ struct MapView: View {
                 droppedPin: $droppedPin,
                 droppedPinNearby: $droppedPinNearby,
                 droppedPinAddress: $droppedPinAddress,
+                droppedPinBuilding: $droppedPinBuilding,
                 presentedSavedConversation: $presentedSavedConversation,
-                kitScoreComponents: kitScoreComponents
+                kitScoreComponents: kitScoreComponents,
+                onRecenter: { coord in
+                    recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
+                }
             ))
             .sheet(isPresented: $showContributeFlow) {
                 if let coord = locationService.location?.coordinate {
@@ -436,9 +442,6 @@ struct MapView: View {
                 },
                 onFocus: {
                     Task { await vm.loadHintIndex() }
-                    guard !searchWarmedUp else { return }
-                    searchWarmedUp = true
-                    Task { await SearchQueryInterpreter.warmUp() }
                 },
                 onPickMood: { mood in
                     appState.activeMood = mood
@@ -488,7 +491,12 @@ struct MapView: View {
             communityPosts: vm.layerSearchActive
                 ? communityPosts.filter { vm.matchedContributionIds.contains($0.id) }
                 : (showCommunityPosts ? communityPosts : []),
-            raEvents: (vm.showResidentAdvisor && vm.searchResults.isEmpty) ? vm.raEvents : [],
+            // During a search that matched RA events, show those pins (tonight's
+            // real programming for the query). Otherwise the browse-layer set,
+            // gated to when no search results are on top.
+            raEvents: !vm.searchedRAEvents.isEmpty
+                ? vm.searchedRAEvents
+                : ((vm.showResidentAdvisor && vm.searchResults.isEmpty) ? vm.raEvents : []),
             droppedPin: droppedPin,
             onSelectLoreItem: { selectedLoreItem = $0 },
             onSelectLoreEvent: { selectedLoreEvent = $0 },
@@ -605,18 +613,37 @@ struct MapView: View {
         let lat = coord.latitude
         let lng = coord.longitude
         let radius = 0.004
-        let nearby = vm.buildings
+        let nearbyBuildings = vm.buildings
             .filter { b in
                 guard let bLat = b.latitude, let bLng = b.longitude else { return false }
                 return abs(bLat - lat) < radius && abs(bLng - lng) < radius
             }
+        let nearby = nearbyBuildings
             .prefix(12)
             .map { "\($0.displayName) (\($0.address ?? ""))" }
+        // Nearest building anchors the pin chat + contribution. From the
+        // already-loaded set pick the single closest by true geographic distance.
+        let pinLoc = CLLocation(latitude: lat, longitude: lng)
+        let nearestLoaded = nearbyBuildings
+            .compactMap { b -> (Building, CLLocationDistance)? in
+                guard let bLat = b.latitude, let bLng = b.longitude else { return nil }
+                return (b, CLLocation(latitude: bLat, longitude: bLng).distance(from: pinLoc))
+            }
+            .min { $0.1 < $1.1 }?.0
         droppedPin = coord
         droppedPinNearby = Array(nearby)
         droppedPinAddress = nil
+        droppedPinBuilding = nearestLoaded
         showPinAskMore = true
         Task {
+            // If the pin landed outside the loaded viewport, the in-memory set is
+            // empty — fall back to a one-shot nearest-building RPC so the chat is
+            // still anchored. Best-effort; nil leaves the pin building-less.
+            if droppedPinBuilding == nil {
+                if let nearest = await vm.nearestBuilding(lat: lat, lng: lng) {
+                    droppedPinBuilding = nearest
+                }
+            }
             let location = CLLocation(latitude: lat, longitude: lng)
             async let geocodeTask = CLGeocoder().reverseGeocodeLocation(location)
             async let landmarkTask: [MKMapItem] = {
@@ -903,7 +930,10 @@ struct MapView: View {
                 .transition(.opacity.combined(with: .offset(y: 8)))
             }
 
-            HStack(alignment: .bottom, spacing: 10) {
+            // .center (not .bottom) — LAYERS, the contribute "+", and recenter
+            // are all 44pt tall now, but centering here keeps them locked
+            // together even if any one control's height changes later.
+            HStack(alignment: .center, spacing: 10) {
                 // Layers toggle — monospaced `LAYERS · n` chip, not a generic
                 // 3D-stack glyph. Active count reads inline.
                 Button {
@@ -923,7 +953,7 @@ struct MapView: View {
                         }
                     }
                     .foregroundStyle(showLayersPanel ? .white : .primary)
-                    .padding(.horizontal, 14).frame(height: 40)
+                    .padding(.horizontal, 14).frame(height: 44)
                     .background(showLayersPanel ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(showLayersPanel ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
                     .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
@@ -1412,115 +1442,66 @@ struct MapView: View {
             return
         }
 
+        // A superseded fetch (a newer pan cancelled this task) must not land its
+        // picks over the fresh viewport. `recomputeMapItems` already guards
+        // cancellation downstream; guard it here too, right before we mutate the
+        // pick/ghost @State, so a stale fetch can't win a race to the assignment.
+        if Task.isCancelled { return }
+
+        // DETERMINISTIC REPLACE (no merge-and-prune). Every settled fetch sets
+        // the pick/ghost sets outright from the fresh RPC result, so the same
+        // viewport always renders the same constellation. The old merge kept
+        // prior picks inside a prune zone around the fetch's captured center; a
+        // transitional/off-center fetch pruned them to empty and the ~400m result
+        // cache then PINNED that empty answer for the cell — the reproducible
+        // "picks 30 → 0 for the same area" flicker. Replacing outright trades a
+        // brief repaint on a long pan for a constellation that never vanishes.
+        //
         // result.buildings arrives sorted by final_jink_score DESC — preserve
         // that order in kitPickBuildings so the per-cell dominant-pick pass
-        // downstream can pick the strongest pick deterministically.
-        // Wrap the swap in a short crossfade so the constellation eases in
-        // rather than yanking when the user pans across the debounce edge.
-        // Normalize pick/ghost BIN sets to CLEAN form (no ".0"). The canon RPC
-        // returns BINs as "1083860.0" but the base layer (nearby_buildings) and
-        // `mapItems` use clean "1083860", so kitRole's membership test was
-        // missing every pick — making all 60 picks render as default dots
-        // instead of pills. The *buildings* filters below still compare against
-        // the raw `result.picks` (same source as result.buildings[].bin).
+        // downstream picks the strongest pick deterministically.
+        //
+        // BINs are normalized to CLEAN form (no ".0") at this single assignment
+        // point. The canon RPC returns "1083860.0" but the base layer and
+        // `mapItems` use clean "1083860"; an un-cleaned set makes kitRole's
+        // membership test miss every pick, rendering picks as default dots
+        // instead of pills ("HUD picks 30, zero pills"). Clean here, once.
         func clean(_ s: String) -> String { s.replacingOccurrences(of: ".0", with: "") }
 
-        // MERGE-AND-PRUNE instead of wholesale replace. A fresh canon fetch
-        // at a new viewport should ADD new picks at the leading edge while
-        // existing on-screen picks stay until they leave the prune zone.
-        // Replacing was causing all 60 pills to fade out and back in across
-        // the 800m debounce edge — the visible "all 4 layers flash" bug.
-        let pruneRadius = Double(radiusMeters) * 1.5
-        let pruneRadiusSq = pruneRadius * pruneRadius
-        func withinPruneZone(_ b: Building) -> Bool {
-            guard let lat = b.latitude, let lng = b.longitude else { return false }
-            let dx = (lat - center.latitude) * 111_000
-            let dy = (lng - center.longitude) * 85_000
-            return (dx * dx + dy * dy) < pruneRadiusSq
+        // Base pick/ghost sets straight from the RPC (aesthetic-first ranking).
+        var pickBuildings = result.buildings.filter { result.picks.contains($0.bin) }
+        var ghostBuildings = result.buildings.filter { result.ghosts.contains($0.bin) }
+        var pickBins = Set(pickBuildings.map { clean($0.bin) })
+        var ghostBins = Set(ghostBuildings.map { clean($0.bin) })
+
+        // Optional mood pass: re-elect the SAME number of picks from the fresh
+        // pool only (never from prior on-screen state). Demoted picks fall into
+        // ghosts. When no mood is set this is skipped and picks stay pure-aesthetic.
+        if let mood = appState.activeMood, !pickBuildings.isEmpty {
+            let reranked = MoodReranker.rerank(
+                allBuildings: result.buildings,
+                components: result.components,
+                currentPickCount: pickBuildings.count,
+                mood: mood
+            )
+            let newPickBins = reranked.picks
+            let newGhostRaw = result.ghosts.union(reranked.demoted).subtracting(newPickBins)
+            pickBuildings = result.buildings.filter { newPickBins.contains($0.bin) }
+            ghostBuildings = result.buildings.filter { newGhostRaw.contains($0.bin) }
+            pickBins = Set(pickBuildings.map { clean($0.bin) })
+            ghostBins = Set(ghostBuildings.map { clean($0.bin) })
         }
 
-        let newPicks = Set(result.picks.map(clean))
-        let newGhosts = Set(result.ghosts.map(clean))
-        let newPickBuildings = result.buildings.filter { result.picks.contains($0.bin) }
-        let newGhostBuildings = result.buildings.filter { result.ghosts.contains($0.bin) }
-
-        // Keep prior buildings that are still inside the prune zone and not
-        // overridden by a fresh result (incoming wins on conflict).
-        let newPickBins = Set(newPickBuildings.map { clean($0.bin) })
-        let newGhostBins = Set(newGhostBuildings.map { clean($0.bin) })
-        let keptPicks = kitPickBuildings.filter {
-            withinPruneZone($0) && !newPickBins.contains(clean($0.bin))
-        }
-        let keptGhosts = kitGhostBuildings.filter {
-            withinPruneZone($0) && !newGhostBins.contains(clean($0.bin))
-        }
-        let mergedPickBuildings = newPickBuildings + keptPicks
-        let mergedGhostBuildings = newGhostBuildings + keptGhosts
-
-        // BIN sets follow the same prune rule via membership in the merged
-        // building arrays — guarantees mapItems' kitRole lookup stays in
-        // sync with what's actually rendered.
-        let mergedPickBinsClean = Set(mergedPickBuildings.map { clean($0.bin) })
-        let mergedGhostBinsClean = Set(mergedGhostBuildings.map { clean($0.bin) })
-        let mergedPicksSet = newPicks.union(kitPicks.filter { bin in
-            mergedPickBinsClean.contains(clean(bin))
-        })
-        let mergedGhostsSet = newGhosts.union(kitGhosts.filter { bin in
-            mergedGhostBinsClean.contains(clean(bin))
-        })
-
+        // Wrap the swap in a short crossfade so the constellation eases in.
         withAnimation(.easeOut(duration: 0.25)) {
-            kitPicks = mergedPicksSet
-            kitGhosts = mergedGhostsSet
-            kitPickBuildings = mergedPickBuildings
-            kitGhostBuildings = mergedGhostBuildings
+            kitPicks = pickBins
+            kitGhosts = ghostBins
+            kitPickBuildings = pickBuildings
+            kitGhostBuildings = ghostBuildings
         }
         // Components live outside the animation — they're metadata, not
         // visual state, and animating a dictionary swap has no effect.
         kitScoreComponents = result.components
-
-        // Client-side re-rank: when a mood is active, re-elect picks from the
-        // full pool using merit/surprise/fame/use/aestheticProfile signals.
-        // The RPC already biased the pool via the blended archetype vector;
-        // this pass makes the visible pick-set respond to mood directly.
-        if let mood = appState.activeMood {
-            let reranked = MoodReranker.rerank(
-                allBuildings: result.buildings,
-                components: kitScoreComponents,
-                currentPickCount: kitPickBuildings.count,
-                mood: mood
-            )
-            let rerankedGhostsRaw = result.ghosts.union(reranked.demoted)
-            // Same merge-and-prune as the base case: rerank ADDS picks at
-            // the current viewport; existing on-screen picks outside the
-            // rerank's pool stay until they leave the prune zone.
-            let newRPicks = result.buildings.filter { reranked.picks.contains($0.bin) }
-            let newRGhosts = result.buildings.filter {
-                rerankedGhostsRaw.contains($0.bin) && !reranked.picks.contains($0.bin)
-            }
-            let newRPickBins = Set(newRPicks.map { clean($0.bin) })
-            let newRGhostBins = Set(newRGhosts.map { clean($0.bin) })
-            let keptR = kitPickBuildings.filter {
-                withinPruneZone($0) && !newRPickBins.contains(clean($0.bin))
-            }
-            let keptRG = kitGhostBuildings.filter {
-                withinPruneZone($0) && !newRGhostBins.contains(clean($0.bin))
-            }
-            let mergedR = newRPicks + keptR
-            let mergedRG = newRGhosts + keptRG
-            let mergedRBinsClean = Set(mergedR.map { clean($0.bin) })
-            let mergedRGBinsClean = Set(mergedRG.map { clean($0.bin) })
-            withAnimation(.easeOut(duration: 0.25)) {
-                kitPicks = Set(reranked.picks.map(clean)).union(
-                    kitPicks.filter { mergedRBinsClean.contains(clean($0)) }
-                )
-                kitGhosts = Set(rerankedGhostsRaw.map(clean)).union(
-                    kitGhosts.filter { mergedRGBinsClean.contains(clean($0)) }
-                )
-                kitPickBuildings = mergedR
-                kitGhostBuildings = mergedRG
-            }
-        }
 
         kitCanonCenter = center
         recomputeMapItems()
@@ -2293,18 +2274,35 @@ private struct ExploreSheetsModifier: ViewModifier {
     @Binding var droppedPin: CLLocationCoordinate2D?
     @Binding var droppedPinNearby: [String]
     @Binding var droppedPinAddress: String?
+    @Binding var droppedPinBuilding: Building?
     @Binding var presentedSavedConversation: SavedConversation?
     /// Per-BIN component scores from the most recent canon fetch. Detail
     /// sheet uses this to render Kit's "why this" line.
     var kitScoreComponents: [String: KitCanonService.ScoreComponents]
+    /// Recenter the map camera — used by VenueDetailSheet's "MAP" action.
+    var onRecenter: (CLLocationCoordinate2D) -> Void
 
     func body(content: Content) -> some View {
         content
             .sheet(item: $vm.selectedBuilding) { b in
-                BuildingDetailSheet(
-                    inputBuilding: b,
-                    vm: vm
+                BuildingInfoView(
+                    bin: b.bin,
+                    name: b.displayName,
+                    address: b.address ?? "",
+                    latitude: b.latitude,
+                    longitude: b.longitude,
+                    preloadedBuilding: b,
+                    matchScore: vm.matchScore(for: b),
+                    // components is keyed by the canon row's raw bin (can carry
+                    // a ".0"); selectedBuilding.bin is clean. Try both forms.
+                    kitScore: kitScoreComponents[b.bin] ?? kitScoreComponents[b.bin + ".0"]
                 )
+                    .environment(appState)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $vm.selectedVenue) { venue in
+                VenueDetailSheet(venue: venue, onShowOnMap: onRecenter)
                     .environment(appState)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
@@ -2353,9 +2351,9 @@ private struct ExploreSheetsModifier: ViewModifier {
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
-            .sheet(isPresented: $showPinAskMore, onDismiss: { droppedPin = nil; droppedPinNearby = []; droppedPinAddress = nil }) {
+            .sheet(isPresented: $showPinAskMore, onDismiss: { droppedPin = nil; droppedPinNearby = []; droppedPinAddress = nil; droppedPinBuilding = nil }) {
                 if let pin = droppedPin {
-                    AskMoreSheet(context: .mapPin(coordinate: pin, nearbyBuildings: droppedPinNearby, resolvedAddress: droppedPinAddress))
+                    AskMoreSheet(context: .mapPin(coordinate: pin, nearbyBuildings: droppedPinNearby, resolvedAddress: droppedPinAddress, anchorBuilding: droppedPinBuilding))
                         .environment(appState)
                 }
             }

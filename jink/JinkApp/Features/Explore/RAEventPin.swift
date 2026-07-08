@@ -12,8 +12,9 @@ struct RAEventPin: View {
                 Text(event.title)
                     .font(.appMicroSemi)
                     .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .fixedSize()
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: 120, alignment: .leading)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 5)

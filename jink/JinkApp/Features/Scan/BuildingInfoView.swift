@@ -1,5 +1,6 @@
 import SwiftUI
 import Auth
+import CoreLocation
 
 
 
@@ -20,9 +21,20 @@ struct BuildingInfoView: View {
     var detectedPOI: String? = nil
     var allScanMatches: [ScanMatch] = []
     var scanPerception: GrokContext.PerceptionAttributes? = nil
+    /// Map-origin extras. When `matchScore` is non-nil the view was opened from
+    /// the Explore map (replacing the old BuildingDetailSheet), so it renders
+    /// the "% MATCH" datum, Kit's deterministic "read" line, and the
+    /// proximity-gated AR VERIFY action. Nil for scan/list/passport callers,
+    /// which render exactly as before.
+    var matchScore: Double? = nil
+    var kitScore: KitCanonService.ScoreComponents? = nil
+
+    /// True when opened from the map — drives the map-only chrome above.
+    private var fromMap: Bool { matchScore != nil }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
+    @Environment(LocationService.self) private var locationService
     @State private var vm = BuildingInfoViewModel()
     @State private var showAddToList = false
     @State private var showSimilar = false
@@ -45,6 +57,8 @@ struct BuildingInfoView: View {
     @State private var processScanTask: Task<Void, Never>? = nil
     @State private var newlyAwardedStampSlugs: [String] = []
     @State private var showStampToast = false
+    @State private var showVerifyScan = false
+    @State private var showDossierCoach = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -97,6 +111,19 @@ struct BuildingInfoView: View {
                 .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showStampToast)
                 // Sit above the photo banner when both are present
                 .zIndex(10)
+            }
+            // Dossier coach overlay — fires once ever, first time any dossier opens
+            if showDossierCoach {
+                SpotlightCoachOverlay(
+                    surfaceKey: "dossier",
+                    steps: [
+                        CoachStep(icon: "text.book.closed.fill", title: "Kit's read", body: "The lore block is Kit's take on this building — history, style, and what makes it worth your time."),
+                        CoachStep(icon: "hand.thumbsup", title: "Like, pass, or save", body: "LIKE / PASS shapes your aesthetic. WANT wishlists it. SAVE adds it to a list."),
+                        CoachStep(icon: "bubble.left.fill", title: "Ask Kit anything", body: "Tap ASK KIT to open a full conversation about this building — materials, history, gossip."),
+                    ],
+                    isPresented: $showDossierCoach
+                )
+                .zIndex(20)
             }
         }
         .navigationBarHidden(true)
@@ -191,12 +218,24 @@ struct BuildingInfoView: View {
                 }
             }()
             _ = await (loadTask, photoTask)
-            if let uid = userId { await vm.fetchPriorConversation(userId: uid) }
-            await vm.fetchGrokNarrative(aesthetic: appState.aestheticProfile)
+            // Both of these only need the now-loaded building row and are
+            // independent of each other — run them concurrently rather than
+            // letting the prior-conversation lookup gate the (slower) Grok
+            // narrative fetch. The narrative drives its own spinner.
+            async let priorTask: () = {
+                if let uid = userId { await vm.fetchPriorConversation(userId: uid) }
+            }()
+            async let narrativeTask: () = vm.fetchGrokNarrative(aesthetic: appState.aestheticProfile)
+            _ = await (priorTask, narrativeTask)
         }
         .onAppear {
             viewStartTime = Date()
             lastForegroundTime = Date()
+            if SpotlightCoachOverlay.shouldShow("dossier") {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    showDossierCoach = true
+                }
+            }
             if fromScan, let match = scanMatch,
                let userId = appState.currentUser?.id.uuidString {
                 processScanTask = Task {
@@ -240,6 +279,32 @@ struct BuildingInfoView: View {
                 break
             }
         }
+        .fullScreenCover(isPresented: $showVerifyScan) {
+            // Map-origin VERIFY opens the on-device AR label overlay (the same
+            // surface as the scan tab), NOT the retired backend shutter scan.
+            // The overlay writes its own scan row and navigates to a fresh
+            // BuildingInfoView(fromScan:) when the user taps this building's
+            // label (or picks it from the map), which runs the normal XP /
+            // stamp path. The old ScanView path hung forever on the backend
+            // ML endpoint and never resolved.
+            ARScanOverlayView(showDismissButton: true)
+                .environment(appState)
+                .environment(locationService)
+        }
+    }
+
+    // MARK: - Verify proximity gate (map-origin VERIFY action)
+
+    /// Same proximity gate WalkNavView / the retired BuildingDetailSheet use.
+    private let verifyRangeMeters: Double = 150
+
+    /// Distance from the user to this building in metres, or nil if either
+    /// coordinate is unavailable.
+    private func distanceToBuildingM(_ building: Building) -> Double? {
+        guard let lat = building.latitude, let lng = building.longitude,
+              let userLoc = locationService.smoothedLocation ?? locationService.location else { return nil }
+        let coord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+        return userLoc.coordinate.distance(to: coord)
     }
 
     // MARK: - Dossier vocabulary (mirrors BuildingDetailSheet)
@@ -468,6 +533,24 @@ struct BuildingInfoView: View {
                     utilityDivider
                 }
 
+                // VERIFY — proximity-gated AR scan. Map-origin only (ported
+                // from the retired BuildingDetailSheet). Enabled only when the
+                // user is within range of the building.
+                if fromMap {
+                    let inRange = distanceToBuildingM(building).map { $0 <= verifyRangeMeters } ?? false
+                    utilityButton(
+                        glyph: AnyView(Image(systemName: "viewfinder")
+                            .font(.appSubheadline)),
+                        label: "VERIFY",
+                        active: false
+                    ) {
+                        if inRange { showVerifyScan = true }
+                    }
+                    .disabled(!inRange)
+                    .opacity(inRange ? 1 : 0.4)
+                    utilityDivider
+                }
+
                 Menu {
                     Button(action: { showSimilar = true }) {
                         Label("Find Similar Buildings", systemImage: "square.on.square")
@@ -539,7 +622,12 @@ struct BuildingInfoView: View {
                     .tracking(1.5)
                     .foregroundStyle(accentColor)
                 Spacer()
-                if fromScan {
+                if let matchScore {
+                    Text("\(Int(matchScore * 100))% MATCH")
+                        .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                        .tracking(1)
+                        .foregroundStyle(.secondary)
+                } else if fromScan {
                     Text("+50 XP")
                         .font(.appMonospacedCaption(size: 11, weight: .semibold))
                         .tracking(1)
@@ -566,6 +654,17 @@ struct BuildingInfoView: View {
                         .tracking(0.5)
                         .foregroundStyle(.secondary)
                 }
+            }
+
+            // ── Kit's read (deterministic, map-origin only) ──────────
+            // No LLM — composed from the building's own facts via
+            // ScoreComponents.kitReadLine. Hidden when there isn't enough
+            // grounding to say anything non-hollow.
+            if fromMap, let line = kitScore?.kitReadLine(for: building) {
+                Text("Kit's read — \(line)")
+                    .font(.appMonospacedCaption(size: 12, weight: .regular))
+                    .foregroundStyle(.primary.opacity(0.78))
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             // ── Metadata ledger ──────────────────────────────────────
@@ -663,9 +762,9 @@ struct BuildingInfoView: View {
                 }
             }
             if let profile = building.aestheticProfile {
-                ArchetypeArcView(profile: profile)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 180)
+                ArchetypeLedger(profile: profile) { archetype in
+                    showFilter = BuildingFilter(field: "Style", value: archetype)
+                }
             } else {
                 Text("No reading on this one.")
                     .font(.appBody)
@@ -755,6 +854,21 @@ struct BuildingInfoView: View {
                     facadeHint: facadeHint(building: building, fallbackArchitect: parts.facts["architect"]),
                     subject: building.displayName
                 )
+            } else if vm.narrativeFailed {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Couldn't reach Kit just now.")
+                        .font(.appBody)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        Task { await vm.fetchGrokNarrative(aesthetic: appState.aestheticProfile) }
+                    } label: {
+                        Text("[ RETRY ]")
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            .tracking(1)
+                            .foregroundStyle(AppColors.accent)
+                    }
+                    .buttonStyle(.plain)
+                }
             } else {
                 Text("Kit doesn't have anything on this one yet.")
                     .font(.appBody)

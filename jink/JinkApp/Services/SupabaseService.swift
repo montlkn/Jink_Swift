@@ -22,7 +22,6 @@ final class SupabaseService {
             let supabaseKey = resolved("SUPABASE_ANON_KEY"),
             let supabaseURL = URL(string: supabaseURLString),
             let buildingsURLString = resolved("BUILDINGS_SUPABASE_URL"),
-            let buildingsKey = resolved("BUILDINGS_SUPABASE_ANON_KEY"),
             let buildingsURL = URL(string: buildingsURLString)
         else {
             configurationError = "App configuration is missing. Please reinstall the app."
@@ -40,6 +39,7 @@ final class SupabaseService {
                 )
             )
         )
+        let buildingsKey = resolved("BUILDINGS_SUPABASE_SERVICE_KEY") ?? resolved("BUILDINGS_SUPABASE_ANON_KEY")!
         buildingsClient = SupabaseClient(
             supabaseURL: buildingsURL,
             supabaseKey: buildingsKey,

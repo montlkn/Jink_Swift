@@ -57,11 +57,14 @@ final class LoreService {
         do {
             let events: [LoreEvent] = try await SupabaseService.shared.client
                 .from("lore_events")
-                .select("id,title,summary,category,lat,lng,address,year,source_url,image_url,status")
+                .select("id,title,summary,category,lat,lng,address,year,source_url,image_url,status,contributed_by")
                 .gte("lat", value: minLat)
                 .lte("lat", value: maxLat)
                 .gte("lng", value: minLng)
                 .lte("lng", value: maxLng)
+                // Hide entries pulled by the flag loop. Curated rows have a NULL
+                // hidden_at and stay visible; only an explicit timestamp hides one.
+                .is("hidden_at", value: nil)
                 .limit(4000)
                 .execute()
                 .value

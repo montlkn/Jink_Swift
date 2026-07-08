@@ -1,8 +1,167 @@
 import Foundation
+import CoreLocation
 
 enum GrokService {
     private static var apiKey: String {
         Bundle.main.object(forInfoDictionaryKey: "GROK_API_KEY") as? String ?? ""
+    }
+
+    /// Single model for every call. grok-4.3 (NON-reasoning behaviour for our
+    /// purpose) was chosen over grok-4.20-*-reasoning after a 7-building bake-off:
+    /// the reasoning variant TIMED OUT (~90 s, silent "couldn't reach Kit") on
+    /// VIA 57 West and 56 Leonard, while 4.3 answered both in 19–24 s AND
+    /// surfaced the architect's own firm page (big.dk, herzogdemeuron.com). All
+    /// xAI 4.x models are the same price, so reliability decides.
+    private static let model = "grok-4.3"
+
+    /// The Agent Tools API endpoint. The legacy `/v1/chat/completions` +
+    /// `search_enabled`/`search_parameters` flow returns 410 "Live search is
+    /// deprecated" — xAI removed the old Live Search entirely. All search-backed
+    /// calls now go through `/v1/responses` with a `web_search` tool, which
+    /// returns REAL citations (as `annotations` + `web_search_call.sources`) for
+    /// the right building instead of a model-written SOURCES block it can get
+    /// wrong.
+    private static let responsesURL = URL(string: "https://api.x.ai/v1/responses")!
+
+    /// The built-in web-search tool descriptor for `/v1/responses`.
+    private static let webSearchTool: [[String: Any]] = [["type": "web_search"]]
+
+    // MARK: - Agent Tools transport
+
+    /// Result of a non-streaming `/v1/responses` call: the assistant text plus
+    /// the de-duplicated real source URLs the search tool actually fetched
+    /// (firm-domain-first ordering applied by the caller's parser).
+    struct ResponsesResult {
+        let text: String
+        /// Real citation URLs, in first-seen order, de-duplicated.
+        let sources: [String]
+    }
+
+    /// POST to `/v1/responses` (non-streaming) and parse the assistant message
+    /// text + real citation URLs. `input` is the message array; pass
+    /// `webSearch: true` to attach the web-search tool. Returns nil on transport
+    /// or non-200 failure (callers treat nil as "could not generate").
+    private static func responses(
+        input: [[String: Any]],
+        webSearch: Bool,
+        maxOutputTokens: Int? = nil,
+        temperature: Double? = nil,
+        timeout: TimeInterval = 90,
+        label: String
+    ) async -> ResponsesResult? {
+        guard !apiKey.isEmpty else { return nil }
+        var body: [String: Any] = ["model": model, "input": input]
+        if webSearch { body["tools"] = webSearchTool }
+        if let m = maxOutputTokens { body["max_output_tokens"] = m }
+        if let t = temperature { body["temperature"] = t }
+        // Stable cache key so xAI auto-caches our (large, static) system-prompt
+        // prefix at the discounted cached-input rate.
+        body["prompt_cache_key"] = "jink-\(label)"
+
+        var req = URLRequest(url: responsesURL)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = timeout
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+        req.httpBody = data
+
+        let respData: Data, response: URLResponse
+        do {
+            (respData, response) = try await URLSession.shared.data(for: req)
+        } catch {
+            print("[GrokService] \(label) network error: \(error)")
+            return nil
+        }
+        guard let http = response as? HTTPURLResponse else { return nil }
+        guard http.statusCode == 200 else {
+            let preview = String(data: respData.prefix(300), encoding: .utf8) ?? "<unreadable>"
+            print("[GrokService] \(label) API error status=\(http.statusCode) body=\(preview)")
+            return nil
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any] else {
+            return nil
+        }
+        return parseResponses(json)
+    }
+
+    /// Extract assistant text and real source URLs from a `/v1/responses` body.
+    /// Text comes from `output[].content[].text` on the `message` item; sources
+    /// come from BOTH `content[].annotations[].url` (inline url_citations — this
+    /// is where grok puts the architect firm page) AND
+    /// `web_search_call.action.sources[].url` (every page the tool fetched).
+    private static func parseResponses(_ json: [String: Any]) -> ResponsesResult? {
+        guard let output = json["output"] as? [[String: Any]] else { return nil }
+        var text = ""
+        var sources: [String] = []
+        for item in output {
+            switch item["type"] as? String {
+            case "message":
+                if let content = item["content"] as? [[String: Any]] {
+                    for c in content {
+                        if let t = c["text"] as? String { text += t }
+                        if let anns = c["annotations"] as? [[String: Any]] {
+                            for a in anns {
+                                if let u = a["url"] as? String { sources.append(u) }
+                            }
+                        }
+                    }
+                }
+            case "web_search_call":
+                if let action = item["action"] as? [String: Any],
+                   let srcs = action["sources"] as? [[String: Any]] {
+                    for s in srcs {
+                        if let u = s["url"] as? String { sources.append(u) }
+                    }
+                }
+            default:
+                break
+            }
+        }
+        let trimmed = sanitize(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty && sources.isEmpty { return nil }
+        // De-dupe, preserving first-seen order.
+        var seen = Set<String>()
+        let unique = sources.filter { seen.insert($0).inserted }
+        return ResponsesResult(text: trimmed, sources: unique)
+    }
+
+    /// Encyclopedia hosts that should never be the FIRST/primary source when a
+    /// better one exists. Used to push the architect firm page / primary source
+    /// ahead of Wikipedia when ordering citations.
+    private static let encyclopediaHosts: Set<String> = [
+        "wikipedia.org", "en.wikipedia.org", "m.wikipedia.org", "britannica.com"
+    ]
+
+    /// Order citations firm/primary-source first, encyclopedia last, and render
+    /// the `SOURCES:` block from REAL URLs the search tool fetched. `architect`
+    /// (when known) lets us bubble a likely firm-domain match to the top.
+    static func sourcesBlock(from urls: [String], architect: String?) -> String {
+        guard !urls.isEmpty else { return "" }
+        func host(_ s: String) -> String {
+            URL(string: s)?.host?.replacingOccurrences(of: "www.", with: "").lowercased() ?? ""
+        }
+        // A firm-page heuristic: a non-encyclopedia, non-listing domain whose name
+        // overlaps a token of the architect string (e.g. "Renzo Piano" → rpbw is
+        // weak, so we also accept any non-encyclopedia primary as higher than wiki).
+        let archTokens = (architect ?? "")
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 3 }
+        func rank(_ s: String) -> Int {
+            let h = host(s)
+            if encyclopediaHosts.contains(h) { return 2 }            // last
+            if archTokens.contains(where: { h.contains($0) }) { return 0 } // firm-ish first
+            return 1                                                  // other primary
+        }
+        let ordered = urls.enumerated()
+            .sorted { (a, b) in
+                let ra = rank(a.element), rb = rank(b.element)
+                return ra != rb ? ra < rb : a.offset < b.offset
+            }
+            .map { $0.element }
+            .prefix(3)
+        return "SOURCES:\n" + ordered.map { "- \($0)" }.joined(separator: "\n")
     }
 
     private static let systemPrompt = """
@@ -171,7 +330,6 @@ enum GrokService {
         aesthetic: AestheticProfile? = nil
     ) async -> String? {
         guard !apiKey.isEmpty else { return nil }
-        guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return nil }
 
         let neighborhood = await GrokContext.reverseGeocodeNeighborhood(
             lat: building.latitude ?? 0, lng: building.longitude ?? 0
@@ -197,7 +355,7 @@ enum GrokService {
                 + "Write the full, rich 5–8 sentences regardless.\n\n"
         } ?? ""
 
-        let messages: [[String: String]] = [
+        let messages: [[String: Any]] = [
             ["role": "system", "content": aestheticPrefix + narrativeSystemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction],
             ["role": "system", "content": "Building context:\n\(context)"],
             ["role": "user", "content": """
@@ -250,25 +408,7 @@ enum GrokService {
             it and write about what IS there instead. (Write the full, rich 5–8 \
             sentences — just from grounded material, never from non-findings.)
 
-            After the narrative, on a NEW line by itself, emit exactly the token \
-            SOURCES: followed by up to 3 source URLs you actually used during search. \
-            One per line, prefixed with "- ". \
-            REQUIRED: if you named an architect or design firm in the narrative, run a \
-            search like "<architect or firm> <building name>" and, when the firm's own \
-            project page is in the results, link it as your FIRST source. The firm's \
-            own page is the most useful link for a user who wants drawings and photos. \
-            After that, prefer other primary sources (museum site, NYC LPC designation \
-            report, NY Times, official building site) over generic encyclopedias. No \
-            commentary, just the URLs. If web search returned nothing usable, omit the \
-            SOURCES block entirely — do not invent URLs.
-
-            Example tail:
-            SOURCES:
-            - https://www.rpbw.com/project/renovation-and-expansion-of-the-morgan-library
-            - https://www.themorgan.org/about/history
-            - https://www.nytimes.com/2006/04/23/arts/design/the-morgan-reborn.html
-
-            AFTER the SOURCES block, on a NEW line by itself, emit exactly the \
+            After the narrative, on a NEW line by itself, emit exactly the \
             token FACTS: followed by a single-line JSON object with the keys \
             "architect", "year_built", and "mat_prim". Fill ONLY the values \
             you have strong evidence for from the supplied context or your web \
@@ -286,65 +426,205 @@ enum GrokService {
             """]
         ]
 
-        let body: [String: Any] = [
-            "model": "grok-4-1-fast-non-reasoning",
-            "messages": messages,
-            // 1200 tokens (was 1400, was 900, was 500).
-            // 900 still truncated mid-prose (narrative ended "...rather<|eos|>")
-            // BEFORE the trailing FACTS: and SOURCES: blocks could be emitted.
-            // 1400 was set to fix that but may exceed the per-call cap on the
-            // search-enabled endpoint, causing a 422 that silently returns nil.
-            // 1200 is a safe headroom: enough for 5–8 sentence prose + FACTS: +
-            // SOURCES: with margin, below the observed truncation limit.
-            "max_tokens": 1200,
-            "temperature": 0.5,
-            "stream": false,
-            "search_enabled": true
-        ]
+        // 1200 output tokens: enough for 5–8 sentence prose + the FACTS: tail
+        // with margin, below the observed truncation limit. 90 s timeout — the
+        // Agent Tools web_search runs queries before responding.
+        guard let result = await responses(
+            input: messages,
+            webSearch: true,
+            maxOutputTokens: 1200,
+            temperature: 0.5,
+            timeout: 90,
+            label: "narrative"
+        ) else { return nil }
 
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        // 60 s: search-enabled calls run web queries before responding — 30 s was
-        // tight enough to produce intermittent timeouts on cold buildings.
-        req.timeoutInterval = 60
-        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
-        req.httpBody = data
+        // Diag: how many real citations did the web_search tool actually fetch?
+        // A documented building rendering "nothing yet" (Rouss, 1889) means the
+        // prose came back a short stub — if sources=0 here, the search tool never
+        // fired / returned nothing, which is the root cause to chase (not credits).
+        print("[JINKDIAG] narrative-gen bin=\(building.bin) webSearchSources=\(result.sources.count) proseLen=\(result.text.count)")
 
-        let (respData, response): (Data, URLResponse)
-        do {
-            (respData, response) = try await URLSession.shared.data(for: req)
-        } catch {
-            print("[GrokService] narrative network error bin=\(building.bin): \(error)")
+        // The model emits prose + a FACTS: tail; the SOURCES: block is no longer
+        // model-written — we build it from the REAL citation URLs the web_search
+        // tool fetched, firm-domain/primary first, and INSERT it ahead of the
+        // FACTS: tail so NarrativeParser (which strips FACTS: before SOURCES:)
+        // still finds both. firm-page ordering comes for free from sourcesBlock.
+        let prose = result.text
+        let block = sourcesBlock(from: result.sources, architect: building.architect)
+        guard !block.isEmpty else { return prose }
+
+        // Splice SOURCES: in just before the FACTS: tail when present, else append.
+        if let factsRange = prose.range(of: "FACTS:", options: [.caseInsensitive]) {
+            let head = prose[..<factsRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            let facts = prose[factsRange.lowerBound...]
+            return "\(head)\n\n\(block)\n\n\(facts)"
+        }
+        return "\(prose)\n\n\(block)"
+    }
+
+    /// Research, corroborate, and format a user-supplied lore lead into a
+    /// house-voice entry suitable for the map. The user's lead (their question
+    /// to Kit plus Kit's answer) is treated as a CLAIM TO INVESTIGATE — not
+    /// ground truth — so a confidently-wrong chat can't launder itself into the
+    /// DB. Web search is required: the model must independently corroborate
+    /// before writing. Returns raw text carrying the prose plus two trailers the
+    /// caller parses with NarrativeParser: SOURCES: (≥1 URL) and QUALITY: (a
+    /// self-assessed 0–10 score + reason + category). Returns nil on transport
+    /// failure. The eligibility gate (≥1 live source, score ≥ 6, non-refusal
+    /// prose) lives in LoreContributionService, not here.
+    static func generateLoreContribution(
+        lead: String,
+        anchor: Building?,
+        coordinate: CLLocationCoordinate2D
+    ) async -> String? {
+        guard !apiKey.isEmpty else { return nil }
+
+        // Build the location anchor block. We always give the raw coordinate;
+        // the building (when resolved) sharpens identity but is explicitly framed
+        // as "nearest" so the model treats a possible wrong-snap with suspicion.
+        var anchorBlock = String(
+            format: "Pin coordinates: %.5f, %.5f (New York City). These coordinates are authoritative.",
+            coordinate.latitude, coordinate.longitude
+        )
+        if let b = anchor {
+            let addr = (b.address ?? "").isEmpty ? "" : ", \(b.address ?? "")"
+            anchorBlock += " The NEAREST building to this pin is \(b.displayName)\(addr) (BIN \(b.bin))."
+            anchorBlock += " Treat this as the likely subject, but if your research shows the lead clearly concerns a different adjacent structure, write about the correct one and say which."
+        }
+
+        let system = """
+        You are a New York City building lore writer and fact-checker. A user of an \
+        architecture-exploration app has supplied a lead about a specific location — \
+        something they believe is true or interesting about it. Your job is to \
+        INVESTIGATE that lead with web search, corroborate it against independent \
+        sources, and — only if it holds up — write a short house-voice lore entry.
+
+        The user's lead is a CLAIM TO VERIFY, never ground truth. They may be \
+        mistaken, exaggerating, or conflating this spot with another. Do not repeat \
+        their claim back as fact unless your own searches confirm it. If you cannot \
+        corroborate it from at least one credible independent source, score it low.
+
+        VOICE: \(narrativeSystemPrompt)
+        """
+
+        let user = """
+        \(anchorBlock)
+
+        The user's lead about this location:
+        \"\"\"
+        \(lead.prefix(1200))
+        \"\"\"
+
+        Investigate with multiple targeted web searches (the address/building name plus \
+        the specific claim, plus history/scandal/film/tenant/event queries as relevant). \
+        Corroborate before writing.
+
+        Then output, in this exact order:
+
+        1. A 2 to 4 sentence lore entry in the house voice — flowing prose, no headers or \
+        lists. Lead with the most striking corroborated fact. Name specific people, dates, \
+        and addresses the sources support. Use **bold** for proper nouns and _italic_ for \
+        architectural terms. NEVER narrate your own research ("searches show…") and never \
+        state the absence of information. If the lead could not be corroborated, write the \
+        best short grounded entry you can about this exact location from what IS documented.
+
+        2. On a NEW line by itself, the token QUALITY: followed by a single-line JSON object: \
+        {"score": <int 0-10>, "reason": "<one sentence on how well corroborated this is>", \
+        "category": "<one of: crime|popcult|history|weird|disaster|supernatural|industrial|skybridge>"}. \
+        Score reflects how strongly INDEPENDENT sources corroborate the entry: 8-10 = multiple \
+        solid primary sources; 6-7 = one credible source; 0-5 = thin, uncorroborated, or you \
+        could only restate generic facts. Be honest — a low score is correct when the lead \
+        didn't hold up.
+
+        Example tail:
+        QUALITY: {"score": 8, "reason": "Confirmed by the LPC designation report and a contemporaneous NYT article.", "category": "history"}
+        """
+
+        guard let result = await responses(
+            input: [
+                ["role": "system", "content": system],
+                ["role": "user", "content": user]
+            ],
+            webSearch: true,
+            maxOutputTokens: 900,
+            temperature: 0.4,
+            label: "contribution"
+        ) else { return nil }
+
+        // Model emits prose + a QUALITY: tail. The SOURCES: block is no longer
+        // model-written — build it from the real citation URLs the search tool
+        // fetched (no architect context here) and splice it in ahead of QUALITY:
+        // so NarrativeParser (strips QUALITY: before SOURCES:) finds both.
+        let prose = result.text
+        let block = sourcesBlock(from: result.sources, architect: nil)
+        guard !block.isEmpty else { return prose }
+
+        if let qRange = prose.range(of: "QUALITY:", options: [.caseInsensitive]) {
+            let head = prose[..<qRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            let quality = prose[qRange.lowerBound...]
+            return "\(head)\n\n\(block)\n\n\(quality)"
+        }
+        return "\(prose)\n\n\(block)"
+    }
+
+    /// Source-grounded fact-check of a drafted contribution. A SEPARATE call
+    /// (so the writer model isn't grading its own homework) reads the cited
+    /// source URLs and checks whether the prose's concrete claims are actually
+    /// supported by those sources. Returns the raw model output carrying a single
+    /// VERDICT: JSON line the caller parses. nil on transport failure (caller
+    /// treats nil as "could not verify" → stage as pending, never publish).
+    ///
+    /// The verifier uses web search to RETRIEVE the cited pages itself rather
+    /// than us shipping HTML on-device (brittle: bot-blocks, JS pages, size).
+    static func verifyLoreContribution(prose: String, sources: [URL]) async -> String? {
+        guard !apiKey.isEmpty, !sources.isEmpty else { return nil }
+
+        let sourceList = sources.map { "- \($0.absoluteString)" }.joined(separator: "\n")
+        let system = """
+        You are a strict fact-checker for a New York City architecture app. You are \
+        given a short lore entry and the source URLs it claims to be based on. Your \
+        ONLY job is to decide whether the entry's CONCRETE claims (named people, \
+        dates, events, addresses, dollar amounts, relationships) are actually \
+        supported by those sources. Retrieve and read the cited pages. Do not be \
+        charitable: a claim that the sources don't actually state is UNSUPPORTED, \
+        even if it sounds plausible. Generic, uncontroversial description (the \
+        building's style or material) does not need a citation and is not a problem; \
+        only specific factual claims must be supported.
+        """
+        let user = """
+        ENTRY:
+        \"\"\"
+        \(prose.prefix(1500))
+        \"\"\"
+
+        CITED SOURCES:
+        \(sourceList)
+
+        Read the sources, then output exactly one line:
+        VERDICT: {"supported": <true|false>, "confidence": <int 0-10>, "unsupported_claims": ["<short claim>", ...], "note": "<one sentence>"}
+
+        Set "supported" to false if ANY concrete factual claim in the entry is not \
+        backed by the cited sources. List each unsupported claim briefly. If every \
+        concrete claim checks out, set supported true and unsupported_claims to []. \
+        "confidence" is how sure you are in this verdict. Output only the VERDICT line, \
+        nothing else.
+        """
+
+        guard let result = await responses(
+            input: [
+                ["role": "system", "content": system],
+                ["role": "user", "content": user]
+            ],
+            webSearch: true,
+            maxOutputTokens: 400,
+            temperature: 0.0,
+            timeout: 45,
+            label: "verify"
+        ) else {
+            print("[GrokService] lore verifier failed/unavailable")
             return nil
         }
-        guard let http = response as? HTTPURLResponse else { return nil }
-        guard http.statusCode == 200 else {
-            let preview = String(data: respData.prefix(300), encoding: .utf8) ?? "<unreadable>"
-            print("[GrokService] narrative API error bin=\(building.bin) status=\(http.statusCode) body=\(preview)")
-            return nil
-        }
-        guard let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
-              let choices = json["choices"] as? [[String: Any]],
-              let message = choices.first?["message"] as? [String: Any],
-              let text = message["content"] as? String
-        else { return nil }
-
-        let raw = sanitize(text).trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // Post-hoc citation enrichment. The narrative prompt asks for an
-        // architect-firm URL when an architect is named, but Grok often
-        // returns only encyclopedia links. If we have an architect on the
-        // building and the parsed SOURCES block doesn't already include a
-        // firm-looking URL, fire one cheap targeted search to surface it
-        // and splice it into the SOURCES block. Best-effort — if the search
-        // returns nothing usable the narrative is returned unchanged.
-        if let architect = building.architect?.trimmingCharacters(in: .whitespaces),
-           !architect.isEmpty, architect.lowercased() != "unknown", architect != "0" {
-            return await enrichWithFirmURL(narrative: raw, building: building, architect: architect)
-        }
-        return raw
+        return result.text
     }
 
     /// Web-search-enabled one-shot call used by the colloquial-name search
@@ -353,100 +633,18 @@ enum GrokService {
         return await searchOneShot(prompt: prompt, maxTokens: 160)
     }
 
-    /// One-shot Grok call with web search enabled. Returns a trimmed string
-    /// or nil. Used by post-hoc citation enrichment — keep cheap and quick.
-    private static func searchOneURL(prompt: String) async -> String? {
-        return await searchOneShot(prompt: prompt, maxTokens: 80)
-    }
-
-    /// Shared web-search one-shot. Tight timeouts, deterministic temp.
+    /// Shared web-search one-shot via the Agent Tools API. Tight timeout,
+    /// deterministic temp. Returns the assistant text or nil.
     private static func searchOneShot(prompt: String, maxTokens: Int) async -> String? {
-        guard !apiKey.isEmpty else { return nil }
-        guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return nil }
-        let body: [String: Any] = [
-            "model": "grok-4-1-fast-non-reasoning",
-            "messages": [["role": "user", "content": prompt]],
-            "max_tokens": maxTokens,
-            "temperature": 0.0,
-            "stream": false,
-            "search_enabled": true
-        ]
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        req.timeoutInterval = 20
-        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
-        req.httpBody = data
-        guard let (respData, response) = try? await URLSession.shared.data(for: req),
-              let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
-              let choices = json["choices"] as? [[String: Any]],
-              let message = choices.first?["message"] as? [String: Any],
-              let text = message["content"] as? String
-        else { return nil }
-        return sanitize(text).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// Best-effort firm-page fetcher. Asks Grok for a single URL matching
-    /// "<architect> <building name> site:" — heavy filtering on the
-    /// response so we never inject a hallucinated link.
-    private static func enrichWithFirmURL(narrative: String, building: Building, architect: String) async -> String {
-        // Skip if SOURCES already contains a non-encyclopedia URL — likely
-        // the firm page or another primary source.
-        let parts = NarrativeParser.split(narrative)
-        let encyclopediaHosts: Set<String> = [
-            "wikipedia.org", "en.wikipedia.org", "m.wikipedia.org",
-            "britannica.com"
-        ]
-        let hasPrimary = parts.sources.contains { src in
-            guard let host = src.url.host?.replacingOccurrences(of: "www.", with: "") else { return false }
-            return !encyclopediaHosts.contains(host)
-        }
-        if hasPrimary { return narrative }
-
-        let name = building.name?.trimmingCharacters(in: .whitespaces) ?? ""
-        let address = building.address?.trimmingCharacters(in: .whitespaces) ?? ""
-        let subject = !name.isEmpty ? name : address
-        guard !subject.isEmpty else { return narrative }
-
-        let query = """
-        Find the official project page on the architect's own firm website for this NYC \
-        building. Architect: \(architect). Building: \(subject). Use web search. Return \
-        ONLY one line: the single best matching URL on the firm's own domain, or the word \
-        NONE if nothing matches. No prose, no markdown, no commentary. The URL must be a \
-        deep link to the project page (not the firm's homepage). Do not invent URLs.
-        """
-        guard let response = await searchOneURL(prompt: query),
-              !response.isEmpty,
-              response.uppercased() != "NONE",
-              let url = URL(string: response),
-              let host = url.host,
-              host.contains(".")
-        else { return narrative }
-
-        // Reject the bare firm homepage — the citation must be a DEEP project
-        // page (path with ≥2 non-empty segments). The prompt asks for a deep
-        // link but Grok occasionally returns the homepage (e.g. big.dk for Via
-        // 57), which is a useless citation and pairs with a logo hero image.
-        let pathSegments = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
-        guard pathSegments.count >= 2 else {
-            print("[GrokService] enrichWithFirmURL REJECT homepage url=\(url.absoluteString)")
-            return narrative
-        }
-
-        // Don't trust the URL until it actually resolves.
-        guard await SourceLivenessCache.shared.isLive(url) else { return narrative }
-
-        // Splice into the SOURCES block. If the narrative already has one,
-        // prepend the firm URL as the FIRST source. Otherwise create one.
-        if let range = narrative.range(of: "SOURCES:", options: [.caseInsensitive]) {
-            let head = narrative[..<range.upperBound]
-            let tail = narrative[range.upperBound...]
-            return "\(head)\n- \(url.absoluteString)\(tail)"
-        } else {
-            return "\(narrative)\n\nSOURCES:\n- \(url.absoluteString)"
-        }
+        let result = await responses(
+            input: [["role": "user", "content": prompt]],
+            webSearch: true,
+            maxOutputTokens: maxTokens,
+            temperature: 0.0,
+            timeout: 20,
+            label: "oneshot"
+        )
+        return result?.text
     }
 
     /// Stream a chat completion response chunk by chunk.
@@ -463,6 +661,7 @@ enum GrokService {
         personalizationMessage: String? = nil,
         injectGeographicGrounding: Bool = false,
         maxTokens: Int = 350,
+        temperature: Double = 0.7,
         onChunk: @escaping @Sendable (String) -> Void,
         onComplete: @escaping @Sendable () -> Void,
         onError: @escaping @Sendable (String) -> Void
@@ -471,7 +670,6 @@ enum GrokService {
             await MainActor.run { onError("Grok API key not configured.") }
             return
         }
-        guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return }
 
         let basePrompt = injectGeographicGrounding
             ? systemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction
@@ -499,16 +697,19 @@ enum GrokService {
         }
         let allMessages = systemMessages + messages
 
+        // Agent Tools streaming: POST to /v1/responses with stream:true and the
+        // web_search tool. The SSE event shape differs from the old chat-
+        // completions delta stream — see the parse loop below.
         let body: [String: Any] = [
-            "model": "grok-4-1-fast-non-reasoning",
-            "messages": allMessages,
-            "max_tokens": maxTokens,
-            "temperature": 0.7,
-            "stream": true,
-            "search_enabled": true
+            "model": model,
+            "input": allMessages,
+            "tools": webSearchTool,
+            "max_output_tokens": maxTokens,
+            "temperature": temperature,
+            "stream": true
         ]
 
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: responsesURL)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -526,20 +727,35 @@ enum GrokService {
 
             // Carry a sanitizer buffer across chunks so a special token split
             // across two SSE frames ("...rather<|" / "eos|>") is still stripped.
+            //
+            // /v1/responses emits typed SSE events. Each `data:` line is a JSON
+            // object with a `type`: we emit `response.output_text.delta` (the
+            // prose), IGNORE `response.reasoning_summary_text.delta` (model's
+            // private reasoning) and the various tool/lifecycle events, and stop
+            // on `response.completed`.
             var sanitizeBuffer = ""
+            var completed = false
             for try await line in bytes.lines {
-                guard line.hasPrefix("data: ") else { continue }
-                let payload = String(line.dropFirst(6))
+                guard line.hasPrefix("data:") else { continue }
+                let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
                 if payload == "[DONE]" { break }
                 guard
                     let raw = payload.data(using: .utf8),
                     let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
-                    let choices = json["choices"] as? [[String: Any]],
-                    let delta = choices.first?["delta"] as? [String: Any],
-                    let text = delta["content"] as? String
+                    let type = json["type"] as? String
                 else { continue }
-                let safe = sanitizeStreaming(text, buffer: &sanitizeBuffer)
-                if !safe.isEmpty { await MainActor.run { onChunk(safe) } }
+                switch type {
+                case "response.output_text.delta":
+                    guard let text = json["delta"] as? String else { continue }
+                    let safe = sanitizeStreaming(text, buffer: &sanitizeBuffer)
+                    if !safe.isEmpty { await MainActor.run { onChunk(safe) } }
+                case "response.completed":
+                    completed = true
+                default:
+                    // reasoning deltas, tool-call events, lifecycle events — ignore.
+                    break
+                }
+                if completed { break }
             }
             // Emit any held-back tail (sanitized — a dangling partial token is
             // dropped here rather than shown).

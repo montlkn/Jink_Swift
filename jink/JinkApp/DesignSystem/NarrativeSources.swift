@@ -79,6 +79,15 @@ private func countSentences(_ text: String) -> Int {
 }
 
 enum NarrativeParser {
+    /// Self-reported quality assessment emitted in a lore-contribution's
+    /// QUALITY: trailer (see GrokService.generateLoreContribution). Drives the
+    /// client-side eligibility gate before a contribution may be staged.
+    struct Quality {
+        let score: Int
+        let reason: String
+        let category: String?
+    }
+
     struct Parts {
         let prose: String
         let sources: [(label: String, url: URL)]
@@ -87,13 +96,35 @@ enum NarrativeParser {
         /// only enrichment back to the DB. Keys: "architect", "year_built",
         /// "mat_prim". Empty-string values are dropped.
         let facts: [String: String]
+        /// Optional quality assessment from a lore-contribution's QUALITY:
+        /// trailer. nil for ordinary building narratives (no such trailer).
+        let quality: Quality?
     }
 
     static func split(_ raw: String) -> Parts {
-        // FACTS: must be parsed before SOURCES is stripped, since it lives
-        // after the SOURCES block. Pull FACTS first so the remaining tail
-        // can be fed through the source URL extractor unchanged.
+        // QUALITY: and FACTS: must both be parsed before SOURCES is stripped,
+        // since they live after the SOURCES block. Pull them first so the
+        // remaining tail feeds the source URL extractor unchanged.
         var working = raw
+
+        var quality: Quality? = nil
+        if let qRange = working.range(of: "QUALITY:", options: [.caseInsensitive]) {
+            let after = working[qRange.upperBound...]
+            if let jsonLine = after.split(separator: "\n").first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                let line = jsonLine.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let data = line.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    // score may decode as Int or Double depending on the model.
+                    let score = (obj["score"] as? Int) ?? (obj["score"] as? Double).map { Int($0) } ?? 0
+                    let reason = (obj["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let category = (obj["category"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    quality = Quality(score: score, reason: reason,
+                                      category: (category?.isEmpty == false) ? category : nil)
+                }
+            }
+            working = String(working[..<qRange.lowerBound])
+        }
+
         var facts: [String: String] = [:]
         if let factsRange = working.range(of: "FACTS:", options: [.caseInsensitive]) {
             let after = working[factsRange.upperBound...]
@@ -117,7 +148,8 @@ enum NarrativeParser {
             return Parts(
                 prose: working.trimmingCharacters(in: .whitespacesAndNewlines),
                 sources: [],
-                facts: facts
+                facts: facts,
+                quality: quality
             )
         }
         let prose = String(working[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -131,7 +163,7 @@ enum NarrativeParser {
             out.append((host, url))
             if out.count >= 3 { break }
         }
-        return Parts(prose: prose, sources: out, facts: facts)
+        return Parts(prose: prose, sources: out, facts: facts, quality: quality)
     }
 }
 

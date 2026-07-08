@@ -1,4 +1,5 @@
 import Auth
+import CoreLocation
 import Foundation
 import Supabase
 
@@ -81,6 +82,7 @@ final class AppState {
                         await SavedConversationBackfillService.run(userId: userId)
                         await SavedConversationBinBackfillService.run(userId: userId)
                     }
+                    await refreshWishlistProximity(userId: userId)
                 }
             }
         }
@@ -102,6 +104,47 @@ final class AppState {
     }
 
     func signOut() async throws {
+        WishlistProximityService.shared.stop()
         try await SupabaseService.shared.client.auth.signOut()
+    }
+
+    func refreshWishlistProximity(userId: String) async {
+        await WishlistService.shared.loadAll(userId: userId)
+        // Build lore coordinate list from saved lore events
+        let loreItems = await fetchSavedLoreCoordinates(userId: userId)
+        WishlistProximityService.shared.updateLoreCoordinates(loreItems)
+        WishlistProximityService.shared.start()
+    }
+
+    private func fetchSavedLoreCoordinates(userId: String) async -> [(id: String, title: String, coord: CLLocationCoordinate2D)] {
+        struct LoreSavedRow: Decodable {
+            let lore_event_id: String
+        }
+        struct LoreCoordRow: Decodable {
+            let id: String
+            let title: String
+            let lat: Double
+            let lng: Double
+        }
+        do {
+            let saved: [LoreSavedRow] = try await SupabaseService.shared.client
+                .from("user_saved_lore")
+                .select("lore_event_id")
+                .eq("user_id", value: userId)
+                .execute()
+                .value
+            let ids = saved.map(\.lore_event_id)
+            guard !ids.isEmpty else { return [] }
+            let events: [LoreCoordRow] = try await SupabaseService.shared.client
+                .from("lore_events")
+                .select("id,title,lat,lng")
+                .in("id", values: ids)
+                .execute()
+                .value
+            return events.map { (id: $0.id, title: $0.title, coord: CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng)) }
+        } catch {
+            print("[AppState] fetchSavedLoreCoordinates failed: \(error)")
+            return []
+        }
     }
 }

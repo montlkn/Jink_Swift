@@ -6,6 +6,7 @@ import Foundation
 /// History:
 ///   1 — walks-era onboarding (Scan / Walk / Passport, XP, achievements)
 ///   2 — reframe: map-first, Kit orb, jinks, no XP/achievements
+///   3 — full-screen slide carousel (7 slides), dossier coach, walk coach
 ///
 /// Gating lives in `RootView.checkOnboarding`. The stored value is an integer in
 /// `UserDefaults` under `seenKey`. Three outcomes:
@@ -14,7 +15,7 @@ import Foundation
 ///   - 0 < stored < current     → one-time Kit manifesto card ("the app changed")
 enum OnboardingVersion {
     /// The version this build expects users to have seen.
-    static let current = 2
+    static let current = 3
 
     private static let seenKey = "onboarding_version_seen"
     /// Legacy bool from the walks-era build. Its presence (== true) means the user

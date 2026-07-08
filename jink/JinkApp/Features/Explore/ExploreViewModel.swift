@@ -76,6 +76,11 @@ final class ExploreViewModel {
     var searchResults: [Building] = []
     var searchSuggestions: [Building] = []
     var selectedBuilding: Building? = nil
+    /// Tapping a venue (bar/POI) result opens its detail sheet. Set on tap; the
+    /// host (MapView) presents `VenueDetailSheet`. Sheet-over-map presentation is
+    /// always reliable, unlike the old silent recenter that failed under the
+    /// search sheet.
+    var selectedVenue: VenueHit? = nil
     var isLoading = false
     /// True between the instant S+D early paint and the interpreter-refined
     /// merge — drives the "refining…" shimmer so the list reads as alive, not
@@ -154,6 +159,11 @@ final class ExploreViewModel {
     // Semantic venue results (FSQ + building provenance) from the backend — the
     // "original midcentury bar" moat. Leads the carousel for POI/venue queries.
     var venueHits: [VenueHit] = []
+    // RA (Resident Advisor) events matching the current search — tonight's real
+    // nightlife, filtered from the cached RA feed by title/venue/artist. Distinct
+    // from the browse-layer `raEvents` (which only fills when the RA layer is on).
+    // Cleared on clearSearchState so browse behaviour is untouched.
+    var searchedRAEvents: [RAEvent] = []
 
     // Cross-layer semantic search — a query also reaches lore events, plaques,
     // and community contributions (embedded server-side). These hold the matched
@@ -368,7 +378,6 @@ final class ExploreViewModel {
         defer { isLoading = false }
         loadCenter = coordinate
         searchResults = []
-        Task { await SearchQueryInterpreter.warmUp() }
 
         // Pre-populate from in-memory cache for instant map render
         let cached = GPSGridCacheService.shared.allBuildings
@@ -449,6 +458,65 @@ final class ExploreViewModel {
         }
 
         await profileFetch
+    }
+
+    /// One-shot nearest-building lookup for a coordinate, used when a dropped pin
+    /// lands outside the loaded viewport (so the in-memory `buildings` set has no
+    /// candidate). Reuses the `nearby_buildings` RPC, which returns rows ordered
+    /// by ascending distance — the first decodable row is the nearest. Best-effort:
+    /// returns nil on RPC failure or when nothing is within the tight radius.
+    func nearestBuilding(lat: Double, lng: Double) async -> Building? {
+        struct NearestRow: Decodable {
+            let bin: String?
+            let bbl: String?
+            let building_name: String?
+            let address: String?
+            let style: String?
+            let storytelling: String?
+            let primary_aesthetic: String?
+            let secondary_aesthetic: String?
+            let geocoded_lat: String?
+            let geocoded_lng: String?
+            let architect: String?
+            let year_built: String?
+            let mat_prim: String?
+            let building_type: String?
+            let landmark: String?
+            let historic_district: String?
+            let borough: String?
+            let hero_image_url: String?
+        }
+        let params: [String: AnyJSON] = [
+            "lat": .double(lat),
+            "lng": .double(lng),
+            "radius_km": .double(0.15),
+            "max_results": .integer(1)
+        ]
+        do {
+            let rows: [NearestRow] = try await SupabaseService.shared.buildingsClient
+                .rpc("nearby_buildings", params: params)
+                .execute()
+                .value
+            guard let row = rows.first,
+                  let bLat = row.geocoded_lat.flatMap(Double.init),
+                  let bLng = row.geocoded_lng.flatMap(Double.init) else { return nil }
+            let name = (row.building_name != nil && row.building_name != "0" && !row.building_name!.isEmpty)
+                ? row.building_name! : row.address ?? "Building"
+            return Building.placeholder(
+                bin: row.bin ?? "", bbl: row.bbl, name: name,
+                address: row.address ?? "", latitude: bLat, longitude: bLng,
+                primaryAesthetic: row.primary_aesthetic, secondaryAesthetic: row.secondary_aesthetic,
+                storytelling: row.storytelling, style: row.style, yearBuilt: row.year_built,
+                architect: row.architect, materials: row.mat_prim,
+                use: row.building_type, landmark: row.landmark,
+                historicDistrict: row.historic_district, borough: row.borough,
+                heroImageUrl: row.hero_image_url,
+                aestheticProfile: nil
+            )
+        } catch {
+            print("[ExploreViewModel] nearestBuilding RPC failed: \(error)")
+            return nil
+        }
     }
 
     enum AnyValue: Decodable {
@@ -691,6 +759,11 @@ final class ExploreViewModel {
         let cleanQuery = query.trimmingCharacters(in: .whitespaces)
         let queryLower = cleanQuery.lowercased()
         lastQuery = cleanQuery
+        // Building matched by the address exact-lane (set below), so the final
+        // ranked merge can inject + pin it to the front — an address query must
+        // beat semantic rank. nil when the query isn't a street address.
+        var addrLeadBin: String? = nil
+        var addrLeadBuilding: Building? = nil
 
         let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, colloquial_names"
         let table = "buildings_full_merge_scanning"
@@ -742,6 +815,39 @@ final class ExploreViewModel {
             }
         }
 
+        // Address exact-lane. A street address ("480 broadway", "35 e 76 st") is
+        // NOT a building name, so the exact-name check downstream never fires and
+        // semantic rank leads — that's how "480 broadway" surfaced "Roosevelt
+        // Building at 841 Broadway" @ 64%. Detect a leading house number + street
+        // token, ILIKE the address column, and pin the row whose address STARTS
+        // with the query to the very front so the literal address always wins.
+        let addrLead: Building? = await {
+            let toks = cleanQuery.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            guard toks.count >= 2, let first = toks.first,
+                  first.rangeOfCharacter(from: .decimalDigits) != nil,
+                  Int(first.prefix(while: { $0.isNumber })) != nil
+            else { return nil }
+            let pAddr = "%\(cleanQuery)%"
+            let rows: [Building] = (try? await SupabaseService.shared.buildingsClient
+                .from(table).select(fields)
+                .ilike("address", value: pAddr)
+                .not("geocoded_lat", operator: .is, value: AnyJSON.null)
+                .limit(20).execute().value) ?? []
+            let ql = cleanQuery.lowercased()
+            // Prefer an address that begins with the typed house-number+street.
+            return rows.first(where: { ($0.address ?? "").lowercased().hasPrefix(ql) })
+                ?? rows.first(where: { ($0.address ?? "").lowercased().contains(ql) })
+        }()
+        if let addrLead, currentToken == token {
+            addrLeadBin = addrLead.bin.replacingOccurrences(of: ".0", with: "")
+            addrLeadBuilding = addrLead
+            var front = [addrLead]
+            front.append(contentsOf: searchResults.filter { $0.bin != addrLead.bin })
+            searchResults = Array(front.prefix(20))
+            BuildingCacheService.shared.prime(addrLead)
+            print("[ExploreViewModel] address exact-lane pinned '\(addrLead.address ?? addrLead.bin)' to front")
+        }
+
         // 1. Grok interpretation + raw ilike + semantic search fire simultaneously
         let p = "%\(cleanQuery)%"
         async let interpretFetch = SearchQueryInterpreter.interpret(cleanQuery)
@@ -771,10 +877,31 @@ final class ExploreViewModel {
         async let layerHitsFetch: [LayerHit]? = SearchService.shared.searchLayers(
             query: cleanQuery, center: searchCenter, radiusMeters: 4000, limit: 30
         )
+        // RA (Resident Advisor) — tonight's real events. Fetch (cached, cheap) for
+        // nightlife/event-flavoured queries so a "warehouse rave" or "techno
+        // tonight" surfaces actual programming, not just architecture. Filtered
+        // below by title/venue/artist against the query terms.
+        let wantsEvents = isKeywordPOI || Self.looksLikeEventQuery(cleanQuery)
+        async let raFetch: [RAEvent] = wantsEvents
+            ? RAService.shared.fetchEvents(near: searchCenter)
+            : []
         // Await once, unconditionally — Swift requires every `async let` be
         // consumed on all paths. The POI branch below reuses this value.
         let earlyVenues = await earlyVenuesFetch
         let layerHits = await layerHitsFetch
+        let raAll = await raFetch
+        // Match RA events on the query terms (drop the generic POI words that
+        // match everything). An empty term list (bare "bar"/"club") yields no RA
+        // matches — we don't dump the whole feed on a generic venue search.
+        let raTerms = Self.eventMatchTerms(cleanQuery)
+        searchedRAEvents = raTerms.isEmpty ? [] : raAll.filter { ev in
+            let hay = ([ev.title, ev.venue.name] + ev.artists.map { $0.name })
+                .joined(separator: " ").lowercased()
+            return raTerms.contains { hay.contains($0) }
+        }
+        if !searchedRAEvents.isEmpty {
+            print("[ExploreViewModel] RA search matched \(searchedRAEvents.count)/\(raAll.count) events for terms \(raTerms)")
+        }
 
         // Decouple Grok from the critical path. Tracks S (semantic) and D
         // (ILIKE) need no interpretation, so await them FIRST and paint results
@@ -1106,7 +1233,20 @@ final class ExploreViewModel {
                 semanticRank[b.bin.replacingOccurrences(of: ".0", with: "")] ?? Int.max
             }
 
+            // The address exact-lane winner outranks everything — a typed street
+            // address must lead over any semantic guess. Inject it if the other
+            // tracks didn't already surface it, so the sort has something to pin.
+            let addrKey = addrLeadBin
+            if let addrKey, let addrLeadBuilding,
+               !results.contains(where: { $0.bin.replacingOccurrences(of: ".0", with: "") == addrKey }) {
+                results.insert(addrLeadBuilding, at: 0)
+            }
             results.sort { b1, b2 in
+                if let addrKey {
+                    let a1 = b1.bin.replacingOccurrences(of: ".0", with: "") == addrKey ? 1 : 0
+                    let a2 = b2.bin.replacingOccurrences(of: ".0", with: "") == addrKey ? 1 : 0
+                    if a1 != a2 { return a1 > a2 }
+                }
                 if hasPOI {
                     let d1 = b1.latitude.map { mapCenter.distance(from: CLLocation(latitude: $0, longitude: b1.longitude ?? 0)) } ?? Double.infinity
                     let d2 = b2.latitude.map { mapCenter.distance(from: CLLocation(latitude: $0, longitude: b2.longitude ?? 0)) } ?? Double.infinity
@@ -1182,19 +1322,47 @@ final class ExploreViewModel {
         // on searchResults so it never invents buildings beyond the DB; degrades
         // to the plain zero-state if Grok is down.
         let thinResults = searchResults.count < 2
-        if isKeywordPOI || interpretation.poiCategory != nil || thinResults {
+        if isKeywordPOI || interpretation.poiCategory != nil || thinResults || !searchedRAEvents.isEmpty {
             // Pass up to 3 matched lore titles so the writeup can tie a venue to
             // the lore on the same block.
             let loreContext = searchedLoreEvents.prefix(3).map { $0.title }
+            // Pass matched RA events ("<event> at <venue>") so the writeup can
+            // ground on tonight's real programming instead of inventing venues.
+            let eventContext = searchedRAEvents.prefix(3).map { "\($0.title) at \($0.venue.name)" }
             startGroundedLiveCard(
                 query: cleanQuery,
                 center: searchCenter,
                 venues: venueHits,
                 buildings: searchResults,
                 loreTitles: Array(loreContext),
+                events: Array(eventContext),
                 token: token
             )
         }
+    }
+
+    /// Does a query read like it's about events/nightlife programming (as opposed
+    /// to a building or an architectural style)? Broad net — RA fetch is cached
+    /// and cheap, and non-matching terms yield zero RA rows downstream anyway.
+    static func looksLikeEventQuery(_ q: String) -> Bool {
+        let l = q.lowercased()
+        let markers = ["tonight", "this weekend", "dance", "dancing", "rave", "party",
+                       "dj", "techno", "house music", "club night", "lineup", "set ",
+                       "gig", "show tonight", "live music", "warehouse", "afters"]
+        return markers.contains { l.contains($0) }
+    }
+
+    /// Distinctive terms to match RA events on — the query minus generic POI/venue
+    /// words that would match nearly every event. Returns [] for a bare generic
+    /// venue query ("bar", "club") so we don't dump the whole feed.
+    static func eventMatchTerms(_ q: String) -> [String] {
+        let stop: Set<String> = ["bar", "bars", "pub", "club", "clubs", "venue", "venues",
+            "place", "places", "spot", "spots", "near", "me", "nearby", "with", "and",
+            "the", "a", "an", "for", "in", "on", "at", "to", "tonight", "somewhere",
+            "something", "i", "can", "where", "good", "best", "outdoor", "indoor"]
+        return q.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 3 && !stop.contains($0) }
     }
 
     /// Remove a facet chip: strip its term from the last query and re-search.
@@ -1251,10 +1419,11 @@ final class ExploreViewModel {
         venues: [VenueHit],
         buildings: [Building],
         loreTitles: [String] = [],
+        events: [String] = [],
         token: UUID
     ) {
         // Compose the "places shown" list from whatever the carousel is rendering.
-        let lines: [String]
+        var lines: [String]
         if !venues.isEmpty {
             lines = venues.prefix(6).map { v in
                 let yr = v.buildingYear.map { ", in a \($0) building" } ?? ""
@@ -1269,6 +1438,23 @@ final class ExploreViewModel {
                 return "- \(poi)\(yr)"
             }
         }
+        // Real RA events tonight are also grounding material — prepend them so an
+        // event-only match (no matching venue/building) still gets a grounded
+        // answer instead of the empty state.
+        if !events.isEmpty {
+            lines = events.prefix(4).map { "- \($0) (live event tonight)" } + lines
+        }
+
+        // No grounding material → no JINK AI panel. The previous ungrounded
+        // fallback ("What are the best {query} near {neighborhood}?") asked Grok
+        // freeform and let it INVENT venues ("Kevin's Pub") or deny real ones
+        // (a typo'd "Bemelmans" → "not familiar"). The panel must never speak
+        // without real cards behind it — an honest empty state is correct here.
+        guard !lines.isEmpty else {
+            grokLiveText = ""
+            grokLiveStreaming = false
+            return
+        }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -1276,32 +1462,31 @@ final class ExploreViewModel {
             self.grokLiveText = ""
             self.grokLiveStreaming = true
 
-            let prompt: String
-            if lines.isEmpty {
-                // Nothing shown (unseeded area) — fall back to a wider web search
-                // so the panel still says something useful.
-                let neighborhood = await self.resolveNeighborhood(center)
-                prompt = "What are the best \(query) near \(neighborhood)? Name specific venues, their address, and the building they're in. Be concise — 2–3 sentences."
-            } else {
-                let loreBlock = loreTitles.isEmpty ? "" : """
+            let loreBlock = loreTitles.isEmpty ? "" : """
 
 
-                Nearby lore on these blocks (weave in only if it fits naturally):
-                \(loreTitles.map { "- \($0)" }.joined(separator: "\n"))
-                """
-                prompt = """
-                These are the places shown to the user for the search "\(query)":
-                \(lines.joined(separator: "\n"))\(loreBlock)
+            Nearby lore on these blocks (weave in only if it fits naturally):
+            \(loreTitles.map { "- \($0)" }.joined(separator: "\n"))
+            """
+            let prompt = """
+            These are the ONLY places shown to the user for the search "\(query)":
+            \(lines.joined(separator: "\n"))\(loreBlock)
 
-                Write 2–3 sentences on why these fit "\(query)", focusing on their \
-                architecture and the buildings they occupy. Only discuss THESE \
-                places — do not introduce any others. Be concise and specific.
-                """
-            }
+            Write 2–3 sentences on why these fit "\(query)", focusing on their \
+            architecture and the buildings they occupy. Discuss ONLY the places \
+            listed above — never introduce, name, or reference any other venue, \
+            bar, restaurant, or building. If one of the listed places doesn't fit \
+            "\(query)", simply omit it rather than substituting another. Do not \
+            speculate about places not in the list. Be concise and specific.
+            """
 
             await GrokService.streamResponse(
                 messages: [["role": "user", "content": prompt]],
                 maxTokens: 220,
+                // Low temperature: this is a grounded summary of a fixed list,
+                // not creative writing. Keeps Grok from embellishing the shown
+                // cards with invented neighbours.
+                temperature: 0.3,
                 onChunk: { @MainActor [weak self] chunk in
                     guard let self, self.currentToken == token else { return }
                     self.grokLiveText += chunk
@@ -1325,6 +1510,7 @@ final class ExploreViewModel {
         searchResults = []
         searchSuggestions = []
         venueHits = []
+        searchedRAEvents = []
         poiOnlyItems = []
         grokLiveText = ""
         grokLiveStreaming = false

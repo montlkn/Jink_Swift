@@ -81,5 +81,5 @@ JinkApp/
 │   └── Passport/  — XP, stats, archetype arc
 ├── Models/        — Building, Walk, Profile, AestheticProfile
 ├── Navigation/    — RootView (TabView)
-└── DesignSystem/  — AppColors, ArchetypeArcView
+└── DesignSystem/  — AppColors, ArchetypeLedger
 ```

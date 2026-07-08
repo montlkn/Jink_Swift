@@ -575,7 +575,7 @@ struct PassportStatRow: View {
         HStack(alignment: .top, spacing: 20) {
             Button(action: onScanTap) { statItem(value: "\(scanCount)", label: "Scans") }
                 .buttonStyle(.plain)
-            NavigationLink(destination: SavedConversationsView()) {
+            NavigationLink(destination: PassagesView()) {
                 statItem(value: "\(conversationCount)", label: "Passages")
             }
             .buttonStyle(.plain)

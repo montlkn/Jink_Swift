@@ -3,11 +3,12 @@ import Supabase
 import Auth
 import PostgREST
 
-struct SavedConversationsView: View {
+struct PassagesView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
-    @State private var conversations: [SavedConversation] = []
-    @State private var isLoading = false
+    @State private var selectedTab: Tab = .convos
+
+    enum Tab { case convos, saved }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -16,6 +17,59 @@ struct SavedConversationsView: View {
                 backAction: { dismiss() }
             )
 
+            // Tab picker
+            HStack(spacing: 0) {
+                tabButton("Convos", tab: .convos)
+                tabButton("Saved", tab: .saved)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
+
+            Divider()
+                .padding(.top, 8)
+
+            switch selectedTab {
+            case .convos:
+                ConvosTabView()
+                    .environment(appState)
+            case .saved:
+                SavedLoreTabView()
+                    .environment(appState)
+            }
+        }
+        .navigationBarHidden(true)
+        .terminalHeaderScreenChrome()
+    }
+
+    @ViewBuilder
+    private func tabButton(_ label: String, tab: Tab) -> some View {
+        let active = selectedTab == tab
+        Button { withAnimation(.easeInOut(duration: 0.15)) { selectedTab = tab } } label: {
+            VStack(spacing: 6) {
+                Text(label)
+                    .font(active ? .appSubheadlineSemi : .appSubheadline)
+                    .foregroundStyle(active ? .primary : .secondary)
+                Rectangle()
+                    .fill(active ? AppColors.accent : Color.clear)
+                    .frame(height: 2)
+                    .clipShape(Capsule())
+            }
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - Convos Tab
+
+private struct ConvosTabView: View {
+    @Environment(AppState.self) private var appState
+    @State private var conversations: [SavedConversation] = []
+    @State private var isLoading = false
+
+    var body: some View {
+        Group {
             if isLoading && conversations.isEmpty {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -42,9 +96,7 @@ struct SavedConversationsView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .contextMenu {
-                                        Button(role: .destructive) {
-                                            delete(convo)
-                                        } label: {
+                                        Button(role: .destructive) { delete(convo) } label: {
                                             Label("Delete", systemImage: "trash")
                                         }
                                     }
@@ -62,19 +114,11 @@ struct SavedConversationsView: View {
                     }
                     .padding(.horizontal, 20)
                 }
-                .refreshable {
-                    await loadConversations()
-                }
+                .refreshable { await loadConversations() }
             }
         }
-        .navigationBarHidden(true)
-        .terminalHeaderScreenChrome()
-        .task {
-            await loadConversations()
-        }
+        .task { await loadConversations() }
     }
-
-    // MARK: - Grouping
 
     private var grouped: [(neighborhood: String, conversations: [SavedConversation])] {
         let bucketed = Dictionary(grouping: conversations) { convo -> String in
@@ -85,14 +129,12 @@ struct SavedConversationsView: View {
         }
         return bucketed
             .map { (neighborhood: $0.key, conversations: $0.value) }
-            .sorted { lhs, rhs in
-                let lMax = lhs.conversations.map(\.createdAt).max() ?? .distantPast
-                let rMax = rhs.conversations.map(\.createdAt).max() ?? .distantPast
+            .sorted {
+                let lMax = $0.conversations.map(\.createdAt).max() ?? .distantPast
+                let rMax = $1.conversations.map(\.createdAt).max() ?? .distantPast
                 return lMax > rMax
             }
     }
-
-    // MARK: - Data
 
     private func loadConversations() async {
         guard let userId = appState.currentUser?.id.uuidString else { return }
@@ -120,7 +162,6 @@ struct SavedConversationsView: View {
                 .delete()
                 .eq("id", value: convo.id)
                 .execute()
-            // Phase 4.2 — drop the dog-ear from the map without relaunch.
             await MainActor.run { appState.passportRefreshTrigger += 1 }
         }
     }
@@ -132,8 +173,7 @@ private struct FragmentCard: View {
     let conversation: SavedConversation
 
     private var quote: String {
-        if let q = conversation.pullQuote,
-           !q.trimmingCharacters(in: .whitespaces).isEmpty {
+        if let q = conversation.pullQuote, !q.trimmingCharacters(in: .whitespaces).isEmpty {
             return q
         }
         let lastAssistant = conversation.messages
@@ -144,8 +184,7 @@ private struct FragmentCard: View {
 
     private var metaLine: String {
         let date = conversation.createdAt.formatted(.dateTime.month(.abbreviated).day())
-        if let n = conversation.neighborhood,
-           !n.trimmingCharacters(in: .whitespaces).isEmpty {
+        if let n = conversation.neighborhood, !n.trimmingCharacters(in: .whitespaces).isEmpty {
             return "\(n) · \(date)"
         }
         return date

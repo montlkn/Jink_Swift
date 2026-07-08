@@ -8,6 +8,18 @@ import Supabase
 /// back to a fresh Grok generation, validates the output, and writes it back.
 enum BuildingNarrativeService {
 
+    /// Outcome of a narrative fetch. Distinguishes a real network/API failure
+    /// (`.failed` → the UI can offer a RETRY) from a building Grok genuinely
+    /// has nothing usable to say about (`.empty` → the quiet "nothing yet"
+    /// copy). Before this split every nil collapsed into the same dead-end
+    /// string, which hid a whole-app lore outage (a deprecated model 404'ing)
+    /// behind "Kit doesn't have anything."
+    enum Outcome: Equatable {
+        case narrative(String)
+        case empty
+        case failed
+    }
+
     // In-memory baseline cache — keyed by BIN. Survives the session so
     // re-tapping any building is instant with zero network round-trip.
     private static var memoryCache: [String: String] = [:]
@@ -29,11 +41,27 @@ enum BuildingNarrativeService {
         perception: GrokContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil
     ) async -> String? {
+        if case .narrative(let s) = await fetchOutcome(
+            for: building, perception: perception, aesthetic: aesthetic
+        ) {
+            return s
+        }
+        return nil
+    }
+
+    /// Richer variant that reports WHY there's no narrative. Callers that want
+    /// a retry affordance (the building detail view) use this; legacy callers
+    /// keep the `String?` `fetch` wrapper above.
+    static func fetchOutcome(
+        for building: Building,
+        perception: GrokContext.PerceptionAttributes? = nil,
+        aesthetic: AestheticProfile? = nil
+    ) async -> Outcome {
         let bin = building.bin
 
         // In-memory hit — instant, no network.
         if let inMem = memoryCache[bin] {
-            return inMem
+            return .narrative(inMem)
         }
 
         struct NarrativeRow: Decodable { let narrative: String }
@@ -53,7 +81,7 @@ enum BuildingNarrativeService {
         if let cached = cachedBaseline, isUsable(cached) {
             memoryCache[bin] = cached
             print("[JINKDIAG] narrative bin=\(bin) SOURCE=db-cache hasSOURCES=\(cached.range(of: "SOURCES:", options: .caseInsensitive) != nil) preview=\(cached.prefix(160))")
-            return cached
+            return .narrative(cached)
         } else if cachedBaseline != nil {
             print("[JINKDIAG] narrative bin=\(bin) SOURCE=db-cache REJECTED (failed isUsable) — will regenerate")
         }
@@ -61,8 +89,12 @@ enum BuildingNarrativeService {
         guard let raw = await GrokService.generateBuildingNarrative(
             for: building, perception: perception, aesthetic: aesthetic
         ) else {
-            // Generation failed and no cache exists.
-            return nil
+            // No usable cache and the Grok call came back nil. For a real NYC
+            // building that's overwhelmingly an API/network failure (timeout,
+            // non-200 — e.g. a deprecated model 404, out-of-credits 403) rather
+            // than genuine emptiness — surface it as `.failed` so the UI can
+            // offer RETRY instead of the permanent "nothing yet" dead-end.
+            return .failed
         }
 
         // Keep markdown intact — `narrativeAttributed` parses inline **bold** /
@@ -71,7 +103,9 @@ enum BuildingNarrativeService {
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
 
         print("[JINKDIAG] narrative bin=\(bin) SOURCE=fresh-grok hasSOURCES=\(cleaned.range(of: "SOURCES:", options: .caseInsensitive) != nil) preview=\(cleaned.prefix(220))")
-        guard isUsable(cleaned) else { return nil }
+        // Grok answered but the text is a refusal/too-short stub — that IS a
+        // genuine "nothing usable to say" case, distinct from a failed call.
+        guard isUsable(cleaned) else { return .empty }
 
         // Persist as the canonical narrative — there was no cached baseline, so
         // this becomes the single source of truth served to every surface.
@@ -95,7 +129,7 @@ enum BuildingNarrativeService {
         let parts = NarrativeParser.split(cleaned)
         await enrichBuildingFactsIfNeeded(building: building, facts: parts.facts)
 
-        return cleaned
+        return .narrative(cleaned)
     }
 
     /// Fire the buildings-DB `enrich_building_facts` RPC for any field where
@@ -145,7 +179,12 @@ enum BuildingNarrativeService {
 
     private static func isUsable(_ s: String) -> Bool {
         let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.count < 150 { return false }
+        // 150 chars was too aggressive — a genuine but terse 2–3 sentence
+        // narrative for a sparsely-documented building (e.g. Rouss) could dip
+        // under it and get discarded as `.empty` ("Kit doesn't have anything
+        // yet"), even though it's real. Refusal/apology stubs are caught by the
+        // prefix checks below, not by length, so 90 is a safe floor.
+        if trimmed.count < 90 { return false }
         let lower = trimmed.lowercased()
         let normalised = lower.replacingOccurrences(
             of: #"[[:punct:]]"#, with: "", options: .regularExpression

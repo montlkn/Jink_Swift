@@ -170,4 +170,92 @@ enum GeoProjection {
             longitude: reference.longitude + dLng
         )
     }
+
+    // MARK: - Plan-view occlusion (shared by the AR overlay + the map picker)
+
+    /// One footprint pre-projected into ENU metres relative to the user, ready
+    /// for the sightline test. `facadeDistance` is the distance to the nearest
+    /// wall (cheap "can this even be in front" reject); `rings` are the polygon
+    /// outlines in ENU.
+    struct Occluder {
+        let bin: String
+        let facadeDistance: Double
+        let rings: [[(east: Double, north: Double)]]
+    }
+
+    /// Build the occluder set from footprints, projected relative to `user`.
+    /// Only footprints with rings and within `maxDistanceM` of their nearest
+    /// wall are kept — anything farther can't stand between the user and a
+    /// nearer target. Pass EVERY nearby footprint (labelable or not) so
+    /// anonymous buildings still block what's behind them.
+    static func occluders(
+        from footprints: [FootprintBuilding],
+        user: CLLocationCoordinate2D,
+        maxDistanceM: Double
+    ) -> [Occluder] {
+        var out: [Occluder] = []
+        for fp in footprints where !fp.rings.isEmpty {
+            let facadeCoord = nearestFacade(rings: fp.rings, centroid: fp.centroid, from: user).coordinate
+            let (fe, fn) = enuOffset(from: user, to: facadeCoord)
+            let fdist = (fe * fe + fn * fn).squareRoot()
+            guard fdist <= maxDistanceM else { continue }
+            let rings = fp.rings.map { ring in ring.map { enuOffset(from: user, to: $0) } }
+            out.append(Occluder(bin: fp.bin, facadeDistance: fdist, rings: rings))
+        }
+        return out
+    }
+
+    /// True when another, nearer footprint crosses the user→target sightline.
+    /// The user sits at ENU origin; `target` is the candidate's facade point in
+    /// ENU. A footprint sharing `selfBin` is skipped (a building never occludes
+    /// itself — the sightline grazes its own front wall).
+    static func isOccluded(
+        target: (east: Double, north: Double),
+        targetDistance: Double,
+        selfBin: String,
+        occluders: [Occluder]
+    ) -> Bool {
+        for occ in occluders where occ.bin != selfBin {
+            // A wall already farther than the target can't stand in front of it.
+            guard occ.facadeDistance < targetDistance + 10 else { continue }
+            for ring in occ.rings {
+                guard ring.count > 1 else { continue }
+                for i in 0..<(ring.count - 1) {
+                    if segmentsIntersect((0, 0), target, ring[i], ring[i + 1]),
+                       let t = intersectionParameter((0, 0), target, ring[i], ring[i + 1]),
+                       t * targetDistance < targetDistance - 5 {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    /// Do segments a→b and c→d cross? Standard CCW cross-product test.
+    static func segmentsIntersect(
+        _ a: (Double, Double), _ b: (Double, Double),
+        _ c: (Double, Double), _ d: (Double, Double)
+    ) -> Bool {
+        func cross(_ o: (Double, Double), _ p: (Double, Double), _ q: (Double, Double)) -> Double {
+            (p.0 - o.0) * (q.1 - o.1) - (p.1 - o.1) * (q.0 - o.0)
+        }
+        let d1 = cross(c, d, a), d2 = cross(c, d, b)
+        let d3 = cross(a, b, c), d4 = cross(a, b, d)
+        return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0))
+            && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
+    }
+
+    /// Parameter t along a→b (0..1) where segment cd crosses it, nil if parallel.
+    static func intersectionParameter(
+        _ a: (Double, Double), _ b: (Double, Double),
+        _ c: (Double, Double), _ d: (Double, Double)
+    ) -> Double? {
+        let r = (b.0 - a.0, b.1 - a.1)
+        let s = (d.0 - c.0, d.1 - c.1)
+        let denom = r.0 * s.1 - r.1 * s.0
+        guard abs(denom) > 1e-12 else { return nil }
+        let t = ((c.0 - a.0) * s.1 - (c.1 - a.1) * s.0) / denom
+        return t
+    }
 }

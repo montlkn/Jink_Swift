@@ -16,6 +16,10 @@ final class BuildingInfoViewModel {
     var carouselPage: Int = 0
     var grokNarrative: String? = nil
     var isGeneratingNarrative = false
+    /// True when the last narrative fetch failed at the network/API layer
+    /// (vs. Grok genuinely having nothing). Drives a RETRY affordance so a
+    /// transient outage isn't a permanent "nothing yet" dead-end.
+    var narrativeFailed = false
     /// Most recent saved Kit conversation about this building, if any. Rendered
     /// as the distinct "YOUR PASSAGE" card (PriorFragmentCard) — the memory
     /// layer is additive and separate from the stable cached lore prose.
@@ -103,10 +107,17 @@ final class BuildingInfoViewModel {
     func fetchGrokNarrative(aesthetic: AestheticProfile? = nil) async {
         guard let building else { return }
         isGeneratingNarrative = true
+        narrativeFailed = false
         defer { isGeneratingNarrative = false }
-        grokNarrative = await BuildingNarrativeService.fetch(
-            for: building, aesthetic: aesthetic
-        )
+        switch await BuildingNarrativeService.fetchOutcome(for: building, aesthetic: aesthetic) {
+        case .narrative(let s):
+            grokNarrative = s
+        case .empty:
+            grokNarrative = nil
+        case .failed:
+            grokNarrative = nil
+            narrativeFailed = true
+        }
     }
 
     private func fetchContributedMaterials() async {

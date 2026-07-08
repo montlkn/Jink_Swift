@@ -38,7 +38,7 @@ struct LookAroundThumb<Placeholder: View>: View {
                 placeholder()
             }
         }
-        .task(id: "\(bin)|\(lat ?? 0)|\(lng ?? 0)|\(architect ?? "")") {
+        .task(id: "\(bin)|\(name ?? "")|\(lat ?? 0)|\(lng ?? 0)|\(architect ?? "")") {
             let result = await BuildingImageProvider.shared.image(for: bin, name: name, address: address, borough: borough, lat: lat, lng: lng, architect: architect)
             switch result {
             case .lookAround(let scene):

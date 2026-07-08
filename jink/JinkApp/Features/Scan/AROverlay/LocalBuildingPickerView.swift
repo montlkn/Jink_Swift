@@ -14,6 +14,10 @@ struct LocalBuildingPickerView: View {
     let candidates: [OverlayCandidate]
     let userLocation: CLLocationCoordinate2D?
     let headingDegrees: Double?
+    /// Every nearby footprint (labelable or not) for the shared occlusion test,
+    /// so the picker hides buildings behind a nearer one exactly as the AR
+    /// overlay does. Empty in the centroid-only fallback (no occlusion).
+    var occluderFootprints: [FootprintBuilding] = []
     let onPick: (OverlayCandidate) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -58,19 +62,32 @@ struct LocalBuildingPickerView: View {
         let bearing: Double
         /// Signed degrees off the user's facing (-180…180).
         let offFacing: Double?
+        /// Hidden behind a nearer footprint on the user→facade sightline.
+        /// Sorted last so it never wins the front card, but kept selectable.
+        let occluded: Bool
         var id: String { candidate.bin }
     }
 
     private var ranked: [Ranked] {
         guard let user = userLocation else {
             return candidates.prefix(Self.allCount).map {
-                Ranked(candidate: $0, distanceM: 0, bearing: 0, offFacing: nil)
+                Ranked(candidate: $0, distanceM: 0, bearing: 0, offFacing: nil, occluded: false)
             }
         }
+        // Distance/bearing measured to the FACADE point — the wall you see, not
+        // the block centroid — so the picker's "FT" matches the AR card's for
+        // the same building. Falls back to centroid for ring-less candidates.
+        let occluders = GeoProjection.occluders(
+            from: occluderFootprints, user: user, maxDistanceM: Self.maxDistanceM + 30
+        )
         return candidates.compactMap { c in
-            let d = user.distance(to: c.footprint.centroid)
+            let facade = GeoProjection.nearestFacade(
+                rings: c.footprint.rings, centroid: c.footprint.centroid, from: user
+            )
+            let target = facade.coordinate
+            let d = user.distance(to: target)
             guard d <= Self.maxDistanceM else { return nil }
-            let bearing = user.bearing(to: c.footprint.centroid)
+            let bearing = user.bearing(to: target)
             var off: Double? = nil
             if let heading = headingDegrees {
                 var v = bearing - heading
@@ -78,7 +95,11 @@ struct LocalBuildingPickerView: View {
                 if v < -180 { v += 360 }
                 off = v
             }
-            return Ranked(candidate: c, distanceM: d, bearing: bearing, offFacing: off)
+            let (e, n) = GeoProjection.enuOffset(from: user, to: target)
+            let occluded = GeoProjection.isOccluded(
+                target: (e, n), targetDistance: d, selfBin: c.bin, occluders: occluders
+            )
+            return Ranked(candidate: c, distanceM: d, bearing: bearing, offFacing: off, occluded: occluded)
         }
     }
 
@@ -87,7 +108,12 @@ struct LocalBuildingPickerView: View {
     private var shown: [Ranked] {
         let all = ranked
         if showAllDirections || headingDegrees == nil {
-            return Array(all.sorted { $0.distanceM < $1.distanceM }.prefix(Self.allCount))
+            // Nearest first, but a building hidden behind a nearer one drops
+            // below visible ones so the obvious pick still leads.
+            return Array(all.sorted {
+                if $0.occluded != $1.occluded { return !$0.occluded }
+                return $0.distanceM < $1.distanceM
+            }.prefix(Self.allCount))
         }
         var forward = all
             .filter { abs($0.offFacing ?? 180) <= Self.forwardSectorDegrees }
@@ -102,11 +128,16 @@ struct LocalBuildingPickerView: View {
         return Array(forward.prefix(Self.forwardCount))
     }
 
-    /// Closer + better aligned with facing wins the front card.
+    /// Closer + better aligned with facing wins the front card. Occluded and
+    /// unnamed candidates are penalised so the picker's top card matches the AR
+    /// overlay's top pick (named > nearest, what's-in-front first).
     private func alignmentScore(_ r: Ranked) -> Double {
         let align = cos((r.offFacing ?? 0) * .pi / 180)   // 1 ahead, 0 at 90°
         let proximity = 1.0 - min(r.distanceM, Self.maxDistanceM) / Self.maxDistanceM
-        return align * 0.6 + proximity * 0.4
+        var score = align * 0.6 + proximity * 0.4
+        if r.candidate.hasRealName { score += 0.15 }
+        if r.occluded { score -= 1.0 }   // behind something → last, but still listed
+        return score
     }
 
     private var statusText: String {

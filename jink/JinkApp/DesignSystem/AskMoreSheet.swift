@@ -16,7 +16,11 @@ enum AskMoreContext {
     case loreEvent(title: String, summary: String, year: String?, address: String?)
     case raEvent(title: String, venue: String, date: String, lineup: String)
     case plaque(title: String, inscription: String?, subject: String?, year: String?)
-    case mapPin(coordinate: CLLocationCoordinate2D, nearbyBuildings: [String], resolvedAddress: String?)
+    /// `anchorBuilding` is the nearest building resolved at pin-drop time (via the
+    /// `nearby_buildings` RPC). It carries the bin/bbl so a dropped-pin chat can be
+    /// building-anchored — both for orb-memory recall and for the "add to map"
+    /// contribution flow. nil when no building is near enough.
+    case mapPin(coordinate: CLLocationCoordinate2D, nearbyBuildings: [String], resolvedAddress: String?, anchorBuilding: Building?)
     case aestheticProfile(profile: AestheticProfile)
 
     var contextType: String {
@@ -40,6 +44,7 @@ enum AskMoreContext {
     /// has one (the legacy path didn't thread it through).
     var bin: String? {
         if case .fullBuilding(let building, _) = self { return building.bin }
+        if case .mapPin(_, _, _, let anchor) = self { return anchor?.bin }
         return nil
     }
 
@@ -51,7 +56,7 @@ enum AskMoreContext {
         case .loreEvent(let title, _, _, _): return title
         case .raEvent(let title, _, _, _): return title
         case .plaque(let title, _, _, _): return title
-        case .mapPin(let coord, _, let resolvedAddress):
+        case .mapPin(let coord, _, let resolvedAddress, _):
             if let addr = resolvedAddress { return addr }
             return String(format: "Pin at %.4f, %.4f", coord.latitude, coord.longitude)
         case .aestheticProfile:
@@ -123,12 +128,18 @@ enum AskMoreContext {
             if let ins = inscription { s += " Inscription: \(String(ins.prefix(200)))." }
             if let sub = subject { s += " Subject: \(sub)." }
             return s
-        case .mapPin(let coord, let nearby, let resolvedAddress):
+        case .mapPin(let coord, let nearby, let resolvedAddress, let anchor):
             var s: String
             if let addr = resolvedAddress {
                 s = "The user has dropped a pin at \(addr) (coordinates \(coord.latitude), \(coord.longitude)). The coordinates are authoritative — answer about this exact location, do not substitute a different place."
             } else {
                 s = String(format: "The user has dropped a pin at coordinates %.5f, %.5f in New York City. The coordinates are authoritative — answer about this exact location, do not substitute a different place.", coord.latitude, coord.longitude)
+            }
+            // Anchor the chat to the nearest resolved building so Grok answers
+            // about the right structure rather than the block in general.
+            if let b = anchor {
+                let addr = (b.address ?? "").isEmpty ? "" : " at \(b.address ?? "")"
+                s += " The nearest building to this pin is \(b.displayName)\(addr) (BIN \(b.bin))."
             }
             s += " Answer questions about this specific location and anything within roughly 1,300 feet (a few city blocks)."
             if !nearby.isEmpty {
@@ -358,11 +369,66 @@ struct AskMoreSheet: View {
     /// into every streamResponse call so Kit can reference prior chats about
     /// this same building. Nil for non-building chats or logged-out users.
     @State private var cachedMemory: String? = nil
+    @State private var showContribute = false
     @FocusState private var inputFocused: Bool
 
     // Count assistant turns (each = one full exchange)
     private var assistantTurnCount: Int { messages.filter { $0.role == .assistant }.count }
     private var sessionComplete: Bool { assistantTurnCount >= Self.maxTurns / 2 }
+
+    // MARK: - Contribution
+
+    /// The building this chat is anchored to, for the "add to map" flow. Only the
+    /// building-anchored contexts carry one — a resolved map pin, a full building,
+    /// or a (legacy) shallow building. Lore/event/profile chats can't contribute.
+    private var contributionAnchor: Building? {
+        switch context {
+        case .fullBuilding(let b, _): return b
+        case .mapPin(_, _, _, let anchor): return anchor
+        default: return nil
+        }
+    }
+
+    /// The pin coordinate, when the chat is about a dropped pin or a building with
+    /// known coordinates — required to stage a contribution.
+    private var contributionCoordinate: CLLocationCoordinate2D? {
+        switch context {
+        case .mapPin(let coord, _, _, _): return coord
+        case .fullBuilding(let b, _):
+            if let lat = b.latitude, let lng = b.longitude {
+                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+            }
+            return nil
+        default: return nil
+        }
+    }
+
+    /// Contribution is offered once Kit has answered at least once on a
+    /// building-anchored, located context. The lead is the chat itself.
+    private var canContribute: Bool {
+        LoreContributionService.contributeEnabled
+            && assistantTurnCount >= 1 && contributionCoordinate != nil
+            && (contributionAnchor != nil || isPinContext)
+    }
+
+    private var isPinContext: Bool {
+        if case .mapPin = context { return true }
+        return false
+    }
+
+    /// The most recent user question + Kit answer, used as the contribution lead.
+    private var lastExchange: (question: String, answer: String) {
+        let lastAnswer = messages.last(where: { $0.role == .assistant })?.text ?? ""
+        // The question is the user turn immediately preceding that answer.
+        var question = ""
+        if let answerIdx = messages.lastIndex(where: { $0.role == .assistant }) {
+            for i in stride(from: answerIdx - 1, through: 0, by: -1) where messages[i].role == .user {
+                question = messages[i].text
+                break
+            }
+        }
+        return (question, lastAnswer)
+    }
 
     /// Dynamic prompts — vary by user's archetype + lore taste. Computed each
     /// render so they update when AppState changes (e.g. user tunes Kit and
@@ -457,6 +523,28 @@ struct AskMoreSheet: View {
             }
             .defaultScrollAnchor(.bottom)
 
+            // Contribution affordance — turn this chat into map lore. Shown once
+            // Kit has answered and the chat is building/pin-anchored.
+            if canContribute {
+                Button {
+                    showContribute = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "mappin.and.ellipse")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("ADD THIS TO THE MAP")
+                            .font(.appMonospacedCaption(size: 12, weight: .bold))
+                            .tracking(1)
+                    }
+                    .foregroundStyle(AppColors.accent)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+            }
+
             Divider()
 
             // Input area
@@ -520,6 +608,17 @@ struct AskMoreSheet: View {
             if let bin = context.bin,
                let userId = appState.currentUser?.id.uuidString {
                 cachedMemory = await GrokContext.priorConversations(forBin: bin, userId: userId)
+            }
+        }
+        .sheet(isPresented: $showContribute) {
+            if let coord = contributionCoordinate {
+                ContributeLoreSheet(
+                    seedQuestion: lastExchange.question,
+                    seedAnswer: lastExchange.answer,
+                    anchor: contributionAnchor,
+                    coordinate: coord
+                )
+                .environment(appState)
             }
         }
     }

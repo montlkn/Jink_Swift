@@ -70,6 +70,7 @@ struct ARScanOverlayView: View {
                     candidates: vm.candidates,
                     userLocation: (locationService.smoothedLocation ?? locationService.location)?.coordinate,
                     headingDegrees: controller.arHeadingDegrees ?? locationService.smoothedHeading,
+                    occluderFootprints: vm.occluderFootprints,
                     onPick: { candidate in
                         showPicker = false
                         handleSelect(candidate, method: "map_picker")
@@ -130,6 +131,13 @@ struct ARScanOverlayView: View {
     /// opt-in photo banner), write the scan row instantly (passport/XP read
     /// it), then push the result.
     private func handleSelect(_ candidate: OverlayCandidate, method: String = "ar_label") {
+        // Guard against a fast double-tap: a second tap before navigation would
+        // write a duplicate `scans` row (flipping the XP dedup's count>1 gate
+        // and denying legitimate XP) and push the dossier twice.
+        guard selected == nil else { return }
+        // Instant tactile confirmation — the tap registers before the push.
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+
         capturedPhoto = controller.snapshot()
         let scanId = UUID().uuidString
         currentScanId = scanId

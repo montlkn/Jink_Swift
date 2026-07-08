@@ -20,6 +20,13 @@ struct LoreEvent: Identifiable, Decodable, Sendable {
     let imageUrl: String?
     let media: [LoreMedia]
     let status: Status
+    /// Set when this lore event was contributed by a user (not curated/Grok).
+    /// Drives the "Contributed by a Jink explorer" attribution and the
+    /// "From the community" separation in BuildingDetailSheet. nil for curated rows.
+    let contributedBy: String?
+
+    /// True when this event came from a user contribution rather than curation.
+    var isCommunityContributed: Bool { !(contributedBy ?? "").isEmpty }
 
     enum Status: String, Decodable, Sendable {
         case extant, demolished, unbuilt, transformed
@@ -79,6 +86,7 @@ struct LoreEvent: Identifiable, Decodable, Sendable {
         case sourceUrl = "source_url"
         case imageUrl = "image_url"
         case media
+        case contributedBy = "contributed_by"
     }
 
     init(from decoder: Decoder) throws {
@@ -97,5 +105,6 @@ struct LoreEvent: Identifiable, Decodable, Sendable {
         // Tolerate older rows that predate the column; Postgres default is
         // 'extant' so we should never actually fall through, but be safe.
         status    = (try? c.decodeIfPresent(Status.self, forKey: .status)) ?? .extant
+        contributedBy = try? c.decodeIfPresent(String.self, forKey: .contributedBy)
     }
 }

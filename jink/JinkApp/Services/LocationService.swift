@@ -210,6 +210,12 @@ final class LocationService: NSObject {
         locationManager.requestWhenInUseAuthorization()
     }
 
+    /// Escalate to Always so the proximity service can fire background notifications.
+    /// Only call after WhenInUse is already granted.
+    func requestAlwaysPermission() {
+        locationManager.requestAlwaysAuthorization()
+    }
+
     /// Full-power mode: best-accuracy GPS + compass + accelerometer. Use during scan and active walk.
     func startUpdating() {
         locationManager.desiredAccuracy = kCLLocationAccuracyBest
@@ -360,6 +366,8 @@ extension LocationService: CLLocationManagerDelegate {
         if status == .authorizedWhenInUse || status == .authorizedAlways {
             startLowPowerUpdating()
         }
+        // Let the proximity service react to auth changes (e.g. user upgrades to Always).
+        WishlistProximityService.shared.handleAuthorizationChange(status)
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

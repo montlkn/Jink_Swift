@@ -439,6 +439,19 @@ final class ProgressService {
         }
     }
 
+    /// XP granted when a user's lore contribution is published to the map.
+    static let contributionXP = 50
+
+    /// Award XP for an accepted lore contribution. Reuses the same `award_xp`
+    /// RPC the achievement system uses, with a distinct reason so it's auditable.
+    func awardContributionXP(userId: String) async {
+        await callRPC("award_xp", params: [
+            "p_user_id": AnyJSON.string(userId),
+            "p_amount": AnyJSON.integer(Self.contributionXP),
+            "p_reason": AnyJSON.string("lore_contribution")
+        ])
+    }
+
     private func callRPC(_ name: String, params: [String: AnyJSON]) async {
         do {
             try await SupabaseService.shared.client

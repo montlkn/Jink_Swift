@@ -90,7 +90,11 @@ struct KitOrbPanel: View {
             }
             .padding(.trailing, 16)
         }
-        .padding(.bottom, 14)
+        // Bottom padding matches layerControlsToolbar's 24pt, minus the 12pt of
+        // glow buffer baked into orbButton's (orbSize+24) frame — so the orb's
+        // VISIBLE circle bottom-edge lines up with the LAYERS/recenter buttons'
+        // bottom edge instead of sitting 10pt lower.
+        .padding(.bottom, 12)
         .animation(.spring(response: 0.4, dampingFraction: 0.82), value: expanded)
         .animation(.easeOut(duration: 0.25), value: activeMood)
         .onChange(of: hasResults) { _, newValue in

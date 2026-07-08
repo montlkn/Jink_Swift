@@ -49,6 +49,7 @@ actor BuildingImageProvider {
     private var resolveCount = 0
     private var cacheHitCount = 0
     private var wikimediaHits = 0
+    private var geosearchHits = 0
     private var architectSiteHits = 0
     private var lookAroundHits = 0
     private var aerialHits = 0
@@ -57,10 +58,10 @@ actor BuildingImageProvider {
     private init() {}
 
     func stats() -> (resolves: Int, hits: Int, entries: Int,
-                     wikimedia: Int, architectSite: Int, lookAround: Int,
+                     wikimedia: Int, geosearch: Int, architectSite: Int, lookAround: Int,
                      aerial: Int, unavailable: Int) {
         (resolveCount, cacheHitCount, cache.count,
-         wikimediaHits, architectSiteHits, lookAroundHits, aerialHits, unavailableCount)
+         wikimediaHits, geosearchHits, architectSiteHits, lookAroundHits, aerialHits, unavailableCount)
     }
 
     func image(for bin: String, name: String? = nil, address: String?, borough: String? = nil, lat: Double?, lng: Double?, architect: String? = nil) async -> BuildingImage {
@@ -68,18 +69,24 @@ actor BuildingImageProvider {
         guard !key.isEmpty else { return .unavailable }
 
         let haveArchitect = (architect?.trimmingCharacters(in: .whitespaces)).map { !$0.isEmpty && $0 != "0" } ?? false
+        let haveName = (name?.trimmingCharacters(in: .whitespaces)).map { !$0.isEmpty && $0 != "0" && $0 != "Building" } ?? false
         if let hit = cache[key] {
-            // Serve the cache UNLESS we can now do better: an architect just
-            // became available (post-hydration) and the cached result came from
-            // a coordinate fallback, not the architect's own site. In that case
-            // fall through and re-resolve so the firm photo can win.
-            let canUpgrade = haveArchitect && hit.source != .architectSite
+            // Serve the cache UNLESS we can now do better. Two upgrade triggers,
+            // both fired post-hydration when the thin first resolve fell to a
+            // coordinate fallback (Look Around / aerial):
+            //   - an architect just became available → the firm photo can win;
+            //   - a real building name just became available → the Wikipedia
+            //     exact-title / geosearch tier can win. Without this a thin
+            //     first resolve (name nil) permanently pins the wrong neighbour
+            //     Look Around even after "Vessel"/"Little Island" arrives.
+            let canUpgrade = (haveArchitect && hit.source != .architectSite)
+                || (haveName && hit.source != .wikimedia && hit.source != .geosearch && hit.source != .architectSite)
             if !canUpgrade {
                 cacheHitCount += 1
                 print("[JINKDIAG] resolve CACHE-HIT bin=\(key) source=\(hit.source)")
                 return hit.image
             }
-            print("[JINKDIAG] resolve CACHE-UPGRADE bin=\(key) was=\(hit.source) (architect now available)")
+            print("[JINKDIAG] resolve CACHE-UPGRADE bin=\(key) was=\(hit.source) (architect=\(haveArchitect) name=\(haveName) now available)")
         }
         if let task = inflight[key] {
             return await task.value
@@ -97,6 +104,7 @@ actor BuildingImageProvider {
         print("[JINKDIAG] resolve DONE bin=\(key) WON=\(source)")
         switch source {
         case .wikimedia: wikimediaHits += 1
+        case .geosearch: geosearchHits += 1
         case .architectSite: architectSiteHits += 1
         case .lookAround: lookAroundHits += 1
         case .aerial: aerialHits += 1
@@ -111,7 +119,7 @@ actor BuildingImageProvider {
         }
     }
 
-    private enum ImageSource: Equatable { case wikimedia, architectSite, lookAround, aerial, none }
+    private enum ImageSource: Equatable { case wikimedia, geosearch, architectSite, lookAround, aerial, none }
 
     // MARK: - Resolution
 
@@ -142,6 +150,20 @@ actor BuildingImageProvider {
         //    neighbours, and unrelated street scenes (proven for 16 W 40th).
         if let img = await wikimediaImage(name: cleanName) {
             return (.bytes(img), .wikimedia)
+        }
+
+        // 2.5. Wikipedia geosearch — coordinate-GATED. The exact-title path
+        //    misses whenever the stored name isn't the precise article title
+        //    (detail titled by address, slightly-off name). Geosearch finds
+        //    geotagged articles near the centroid; the gate below accepts a
+        //    candidate ONLY when its OWN geotag sits within ~60m of the building
+        //    AND its page-image isn't a logo. That distance gate is what makes
+        //    this safe — the prior ungated geosearch returned neighbours and
+        //    portraits. A landmark (Vessel/Little Island) has an article
+        //    geotagged on its footprint and passes; a generic lot (a U-Haul
+        //    garage) has no on-site geotagged article and falls through.
+        if let lat, let lng, let img = await geosearchImage(lat: lat, lng: lng) {
+            return (.bytes(img), .geosearch)
         }
 
         // 3. Look Around. MKLookAroundScene can't be aimed, so the only lever is
@@ -354,6 +376,49 @@ actor BuildingImageProvider {
                let url = URL(string: src) {
                 return url
             }
+        }
+        return nil
+    }
+
+    // MARK: - Wikipedia geosearch (coordinate-gated)
+
+    /// Find a Wikipedia article geotagged essentially AT the building and return
+    /// its non-logo page image. Unlike the exact-title path this needs no name —
+    /// it queries `list=geosearch` around the centroid, then `prop=pageimages`
+    /// for the candidates. The DISTANCE GATE (candidate's own geotag within
+    /// `maxDistance` of the centroid) is the safety net: it rejects the
+    /// neighbour/portrait false-matches that got the ungated geosearch removed.
+    /// Returns nil on any miss; the caller falls through to Look Around.
+    private static func geosearchImage(lat: Double, lng: Double) async -> UIImage? {
+        let maxDistance = 60.0   // metres — candidate must be ~on the footprint
+        let searchRadius = 120   // metres — geosearch lookup radius
+        let coord = "\(lat)%7C\(lng)"
+        guard let listURL = URL(string: "https://en.wikipedia.org/w/api.php?action=query&format=json&list=geosearch&gscoord=\(coord)&gsradius=\(searchRadius)&gslimit=10") else { return nil }
+        guard let data = await jsonData(from: listURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let query = json["query"] as? [String: Any],
+              let geo = query["geosearch"] as? [[String: Any]] else { return nil }
+
+        // Nearest-first; keep only those within the distance gate.
+        let centroid = CLLocation(latitude: lat, longitude: lng)
+        let candidates: [(title: String, dist: Double)] = geo.compactMap { row in
+            guard let title = row["title"] as? String,
+                  let clat = row["lat"] as? Double,
+                  let clng = row["lon"] as? Double else { return nil }
+            let dist = CLLocation(latitude: clat, longitude: clng).distance(from: centroid)
+            return dist <= maxDistance ? (title, dist) : nil
+        }.sorted { $0.dist < $1.dist }
+
+        for cand in candidates {
+            print("[JINKDIAG] geosearch candidate=\(cand.title) dist=\(Int(cand.dist))m")
+            guard let url = await wikipediaPageImageURL(title: cand.title) else { continue }
+            guard let img = await RemoteImageCache.loadImage(from: url) else { continue }
+            if isLikelyLogo(img) {
+                print("[JINKDIAG] geosearch REJECT logo-heuristic title=\(cand.title)")
+                continue
+            }
+            print("[JINKDIAG] geosearch WON title=\(cand.title) dist=\(Int(cand.dist))m")
+            return img
         }
         return nil
     }

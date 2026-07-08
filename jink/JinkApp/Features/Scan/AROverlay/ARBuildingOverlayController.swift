@@ -88,6 +88,11 @@ final class ARBuildingOverlayController: NSObject {
     /// occlusion test only saw labelable buildings and let far targets show
     /// through anonymous near ones.
     private var occluderFootprints: [FootprintBuilding] = []
+    /// True when at least one occluder footprint carries real polygon rings.
+    /// When false we're on the centroid-only fallback (footprint tiles missing
+    /// for this area): occlusion is impossible and distances are to block
+    /// centroids, so we never claim `.confident` — see `computeTrust`.
+    private var hasFootprints = false
 
     /// World positions cached per anchor epoch.
     private var cachedWorldPositions: [String: SCNVector3] = [:]
@@ -103,7 +108,11 @@ final class ARBuildingOverlayController: NSObject {
     // field test). Paired with the first-wall occlusion gate below, not relied
     // on alone.
     private let maxLabelDistanceM = 120.0
-    private let halfFOVDegrees = 50.0
+    /// Labeling band. Narrower than the camera's ~65° H FOV on purpose: the
+    /// question is "what am I pointed AT", not "everything in frame". A wide
+    /// band stacks a label on every building across the street. The map picker
+    /// keeps a wider forward sector for its "what's around me" job.
+    private let halfFOVDegrees = 34.0
     /// Bigger AR cards mean fewer fit on screen before they stack.
     private let maxVisibleLabels = 5
     /// Min bearing separation between two shown labels — the larger cards span
@@ -183,6 +192,11 @@ final class ARBuildingOverlayController: NSObject {
         candidates = new
         candidatesByBin = Dictionary(uniqueKeysWithValues: new.map { ($0.bin, $0) })
         occluderFootprints = occluders
+        // Real geometry present only if some footprint has rings. In the
+        // centroid-only fallback both `occluders` and the candidates' own
+        // footprints are ring-less.
+        hasFootprints = occluders.contains { !$0.rings.isEmpty }
+            || new.contains { !$0.footprint.rings.isEmpty }
         // Force re-anchor + re-place on next frame.
         anchorGPS = nil
         cachedWorldPositions = [:]
@@ -231,6 +245,11 @@ final class ARBuildingOverlayController: NSObject {
         // >30° split: previously shown dimmed. A 30°+ heading error throws a
         // 120m-distant label ~60m sideways — onto the wrong building. Hide.
         if let d = delta, d > 30 { return .calibrating("COMPASS Δ\(Int(d))° — SWEEP TO RE-ALIGN") }
+        // Centroid-only fallback (footprint tiles missing for this area): no
+        // occlusion possible and distances are to block centroids, so labels
+        // can land on the building behind the one you're facing. Never claim
+        // confidence — render dimmed and point at the picker.
+        if !hasFootprints { return .degraded("APPROX — NO FOOTPRINTS") }
         return .confident
     }
 
@@ -304,19 +323,11 @@ final class ARBuildingOverlayController: NSObject {
         let occluderSource = occluderFootprints.isEmpty
             ? candidates.map(\.footprint)
             : occluderFootprints
-        var occluders: [(bin: String, facadeDistance: Double, rings: [[(Double, Double)]])] = []
-        for fp in occluderSource where !fp.rings.isEmpty {
-            let facadeCoord = GeoProjection.nearestFacade(
-                rings: fp.rings, centroid: fp.centroid, from: gps.coordinate
-            ).coordinate
-            let (fe, fn) = GeoProjection.enuOffset(from: gps.coordinate, to: facadeCoord)
-            let fdist = (fe * fe + fn * fn).squareRoot()
-            guard fdist <= maxLabelDistanceM + 30 else { continue }
-            let rings = fp.rings.map { ring in
-                ring.map { GeoProjection.enuOffset(from: gps.coordinate, to: $0) }
-            }
-            occluders.append((bin: fp.bin, facadeDistance: fdist, rings: rings))
-        }
+        let occluders = GeoProjection.occluders(
+            from: occluderSource,
+            user: gps.coordinate,
+            maxDistanceM: maxLabelDistanceM + 30
+        )
 
         for c in candidates {
             // Distance/bearing are measured to the facade point so the number
@@ -350,28 +361,16 @@ final class ARBuildingOverlayController: NSObject {
         }
 
         // Occlusion: a candidate is hidden when ANOTHER, nearer footprint
-        // crosses the user→facade sightline. The candidate's own rings are
-        // skipped by identity (the facade point sits on its own front wall, so
-        // the sightline grazes — not crosses — its own footprint).
+        // crosses the user→facade sightline. Shared with the map picker so
+        // both agree on "what's in front". No-op in the ring-less fallback
+        // (occluders empty) — honesty is enforced upstream by the trust gate.
         func isOccluded(_ p: Placed) -> Bool {
-            let target = (p.east, p.north)
-            for occ in occluders where occ.bin != p.candidate.bin {
-                // Cheap reject: a building whose nearest wall is already farther
-                // than our candidate's wall can't stand between us and it.
-                // Facade distances are tight, so a small slack suffices.
-                guard occ.facadeDistance < p.distance + 10 else { continue }
-                for ring in occ.rings {
-                    guard ring.count > 1 else { continue }
-                    for i in 0..<(ring.count - 1) {
-                        if segmentsIntersect((0, 0), target, ring[i], ring[i + 1]),
-                           let t = intersectionParameter((0, 0), target, ring[i], ring[i + 1]),
-                           t * p.distance < p.distance - 5 {
-                            return true
-                        }
-                    }
-                }
-            }
-            return false
+            GeoProjection.isOccluded(
+                target: (p.east, p.north),
+                targetDistance: p.distance,
+                selfBin: p.candidate.bin,
+                occluders: occluders
+            )
         }
 
         // Priority: named buildings, then nearest; angular declutter; cap.
@@ -384,13 +383,27 @@ final class ARBuildingOverlayController: NSObject {
                 return $0.distance < $1.distance
             }
 
+        // Dominant-target pass: when the user is clearly pointed at ONE
+        // building — the nearest is well-centred and much closer than the next
+        // — show just it (plus anything nearer still). Stops a far building
+        // across the street from getting a co-equal label when you're standing
+        // right in front of something. Only trusted with real footprints.
+        let nearestFirst = prioritized.sorted { $0.distance < $1.distance }
+        if hasFootprints, let lead = nearestFirst.first,
+           bearingDelta(lead.bearing, camHeading) <= 12 {
+            let next = nearestFirst.first { $0.candidate.bin != lead.candidate.bin }
+            let dominates = next.map { lead.distance / $0.distance < 0.6 } ?? true
+            if dominates {
+                applyVisibleSet([(lead.candidate, lead.distance)])
+                return
+            }
+        }
+
         var chosen: [Placed] = []
         for p in prioritized {
             guard chosen.count < maxVisibleLabels else { break }
             let separated = chosen.allSatisfy {
-                var d = abs($0.bearing - p.bearing)
-                if d > 180 { d = 360 - d }
-                return d >= minLabelSeparationDegrees
+                bearingDelta($0.bearing, p.bearing) >= minLabelSeparationDegrees
             }
             if separated { chosen.append(p) }
         }
@@ -453,32 +466,13 @@ final class ARBuildingOverlayController: NSObject {
         }
     }
 
-    // MARK: - 2D segment math (plan-view occlusion)
+    // MARK: - Bearing math
 
-    private func segmentsIntersect(
-        _ a: (Double, Double), _ b: (Double, Double),
-        _ c: (Double, Double), _ d: (Double, Double)
-    ) -> Bool {
-        func cross(_ o: (Double, Double), _ p: (Double, Double), _ q: (Double, Double)) -> Double {
-            (p.0 - o.0) * (q.1 - o.1) - (p.1 - o.1) * (q.0 - o.0)
-        }
-        let d1 = cross(c, d, a), d2 = cross(c, d, b)
-        let d3 = cross(a, b, c), d4 = cross(a, b, d)
-        return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0))
-            && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
-    }
-
-    /// Parameter t along a→b (0..1) where segment cd crosses it, nil if parallel.
-    private func intersectionParameter(
-        _ a: (Double, Double), _ b: (Double, Double),
-        _ c: (Double, Double), _ d: (Double, Double)
-    ) -> Double? {
-        let r = (b.0 - a.0, b.1 - a.1)
-        let s = (d.0 - c.0, d.1 - c.1)
-        let denom = r.0 * s.1 - r.1 * s.0
-        guard abs(denom) > 1e-12 else { return nil }
-        let t = ((c.0 - a.0) * s.1 - (c.1 - a.1) * s.0) / denom
-        return t
+    /// Absolute smallest angle (0–180) between two compass bearings.
+    private func bearingDelta(_ a: Double, _ b: Double) -> Double {
+        var d = abs(a - b)
+        if d > 180 { d = 360 - d }
+        return d
     }
 }
 

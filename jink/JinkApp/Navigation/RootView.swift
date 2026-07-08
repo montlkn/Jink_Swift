@@ -1,5 +1,6 @@
 import SwiftUI
 import Supabase
+import UserNotifications
 
 struct RootView: View {
     @Environment(AppState.self) private var appState
@@ -80,7 +81,10 @@ struct RootView: View {
                     .execute()
             }
         }
-        .onAppear { locationService.requestPermission() }
+        .onAppear {
+            locationService.requestPermission()
+            requestNotificationPermission()
+        }
         .task {
             if let forced = debugForceOnboarding {
                 present(forced)
@@ -104,6 +108,10 @@ struct RootView: View {
         case .fullOnboarding: showOnboarding = true
         case .manifesto: showManifesto = true
         }
+    }
+
+    private func requestNotificationPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 }
 

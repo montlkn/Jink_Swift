@@ -61,7 +61,7 @@ struct ExploreSearchResultsView: View {
                 if buildings.isEmpty && !vm.venueHits.isEmpty {
                     ForEach(vm.venueHits) { venue in
                         VenueResultCard(venue: venue) {
-                            if let c = venue.coordinate { onRecenter(c) }
+                            vm.selectedVenue = venue
                         }
                     }
                 } else if buildings.isEmpty && !vm.poiOnlyItems.isEmpty {
@@ -103,6 +103,16 @@ struct KitResultsList: View {
 
     var body: some View {
         LazyVStack(spacing: 8) {
+            // RA events matching the query lead the list — tonight's real,
+            // dated programming is the most concrete answer to a nightlife query.
+            // Tapping recenters the map onto the event's pin.
+            if !vm.searchedRAEvents.isEmpty {
+                ForEach(vm.searchedRAEvents) { event in
+                    RAEventResultRow(event: event) {
+                        if let c = event.coordinate { onRecenter(c) }
+                    }
+                }
+            }
             // NB: the Grok-blurb lead for thin/empty results is rendered by the
             // host's `aiBlock` (KitSearchSheet), which already shows GrokLivePanel
             // whenever grokLiveText is non-empty. The VM now fires that writeup
@@ -112,7 +122,7 @@ struct KitResultsList: View {
             if vm.searchResults.isEmpty && !vm.venueHits.isEmpty {
                 ForEach(vm.venueHits) { venue in
                     VenueResultRow(venue: venue) {
-                        if let c = venue.coordinate { onRecenter(c) }
+                        vm.selectedVenue = venue
                     }
                 }
             } else if vm.searchResults.isEmpty && !vm.poiOnlyItems.isEmpty {
@@ -263,12 +273,7 @@ struct VenueResultRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                LookAroundThumb(bin: venue.bin ?? "", name: venue.name, address: nil, borough: nil, lat: venue.lat, lng: venue.lng) {
-                    ZStack {
-                        Color(.systemGray5)
-                        Image(systemName: iconName).font(.system(size: 22)).foregroundStyle(AppColors.accent.opacity(0.6))
-                    }
-                }
+                venueThumb
                 .frame(width: 64, height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
@@ -293,14 +298,25 @@ struct VenueResultRow: View {
         .buttonStyle(.plain)
     }
 
-    private var iconName: String {
-        let c = (venue.category ?? "").lowercased()
-        if c.contains("bar") || c.contains("speakeasy") || c.contains("lounge") || c.contains("wine") { return "wineglass" }
-        if c.contains("coffee") || c.contains("café") || c.contains("cafe") { return "cup.and.saucer" }
-        if c.contains("book") { return "books.vertical" }
-        if c.contains("restaurant") || c.contains("food") { return "fork.knife" }
-        if c.contains("club") || c.contains("music") { return "music.note" }
-        return "mappin.and.ellipse"
+    // Real FSQ venue photo when the backend provides one, else borrow the host
+    // building's façade via LookAroundThumb, else the category SF-Symbol.
+    @ViewBuilder
+    private var venueThumb: some View {
+        if let photo = venue.photoUrl, let url = URL(string: photo) {
+            CachedFirstAvailableImage(urls: [url], contentMode: .fill) { buildingBorrowThumb }
+        } else {
+            buildingBorrowThumb
+        }
+    }
+
+    private var buildingBorrowThumb: some View {
+        LookAroundThumb(bin: venue.bin ?? "", name: venue.name, address: nil, borough: nil, lat: venue.lat, lng: venue.lng) {
+            iconPlaceholder(size: 22)
+        }
+    }
+
+    private func iconPlaceholder(size: CGFloat) -> some View {
+        VenueTilePlaceholder(venue: venue, glyphSize: size)
     }
 }
 
@@ -321,7 +337,35 @@ struct POIResultRow: View {
                     if let addr = item.placemark.thoroughfare {
                         Text(addr).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    Text("NEARBY").font(.appMonospacedCaption(size: 9, weight: .bold)).foregroundStyle(AppColors.accent)
+                    Text("APPLE MAPS").font(.appMonospacedCaption(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(8)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - RA event row (real Resident Advisor event matching the search)
+
+struct RAEventResultRow: View {
+    let event: RAEvent
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10).fill(Color.black)
+                    Image(systemName: "headphones").font(.system(size: 20)).foregroundStyle(.white)
+                }
+                .frame(width: 64, height: 64)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(event.title).font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(2)
+                    Text(event.venue.name).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text("RESIDENT ADVISOR").font(.appMonospacedCaption(size: 9, weight: .bold)).foregroundStyle(AppColors.accent)
                 }
                 Spacer(minLength: 0)
             }
@@ -361,9 +405,9 @@ struct POIResultCard: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    Text("NEARBY")
+                    Text("APPLE MAPS")
                         .font(.appMonospacedCaption(size: 9, weight: .bold))
-                        .foregroundStyle(AppColors.accent)
+                        .foregroundStyle(.secondary)
                         .padding(.top, 2)
                 }
                 .padding(.horizontal, 8)
@@ -386,21 +430,7 @@ struct VenueResultCard: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 0) {
-                LookAroundThumb(
-                    bin: venue.bin ?? "",
-                    name: venue.name,
-                    address: nil,
-                    borough: nil,
-                    lat: venue.lat,
-                    lng: venue.lng
-                ) {
-                    ZStack {
-                        Color(.systemGray5)
-                        Image(systemName: iconName)
-                            .font(.system(size: 28))
-                            .foregroundStyle(AppColors.accent.opacity(0.6))
-                    }
-                }
+                venueThumb
                 .frame(width: 148, height: 88)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
@@ -443,14 +473,76 @@ struct VenueResultCard: View {
         }
     }
 
-    private var iconName: String {
-        let c = (venue.category ?? "").lowercased()
-        if c.contains("bar") || c.contains("speakeasy") || c.contains("lounge") || c.contains("wine") { return "wineglass" }
+    @ViewBuilder
+    private var venueThumb: some View {
+        if let photo = venue.photoUrl, let url = URL(string: photo) {
+            CachedFirstAvailableImage(urls: [url], contentMode: .fill) { buildingBorrowThumb }
+        } else {
+            buildingBorrowThumb
+        }
+    }
+
+    private var buildingBorrowThumb: some View {
+        LookAroundThumb(bin: venue.bin ?? "", name: venue.name, address: nil, borough: nil, lat: venue.lat, lng: venue.lng) {
+            VenueTilePlaceholder(venue: venue, glyphSize: 28)
+        }
+    }
+}
+
+// MARK: - Venue tile placeholder
+//
+// Shown when neither a venue photo nor a building Look Around is available.
+// A designed, category-tinted tile (not the bare flat wine-glass) so a
+// no-coverage venue reads as intentional. The free FSQ data carries no photos,
+// so for many neighborhood bars this tile is the honest end state.
+
+struct VenueTilePlaceholder: View {
+    let venue: VenueHit
+    var glyphSize: CGFloat = 22
+
+    private var tint: Color { VenueCategory.color(for: venue.category) }
+    private var glyph: String { VenueCategory.glyph(for: venue.category) }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [tint.opacity(0.22), tint.opacity(0.08)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+            Color(.systemGray6).opacity(0.4)
+            Image(systemName: glyph)
+                .font(.system(size: glyphSize, weight: .light))
+                .foregroundStyle(tint.opacity(0.85))
+        }
+    }
+}
+
+/// Category → color/glyph mapping for venues. Derived from the FSQ category
+/// string; no hardcoded venue list. Shared by row, card, and detail.
+enum VenueCategory {
+    static func glyph(for category: String?) -> String {
+        let c = (category ?? "").lowercased()
+        if c.contains("bar") || c.contains("speakeasy") || c.contains("lounge") || c.contains("wine") || c.contains("pub") || c.contains("cocktail") { return "wineglass" }
         if c.contains("coffee") || c.contains("café") || c.contains("cafe") { return "cup.and.saucer" }
         if c.contains("book") { return "books.vertical" }
-        if c.contains("restaurant") || c.contains("food") { return "fork.knife" }
+        if c.contains("restaurant") || c.contains("food") || c.contains("dining") { return "fork.knife" }
         if c.contains("club") || c.contains("music") { return "music.note" }
+        if c.contains("theater") || c.contains("theatre") || c.contains("cinema") || c.contains("movie") { return "theatermasks" }
+        if c.contains("gallery") || c.contains("museum") || c.contains("art") { return "paintpalette" }
+        if c.contains("retail") || c.contains("shop") || c.contains("store") { return "bag" }
         return "mappin.and.ellipse"
+    }
+
+    static func color(for category: String?) -> Color {
+        let c = (category ?? "").lowercased()
+        if c.contains("bar") || c.contains("speakeasy") || c.contains("lounge") || c.contains("wine") || c.contains("pub") || c.contains("cocktail") { return AppColors.accent }
+        if c.contains("coffee") || c.contains("café") || c.contains("cafe") { return Color(hex: "#8B5E34") }
+        if c.contains("restaurant") || c.contains("food") || c.contains("dining") { return Color(hex: "#C0392B") }
+        if c.contains("club") || c.contains("music") { return Color(hex: "#8E44AD") }
+        if c.contains("theater") || c.contains("theatre") || c.contains("cinema") || c.contains("movie") { return Color(hex: "#2C3E50") }
+        if c.contains("gallery") || c.contains("museum") || c.contains("art") { return Color(hex: "#16A085") }
+        if c.contains("retail") || c.contains("shop") || c.contains("store") { return Color(hex: "#2980B9") }
+        return AppColors.accent
     }
 }
 

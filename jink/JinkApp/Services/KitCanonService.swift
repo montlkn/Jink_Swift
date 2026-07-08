@@ -472,7 +472,14 @@ actor KitCanonService {
 
             print("[KitCanonService] fetched \(buildings.count) buildings: \(picks.count) picks, \(ghosts.count) ghosts, \(components.count) scored")
             let result = CanonResult(buildings: buildings, picks: picks, ghosts: ghosts, components: components)
-            store(result, for: cacheKey)
+            // Never cache an empty/pickless result. A transitional fetch (mid-pan,
+            // off-center) that returned nothing would otherwise PIN that empty
+            // answer to this ~400m cell and replay it on every later pan into the
+            // cell — the reproducible "zero picks for this area" flicker. Only a
+            // result that actually has picks is worth caching.
+            if !picks.isEmpty {
+                store(result, for: cacheKey)
+            }
             return result
         } catch {
             print("[KitCanonService] ❌ kit_canon_near RPC failed — map will render with no picks. Run supabase/buildings_kit_canon.sql. Error: \(error)")

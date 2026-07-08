@@ -1,10 +1,11 @@
 import Foundation
 import MapKit
+import Supabase
 
 // SearchQueryInterpreter is an `actor`, not an `enum` of static funcs.
 //
 // WHY (search "no results until restart" root cause):
-// The cache (`cache` / `cacheOrder`) and the `warmedUp` flag are mutable state
+// The cache (`cache` / `cacheOrder`) is mutable state
 // that used to be `static var` read+written from arbitrary async executors.
 // Two searches typed in quick succession (or a quickSearch racing a full
 // search) could mutate the dictionary concurrently. A Swift dictionary is NOT
@@ -20,7 +21,12 @@ import MapKit
 actor SearchQueryInterpreter {
     static let shared = SearchQueryInterpreter()
 
-    struct Interpretation: Sendable {
+    // Codable so a successful interpretation can round-trip through the
+    // durable `search_interpretations` Supabase cache. `poiCategory` is a
+    // derived value (rebuilt from `poiQuery` via keywordPOICategory) and the
+    // MapKit type isn't Codable, so it's excluded from coding and reconstructed
+    // on decode.
+    struct Interpretation: Sendable, Codable {
         let aestheticVector: [String: Double]
         let styleFamily: String?
         let buildingTypeKeywords: [String]
@@ -31,29 +37,87 @@ actor SearchQueryInterpreter {
         let materialKeywords: [String]
         let yearFrom: Int?
         let yearTo: Int?
+
+        init(
+            aestheticVector: [String: Double],
+            styleFamily: String?,
+            buildingTypeKeywords: [String],
+            primaryAesthetic: String?,
+            poiQuery: String?,
+            poiCategory: MKPointOfInterestCategory?,
+            architecturalQuery: String?,
+            materialKeywords: [String],
+            yearFrom: Int?,
+            yearTo: Int?
+        ) {
+            self.aestheticVector = aestheticVector
+            self.styleFamily = styleFamily
+            self.buildingTypeKeywords = buildingTypeKeywords
+            self.primaryAesthetic = primaryAesthetic
+            self.poiQuery = poiQuery
+            self.poiCategory = poiCategory
+            self.architecturalQuery = architecturalQuery
+            self.materialKeywords = materialKeywords
+            self.yearFrom = yearFrom
+            self.yearTo = yearTo
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case aestheticVector, styleFamily, buildingTypeKeywords, primaryAesthetic
+            case poiQuery, architecturalQuery, materialKeywords, yearFrom, yearTo
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            aestheticVector = try c.decode([String: Double].self, forKey: .aestheticVector)
+            styleFamily = try c.decodeIfPresent(String.self, forKey: .styleFamily)
+            buildingTypeKeywords = try c.decode([String].self, forKey: .buildingTypeKeywords)
+            primaryAesthetic = try c.decodeIfPresent(String.self, forKey: .primaryAesthetic)
+            poiQuery = try c.decodeIfPresent(String.self, forKey: .poiQuery)
+            architecturalQuery = try c.decodeIfPresent(String.self, forKey: .architecturalQuery)
+            materialKeywords = try c.decode([String].self, forKey: .materialKeywords)
+            yearFrom = try c.decodeIfPresent(Int.self, forKey: .yearFrom)
+            yearTo = try c.decodeIfPresent(Int.self, forKey: .yearTo)
+            poiCategory = poiQuery.flatMap { SearchQueryInterpreter.keywordPOICategory($0.lowercased()) }
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(aestheticVector, forKey: .aestheticVector)
+            try c.encodeIfPresent(styleFamily, forKey: .styleFamily)
+            try c.encode(buildingTypeKeywords, forKey: .buildingTypeKeywords)
+            try c.encodeIfPresent(primaryAesthetic, forKey: .primaryAesthetic)
+            try c.encodeIfPresent(poiQuery, forKey: .poiQuery)
+            try c.encodeIfPresent(architecturalQuery, forKey: .architecturalQuery)
+            try c.encode(materialKeywords, forKey: .materialKeywords)
+            try c.encodeIfPresent(yearFrom, forKey: .yearFrom)
+            try c.encodeIfPresent(yearTo, forKey: .yearTo)
+        }
     }
 
     private var cache: [String: Interpretation] = [:]
     private var cacheOrder: [String] = []
     private let cacheLimit = 100
-    private var warmedUp = false
 
     // MARK: - Static entry points (preserve existing call sites)
 
-    static func warmUp() async { await shared._warmUp() }
     static func interpret(_ query: String) async -> Interpretation { await shared._interpret(query) }
 
     // MARK: - Actor-isolated implementation
 
-    private func _warmUp() async {
-        guard !warmedUp else { return }
-        warmedUp = true
-        _ = await GrokService.generate(prompt: "hi", maxTokens: 1, temperature: 0.0)
-    }
-
     private func _interpret(_ query: String) async -> Interpretation {
         let key = query.lowercased().trimmingCharacters(in: .whitespaces)
         if let cached = cache[key] { return cached }
+
+        // Durable cross-launch cache. The same handful of queries ("art deco",
+        // "brutalist") would otherwise re-hit Grok on every cold launch. On an
+        // in-memory miss, consult the Supabase `search_interpretations` table
+        // before paying for a Grok call. Any failure here is non-fatal — fall
+        // through to the live Grok path below.
+        if let persisted = await loadPersisted(key: key) {
+            cacheInsert(key: key, value: persisted)
+            return persisted
+        }
 
         let kPOI = Self.keywordPOI(key)
         let fallback = Interpretation(
@@ -81,7 +145,51 @@ actor SearchQueryInterpreter {
 
         let result = Self.parse(text, fallback: fallback)
         cacheInsert(key: key, value: result)
+        await savePersisted(key: key, value: result)
         return result
+    }
+
+    // MARK: - Durable Supabase cache (search_interpretations on MAIN project)
+
+    private struct InterpretationRow: Decodable { let interpretation: String }
+    private struct InterpretationInsert: Encodable {
+        let query: String
+        let interpretation: String
+    }
+
+    /// Look up a previously-stored interpretation for `key`. The struct is held
+    /// as a JSON string in the `interpretation` column — simpler to round-trip
+    /// than jsonb through the supabase-swift client. Returns nil on any error or
+    /// miss so the caller falls through to Grok.
+    private func loadPersisted(key: String) async -> Interpretation? {
+        let rows: [InterpretationRow]? = try? await SupabaseService.shared.client
+            .from("search_interpretations")
+            .select("interpretation")
+            .eq("query", value: key)
+            .limit(1)
+            .execute()
+            .value
+        guard let json = rows?.first?.interpretation,
+              let data = json.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode(Interpretation.self, from: data)
+        else { return nil }
+        return decoded
+    }
+
+    /// Persist a successful interpretation for `key`. Best-effort — failures are
+    /// swallowed so a Supabase outage never breaks search.
+    private func savePersisted(key: String, value: Interpretation) async {
+        guard let data = try? JSONEncoder().encode(value),
+              let json = String(data: data, encoding: .utf8)
+        else { return }
+        do {
+            _ = try await SupabaseService.shared.client
+                .from("search_interpretations")
+                .upsert(InterpretationInsert(query: key, interpretation: json))
+                .execute()
+        } catch {
+            print("[SearchQueryInterpreter] persist failed key=\(key): \(error)")
+        }
     }
 
     private func cacheInsert(key: String, value: Interpretation) {

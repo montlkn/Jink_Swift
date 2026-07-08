@@ -99,12 +99,15 @@ struct GrokContext {
         // name). Tell Grok to go find that name from the address + coordinates
         // and lead with it — this is what surfaces the real lore.
         parts.append(
-            "Identify the name this building is MOST FAMOUS under, searching the web by " +
-            "address and coordinates — it is frequently NOT the database name above " +
-            "(which may be a thin legal or parcel label). If a more famous, historic, or " +
-            "colloquial name exists, run your searches on THAT name and lead the narrative " +
-            "with it. Geography (borough, neighborhood, street) still comes only from the " +
-            "supplied context — this applies to the building's NAME, not its location."
+            "Identify the name this building is MOST FAMOUS under. EVERY search query you " +
+            "run must include the supplied street address AND borough above — search " +
+            "\"<address> <borough> nickname\", \"<address> <borough> history\", etc. — so the " +
+            "results stay pinned to THIS exact building. The database name may be a thin legal " +
+            "or parcel label; if a more famous, historic, or colloquial name for the building " +
+            "AT THIS ADDRESS surfaces, lead the narrative with it. Do NOT adopt a name, source, " +
+            "or story that belongs to a building at a DIFFERENT address — a famous name that " +
+            "resolves to another parcel is the wrong building, not this one. Geography (borough, " +
+            "neighborhood, street) always comes only from the supplied context."
         )
 
         return parts.joined(separator: "\n")
@@ -128,7 +131,17 @@ struct GrokContext {
     from the supplied building context. Do not infer borough or neighborhood \
     from the street address alone — a street name appears in multiple boroughs. \
     If the context omits a geographic detail you would normally mention, omit \
-    it from your response too. Never substitute a different building or location.
+    it from your response too. Never substitute a different building or location. \
+    \
+    SOURCE DISCIPLINE — the building is fixed by the supplied address and borough. \
+    Every web search query must include that street address and borough, and you \
+    may ONLY use a source that is about a building at THAT address. If a search \
+    returns a well-documented landmark at a different address (LPC reports and \
+    Wikipedia pages for famous buildings are heavily indexed and easy to land on \
+    by mistake), discard it — it is a different building, not this one. If no \
+    source actually corroborates THIS address, write the narrative from the \
+    supplied context alone and OMIT the SOURCES block entirely. Never cite, or \
+    write about, a building other than the one at the supplied address.
     """
 
     // MARK: - Phase 4.3 — Orb memory

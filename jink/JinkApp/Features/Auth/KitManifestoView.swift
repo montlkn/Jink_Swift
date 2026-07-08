@@ -25,18 +25,18 @@ struct KitManifestoView: View {
                     .frame(width: 140, height: 140)
 
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("THE MAP LEADS NOW")
+                    Text("JINK GOT DEEPER")
                         .font(.appMonospacedCaption(size: 13, weight: .bold))
                         .foregroundStyle(AppColors.accent)
 
-                    Text("I'm Kit. The app changed while you were away.")
+                    Text("I'm Kit. A lot changed while you were away.")
                         .font(.appHeadline.bold())
                         .fixedSize(horizontal: false, vertical: true)
 
                     Text("""
-                    Walks are jinks now — quick, mood-led, no commitment. The map opens first and has an opinion: I pick what's worth your time, you zoom in for the rest. Your passport is your fragments — what you've found, asked, and kept.
+                    Every building you tap now gets a lore fragment tailored to your aesthetic — history, scandal, mythology. The dossier has a full Ask Kit conversation built in. And Jinks are smarter: verify each stop in AR to log XP and prove you were there.
 
-                    No points, no streaks to chase. Just the city, with the noise removed.
+                    Your passport, your fragments. Same city — sharper lens.
                     """)
                     .font(.appSubheadline)
                     .foregroundStyle(.secondary)

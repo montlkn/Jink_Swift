@@ -1,43 +1,56 @@
 import SwiftUI
 
-// MARK: - Coach mark data
+// MARK: - Slide data
 
-private struct CoachMark {
+private struct OnboardingSlide {
     let title: String
     let body: String
     let icon: String
-    let anchor: Alignment  // where the tooltip appears on screen
-    let highlightTab: Int? // 0=scan, 1=walk, 2=passport — dims other tabs
+    let accentColor: Color
 }
 
-private let coachMarks: [CoachMark] = [
-    CoachMark(
-        title: "Your city, with the noise removed.",
-        body: "Jink reads New York spatially and aesthetically. I'm Kit — I'll point you at what's worth your twenty minutes.",
+private let slides: [OnboardingSlide] = [
+    OnboardingSlide(
+        title: "New York has a secret layer.",
+        body: "Jink reads the city architecturally — buildings, stories, and what Kit thinks you'll love. I'm Kit.",
         icon: "building.columns.fill",
-        anchor: .center,
-        highlightTab: nil
+        accentColor: AppColors.accent
     ),
-    CoachMark(
-        title: "The map has an opinion",
-        body: "It leads. At a distance I pick what matters; zoom in and the whole archive opens up. Tap me anytime for a jink.",
+    OnboardingSlide(
+        title: "The map leads.",
+        body: "Kit's picks float on the map. Zoom in and the full archive opens. Tap me anytime to start a Jink.",
         icon: "map",
-        anchor: .bottom,
-        highlightTab: 1
+        accentColor: AppColors.accent
     ),
-    CoachMark(
-        title: "Scan what's in front of you",
-        body: "Point your camera at a building to surface its history, style, and the stories no one's written down.",
+    OnboardingSlide(
+        title: "Point. Tap. No shutter.",
+        body: "Aim your camera at a building. Labels appear automatically — tap one to log it to your passport.",
         icon: "camera.viewfinder",
-        anchor: .bottom,
-        highlightTab: 0
+        accentColor: AppColors.accent
     ),
-    CoachMark(
-        title: "Your passport, your fragments",
-        body: "What you've found, asked, and kept — assembled into your own map of the city. Claim stamps as you go.",
+    OnboardingSlide(
+        title: "Kit writes the story.",
+        body: "Every building you tap gets a lore fragment — history, scandal, mythology — tailored to your aesthetic.",
+        icon: "text.book.closed",
+        accentColor: AppColors.accent
+    ),
+    OnboardingSlide(
+        title: "Your aesthetic, your lens.",
+        body: "As you scan and like, Kit gets more accurate. The quiz below seeds it before you've logged anything.",
+        icon: "eye",
+        accentColor: AppColors.accent
+    ),
+    OnboardingSlide(
+        title: "Earn your passport.",
+        body: "Stamps, Scans, Passages, Lists — your city record. Past Jinks save here too.",
         icon: "book.closed.fill",
-        anchor: .bottom,
-        highlightTab: 2
+        accentColor: AppColors.accent
+    ),
+    OnboardingSlide(
+        title: "Start a Jink anytime.",
+        body: "Pick a mood on the map, set a time, and Kit builds a route. Verify each stop to earn XP.",
+        icon: "figure.walk",
+        accentColor: AppColors.accent
     ),
 ]
 
@@ -48,37 +61,34 @@ struct OnboardingCarouselView: View {
     @Environment(AppState.self) private var appState
 
     @State private var step = 0
-    @State private var tooltipOpacity: CGFloat = 0
-    @State private var tooltipOffset: CGFloat = 16
+    @State private var slideOpacity: CGFloat = 0
+    @State private var slideOffset: CGFloat = 24
     @State private var showQuiz = false
 
-    private var mark: CoachMark { coachMarks[step] }
-    private var isLast: Bool { step == coachMarks.count - 1 }
+    private var slide: OnboardingSlide { slides[step] }
+    private var isLast: Bool { step == slides.count - 1 }
 
     var body: some View {
         ZStack {
-            // Dim overlay — lighter so app is visible behind
-            Color.black.opacity(0.45)
+            // Full-screen illustration area — fills the whole background
+            slide.accentColor
+                .opacity(0.08)
                 .ignoresSafeArea()
-                .allowsHitTesting(false)
 
-            // Tooltip
-            VStack {
-                if mark.anchor == .bottom { Spacer() }
+            VStack(spacing: 0) {
+                // Illustration area (top ~55%)
+                illustrationArea
+                    .frame(maxWidth: .infinity)
+                    .frame(maxHeight: .infinity)
 
-                tooltip
-                    .opacity(tooltipOpacity)
-                    .offset(y: tooltipOffset)
-                    .padding(.horizontal, 24)
-                    // Top-anchored (.center) card sits a comfortable distance
-                    // below the status bar / Dynamic Island instead of jammed
-                    // against the top. Bottom marks keep their 120pt lift.
-                    .padding(.top, mark.anchor == .bottom ? 0 : 24)
-                    .padding(.bottom, mark.anchor == .bottom ? 120 : 0)
-
-                if mark.anchor != .bottom { Spacer() }
+                // Content card (bottom ~45%)
+                contentCard
+                    .background(.regularMaterial)
             }
+            .opacity(slideOpacity)
+            .offset(y: slideOffset)
         }
+        .ignoresSafeArea(edges: .bottom)
         .onAppear { animateIn() }
         .fullScreenCover(isPresented: $showQuiz) {
             OnboardingQuizView(isPresented: $isPresented)
@@ -86,52 +96,69 @@ struct OnboardingCarouselView: View {
         }
     }
 
-    // MARK: Tooltip card
+    // MARK: Illustration area
 
-    private var tooltip: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            // Icon + title row
-            HStack(spacing: 12) {
-                Image(systemName: mark.icon)
-                    .font(.appTitle2.bold())
-                    .foregroundStyle(AppColors.accent)
-                    .frame(width: 44, height: 44)
-                    .background(AppColors.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+    private var illustrationArea: some View {
+        ZStack {
+            LinearGradient(
+                colors: [slide.accentColor.opacity(0.18), slide.accentColor.opacity(0.04)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .top)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(mark.title)
-                        .font(.appHeadline.bold())
-                    // Step dots
-                    HStack(spacing: 5) {
-                        ForEach(0..<coachMarks.count, id: \.self) { i in
-                            Circle()
-                                .fill(i == step ? AppColors.accent : Color(.systemGray4))
-                                .frame(width: i == step ? 8 : 6, height: i == step ? 8 : 6)
-                                .animation(.spring(duration: 0.3), value: step)
-                        }
-                    }
+            VStack(spacing: 20) {
+                Spacer()
+                Image(systemName: slide.icon)
+                    .font(.system(size: 80, weight: .light))
+                    .foregroundStyle(slide.accentColor)
+                    .symbolRenderingMode(.hierarchical)
+                Spacer()
+            }
+        }
+    }
+
+    // MARK: Content card
+
+    private var contentCard: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            // Pager dots
+            HStack(spacing: 6) {
+                ForEach(0..<slides.count, id: \.self) { i in
+                    Capsule()
+                        .fill(i == step ? AppColors.accent : Color(.systemGray4))
+                        .frame(width: i == step ? 20 : 6, height: 6)
+                        .animation(.spring(duration: 0.35), value: step)
                 }
                 Spacer()
             }
 
-            Text(mark.body)
-                .font(.appSubheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            // Text
+            VStack(alignment: .leading, spacing: 10) {
+                Text(slide.title)
+                    .font(.appTitle2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(slide.body)
+                    .font(.appSubheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
 
             // Buttons
             if isLast {
                 VStack(spacing: 10) {
-                    Button(action: { markOnboardingSeen(); showQuiz = true }) {
+                    Button(action: { markSeen(); showQuiz = true }) {
                         Text("Tune your lens")
                             .font(.appSubheadlineBold)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
+                            .padding(.vertical, 14)
                             .background(AppColors.accent, in: Capsule())
                             .foregroundStyle(.white)
                     }
-
-                    Button(action: dismiss) {
+                    Button(action: skipAll) {
                         Text("Skip for now")
                             .font(.appSubheadline)
                             .foregroundStyle(.secondary)
@@ -141,28 +168,28 @@ struct OnboardingCarouselView: View {
                 }
             } else {
                 HStack(spacing: 12) {
-                    Button(action: dismiss) {
+                    Button(action: skipAll) {
                         Text("Skip")
                             .font(.appSubheadline)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
+                            .padding(.vertical, 13)
                             .background(Color(.systemGray5), in: Capsule())
                     }
                     Button(action: advance) {
                         Text("Next")
                             .font(.appSubheadlineBold)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
+                            .padding(.vertical, 13)
                             .background(AppColors.accent, in: Capsule())
                             .foregroundStyle(.white)
                     }
                 }
             }
         }
-        .padding(20)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-        .shadow(color: .black.opacity(0.2), radius: 24, x: 0, y: 8)
+        .padding(.horizontal, 28)
+        .padding(.top, 24)
+        .padding(.bottom, 36)
     }
 
     // MARK: Actions
@@ -174,31 +201,31 @@ struct OnboardingCarouselView: View {
         }
     }
 
-    private func dismiss() {
+    private func skipAll() {
         animateOut {
-            markOnboardingSeen()
+            markSeen()
             isPresented = false
         }
     }
 
+    private func markSeen() {
+        OnboardingVersion.markSeen()
+    }
+
     private func animateIn() {
-        tooltipOpacity = 0
-        tooltipOffset = 16
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.72)) {
-            tooltipOpacity = 1
-            tooltipOffset = 0
+        slideOpacity = 0
+        slideOffset = 24
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
+            slideOpacity = 1
+            slideOffset = 0
         }
     }
 
     private func animateOut(completion: @escaping () -> Void) {
         withAnimation(.easeIn(duration: 0.18)) {
-            tooltipOpacity = 0
-            tooltipOffset = -8
+            slideOpacity = 0
+            slideOffset = -12
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { completion() }
-    }
-
-    private func markOnboardingSeen() {
-        OnboardingVersion.markSeen()
     }
 }
