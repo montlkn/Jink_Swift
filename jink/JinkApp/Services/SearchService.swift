@@ -1,31 +1,92 @@
 //
 //  SearchService.swift
-//  Semantic building search.
+//  Unified building/venue/lore search client.
 //
-//  Calls the Render-hosted backend `/api/search` (pgvector cosine over the
-//  bge-small index), which returns ranked BINs + scores. Building CONTENT is
-//  never on the backend — we hydrate full `Building` rows from Supabase by BIN
-//  (the source of truth), preserving the backend's rank order.
+//  Calls the Render-hosted backend `GET /api/search/unified`, a single endpoint
+//  that fuses name/address/architect/style/POI/lore/event matching server-side
+//  and returns one ranked, interleaved hit list plus a deterministic header
+//  string and removable facet chips. Building CONTENT is never on the backend
+//  for `type == "building"` hits — we hydrate full `Building` rows from
+//  Supabase by BIN (the source of truth), preserving the backend's rank order.
+//  Non-building hits (venue/lore/plaque/contribution) render directly from the
+//  `UnifiedHit` payload.
 //
-//  This is vector SEARCH (ranking), not lore RAG. On any backend failure the
-//  caller falls back to its existing client hint-index / Supabase ILIKE path.
+//  `nil` on transport/decoding failure so the caller can fall back to the
+//  legacy client-side ILIKE path; `[]` hits is a genuine "no matches".
 //
 
 import Foundation
 import CoreLocation
 import Supabase
 
-/// One ranked hit from the semantic backend, before hydration.
+/// One ranked hit from the unified backend. All fields except type/id/score/
+/// name may be null per the pinned contract.
+struct UnifiedHit: Decodable, Identifiable {
+    let type: String   // "building" | "venue" | "lore" | "plaque" | "contribution"
+    let id: String
+    let score: Double
+    let name: String
+    let why: String?
+    let year: Int?
+    let style: String?
+    let category: String?
+    let lat: Double?
+    let lng: Double?
+    let distM: Double?
+    let photoUrl: String?
+    let bin: String?
+    let bbl: String?
+    let loreStatus: String?
+    let snippet: String?
+
+    enum CodingKeys: String, CodingKey {
+        case type, id, score, name, why, year, style, category, lat, lng
+        case distM = "dist_m", photoUrl = "photo_url", bin, bbl
+        case loreStatus = "lore_status", snippet
+    }
+
+    var coordinate: CLLocationCoordinate2D? {
+        guard let lat, let lng else { return nil }
+        return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+    }
+
+    /// Clean BIN (no ".0" suffix) for building hydration lookups.
+    var cleanBin: String? {
+        bin?.replacingOccurrences(of: ".0", with: "")
+    }
+}
+
+/// A removable facet chip surfaced by the backend's query parse. `param` is the
+/// server query-param name to drop when the chip is removed (e.g. "style_family").
+struct SearchFacet: Decodable, Identifiable {
+    let kind: String
+    let label: String
+    let param: String
+    let value: String
+
+    var id: String { "\(param):\(value)" }
+}
+
+struct UnifiedSearchResponse: Decodable {
+    let intent: String
+    let header: String?
+    let facets: [SearchFacet]
+    let hits: [UnifiedHit]
+}
+
+/// Legacy scored building hit, kept only for the ILIKE-fallback path.
 struct SearchHit: Decodable {
     let bin: String
     let snippet: String?
     let score: Double?
 }
 
-/// A venue result from `/api/search/venues` — a real place (FSQ) plus its
-/// host-building provenance (bin/year) when the geo-join matched. This is the
-/// moat: "original midcentury bar" returns venues carrying their building's era.
-struct VenueHit: Decodable, Identifiable {
+/// Venue-shaped view over a `UnifiedHit` (type == "venue"), kept so
+/// `VenueDetailSheet` and the venue row/card views keep working unchanged.
+/// The unified contract carries no fsq id / instagram / website / tel — those
+/// stay nil until (if ever) the backend adds them; the UI already treats them
+/// as optional link-outs.
+struct VenueHit: Identifiable {
     let fsqId: String
     let name: String
     let category: String?
@@ -36,13 +97,7 @@ struct VenueHit: Decodable, Identifiable {
     let bin: String?
     let bbl: String?
     let buildingYear: Int?
-    /// Foursquare place photo URL. Populated once the `/api/search/venues`
-    /// backend joins FSQ's photos endpoint; nil today (decodes harmlessly).
-    /// When present the row shows the real venue photo instead of borrowing the
-    /// host building's façade or the category SF-Symbol.
     let photoUrl: String?
-    /// Free FSQ Open Source Places fields (in the parquet, ingested into `venues`).
-    /// `instagram` is a bare handle; `website`/`tel` are link-outs on the detail.
     let instagram: String?
     let website: String?
     let tel: String?
@@ -53,36 +108,57 @@ struct VenueHit: Decodable, Identifiable {
         return CLLocationCoordinate2D(latitude: lat, longitude: lng)
     }
 
-    enum CodingKeys: String, CodingKey {
-        case fsqId = "fsq_id", name, category, snippet, score, lat, lng
-        case bin, bbl, buildingYear = "building_year", photoUrl = "photo_url"
-        case instagram, website, tel
+    init(hit: UnifiedHit) {
+        fsqId = hit.id
+        name = hit.name
+        category = hit.category
+        snippet = hit.snippet ?? hit.why
+        score = hit.score
+        lat = hit.lat
+        lng = hit.lng
+        bin = hit.cleanBin
+        bbl = hit.bbl
+        buildingYear = hit.year
+        photoUrl = hit.photoUrl
+        instagram = nil
+        website = nil
+        tel = nil
     }
 }
 
-/// One semantic hit from a NON-building map layer (lore event / plaque /
-/// community contribution) via `/api/search/layers`. `id` carries the layer
-/// prefix ("lore:<uuid>"); `rawId` strips it to match the source row's id so the
-/// app can light up + filter that layer's existing pins.
-struct LayerHit: Decodable, Identifiable {
-    let id: String          // "lore:<uuid>" | "plaque:<uuid>" | "contribution:<uuid>"
-    let layer: String       // "lore" | "plaque" | "contribution"
-    let title: String?
-    let snippet: String?
-    let score: Double?
-    let lat: Double?
-    let lng: Double?
-    let year: Int?
-    let category: String?
+/// DB-derived filter options from `GET /api/search/facets`. All lists come
+/// straight from DISTINCT queries server-side — never hardcoded here.
+/// `borough`/`material`/`landmark` aren't populated by the backend today
+/// (see routers/search.py::search_facets), but are decoded defensively so the
+/// client picks them up for free the moment the backend adds them.
+struct FacetOptions: Decodable {
+    let styleFamily: [String]
+    let loreStatus: [String]
+    let yearMin: Int?
+    let yearMax: Int?
+    let landmark: [Bool]
+    let borough: [String]
+    let material: [String]
 
-    /// The source-row id with the layer prefix stripped (matches lore_events.id etc).
-    var rawId: String {
-        guard let range = id.range(of: ":") else { return id }
-        return String(id[range.upperBound...])
+    enum CodingKeys: String, CodingKey {
+        case styleFamily = "style_family"
+        case loreStatus = "lore_status"
+        case yearMin = "year_min"
+        case yearMax = "year_max"
+        case landmark
+        case borough
+        case material
     }
-    var coordinate: CLLocationCoordinate2D? {
-        guard let lat, let lng else { return nil }
-        return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        styleFamily = try c.decodeIfPresent([String].self, forKey: .styleFamily) ?? []
+        loreStatus = try c.decodeIfPresent([String].self, forKey: .loreStatus) ?? []
+        yearMin = try c.decodeIfPresent(Int.self, forKey: .yearMin)
+        yearMax = try c.decodeIfPresent(Int.self, forKey: .yearMax)
+        landmark = try c.decodeIfPresent([Bool].self, forKey: .landmark) ?? []
+        borough = try c.decodeIfPresent([String].self, forKey: .borough) ?? []
+        material = try c.decodeIfPresent([String].self, forKey: .material) ?? []
     }
 }
 
@@ -90,66 +166,111 @@ final class SearchService {
     static let shared = SearchService()
     private init() {}
 
+    /// Backend base URL. Driven by `SCAN_API_URL` in Secrets.xcconfig so the
+    /// Render↔Railway cutover is a one-line config change (no rebuild of
+    /// hardcoded strings). Falls back to Render if the key is absent.
+    private static var baseURLString: String {
+        (Bundle.main.object(forInfoDictionaryKey: "SCAN_API_URL") as? String)
+            ?? "https://nyc-scanning.onrender.com"
+    }
+
     private var apiURL: URL {
-        // Same Render backend as ScanAPIService. If /api/search starts 404ing,
-        // check the Render dashboard for a service rename before assuming dead.
-        return URL(string: "https://nyc-scanning.onrender.com")!
+        URL(string: Self.baseURLString)!
     }
 
-    /// Semantic search → full `Building` rows in relevance order.
-    /// Returns `nil` (not `[]`) on backend failure so the caller can distinguish
-    /// "backend down, use fallback" from "backend up, genuinely no matches".
-    func search(
+    /// In-memory session cache — facet options change only at re-ingest
+    /// (backend caches 1h server-side too), so one fetch per app session is
+    /// plenty.
+    private var cachedFacetOptions: FacetOptions?
+
+    /// Fetch DB-derived filter options for the "add filter" sheet. Cached
+    /// in-memory for the session after the first successful fetch. `nil` on
+    /// transport/decode failure.
+    func fetchFacetOptions() async -> FacetOptions? {
+        if let cachedFacetOptions { return cachedFacetOptions }
+        let base = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: "\(base)/api/search/facets") else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                print("[SearchService] facets non-2xx")
+                return nil
+            }
+            let options = try JSONDecoder().decode(FacetOptions.self, from: data)
+            cachedFacetOptions = options
+            return options
+        } catch {
+            print("[SearchService] facets request failed: \(error)")
+            return nil
+        }
+    }
+
+    /// Optional structured filters layered onto the free-text query. Nil/empty
+    /// values are omitted from the request.
+    struct Filters: Equatable {
+        var yearFrom: Int? = nil
+        var yearTo: Int? = nil
+        var borough: String? = nil
+        var styleFamily: String? = nil
+        var material: String? = nil
+        var loreStatus: String? = nil
+        var landmark: String? = nil
+
+        static let empty = Filters()
+
+        var isEmpty: Bool {
+            self == .empty
+        }
+    }
+
+    // In-memory result cache: repeating a search in the same area within the
+    // TTL skips the network entirely. Location quantized to ~500m cells so
+    // GPS drift / small map pans still hit. Mirrors the backend's own cache —
+    // this one saves the whole round-trip, not just retrieval.
+    private struct CachedResult {
+        let timestamp: Date
+        let response: UnifiedSearchResponse
+    }
+    private var resultCache: [String: CachedResult] = [:]
+    private let resultCacheTTL: TimeInterval = 300
+    private let resultCacheMax = 32
+
+    private func cacheKey(query: String, center: CLLocationCoordinate2D?, radiusMeters: Double?, filters: Filters, limit: Int) -> String {
+        let qlat = center.map { Int(($0.latitude / 0.005).rounded()) }
+        let qlng = center.map { Int(($0.longitude / 0.005).rounded()) }
+        return [
+            query.lowercased(), "\(qlat ?? 0)", "\(qlng ?? 0)",
+            "\(radiusMeters ?? 0)", "\(limit)",
+            "\(filters.yearFrom ?? 0)-\(filters.yearTo ?? 0)",
+            filters.borough ?? "", filters.styleFamily ?? "",
+            filters.material ?? "", filters.loreStatus ?? "", filters.landmark ?? "",
+        ].joined(separator: "|")
+    }
+
+    /// The ONE unified search call. Returns `nil` on transport/decode failure
+    /// so the caller falls back to the local/ILIKE path.
+    func unifiedSearch(
         query: String,
         center: CLLocationCoordinate2D? = nil,
         radiusMeters: Double? = nil,
-        yearFrom: Int? = nil,
-        yearTo: Int? = nil,
-        limit: Int = 30
-    ) async -> [Building]? {
-        guard let hits = await fetchHits(
-            query: query, center: center, radiusMeters: radiusMeters,
-            yearFrom: yearFrom, yearTo: yearTo, limit: limit
-        ) else { return nil }
-
-        if hits.isEmpty { return [] }
-        return await hydrate(hits: hits).map { $0.building }
-    }
-
-    /// Like `search`, but pairs each hydrated `Building` with its backend cosine
-    /// score (clean-BIN keyed). The caller uses the score to GATE weak semantic
-    /// hits — below ~0.58 the embedding is guessing, so those shouldn't lead
-    /// over an exact name/ILIKE match. `nil` on backend failure (same contract).
-    func searchScored(
-        query: String,
-        center: CLLocationCoordinate2D? = nil,
-        radiusMeters: Double? = nil,
-        yearFrom: Int? = nil,
-        yearTo: Int? = nil,
-        limit: Int = 30
-    ) async -> [(building: Building, score: Double)]? {
-        guard let hits = await fetchHits(
-            query: query, center: center, radiusMeters: radiusMeters,
-            yearFrom: yearFrom, yearTo: yearTo, limit: limit
-        ) else { return nil }
-        if hits.isEmpty { return [] }
-        return await hydrate(hits: hits)
-    }
-
-    /// Raw ranked BINs from the backend. `nil` on transport/parse failure.
-    func fetchHits(
-        query: String,
-        center: CLLocationCoordinate2D? = nil,
-        radiusMeters: Double? = nil,
-        yearFrom: Int? = nil,
-        yearTo: Int? = nil,
-        limit: Int = 30
-    ) async -> [SearchHit]? {
+        filters: Filters = .empty,
+        userVector: [Double]? = nil,
+        scannedBins: [String]? = nil,
+        limit: Int = 40
+    ) async -> UnifiedSearchResponse? {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
+        guard !trimmed.isEmpty else { return nil }
+
+        let key = cacheKey(query: trimmed, center: center, radiusMeters: radiusMeters, filters: filters, limit: limit)
+        if let cached = resultCache[key], Date().timeIntervalSince(cached.timestamp) < resultCacheTTL {
+            return cached.response
+        }
 
         let base = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var comps = URLComponents(string: "\(base)/api/search")
+        var comps = URLComponents(string: "\(base)/api/search/unified")
         var items: [URLQueryItem] = [
             URLQueryItem(name: "q", value: trimmed),
             URLQueryItem(name: "limit", value: String(limit)),
@@ -159,8 +280,19 @@ final class SearchService {
             items.append(URLQueryItem(name: "lng", value: String(center.longitude)))
         }
         if let radiusMeters { items.append(URLQueryItem(name: "radius_m", value: String(radiusMeters))) }
-        if let yearFrom { items.append(URLQueryItem(name: "year_from", value: String(yearFrom))) }
-        if let yearTo { items.append(URLQueryItem(name: "year_to", value: String(yearTo))) }
+        if let yf = filters.yearFrom { items.append(URLQueryItem(name: "year_from", value: String(yf))) }
+        if let yt = filters.yearTo { items.append(URLQueryItem(name: "year_to", value: String(yt))) }
+        if let b = filters.borough { items.append(URLQueryItem(name: "borough", value: b)) }
+        if let sf = filters.styleFamily { items.append(URLQueryItem(name: "style_family", value: sf)) }
+        if let m = filters.material { items.append(URLQueryItem(name: "material", value: m)) }
+        if let ls = filters.loreStatus { items.append(URLQueryItem(name: "lore_status", value: ls)) }
+        if let lm = filters.landmark { items.append(URLQueryItem(name: "landmark", value: lm)) }
+        if let userVector, userVector.count == 9 {
+            items.append(URLQueryItem(name: "user_vector", value: userVector.map { String($0) }.joined(separator: ",")))
+        }
+        if let scannedBins, !scannedBins.isEmpty {
+            items.append(URLQueryItem(name: "scanned_bins", value: scannedBins.joined(separator: ",")))
+        }
         comps?.queryItems = items
 
         guard let url = comps?.url else { return nil }
@@ -170,116 +302,41 @@ final class SearchService {
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                print("[SearchService] non-2xx for \"\(trimmed)\"")
+                print("[SearchService] unified non-2xx for \"\(trimmed)\"")
                 return nil
             }
-            return try JSONDecoder().decode([SearchHit].self, from: data)
+            let decoded = try JSONDecoder().decode(UnifiedSearchResponse.self, from: data)
+            if resultCache.count >= resultCacheMax {
+                // Evict the oldest entry — the cache is small, a linear scan is fine.
+                if let oldest = resultCache.min(by: { $0.value.timestamp < $1.value.timestamp })?.key {
+                    resultCache.removeValue(forKey: oldest)
+                }
+            }
+            resultCache[key] = CachedResult(timestamp: Date(), response: decoded)
+            return decoded
         } catch {
-            print("[SearchService] request failed: \(error)")
+            print("[SearchService] unified request failed: \(error)")
             return nil
         }
     }
 
-    /// Semantic VENUE search → real places (FSQ) with host-building provenance.
-    /// `nil` on backend failure so the caller falls back to live MKLocalSearch.
-    /// `yearFrom`/`yearTo` filter on the HOST BUILDING's year — this is the
-    /// "original midcentury bar" moat: a venue constrained to a pre-war building.
-    func searchVenues(
-        query: String,
-        center: CLLocationCoordinate2D? = nil,
-        radiusMeters: Double? = nil,
-        yearFrom: Int? = nil,
-        yearTo: Int? = nil,
-        limit: Int = 20
-    ) async -> [VenueHit]? {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-
+    /// Fire-and-forget warm-up ping. Call on search-field focus so the backend
+    /// (Render free tier) isn't cold when the user actually submits a query.
+    func warm() async {
         let base = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var comps = URLComponents(string: "\(base)/api/search/venues")
-        var items: [URLQueryItem] = [
-            URLQueryItem(name: "q", value: trimmed),
-            URLQueryItem(name: "limit", value: String(limit)),
-        ]
-        if let center {
-            items.append(URLQueryItem(name: "lat", value: String(center.latitude)))
-            items.append(URLQueryItem(name: "lng", value: String(center.longitude)))
-        }
-        if let radiusMeters { items.append(URLQueryItem(name: "radius_m", value: String(radiusMeters))) }
-        if let yearFrom { items.append(URLQueryItem(name: "year_from", value: String(yearFrom))) }
-        if let yearTo { items.append(URLQueryItem(name: "year_to", value: String(yearTo))) }
-        comps?.queryItems = items
-
-        guard let url = comps?.url else { return nil }
+        guard let url = URL(string: "\(base)/api/warm") else { return }
         var request = URLRequest(url: url)
         request.timeoutInterval = 8
-
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                print("[SearchService] venues non-2xx for \"\(trimmed)\"")
-                return nil
-            }
-            return try JSONDecoder().decode([VenueHit].self, from: data)
-        } catch {
-            print("[SearchService] venues request failed: \(error)")
-            return nil
-        }
+        _ = try? await URLSession.shared.data(for: request)
     }
 
-    /// Semantic search over the OTHER map layers (lore events, plaques, community
-    /// contributions). Returns hits the caller uses to light up + filter the
-    /// matching map layer. `nil` on backend failure (those layers just don't
-    /// surface — no fallback path, they're additive). `layer` optionally restricts
-    /// to one of "lore" | "plaque" | "contribution".
-    func searchLayers(
-        query: String,
-        center: CLLocationCoordinate2D? = nil,
-        radiusMeters: Double? = nil,
-        layer: String? = nil,
-        limit: Int = 30
-    ) async -> [LayerHit]? {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-
-        let base = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var comps = URLComponents(string: "\(base)/api/search/layers")
-        var items: [URLQueryItem] = [
-            URLQueryItem(name: "q", value: trimmed),
-            URLQueryItem(name: "limit", value: String(limit)),
-        ]
-        if let center {
-            items.append(URLQueryItem(name: "lat", value: String(center.latitude)))
-            items.append(URLQueryItem(name: "lng", value: String(center.longitude)))
-        }
-        if let radiusMeters { items.append(URLQueryItem(name: "radius_m", value: String(radiusMeters))) }
-        if let layer { items.append(URLQueryItem(name: "layer", value: layer)) }
-        comps?.queryItems = items
-
-        guard let url = comps?.url else { return nil }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 8
-
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                print("[SearchService] layers non-2xx for \"\(trimmed)\"")
-                return nil
-            }
-            return try JSONDecoder().decode([LayerHit].self, from: data)
-        } catch {
-            print("[SearchService] layers request failed: \(error)")
-            return nil
-        }
-    }
-
-    /// Hydrate full `Building` rows from Supabase by BIN, preserving rank order.
-    /// Each row is paired with its hit's cosine score so callers can gate weak
-    /// hits without a second lookup.
-    private func hydrate(hits: [SearchHit]) async -> [(building: Building, score: Double)] {
-        let bins = hits.map { $0.bin }
-        // Match both raw and .0-suffixed BINs in one round-trip (DB stores both).
-        let allBins = bins + bins.map { "\($0).0" }
+    /// Hydrate full `Building` rows from Supabase by BIN, preserving the order
+    /// of the input BINs (backend relevance rank). Matches both raw and
+    /// ".0"-suffixed BINs in one round-trip (DB stores both forms).
+    func hydrateBuildings(bins: [String]) async -> [String: Building] {
+        guard !bins.isEmpty else { return [:] }
+        let cleanBins = bins.map { $0.replacingOccurrences(of: ".0", with: "") }
+        let allBins = cleanBins + cleanBins.map { "\($0).0" }
 
         let fields = "bin, bbl, building_name, address, architect, year_built, style, " +
                      "storytelling, landmark, mat_prim, building_type, geocoded_lat, " +
@@ -292,17 +349,42 @@ final class SearchService {
             .in("bin", values: allBins)
             .execute()
             .value
-        else { return [] }
+        else { return [:] }
 
-        // Index by clean BIN, then reorder to match the backend's relevance rank.
         var byBin: [String: Building] = [:]
         for b in rows {
             let clean = b.bin.replacingOccurrences(of: ".0", with: "")
             if !clean.isEmpty { byBin[clean] = b }
         }
-        return hits.compactMap { hit in
-            guard let b = byBin[hit.bin] else { return nil }
-            return (b, hit.score ?? 0)
-        }
+        return byBin
+    }
+
+    // MARK: - Legacy fallback (ILIKE only)
+    //
+    // Used ONLY when `unifiedSearch` returns nil (backend down/unreachable).
+    // Deliberately minimal — no semantic ranking, no venues/layers fan-out.
+
+    /// Plain ILIKE name/address/architect/style match against the buildings
+    /// table. `nil` on transport failure, `[]` for a genuine zero-match.
+    func fallbackSearch(
+        query: String,
+        limit: Int = 30
+    ) async -> [Building]? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let p = "%\(trimmed)%"
+        let fields = "bin, bbl, building_name, address, architect, year_built, style, " +
+                     "storytelling, landmark, mat_prim, building_type, geocoded_lat, " +
+                     "geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, " +
+                     "colloquial_names"
+        let rows: [Building]? = try? await SupabaseService.shared.buildingsClient
+            .from("buildings_full_merge_scanning")
+            .select(fields)
+            .or("building_name.ilike.\(p),address.ilike.\(p),architect.ilike.\(p),style.ilike.\(p),colloquial_names_text.ilike.\(p)")
+            .not("geocoded_lat", operator: .is, value: AnyJSON.null)
+            .limit(limit)
+            .execute()
+            .value
+        return rows
     }
 }

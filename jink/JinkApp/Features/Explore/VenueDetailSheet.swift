@@ -83,7 +83,7 @@ struct VenueDetailSheet: View {
             contentMode: .fill,
             snapshotSize: CGSize(width: 1200, height: 760)
         ) {
-            VenueTilePlaceholder(venue: venue, glyphSize: 44)
+            VenueTilePlaceholder(category: venue.category, glyphSize: 44)
         }
     }
 
@@ -100,12 +100,6 @@ struct VenueDetailSheet: View {
                     .foregroundStyle(accentColor)
                     .lineLimit(1)
                 Spacer()
-                if let score = venue.score {
-                    Text("\(Int(score * 100))% MATCH")
-                        .font(.appMonospacedCaption(size: 11, weight: .semibold))
-                        .tracking(1)
-                        .foregroundStyle(.secondary)
-                }
             }
             .padding(.top, 4)
 

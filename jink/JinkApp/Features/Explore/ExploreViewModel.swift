@@ -10,29 +10,13 @@ private extension Double {
     }
 }
 
-/// One parsed facet of the query, shown as a removable chip. `kind` keys the
-/// removal back to the interpreter field; `label` is the display text.
-struct SearchFacet: Identifiable, Equatable {
-    enum Kind: String { case architect, style, material, year, place }
-    let kind: Kind
-    let label: String
-    /// The term to strip from the query when the user taps ✕.
-    let term: String
-    var id: String { "\(kind.rawValue):\(term)" }
-}
-
-/// Which search track surfaced a result — drives the provenance badge.
-enum ResultSource: String {
-    case name, architect, style, semantic, lore, venue
-    var badge: String { rawValue }
-}
-
 struct BuildingHint: Identifiable {
     let id: String  // bin
     let name: String
     let style: String?
     let lat: Double?
     let lng: Double?
+    let colloquialNames: [String]
 }
 
 /// Construction-era buckets for the map's year-built filter. Breakpoints
@@ -89,9 +73,13 @@ final class ExploreViewModel {
     /// How the query parsed, surfaced as removable chips above results so a long
     /// prose query reads as understood. nil = no structured facets detected.
     var searchFacets: [SearchFacet] = []
+    /// User-applied structured filters from the "add filter" sheet (era range,
+    /// style family, borough, material, lore status, landmark). Merged into
+    /// every `unifiedSearch` call alongside the server-parsed `searchFacets`.
+    /// Cleared on `clearSearchState()`.
+    var activeFilters = SearchService.Filters.empty
     /// Which track surfaced each result (clean-BIN keyed) — drives provenance
     /// badges. .name/.architect/.style = lexical, .semantic = meaning match.
-    var resultProvenance: [String: ResultSource] = [:]
     var userAestheticVector: [String: Double] = [:]
     var loadCenter: CLLocationCoordinate2D?
 
@@ -105,6 +93,20 @@ final class ExploreViewModel {
     // Client-side name index for instant suggestions
     private var hintIndex: [BuildingHint] = []
     private var hintIndexLoaded = false
+
+    // MARK: - Predictive search suggestions (recents + query completions)
+
+    /// Last 8 submitted search queries, most-recent-first, deduped.
+    private(set) var recentSearches: [String] = []
+    /// Popular past query strings from `search_interpretations` (MAIN project),
+    /// fetched once on first field focus. Prefix-filtered locally per keystroke.
+    private var queryCompletionPool: [String] = []
+    private var queryCompletionsLoaded = false
+    private static let recentSearchesKey = "explore.recentSearches"
+    private static let recentSearchesLimit = 8
+
+    /// Query completions matching the current suggestion query, prefix-first.
+    var suggestedCompletions: [String] = []
 
     // Lore layer
     var loreItems: [LoreItem] = []
@@ -130,6 +132,53 @@ final class ExploreViewModel {
     // render on the map regardless of whether `showLoreEvents` is on, and they
     // are NOT narrowed by `activeLoreCategories` — every ghost in view shows.
     var showGhosts = false
+
+    // Cross-layer picks for LENS mode. Fetched quietly (no layer toggle
+    // required) so Kit's constellation can include lore alongside buildings
+    // on first launch. Superseded by the full lore layer when the user turns
+    // it on. `lensOwnLoreEvents` are the user's own contributions — their
+    // marks on the map render in lens mode unconditionally.
+    var lensLorePicks: [LoreEvent] = []
+    var lensOwnLoreEvents: [LoreEvent] = []
+    private var lensLoreCenter: CLLocationCoordinate2D? = nil
+    private var lensLoreTask: Task<Void, Never>? = nil
+
+    /// Fetch lore near `coord` and promote a handful of standout entries to
+    /// lens picks (see `selectLensLorePicks`). Debounced by center drift
+    /// (mirrors the canon's 800m rule) so pans inside a neighborhood reuse
+    /// the current picks. `buildingPickCoords` keeps lore pills out of cells
+    /// already headlined by a building pick.
+    func loadLensLorePicks(
+        near coord: CLLocationCoordinate2D,
+        buildingPickCoords: [CLLocationCoordinate2D],
+        userId: String?
+    ) async {
+        if let last = lensLoreCenter {
+            let dx = (coord.latitude - last.latitude) * 111_000
+            let dy = (coord.longitude - last.longitude) * 85_000
+            if (dx * dx + dy * dy).squareRoot() < 800 { return }
+        }
+        lensLoreTask?.cancel()
+        let task = Task { @MainActor in
+            let events = await LoreService.shared.fetchLoreEvents(near: coord, radiusKm: 3.0)
+            guard !Task.isCancelled else { return }
+            lensLoreCenter = coord
+            lensLorePicks = selectLensLorePicks(
+                events: events,
+                buildingPickCoords: buildingPickCoords
+            )
+            if let uid = userId {
+                // UUID case differs between Swift (upper) and Postgres (lower).
+                lensOwnLoreEvents = events.filter {
+                    ($0.contributedBy ?? "").caseInsensitiveCompare(uid) == .orderedSame
+                }
+            } else {
+                lensOwnLoreEvents = []
+            }
+        }
+        lensLoreTask = task
+        _ = await task.value
+    }
 
     // Map building filter — construction era. All-on means no filtering.
     var activeEras: Set<Era> = Set(Era.allCases)
@@ -164,6 +213,20 @@ final class ExploreViewModel {
     // from the browse-layer `raEvents` (which only fills when the RA layer is on).
     // Cleared on clearSearchState so browse behaviour is untouched.
     var searchedRAEvents: [RAEvent] = []
+
+    // MARK: - Unified search (single `/api/search/unified` backend call)
+
+    /// The raw, ordered hit list from the unified backend — ONE interleaved
+    /// list (building/venue/lore/plaque/contribution) driving the results UI.
+    var unifiedHits: [UnifiedHit] = []
+    /// Deterministic one-line summary from the backend ("14 Art Deco buildings,
+    /// mostly Midtown, 1927–1937"). Shown under RESULTS instead of a JINK AI panel.
+    var searchHeader: String? = nil
+    /// How the backend parsed the query ("name" | "address" | "poi" | ...).
+    var searchIntent: String? = nil
+    /// Hydrated `Building` rows for unifiedHits where type == "building", keyed
+    /// by clean BIN. Non-building hits render from the UnifiedHit itself.
+    var buildingsByBin: [String: Building] = [:]
 
     // Cross-layer semantic search — a query also reaches lore events, plaques,
     // and community contributions (embedded server-side). These hold the matched
@@ -592,46 +655,123 @@ final class ExploreViewModel {
     // MARK: - Hint index (loaded once on first focus for instant suggestions)
 
     func loadHintIndex() async {
-        guard !hintIndexLoaded else { return }
-        hintIndexLoaded = true
-        struct HintRow: Decodable {
-            let bin: String?
-            let building_name: String?
-            let style_family: String?
-            let geocoded_lat: String?
-            let geocoded_lng: String?
+        if recentSearches.isEmpty { loadRecentSearches() }
+
+        // Kick off query-completion fetch alongside the hint index — both are
+        // "warm up on first focus" concerns.
+        async let completions: Void = loadQueryCompletions()
+
+        if !hintIndexLoaded {
+            hintIndexLoaded = true
+            struct HintRow: Decodable {
+                let bin: String?
+                let building_name: String?
+                let style_family: String?
+                let geocoded_lat: String?
+                let geocoded_lng: String?
+                let colloquial_names: [String]?
+                let landmark: String?
+            }
+            // Order famous buildings first so the row cap doesn't truncate them
+            // out: NYC-designated landmarks (`landmark` non-null) surface before
+            // the long tail of ungraded rows. There's no numeric fame/jink-score
+            // column on this table (that's an RPC-computed value in
+            // `kit_canon_near`), so `landmark` is the best durable proxy.
+            guard let rows: [HintRow] = try? await SupabaseService.shared.buildingsClient
+                .from("buildings_full_merge_scanning")
+                .select("bin, building_name, style_family, geocoded_lat, geocoded_lng, colloquial_names, landmark")
+                .not("geocoded_lat", operator: .is, value: AnyJSON.null)
+                .not("building_name", operator: .is, value: AnyJSON.null)
+                .neq("building_name", value: "0")
+                .neq("building_name", value: "")
+                .order("landmark", ascending: false, nullsFirst: false)
+                .limit(3000)
+                .execute()
+                .value else { return }
+            hintIndex = rows.compactMap { row in
+                guard let bin = row.bin, let name = row.building_name, !name.isEmpty else { return nil }
+                return BuildingHint(
+                    id: bin,
+                    name: name,
+                    style: row.style_family,
+                    lat: row.geocoded_lat.flatMap(Double.init),
+                    lng: row.geocoded_lng.flatMap(Double.init),
+                    colloquialNames: row.colloquial_names ?? []
+                )
+            }
+            print("[ExploreViewModel] hint index loaded: \(hintIndex.count) entries")
         }
-        guard let rows: [HintRow] = try? await SupabaseService.shared.buildingsClient
-            .from("buildings_full_merge_scanning")
-            .select("bin, building_name, style_family, geocoded_lat, geocoded_lng")
-            .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-            .not("building_name", operator: .is, value: AnyJSON.null)
-            .neq("building_name", value: "0")
-            .neq("building_name", value: "")
-            .limit(2000)
+
+        await completions
+    }
+
+    /// Fetch popular past query strings from `search_interpretations` (MAIN
+    /// project) once. Best-effort — a failure just leaves the completions lane
+    /// empty, never blocks the rest of search.
+    private func loadQueryCompletions() async {
+        guard !queryCompletionsLoaded else { return }
+        queryCompletionsLoaded = true
+        struct QueryRow: Decodable { let query: String }
+        guard let rows: [QueryRow] = try? await SupabaseService.shared.client
+            .from("search_interpretations")
+            .select("query")
+            .limit(300)
             .execute()
             .value else { return }
-        hintIndex = rows.compactMap { row in
-            guard let bin = row.bin, let name = row.building_name, !name.isEmpty else { return nil }
-            return BuildingHint(
-                id: bin,
-                name: name,
-                style: row.style_family,
-                lat: row.geocoded_lat.flatMap(Double.init),
-                lng: row.geocoded_lng.flatMap(Double.init)
-            )
+        var seen = Set<String>()
+        queryCompletionPool = rows.compactMap { row in
+            let q = row.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !q.isEmpty, seen.insert(q.lowercased()).inserted else { return nil }
+            return q
         }
-        print("[ExploreViewModel] hint index loaded: \(hintIndex.count) entries")
+    }
+
+    // MARK: - Recent searches (persisted in UserDefaults)
+
+    func loadRecentSearches() {
+        guard let data = UserDefaults.standard.data(forKey: Self.recentSearchesKey),
+              let saved = try? JSONDecoder().decode([String].self, from: data) else { return }
+        recentSearches = saved
+    }
+
+    /// Record a submitted query as most-recent, deduped, capped at 8.
+    func recordRecentSearch(_ query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        recentSearches.removeAll { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+        recentSearches.insert(trimmed, at: 0)
+        if recentSearches.count > Self.recentSearchesLimit {
+            recentSearches = Array(recentSearches.prefix(Self.recentSearchesLimit))
+        }
+        persistRecentSearches()
+    }
+
+    func clearRecentSearches() {
+        recentSearches = []
+        persistRecentSearches()
+    }
+
+    private func persistRecentSearches() {
+        guard let data = try? JSONEncoder().encode(recentSearches) else { return }
+        UserDefaults.standard.set(data, forKey: Self.recentSearchesKey)
     }
 
     // MARK: - Quick Search (instant client-side filter over hint index)
 
     func quickSearch(query: String) {
         currentSuggestionTask?.cancel()
-        guard query.count >= 2 else { searchSuggestions = []; return }
+        guard query.count >= 2 else {
+            searchSuggestions = []
+            suggestedCompletions = []
+            return
+        }
 
-        let q = query.lowercased()
+        let q = query.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+        suggestedCompletions = filterCompletions(matching: q)
+
         currentSuggestionTask = Task {
+            // 150ms debounce — avoid a network/scan hit on every single keystroke.
+            try? await Task.sleep(nanoseconds: 150_000_000)
             guard !Task.isCancelled else { return }
 
             // If the index isn't loaded yet, fall back to a single lightweight DB call
@@ -649,28 +789,54 @@ final class ExploreViewModel {
                 return
             }
 
-            // Client-side filter — no network, sub-frame latency
+            // Client-side filter — no network, sub-frame latency. Prefix matches
+            // (on name or any colloquial alias) rank above substring matches.
             var seen = Set<String>()
-            var matches: [Building] = []
+            var prefixMatches: [BuildingHint] = []
+            var substringMatches: [BuildingHint] = []
             for hint in hintIndex {
-                guard hint.name.localizedCaseInsensitiveContains(q) else { continue }
+                let name = hint.name.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+                let aliases = hint.colloquialNames.map { $0.lowercased().folding(options: .diacriticInsensitive, locale: nil) }
+                let isPrefix = name.hasPrefix(q) || aliases.contains { $0.hasPrefix(q) }
+                let isSubstring = !isPrefix && (name.contains(q) || aliases.contains { $0.contains(q) })
+                guard isPrefix || isSubstring else { continue }
                 let key = hint.id.replacingOccurrences(of: ".0", with: "")
                 guard seen.insert(key).inserted else { continue }
-                guard let lat = hint.lat, let lng = hint.lng else { continue }
-                matches.append(Building.placeholder(
+                guard hint.lat != nil, hint.lng != nil else { continue }
+                if isPrefix { prefixMatches.append(hint) } else { substringMatches.append(hint) }
+            }
+
+            let ordered = (prefixMatches + substringMatches).prefix(6)
+            let matches = ordered.map { hint -> Building in
+                Building.placeholder(
                     bin: hint.id, bbl: nil, name: hint.name, address: "",
-                    latitude: lat, longitude: lng,
+                    latitude: hint.lat, longitude: hint.lng,
                     primaryAesthetic: nil, secondaryAesthetic: nil,
                     storytelling: nil, style: hint.style, yearBuilt: nil,
                     architect: nil, materials: nil, use: nil,
                     landmark: nil, historicDistrict: nil, borough: nil,
                     heroImageUrl: nil, aestheticProfile: nil
-                ))
-                if matches.count == 6 { break }
+                )
             }
             guard !Task.isCancelled else { return }
             searchSuggestions = matches
         }
+    }
+
+    /// Prefix-first filter over the loaded query-completion pool. Case/diacritic
+    /// insensitive, capped generously (the view trims to its own row budget).
+    private func filterCompletions(matching q: String) -> [String] {
+        guard !queryCompletionPool.isEmpty else { return [] }
+        var prefix: [String] = []
+        var substring: [String] = []
+        for candidate in queryCompletionPool {
+            let folded = candidate.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+            if folded == q { continue }
+            if folded.hasPrefix(q) { prefix.append(candidate) }
+            else if folded.contains(q) { substring.append(candidate) }
+            if prefix.count + substring.count >= 8 { break }
+        }
+        return Array((prefix + substring).prefix(8))
     }
 
     // MARK: - Batch photo fetch for search result carousel
@@ -713,29 +879,6 @@ final class ExploreViewModel {
         return keys.map { v[$0] ?? 0.0 }
     }
 
-    /// Normalizes a street address for loose matching (lowercase, abbreviate, strip punctuation).
-    private func normalizeAddr(_ s: String) -> String {
-        s.lowercased()
-         .replacingOccurrences(of: "street", with: "st")
-         .replacingOccurrences(of: "avenue", with: "ave")
-         .replacingOccurrences(of: "boulevard", with: "blvd")
-         .components(separatedBy: .punctuationCharacters).joined()
-         .components(separatedBy: .whitespaces).filter { !$0.isEmpty }.joined(separator: " ")
-    }
-
-    private func fetchByArchitecturalQuery(_ archQuery: String, fields: String, table: String) async -> [Building] {
-        let terms = archQuery.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let orClauses = terms.flatMap { term -> [String] in
-            let p = "%\(term)%"
-            return ["architect.ilike.\(p)", "style.ilike.\(p)", "building_name.ilike.\(p)", "colloquial_names_text.ilike.\(p)"]
-        }.joined(separator: ",")
-        return (try? await SupabaseService.shared.buildingsClient
-            .from(table).select(fields)
-            .or(orClauses)
-            .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-            .limit(40).execute().value) ?? []
-    }
-
     func search(query: String, center: CLLocationCoordinate2D? = nil) async {
         guard !query.isEmpty else { return }
 
@@ -753,581 +896,133 @@ final class ExploreViewModel {
         matchedContributionIds = []
         layerSearchActive = false
         searchFacets = []
-        resultProvenance = [:]
+        searchHeader = nil
+        searchIntent = nil
 
         let searchCenter = center ?? loadCenter ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
         let cleanQuery = query.trimmingCharacters(in: .whitespaces)
-        let queryLower = cleanQuery.lowercased()
         lastQuery = cleanQuery
-        // Building matched by the address exact-lane (set below), so the final
-        // ranked merge can inject + pin it to the front — an address query must
-        // beat semantic rank. nil when the query isn't a street address.
-        var addrLeadBin: String? = nil
-        var addrLeadBuilding: Building? = nil
 
-        let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, colloquial_names"
-        let table = "buildings_full_merge_scanning"
-
-        // Fast path — plain-name lookups ("morgan library", "chrysler building",
-        // "grand central terminal") should snap, not wait on the semantic
-        // interpreter. Tries an indexed ILIKE against building_name first; if
-        // it returns ≥3 hits, render those immediately. The slower semantic
-        // tracks below still run and replace if they produce a better answer
-        // within their own time. Heuristic for "plain name": ≤5 tokens, no
-        // sentence punctuation, no obvious style/material keyword.
-        let looksLikePlainName: Bool = {
-            let tokens = cleanQuery.split(whereSeparator: { $0.isWhitespace })
-            guard tokens.count <= 5, !cleanQuery.contains("?"), !cleanQuery.contains(",") else { return false }
-            let semanticKeywords = ["near", "with", "in ", "art deco", "modern", "gothic", "best", "rooftop", "where"]
-            let l = cleanQuery.lowercased()
-            return !semanticKeywords.contains(where: { l.contains($0) })
-        }()
-        if looksLikePlainName {
-            let pName = "%\(cleanQuery)%"
-            // Include `architect` in the fast-path OR so a bare architect/firm
-            // name ("bjarke ingels", "renzo piano") snaps to that firm's
-            // buildings via the indexed ILIKE. Previously architect was omitted
-            // here, so an architect query fell through to the semantic track —
-            // whose embeddings don't carry firm names well and returned loosely-
-            // related junk (e.g. "bjarke ingels" → unrelated synagogues). The
-            // architect-bearing rows are sorted to the FRONT so they lead the
-            // result list ahead of any name/address coincidences.
-            let fast: [Building] = (try? await SupabaseService.shared.buildingsClient
-                .from(table).select(fields)
-                .or("building_name.ilike.\(pName),address.ilike.\(pName),architect.ilike.\(pName),colloquial_names_text.ilike.\(pName)")
-                .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-                .limit(40).execute().value) ?? []
-            if fast.count >= 3, currentToken == token {
-                let ql = cleanQuery.lowercased()
-                let ranked = fast.sorted { lhs, rhs in
-                    let la = (lhs.architect ?? "").lowercased().contains(ql)
-                    let ra = (rhs.architect ?? "").lowercased().contains(ql)
-                    if la != ra { return la }   // architect matches lead
-                    return false
-                }
-                let deduped = ranked.dedupedByLot()
-                buildings = deduped
-                searchResults = Array(deduped.prefix(20))
-                for b in deduped { BuildingCacheService.shared.prime(b) }
-                print("[ExploreViewModel] fast-path name search returned \(deduped.count) — slower tracks may refine")
-                // Don't return — fall through so the semantic interpreter can
-                // enrich (e.g. POI matching for "morgan library cafe").
-            }
+        // (a) Instant local first paint — provisional, from the hint-index prefix
+        // match already used by quickSearch. Renders immediately so the sheet
+        // never looks stalled while the network call is in flight.
+        isRefining = true
+        let provisional = provisionalMatches(for: cleanQuery)
+        if !provisional.isEmpty, currentToken == token {
+            searchResults = provisional
+            buildings = provisional
+            for b in provisional { BuildingCacheService.shared.prime(b) }
         }
 
-        // Address exact-lane. A street address ("480 broadway", "35 e 76 st") is
-        // NOT a building name, so the exact-name check downstream never fires and
-        // semantic rank leads — that's how "480 broadway" surfaced "Roosevelt
-        // Building at 841 Broadway" @ 64%. Detect a leading house number + street
-        // token, ILIKE the address column, and pin the row whose address STARTS
-        // with the query to the very front so the literal address always wins.
-        let addrLead: Building? = await {
-            let toks = cleanQuery.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-            guard toks.count >= 2, let first = toks.first,
-                  first.rangeOfCharacter(from: .decimalDigits) != nil,
-                  Int(first.prefix(while: { $0.isNumber })) != nil
-            else { return nil }
-            let pAddr = "%\(cleanQuery)%"
-            let rows: [Building] = (try? await SupabaseService.shared.buildingsClient
-                .from(table).select(fields)
-                .ilike("address", value: pAddr)
-                .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-                .limit(20).execute().value) ?? []
-            let ql = cleanQuery.lowercased()
-            // Prefer an address that begins with the typed house-number+street.
-            return rows.first(where: { ($0.address ?? "").lowercased().hasPrefix(ql) })
-                ?? rows.first(where: { ($0.address ?? "").lowercased().contains(ql) })
-        }()
-        if let addrLead, currentToken == token {
-            addrLeadBin = addrLead.bin.replacingOccurrences(of: ".0", with: "")
-            addrLeadBuilding = addrLead
-            var front = [addrLead]
-            front.append(contentsOf: searchResults.filter { $0.bin != addrLead.bin })
-            searchResults = Array(front.prefix(20))
-            BuildingCacheService.shared.prime(addrLead)
-            print("[ExploreViewModel] address exact-lane pinned '\(addrLead.address ?? addrLead.bin)' to front")
-        }
+        // (b) Call the unified backend. Cheap scanned-BINs set is already
+        // maintained in-memory by BuildingCacheService for the AR/dog-ear
+        // overlay — reuse it here instead of a fresh fetch.
+        let scannedBins = BuildingCacheService.shared.scannedBuildings
+            .map { $0.bin.replacingOccurrences(of: ".0", with: "") }
+        let vector = orderedVector(userAestheticVector)
+        let hasVector = vector.contains { $0 != 0 }
 
-        // 1. Grok interpretation + raw ilike + semantic search fire simultaneously
-        let p = "%\(cleanQuery)%"
-        async let interpretFetch = SearchQueryInterpreter.interpret(cleanQuery)
-        // Track S: semantic search (pgvector cosine over bge-small, server-side).
-        // Ranks by MEANING, not substring luck. nil = backend down → tracks below
-        // carry the search unchanged; [] = backend up, no hits → also harmless.
-        // Scored variant: each hit carries its cosine so we can gate weak guesses
-        // (below ~0.58 the embedding is loosely related — see semanticGate below).
-        async let trackSScored: [(building: Building, score: Double)]? = SearchService.shared.searchScored(
-            query: cleanQuery, center: searchCenter, limit: 40
+        let response = await SearchService.shared.unifiedSearch(
+            query: cleanQuery,
+            center: searchCenter,
+            radiusMeters: 4000,
+            filters: activeFilters,
+            userVector: hasVector ? vector : nil,
+            scannedBins: scannedBins.isEmpty ? nil : scannedBins,
+            limit: 40
         )
-        async let trackD: [Building] = (try? await SupabaseService.shared.buildingsClient
-            .from(table).select(fields)
-            .or("building_name.ilike.\(p),address.ilike.\(p),architect.ilike.\(p),style.ilike.\(p),mat_prim.ilike.\(p),colloquial_names_text.ilike.\(p)")
-            .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-            .limit(40).execute().value) ?? []
 
-        // For obvious venue queries ("bar", "cafe"…) the cheap keyword classifier
-        // already knows it's a POI search — so fire the semantic venue fetch NOW,
-        // in parallel with the (slower) Grok interpretation, instead of waiting on
-        // it. The year filter is refined once interpretation lands (below).
-        let isKeywordPOI = SearchQueryInterpreter.needsGrokLiveCard(cleanQuery)
-        async let earlyVenuesFetch: [VenueHit]? = isKeywordPOI
-            ? SearchService.shared.searchVenues(query: cleanQuery, center: searchCenter, radiusMeters: 1500, limit: 20)
-            : nil
-        // Cross-layer search — fire in parallel; reaches lore/plaques/contributions.
-        async let layerHitsFetch: [LayerHit]? = SearchService.shared.searchLayers(
-            query: cleanQuery, center: searchCenter, radiusMeters: 4000, limit: 30
-        )
-        // RA (Resident Advisor) — tonight's real events. Fetch (cached, cheap) for
-        // nightlife/event-flavoured queries so a "warehouse rave" or "techno
-        // tonight" surfaces actual programming, not just architecture. Filtered
-        // below by title/venue/artist against the query terms.
-        let wantsEvents = isKeywordPOI || Self.looksLikeEventQuery(cleanQuery)
-        async let raFetch: [RAEvent] = wantsEvents
-            ? RAService.shared.fetchEvents(near: searchCenter)
-            : []
-        // Await once, unconditionally — Swift requires every `async let` be
-        // consumed on all paths. The POI branch below reuses this value.
-        let earlyVenues = await earlyVenuesFetch
-        let layerHits = await layerHitsFetch
-        let raAll = await raFetch
-        // Match RA events on the query terms (drop the generic POI words that
-        // match everything). An empty term list (bare "bar"/"club") yields no RA
-        // matches — we don't dump the whole feed on a generic venue search.
-        let raTerms = Self.eventMatchTerms(cleanQuery)
-        searchedRAEvents = raTerms.isEmpty ? [] : raAll.filter { ev in
-            let hay = ([ev.title, ev.venue.name] + ev.artists.map { $0.name })
-                .joined(separator: " ").lowercased()
-            return raTerms.contains { hay.contains($0) }
-        }
-        if !searchedRAEvents.isEmpty {
-            print("[ExploreViewModel] RA search matched \(searchedRAEvents.count)/\(raAll.count) events for terms \(raTerms)")
-        }
-
-        // Decouple Grok from the critical path. Tracks S (semantic) and D
-        // (ILIKE) need no interpretation, so await them FIRST and paint results
-        // immediately — the user sees buildings without waiting on the Grok
-        // interpreter (which 403s when xAI credits run out, and is slow on
-        // mobile). The interpreter-dependent merge (Track A/B + structured
-        // filters, below) then refines and replaces, token-guarded. A dead or
-        // slow Grok now degrades gracefully instead of blanking/stalling search.
-        let sScored = (await trackSScored ?? [])
-        let sEarly = sScored.map { $0.building }
-        let dEarly = await trackD
-        // Cosine-score map (clean-BIN keyed) for the gate below.
-        func cleanBinKey(_ s: String) -> String { s.replacingOccurrences(of: ".0", with: "") }
-        var semanticScore: [String: Double] = [:]
-        for hit in sScored { semanticScore[cleanBinKey(hit.building.bin)] = hit.score }
-        // Below this cosine, a semantic hit is "loosely related" noise — the
-        // audit showed "chrysler" returning RCA Building at ~0.69 and architect
-        // queries bottoming at ~0.49. A sub-threshold semantic-ONLY hit must not
-        // lead over an exact name/ILIKE match (gate applied in the merge below).
-        let semanticGate = 0.58
-        if currentToken == token, searchResults.isEmpty || !sEarly.isEmpty || !dEarly.isEmpty {
-            // Early paint prefers ILIKE/name matches, then strong semantic hits;
-            // weak semantic-only hits are held back so the instant first paint
-            // isn't led by noise. (The full merge below re-applies the gate.)
-            let dKeys = Set(dEarly.map { cleanBinKey($0.bin) })
-            let strongS = sEarly.filter { (semanticScore[cleanBinKey($0.bin)] ?? 0) >= semanticGate || dKeys.contains(cleanBinKey($0.bin)) }
-            var earlySeen = Set<String>()
-            var early: [Building] = []
-            for building in dEarly.dedupedByLot() + strongS.dedupedByLot() {
-                if earlySeen.insert(building.dedupeKey).inserted { early.append(building) }
-            }
-            if !early.isEmpty {
-                searchResults = Array(early.prefix(20))
-                for bld in early { BuildingCacheService.shared.prime(bld) }
-                print("[ExploreViewModel] early paint (D+strongS, pre-interpreter): \(early.count) [gate \(semanticGate)]")
-                // Results are now on screen; the interpreter-dependent merge
-                // below sharpens them — show the shimmer until it lands.
-                isRefining = true
-            }
-        }
-
-        let interpretation = await interpretFetch
-        let aestheticVec = interpretation.aestheticVector
-
-        // Reset the live card; it's populated AFTER results are known so the
-        // writeup describes the cards actually shown (grounded, not a fresh
-        // web search that names unrelated places).
-        grokLiveText = ""
-        grokLiveStreaming = false
-
-        // Track A: architectural/style ilike on Grok-expanded terms
-        async let trackA: [Building] = {
-            guard let archQuery = interpretation.architecturalQuery, !archQuery.isEmpty else { return [] }
-            return await self.fetchByArchitecturalQuery(archQuery, fields: fields, table: table)
-        }()
-
-        // Track B: style_family exact match — fast indexed column
-        async let trackB: [Building] = {
-            guard let sf = interpretation.styleFamily else { return [] }
-            return (try? await SupabaseService.shared.buildingsClient
-                .from(table).select(fields)
-                .eq("style_family", value: sf)
-                .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-                .limit(60).execute().value) ?? []
-        }()
-
-        // Await all tracks and merge — arch results rank first.
-        // trackS/trackD were already consumed above (early paint); reuse them.
-        let (a, b) = await (trackA, trackB)
-        let d = dEarly
-            print("[ExploreViewModel] tracks: A=\(a.count) B=\(b.count) D=\(d.count)")
-            // Dedup within each track first so the A-track winner locks its lot slot before B/D add siblings.
-            // Semantic hits lead — they're ranked by meaning, so they're the
-            // strongest signal when the backend is up. ILIKE tracks (A/B/D)
-            // follow as refinement + fallback. sDedup is [] if backend down.
-            let sDedup = sEarly.dedupedByLot()
-            let aDedup = a.dedupedByLot()
-            let bDedup = b.dedupedByLot()
-            let dDedup = d.dedupedByLot()
-            print("[ExploreViewModel] semantic track S=\(sDedup.count)")
-            // Score-gate + ILIKE lead. Lexical tracks (D/A/B) match on real
-            // tokens (name, architect, style) so they lead. Semantic hits then
-            // fill in — but a semantic-ONLY hit below the cosine gate is dropped,
-            // because below ~0.58 it's loosely-related noise that would otherwise
-            // outrank the genuinely-correct name match (the "chrysler → RCA
-            // Building" failure). Semantic hits a lexical track ALSO found, or
-            // above the gate, are kept. Track ordering still favours semantic
-            // among the kept hits (meaning-ranked), so strong concept queries
-            // ("art deco lobbies") are unaffected.
-            let lexicalKeys = Set((dDedup + aDedup + bDedup).map { cleanBinKey($0.bin) })
-            let sKept = sDedup.filter { b in
-                let k = cleanBinKey(b.bin)
-                return lexicalKeys.contains(k) || (semanticScore[k] ?? 0) >= semanticGate
-            }
-            let sDropped = sDedup.count - sKept.count
-            if sDropped > 0 { print("[ExploreViewModel] gate dropped \(sDropped) weak semantic-only hits (<\(semanticGate))") }
-            // Lead order depends on semantic CONFIDENCE. When the top semantic
-            // hit clears the gate, this is a concept query ("art deco lobbies")
-            // and semantic — meaning-ranked — should lead, preserving the
-            // backend's strength. When the top semantic hit is below the gate,
-            // it's a proper-noun/architect query the embeddings handle poorly,
-            // so the lexical tracks (exact name/architect) lead instead.
-            let topSemantic = sDedup.first.map { semanticScore[cleanBinKey($0.bin)] ?? 0 } ?? 0
-            let ordered: [Building] = topSemantic >= semanticGate
-                ? sKept + dDedup + aDedup + bDedup
-                : dDedup + aDedup + bDedup + sKept
-            var results: [Building] = []
-            var seenKeys = Set<String>()
-            for building in ordered {
-                if seenKeys.insert(building.dedupeKey).inserted { results.append(building) }
-            }
-            // Architect-name guard: when the raw query matches an architect/firm
-            // name, hoist those exact-architect rows to the FRONT regardless of
-            // which track produced them. The semantic track leads by default, but
-            // its embeddings don't carry firm names well — so for a bare
-            // architect query ("bjarke ingels") the genuinely-correct ILIKE rows
-            // would otherwise sit behind loosely-related semantic junk. Stable
-            // partition preserves each group's existing relevance order.
-            let archMatchCount = results.filter { ($0.architect ?? "").lowercased().contains(queryLower) }.count
-            if archMatchCount > 0 {
-                let archHits = results.filter { ($0.architect ?? "").lowercased().contains(queryLower) }
-                let rest = results.filter { !(($0.architect ?? "").lowercased().contains(queryLower)) }
-                results = archHits + rest
-                print("[ExploreViewModel] architect-name guard hoisted \(archHits.count) firm matches to front")
-            }
-            print("[ExploreViewModel] merged \(results.count) unique buildings")
-
-            // 3. Apply structured filters (material, year, building type, style)
-            let materials = interpretation.materialKeywords.map { $0.lowercased() }
-            let buildingTypes = interpretation.buildingTypeKeywords.map { $0.lowercased() }
-            // Parse comma-separated architecturalQuery into style terms for soft post-filter
-            let styleTerms: [String] = interpretation.architecturalQuery
-                .map { $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() } } ?? []
-
-            if !materials.isEmpty || interpretation.yearFrom != nil || interpretation.yearTo != nil || !buildingTypes.isEmpty {
-                results = results.filter { bld in
-                    // Material filter
-                    if !materials.isEmpty {
-                        let mat = (bld.materials ?? "").lowercased()
-                        if !materials.contains(where: { mat.contains($0) }) { return false }
-                    }
-                    // Year filter
-                    if let from = interpretation.yearFrom, let yearStr = bld.yearBuilt, let year = Int(yearStr.replacingOccurrences(of: ".0", with: "")) {
-                        if year < from { return false }
-                    }
-                    if let to = interpretation.yearTo, let yearStr = bld.yearBuilt, let year = Int(yearStr.replacingOccurrences(of: ".0", with: "")) {
-                        if year > to { return false }
-                    }
-                    // Building type filter
-                    if !buildingTypes.isEmpty {
-                        let bType = (bld.use ?? "").lowercased()
-                        if !buildingTypes.contains(where: { bType.contains($0) || $0.contains(bType) }) { return false }
-                    }
-                    return true
-                }
-                print("[ExploreViewModel] After structured filters: \(results.count) buildings (mat=\(materials) year=\(interpretation.yearFrom?.description ?? "-")–\(interpretation.yearTo?.description ?? "-") type=\(buildingTypes))")
-            }
-
-            // Soft style filter — if style terms present and we have >10 results, prefer matches
-            // Guard: don't apply if it would eliminate architectural ilike results (track A)
-            if !styleTerms.isEmpty && results.count > 10 {
-                let styleMatches = results.filter { b in
-                    let bStyle = (b.style ?? "").lowercased()
-                    let bArch = (b.architect ?? "").lowercased()
-                    return styleTerms.contains(where: { bStyle.contains($0) || bArch.contains($0) })
-                }
-                if styleMatches.count >= a.count && !styleMatches.isEmpty { results = styleMatches }
-            }
-
-            // 3b. No-results citywide fallback — ilike without geo restriction
-            if results.isEmpty {
-                print("[ExploreViewModel] All tracks returned 0 — citywide ilike fallback")
-                let p = "%\(cleanQuery)%"
-                async let cwArch: [Building] = {
-                    guard let archQuery = interpretation.architecturalQuery, !archQuery.isEmpty else { return [] }
-                    return await self.fetchByArchitecturalQuery(archQuery, fields: fields, table: table)
-                }()
-                async let cwIlike: [Building] = (try? await SupabaseService.shared.buildingsClient
-                    .from(table).select(fields)
-                    .or("building_name.ilike.\(p),architect.ilike.\(p),style.ilike.\(p),colloquial_names_text.ilike.\(p)")
-                    .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-                    .limit(40).execute().value) ?? []
-                let (cwa, cwi) = await (cwArch, cwIlike)
-                results = (cwa + cwi).dedupedByLot()
-                print("[ExploreViewModel] Citywide ilike fallback: \(results.count) buildings")
-            }
-
-            // 3c. Colloquial-name Grok fallback. Fires when every ilike track
-            // has come up empty — likely a famous building the user knows
-            // by nickname (NYT Tower, Jenga, Lipstick, Vessel) that isn't
-            // covered by the curated colloquial_names column yet. Ask Grok
-            // to translate the nickname into canonical architect + address
-            // + name, then re-run the ilike against those terms. Best-
-            // effort: if Grok returns nothing usable, results stay empty
-            // and the regular zero-state UI shows.
-            if results.isEmpty, let expansion = await expandColloquialName(query: cleanQuery) {
-                print("[ExploreViewModel] Grok colloquial expansion → name=\(expansion.canonicalName ?? "-") arch=\(expansion.architect ?? "-") addr=\(expansion.address ?? "-")")
-                // Match ONLY on name/address — never architect alone. Architect
-                // match is far too weak (a firm has dozens of buildings) and was
-                // the path that let "David Chipperfield Architects" pull an
-                // unrelated 57th-St building when Grok mis-expanded the address.
-                var orParts: [String] = []
-                if let n = expansion.canonicalName, !n.isEmpty {
-                    let p = "%\(n)%"
-                    orParts.append("building_name.ilike.\(p)")
-                    orParts.append("colloquial_names_text.ilike.\(p)")
-                }
-                if let a = expansion.address, !a.isEmpty {
-                    let p = "%\(a)%"
-                    orParts.append("address.ilike.\(p)")
-                }
-                if !orParts.isEmpty {
-                    let expanded: [Building] = (try? await SupabaseService.shared.buildingsClient
-                        .from(table).select(fields)
-                        .or(orParts.joined(separator: ","))
-                        .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-                        .limit(20).execute().value) ?? []
-                    // Distance-gate to the searched area. Grok's expansion is a
-                    // guess; if it resolves to a building far from where the user
-                    // is looking, it's almost certainly the wrong building. 2km
-                    // covers a generous neighbourhood without crossing the city.
-                    let mapCenter = CLLocation(latitude: searchCenter.latitude, longitude: searchCenter.longitude)
-                    let gated = expanded.filter { b in
-                        guard let lat = b.latitude, let lng = b.longitude else { return false }
-                        return mapCenter.distance(from: CLLocation(latitude: lat, longitude: lng)) <= 2000
-                    }
-                    results = gated.dedupedByLot()
-                    print("[ExploreViewModel] Grok fallback: \(expanded.count) raw → \(results.count) after distance-gate (≤2km of search center)")
-                }
-            }
-
-            // 4. POI filter — one area-wide MapKit search, match each POI to its nearest building.
-            // Building geocoords are centroids; POI coords are entrances — typical offset 50–200m in NYC.
-            if let poiCategory = interpretation.poiCategory {
-                // Semantic venue search leads — real FSQ venues ranked by vibe,
-                // each carrying its host building's era. yearFrom/yearTo come from
-                // the query interpretation ("midcentury"/"pre-war") → the moat: a
-                // venue HARD-filtered to a building of that era.
-                //
-                // If the interpretation produced an era filter, re-fetch with it
-                // (the early parallel fetch ran before interpretation, unfiltered);
-                // otherwise reuse the early result so we don't pay a second round-trip.
-                let needsEraFilter = interpretation.yearFrom != nil || interpretation.yearTo != nil
-                let vh: [VenueHit]? = needsEraFilter
-                    ? await SearchService.shared.searchVenues(
-                        query: cleanQuery, center: searchCenter, radiusMeters: 1500,
-                        yearFrom: interpretation.yearFrom, yearTo: interpretation.yearTo, limit: 20)
-                    : earlyVenues
-                if let vh, currentToken == token {
-                    venueHits = vh
-                    print("[ExploreViewModel] semantic venues: \(vh.count) (era \(interpretation.yearFrom?.description ?? "-")–\(interpretation.yearTo?.description ?? "-"))")
-                }
-
-                let poiNLQuery: String = {
-                    switch poiCategory {
-                    case .nightlife:    return "bar"
-                    case .cafe:         return "cafe"
-                    case .restaurant:   return "restaurant"
-                    case .museum:       return "museum"
-                    case .library:      return "library"
-                    case .hotel:        return "hotel"
-                    case .movieTheater: return "theater"
-                    default:            return interpretation.poiQuery ?? "place"
-                    }
-                }()
-
-                let req = MKLocalSearch.Request()
-                req.naturalLanguageQuery = poiNLQuery
-                req.pointOfInterestFilter = MKPointOfInterestFilter(including: [poiCategory])
-                req.region = MKCoordinateRegion(center: searchCenter, latitudinalMeters: 1500, longitudinalMeters: 1500)
-                req.resultTypes = .pointOfInterest
-
-                let poiItems = (try? await MKLocalSearch(request: req).start().mapItems) ?? []
-                print("[ExploreViewModel] POI area search '\(poiNLQuery)' returned \(poiItems.count) venues")
-
-                // Always store all POI items for fallback carousel
-                poiOnlyItems = Array(poiItems.prefix(10))
-
-                // Pre-filter to buildings within 1.5km — style DB may have returned citywide matches
-                let localResults = results.filter { b in
-                    guard let lat = b.latitude, let lng = b.longitude else { return false }
-                    return CLLocation(latitude: lat, longitude: lng)
-                        .distance(from: CLLocation(latitude: searchCenter.latitude, longitude: searchCenter.longitude)) <= 1500
-                }
-
-                // Match each building to its nearest POI within 200m (entrance offset tolerance)
-                var matched: [(Building, String?)] = []
-                for building in localResults {
-                    guard let lat = building.latitude, let lng = building.longitude else { continue }
-                    let bLoc = CLLocation(latitude: lat, longitude: lng)
-                    if let nearest = poiItems.min(by: {
-                        bLoc.distance(from: CLLocation(latitude: $0.placemark.coordinate.latitude, longitude: $0.placemark.coordinate.longitude)) <
-                        bLoc.distance(from: CLLocation(latitude: $1.placemark.coordinate.latitude, longitude: $1.placemark.coordinate.longitude))
-                    }) {
-                        let dist = bLoc.distance(from: CLLocation(latitude: nearest.placemark.coordinate.latitude, longitude: nearest.placemark.coordinate.longitude))
-                        if dist <= 200 {
-                            print("[ExploreViewModel] ✓ '\(building.name ?? building.bin)' ↔ '\(nearest.name ?? "?")' at \(String(format: "%.0f", dist))m")
-                            matched.append((building, nearest.name))
-                        }
-                    }
-                }
-
-                print("[ExploreViewModel] POI filter: \(matched.count)/\(localResults.count) local buildings matched '\(poiNLQuery)'")
-                if !matched.isEmpty {
-                    // Tag matched buildings; keep full results on map for context
-                    let matchedBins = Set(matched.map { $0.0.bin })
-                    results = results.map { bld in
-                        guard matchedBins.contains(bld.bin),
-                              let venue = matched.first(where: { $0.0.bin == bld.bin })?.1 else { return bld }
-                        var tagged = bld; tagged.poiName = venue; return tagged
-                    }
-                }
-            }
-
-            // 4. Ranking
-            let mapCenter = CLLocation(latitude: searchCenter.latitude, longitude: searchCenter.longitude)
-            let vectorToMatch = aestheticVec.isEmpty ? userAestheticVector : aestheticVec
-            let hasPOI = interpretation.poiQuery != nil
-
-            // Semantic relevance rank (lower = more relevant). When the backend
-            // ranked a building, that order beats local aesthetic/distance
-            // heuristics — but POI-distance and exact-name intent still win first.
-            var semanticRank: [String: Int] = [:]
-            for (i, bld) in sDedup.enumerated() {
-                let clean = bld.bin.replacingOccurrences(of: ".0", with: "")
-                if !clean.isEmpty, semanticRank[clean] == nil { semanticRank[clean] = i }
-            }
-            func sRank(_ b: Building) -> Int {
-                semanticRank[b.bin.replacingOccurrences(of: ".0", with: "")] ?? Int.max
-            }
-
-            // The address exact-lane winner outranks everything — a typed street
-            // address must lead over any semantic guess. Inject it if the other
-            // tracks didn't already surface it, so the sort has something to pin.
-            let addrKey = addrLeadBin
-            if let addrKey, let addrLeadBuilding,
-               !results.contains(where: { $0.bin.replacingOccurrences(of: ".0", with: "") == addrKey }) {
-                results.insert(addrLeadBuilding, at: 0)
-            }
-            results.sort { b1, b2 in
-                if let addrKey {
-                    let a1 = b1.bin.replacingOccurrences(of: ".0", with: "") == addrKey ? 1 : 0
-                    let a2 = b2.bin.replacingOccurrences(of: ".0", with: "") == addrKey ? 1 : 0
-                    if a1 != a2 { return a1 > a2 }
-                }
-                if hasPOI {
-                    let d1 = b1.latitude.map { mapCenter.distance(from: CLLocation(latitude: $0, longitude: b1.longitude ?? 0)) } ?? Double.infinity
-                    let d2 = b2.latitude.map { mapCenter.distance(from: CLLocation(latitude: $0, longitude: b2.longitude ?? 0)) } ?? Double.infinity
-                    if abs(d1 - d2) > 15 { return d1 < d2 }
-                }
-                let n1 = b1.name?.lowercased() ?? ""
-                let n2 = b2.name?.lowercased() ?? ""
-                let exact1 = n1 == queryLower ? 1 : 0
-                let exact2 = n2 == queryLower ? 1 : 0
-                if exact1 != exact2 { return exact1 > exact2 }
-                // Semantic rank leads local heuristics when present.
-                let s1 = sRank(b1), s2 = sRank(b2)
-                if s1 != s2 { return s1 < s2 }
-                let match1 = calculateScore(for: b1, against: vectorToMatch)
-                let match2 = calculateScore(for: b2, against: vectorToMatch)
-                if abs(match1 - match2) > 0.05 { return match1 > match2 }
-                let d1 = b1.latitude.map { mapCenter.distance(from: CLLocation(latitude: $0, longitude: b1.longitude ?? 0)) } ?? Double.infinity
-                let d2 = b2.latitude.map { mapCenter.distance(from: CLLocation(latitude: $0, longitude: b2.longitude ?? 0)) } ?? Double.infinity
-                return d1 < d2
-            }
-
-        // Discard results if a newer search has already started
         guard currentToken == token else { return }
 
-        buildings = results
-        for b in results { BuildingCacheService.shared.prime(b) }
-        if interpretation.poiCategory != nil {
-            // Carousel shows only POI-matched buildings (those with poiName set), or empty → poiOnlyItems shown
-            searchResults = results.filter { $0.poiName != nil }
+        if let response {
+            // (c) Unified hits landed — replace provisional with the real thing.
+            unifiedHits = response.hits
+            searchHeader = response.header
+            searchIntent = response.intent
+            searchFacets = response.facets
+
+            let buildingBins = response.hits.compactMap { $0.type == "building" ? $0.cleanBin : nil }
+            let hydrated = await SearchService.shared.hydrateBuildings(bins: buildingBins)
+            guard currentToken == token else { return }
+            buildingsByBin = hydrated
+
+            // Ordered building hits, for any legacy consumer (map pins etc.)
+            // that still reads `searchResults`.
+            let orderedBuildings = response.hits.compactMap { hit -> Building? in
+                guard hit.type == "building", let bin = hit.cleanBin else { return nil }
+                return hydrated[bin]
+            }
+            searchResults = orderedBuildings
+            buildings = orderedBuildings
+            for b in orderedBuildings { BuildingCacheService.shared.prime(b) }
+
+            // Venue hits, for VenueDetailSheet / venue rows.
+            venueHits = response.hits.filter { $0.type == "venue" }.map(VenueHit.init)
+
+            // Lore/plaque/contribution hits light up + narrow the matching map
+            // layers (same mechanism as before, driven by the unified response
+            // instead of a separate /api/search/layers call).
+            var lore = Set<String>(), plaque = Set<String>(), contrib = Set<String>()
+            for hit in response.hits {
+                switch hit.type {
+                case "lore":         lore.insert(hit.id)
+                case "plaque":       plaque.insert(hit.id)
+                case "contribution": contrib.insert(hit.id)
+                default: break
+                }
+            }
+            await ensureLayerRowsLoaded(lore: lore, plaque: plaque, center: searchCenter, token: token)
+            guard currentToken == token else { return }
+            matchedLoreIds = lore
+            matchedPlaqueIds = plaque
+            matchedContributionIds = contrib
+            layerSearchActive = !(lore.isEmpty && plaque.isEmpty && contrib.isEmpty)
+
+            // RA events only surface for event-flavoured queries — POI queries
+            // (e.g. "art deco bar") should lead with venue/building hits, not
+            // Resident Advisor listings burying the real results.
+            if response.intent == "event" {
+                let raAll = await RAService.shared.fetchEvents(near: searchCenter)
+                let raTerms = Self.eventMatchTerms(cleanQuery)
+                searchedRAEvents = raTerms.isEmpty ? [] : raAll.filter { ev in
+                    let hay = ([ev.title, ev.venue.name] + ev.artists.map { $0.name })
+                        .joined(separator: " ").lowercased()
+                    return raTerms.contains { hay.contains($0) }
+                }
+            } else {
+                searchedRAEvents = []
+            }
+
+            isRefining = false
         } else {
-            searchResults = Array(results.prefix(20))
+            // (d) Backend down — fall back to the plain ILIKE path.
+            print("[ExploreViewModel] unifiedSearch failed — falling back to ILIKE")
+            unifiedHits = []
+            searchHeader = nil
+            searchIntent = nil
+            let fallback = await SearchService.shared.fallbackSearch(query: cleanQuery) ?? []
+            guard currentToken == token else { return }
+            let deduped = fallback.dedupedByLot()
+            searchResults = deduped
+            buildings = deduped
+            for b in deduped { BuildingCacheService.shared.prime(b) }
+            buildingsByBin = Dictionary(
+                uniqueKeysWithValues: deduped.compactMap { b -> (String, Building)? in
+                    let k = b.bin.replacingOccurrences(of: ".0", with: "")
+                    return k.isEmpty ? nil : (k, b)
+                }
+            )
+            isRefining = false
         }
+
         loreSearchResults = searchLore(query: cleanQuery)
 
-        // The refined merge is done — drop the shimmer.
-        isRefining = false
-
-        // Query chips: surface how the prose parsed so it reads as understood.
-        searchFacets = Self.facets(from: interpretation, rawQuery: cleanQuery)
-
-        // Provenance: tag each shown result with the track that surfaced it.
-        // Lexical keys win the label (a name/architect match is more meaningful
-        // to show than "semantic"); everything else shown is semantic.
-        let nameArchKeys = Set((d + a).map { cleanBinKey($0.bin) })
-        let styleKeys = Set(b.map { cleanBinKey($0.bin) })
-        var prov: [String: ResultSource] = [:]
-        for bld in searchResults {
-            let k = cleanBinKey(bld.bin)
-            if (bld.architect ?? "").lowercased().contains(queryLower) {
-                prov[k] = .architect
-            } else if nameArchKeys.contains(k) {
-                prov[k] = .name
-            } else if styleKeys.contains(k) {
-                prov[k] = .style
-            } else {
-                prov[k] = .semantic
-            }
-        }
-        resultProvenance = prov
-
-        // Cross-layer matches — light up + filter lore/plaque/contribution layers
-        // to just these pins. The matched rows may not be in the currently-loaded
-        // area sets, so fetch the area's lore/plaques if any layer matched.
-        await applyLayerHits(layerHits, center: searchCenter, token: token)
-
-        // Grounded JINK AI writeup — fires AFTER results are known so it
-        // describes the EXACT places shown in the carousel, not a fresh web
-        // search that names unrelated venues. Only for venue/POI queries.
-        // Fire the grounded writeup for POI queries (as before) OR when the
-        // structured result set is thin (<2) — a near-empty answer ("neil denari
-        // buildings" → 1 row) reads as a dead end, so lead with an honest Grok
-        // sentence + whatever card we did find instead of a blank list. Grounded
-        // on searchResults so it never invents buildings beyond the DB; degrades
-        // to the plain zero-state if Grok is down.
-        let thinResults = searchResults.count < 2
-        if isKeywordPOI || interpretation.poiCategory != nil || thinResults || !searchedRAEvents.isEmpty {
-            // Pass up to 3 matched lore titles so the writeup can tie a venue to
-            // the lore on the same block.
+        // Grounded JINK AI writeup — fires ONLY on the dead-end case (< 2 hits)
+        // so it reads as an honest answer to a near-empty result set instead of
+        // appearing alongside a full unified results list.
+        let thinResults = (unifiedHits.isEmpty ? searchResults.count : unifiedHits.count) < 2
+        if thinResults {
             let loreContext = searchedLoreEvents.prefix(3).map { $0.title }
-            // Pass matched RA events ("<event> at <venue>") so the writeup can
-            // ground on tonight's real programming instead of inventing venues.
             let eventContext = searchedRAEvents.prefix(3).map { "\($0.title) at \($0.venue.name)" }
             startGroundedLiveCard(
                 query: cleanQuery,
@@ -1338,8 +1033,78 @@ final class ExploreViewModel {
                 events: Array(eventContext),
                 token: token
             )
+        } else {
+            grokLiveText = ""
+            grokLiveStreaming = false
         }
     }
+
+    /// Instant, provisional first paint from the client-side hint index (same
+    /// prefix/substring matching `quickSearch` uses), so the sheet shows
+    /// something the instant the user submits — before the network round-trip
+    /// to the unified backend lands.
+    private func provisionalMatches(for query: String) -> [Building] {
+        guard !hintIndex.isEmpty else { return [] }
+        let q = query.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+        var seen = Set<String>()
+        var prefixMatches: [BuildingHint] = []
+        var substringMatches: [BuildingHint] = []
+        for hint in hintIndex {
+            let name = hint.name.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+            let aliases = hint.colloquialNames.map { $0.lowercased().folding(options: .diacriticInsensitive, locale: nil) }
+            let isPrefix = name.hasPrefix(q) || aliases.contains { $0.hasPrefix(q) }
+            let isSubstring = !isPrefix && (name.contains(q) || aliases.contains { $0.contains(q) })
+            guard isPrefix || isSubstring else { continue }
+            let key = hint.id.replacingOccurrences(of: ".0", with: "")
+            guard seen.insert(key).inserted else { continue }
+            guard hint.lat != nil, hint.lng != nil else { continue }
+            if isPrefix { prefixMatches.append(hint) } else { substringMatches.append(hint) }
+        }
+        let ordered = (prefixMatches + substringMatches).prefix(20)
+        return ordered.map { hint in
+            Building.placeholder(
+                bin: hint.id, bbl: nil, name: hint.name, address: "",
+                latitude: hint.lat, longitude: hint.lng,
+                primaryAesthetic: nil, secondaryAesthetic: nil,
+                storytelling: nil, style: hint.style, yearBuilt: nil,
+                architect: nil, materials: nil, use: nil,
+                landmark: nil, historicDistrict: nil, borough: nil,
+                heroImageUrl: nil, aestheticProfile: nil
+            )
+        }
+    }
+
+    /// Ensure the underlying lore/plaque rows for matched unified-search ids are
+    /// loaded into the area's arrays so the map's filtered computeds can resolve
+    /// them (fetch* are grid-cached, so this is usually free).
+    private func ensureLayerRowsLoaded(lore: Set<String>, plaque: Set<String>, center: CLLocationCoordinate2D, token: UUID) async {
+        if !lore.isEmpty, !lore.isSubset(of: Set(loreEvents.map { $0.id } + ghostLoreEvents.map { $0.id })) {
+            let fetched = await LoreService.shared.fetchLoreEvents(near: center, radiusKm: 8.0)
+            if currentToken == token {
+                loreEvents = mergeAndPrune(
+                    existing: loreEvents, fetched: fetched.filter { !$0.status.isGhost },
+                    id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
+                    center: center, cap: Self.loreEventAccumulationCap
+                )
+                ghostLoreEvents = mergeAndPrune(
+                    existing: ghostLoreEvents, fetched: fetched.filter { $0.status.isGhost },
+                    id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
+                    center: center, cap: Self.ghostEventAccumulationCap
+                )
+            }
+        }
+        if !plaque.isEmpty, !plaque.isSubset(of: Set(plaques.map { $0.id })) {
+            let fetched = await LoreService.shared.fetchPlaques(near: center, radiusKm: 5.0)
+            if currentToken == token {
+                plaques = mergeAndPrune(
+                    existing: plaques, fetched: fetched,
+                    id: \.id, coord: { $0.coordinate },
+                    center: center, cap: Self.plaqueAccumulationCap
+                )
+            }
+        }
+    }
+
 
     /// Does a query read like it's about events/nightlife programming (as opposed
     /// to a building or an architectural style)? Broad net — RA fetch is cached
@@ -1365,48 +1130,50 @@ final class ExploreViewModel {
             .filter { $0.count >= 3 && !stop.contains($0) }
     }
 
-    /// Remove a facet chip: strip its term from the last query and re-search.
-    /// Best-effort — drops the matched words; the interpreter re-parses the rest.
+    /// Remove a facet chip: re-run unifiedSearch with that param excluded. The
+    /// backend re-parses the raw query fresh; we just drop the one structured
+    /// filter the chip represented by not round-tripping it back (facets are
+    /// backend-computed constraints layered ON TOP of the free-text query, so
+    /// removing one just means asking the same query again — the backend's
+    /// facet extraction is naturally re-derived from the query text itself,
+    /// and any residual constraint the user wants gone should be edited out of
+    /// the query text). Kept simple: re-search the same query, then drop the
+    /// removed facet from the display list so the chip visibly disappears even
+    /// if the backend still detects it.
     func removeFacet(_ facet: SearchFacet, center: CLLocationCoordinate2D?) {
         searchFacets.removeAll { $0.id == facet.id }
-        let stripped = lastQuery
-            .replacingOccurrences(of: facet.term, with: "", options: .caseInsensitive)
-            .trimmingCharacters(in: .whitespaces)
-        guard !stripped.isEmpty else { return }
-        currentSearchTask = Task { await search(query: stripped, center: center) }
+        guard !lastQuery.isEmpty else { return }
+        let query = lastQuery
+        currentSearchTask = Task { await self.search(query: query, center: center) }
     }
 
-    /// Map the interpreter's structured fields to display chips. Only includes
-    /// facets that were actually detected. Reused by 1c (query chips UI).
-    static func facets(from interp: SearchQueryInterpreter.Interpretation, rawQuery: String) -> [SearchFacet] {
-        var out: [SearchFacet] = []
-        // Architect/firm — the architecturalQuery carries the expanded firm name
-        // for a name query; only chip it when the raw query reads like a person
-        // (so we don't chip a style expansion). Heuristic: 1-3 word raw query.
-        if let arch = interp.architecturalQuery, !arch.isEmpty {
-            let wordCount = rawQuery.split(whereSeparator: { $0.isWhitespace }).count
-            if wordCount <= 3, interp.styleFamily == nil {
-                out.append(SearchFacet(kind: .architect, label: "Architect: \(rawQuery.capitalized)", term: rawQuery))
-            }
+    /// Replace `activeFilters` with the sheet's selection and re-run the last
+    /// search with it merged in. No-op if there's no active query yet — the
+    /// filters still take effect the next time `search` runs.
+    func applyFilters(_ filters: SearchService.Filters, center: CLLocationCoordinate2D?) {
+        activeFilters = filters
+        guard !lastQuery.isEmpty else { return }
+        let query = lastQuery
+        currentSearchTask = Task { await self.search(query: query, center: center) }
+    }
+
+    /// Clear one user-applied filter field by its backend param name (matches
+    /// `SearchFacet.param` so the same removable-chip UI can drive both server
+    /// facets and user filters) and re-run the search.
+    func clearFilter(param: String, center: CLLocationCoordinate2D?) {
+        switch param {
+        case "year_from": activeFilters.yearFrom = nil
+        case "year_to": activeFilters.yearTo = nil
+        case "borough": activeFilters.borough = nil
+        case "style_family": activeFilters.styleFamily = nil
+        case "material": activeFilters.material = nil
+        case "lore_status": activeFilters.loreStatus = nil
+        case "landmark": activeFilters.landmark = nil
+        default: break
         }
-        if let sf = interp.styleFamily {
-            let pretty = sf.replacingOccurrences(of: "_", with: " ").capitalized
-            out.append(SearchFacet(kind: .style, label: "Style: \(pretty)", term: sf))
-        }
-        for m in interp.materialKeywords.prefix(2) {
-            out.append(SearchFacet(kind: .material, label: "Material: \(m.capitalized)", term: m))
-        }
-        if let yf = interp.yearFrom, let yt = interp.yearTo {
-            out.append(SearchFacet(kind: .year, label: "\(yf)–\(yt)", term: "\(yf)-\(yt)"))
-        } else if let yf = interp.yearFrom {
-            out.append(SearchFacet(kind: .year, label: "After \(yf)", term: "\(yf)"))
-        } else if let yt = interp.yearTo {
-            out.append(SearchFacet(kind: .year, label: "Before \(yt)", term: "\(yt)"))
-        }
-        if let poi = interp.poiQuery, !poi.isEmpty {
-            out.append(SearchFacet(kind: .place, label: poi.capitalized, term: poi))
-        }
-        return out
+        guard !lastQuery.isEmpty else { return }
+        let query = lastQuery
+        currentSearchTask = Task { await self.search(query: query, center: center) }
     }
 
     /// Build the live-card prompt from the result set the user can actually see
@@ -1509,6 +1276,7 @@ final class ExploreViewModel {
         currentToken = UUID()
         searchResults = []
         searchSuggestions = []
+        suggestedCompletions = []
         venueHits = []
         searchedRAEvents = []
         poiOnlyItems = []
@@ -1518,52 +1286,12 @@ final class ExploreViewModel {
         matchedPlaqueIds = []
         matchedContributionIds = []
         layerSearchActive = false
-    }
-
-    /// Apply cross-layer semantic hits: bucket matched ids by layer, ensure the
-    /// underlying lore/plaque rows are loaded for the area (so the filtered map
-    /// computeds can resolve them), and flip `layerSearchActive` so the map shows
-    /// only the matched pins. Contributions are filtered by id at the map layer.
-    private func applyLayerHits(_ hits: [LayerHit]?, center: CLLocationCoordinate2D, token: UUID) async {
-        guard let hits, !hits.isEmpty else { return }
-        var lore = Set<String>(), plaque = Set<String>(), contrib = Set<String>()
-        for h in hits {
-            switch h.layer {
-            case "lore":         lore.insert(h.rawId)
-            case "plaque":       plaque.insert(h.rawId)
-            case "contribution": contrib.insert(h.rawId)
-            default: break
-            }
-        }
-        // Make sure the rows behind the matched ids are loaded for this area —
-        // a wide radius so matches up to the search radius resolve. fetch* are
-        // grid-cached, so this is usually free.
-        if !lore.isEmpty, !lore.isSubset(of: Set(loreEvents.map { $0.id })) {
-            let fetched = await LoreService.shared.fetchLoreEvents(near: center, radiusKm: 8.0)
-            if currentToken == token {
-                loreEvents = mergeAndPrune(
-                    existing: loreEvents, fetched: fetched,
-                    id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
-                    center: center, cap: Self.loreEventAccumulationCap
-                )
-            }
-        }
-        if !plaque.isEmpty, !plaque.isSubset(of: Set(plaques.map { $0.id })) {
-            let fetched = await LoreService.shared.fetchPlaques(near: center, radiusKm: 5.0)
-            if currentToken == token {
-                plaques = mergeAndPrune(
-                    existing: plaques, fetched: fetched,
-                    id: \.id, coord: { $0.coordinate },
-                    center: center, cap: Self.plaqueAccumulationCap
-                )
-            }
-        }
-        guard currentToken == token else { return }
-        matchedLoreIds = lore
-        matchedPlaqueIds = plaque
-        matchedContributionIds = contrib
-        layerSearchActive = !(lore.isEmpty && plaque.isEmpty && contrib.isEmpty)
-        print("[ExploreViewModel] layer hits: lore=\(lore.count) plaque=\(plaque.count) contrib=\(contrib.count)")
+        unifiedHits = []
+        searchHeader = nil
+        searchIntent = nil
+        buildingsByBin = [:]
+        searchFacets = []
+        activeFilters = .empty
     }
 
     nonisolated private func buildAestheticProfile(from val: AnyValue?) -> AestheticProfile? {

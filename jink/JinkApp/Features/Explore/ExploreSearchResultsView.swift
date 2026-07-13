@@ -33,9 +33,6 @@ struct GrokLivePanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // The "JINK AI" masthead is now owned by the host (KitResultsSheet's
-            // collapsible header), so the panel itself is just the prose. When
-            // used standalone it still reads fine — no header is required.
             richText
                 .foregroundStyle(.primary.opacity(0.88))
                 .fixedSize(horizontal: false, vertical: true)
@@ -45,55 +42,12 @@ struct GrokLivePanel: View {
     }
 }
 
-// MARK: - Results Carousel (legacy horizontal — kept for any inline use)
-
-struct ExploreSearchResultsView: View {
-    let buildings: [Building]
-    let vm: ExploreViewModel
-    /// Pre-fetched user photos keyed by clean BIN — avoids N+1 Supabase queries.
-    var photosByBin: [String: String] = [:]
-    /// Move the map camera (and the parent's region mirror) to this coordinate.
-    let onRecenter: (CLLocationCoordinate2D) -> Void
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                if buildings.isEmpty && !vm.venueHits.isEmpty {
-                    ForEach(vm.venueHits) { venue in
-                        VenueResultCard(venue: venue) {
-                            vm.selectedVenue = venue
-                        }
-                    }
-                } else if buildings.isEmpty && !vm.poiOnlyItems.isEmpty {
-                    ForEach(vm.poiOnlyItems, id: \.self) { item in
-                        POIResultCard(item: item) {
-                            onRecenter(item.placemark.coordinate)
-                        }
-                    }
-                } else {
-                    ForEach(buildings) { building in
-                        let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
-                        SearchResultCard(building: building, vm: vm, userPhotoUrl: photosByBin[cleanBin]) {
-                            if let lat = building.latitude, let lng = building.longitude {
-                                onRecenter(CLLocationCoordinate2D(latitude: lat, longitude: lng))
-                                vm.selectedBuilding = building
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-        }
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-}
-
-// MARK: - Results List (vertical — used by KitResultsSheet)
+// MARK: - Results List (unified, interleaved — used by KitResultsSheet)
 //
-// Maps-style scrollable list. Tapping a row recenters AND opens detail (via the
-// host's onSelect). Venues / POI-only fall back to recenter only (no DB row to
-// open). Reuses the same image + provenance treatment as the cards.
+// ONE list driven by `vm.unifiedHits` order — no more mutually-exclusive
+// building/venue/POI buckets. Each hit renders as the row matching its `type`.
+// Falls back to the legacy `searchResults` (ILIKE path) when unifiedHits is
+// empty but the backend was unreachable.
 
 struct KitResultsList: View {
     let vm: ExploreViewModel
@@ -103,35 +57,14 @@ struct KitResultsList: View {
 
     var body: some View {
         LazyVStack(spacing: 8) {
-            // RA events matching the query lead the list — tonight's real,
-            // dated programming is the most concrete answer to a nightlife query.
-            // Tapping recenters the map onto the event's pin.
-            if !vm.searchedRAEvents.isEmpty {
-                ForEach(vm.searchedRAEvents) { event in
-                    RAEventResultRow(event: event) {
-                        if let c = event.coordinate { onRecenter(c) }
-                    }
-                }
-            }
-            // NB: the Grok-blurb lead for thin/empty results is rendered by the
-            // host's `aiBlock` (KitSearchSheet), which already shows GrokLivePanel
-            // whenever grokLiveText is non-empty. The VM now fires that writeup
-            // when searchResults.count < 2, so a dead-end query ("neil denari
-            // buildings") reads as an answer instead of a blank list — no extra
-            // panel needed here (would double-show).
-            if vm.searchResults.isEmpty && !vm.venueHits.isEmpty {
-                ForEach(vm.venueHits) { venue in
-                    VenueResultRow(venue: venue) {
-                        vm.selectedVenue = venue
-                    }
-                }
-            } else if vm.searchResults.isEmpty && !vm.poiOnlyItems.isEmpty {
-                ForEach(vm.poiOnlyItems, id: \.self) { item in
-                    POIResultRow(item: item) {
-                        onRecenter(item.placemark.coordinate)
+            if !vm.unifiedHits.isEmpty {
+                ForEach(vm.unifiedHits) { hit in
+                    UnifiedHitRow(hit: hit, vm: vm, photosByBin: photosByBin) {
+                        handleTap(hit)
                     }
                 }
             } else {
+                // Backend-down ILIKE fallback — plain building rows only.
                 ForEach(vm.searchResults) { building in
                     let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
                     BuildingResultRow(building: building, vm: vm, userPhotoUrl: photosByBin[cleanBin]) {
@@ -142,27 +75,92 @@ struct KitResultsList: View {
                     }
                 }
             }
+
+            // RA events render AFTER the unified hits, capped at 3 — they
+            // supplement real venue/building results, never bury them.
+            if !vm.searchedRAEvents.isEmpty {
+                ForEach(vm.searchedRAEvents.prefix(3)) { event in
+                    RAEventResultRow(event: event) {
+                        if let c = event.coordinate { onRecenter(c) }
+                    }
+                }
+            }
         }
-        // Refining shimmer — results are on screen from the instant S+D paint;
-        // while the interpreter-dependent merge sharpens them, pulse the list
-        // so it reads as alive rather than stalled.
-        .opacity(vm.isRefining ? 0.55 : 1)
-        .animation(vm.isRefining
-            ? .easeInOut(duration: 0.7).repeatForever(autoreverses: true)
-            : .easeOut(duration: 0.2), value: vm.isRefining)
+    }
+
+    private func handleTap(_ hit: UnifiedHit) {
+        switch hit.type {
+        case "building":
+            if let bin = hit.cleanBin, let building = vm.buildingsByBin[bin] {
+                if let c = hit.coordinate { onRecenter(c) }
+                onSelect(building)
+            } else if let c = hit.coordinate {
+                onRecenter(c)
+            }
+        case "venue":
+            vm.selectedVenue = VenueHit(hit: hit)
+        default:
+            // lore / plaque / contribution — recenter only (no dedicated
+            // detail-sheet wiring keyed by unified-hit id yet).
+            if let c = hit.coordinate { onRecenter(c) }
+        }
+    }
+}
+
+/// One row in the unified list, dispatching on `hit.type`.
+struct UnifiedHitRow: View {
+    let hit: UnifiedHit
+    let vm: ExploreViewModel
+    let photosByBin: [String: String]
+    let action: () -> Void
+
+    var body: some View {
+        switch hit.type {
+        case "building":
+            if let bin = hit.cleanBin, let building = vm.buildingsByBin[bin] {
+                BuildingResultRow(building: building, vm: vm, why: hit.why, userPhotoUrl: photosByBin[bin], action: action)
+            } else {
+                UnifiedFallbackRow(hit: hit, action: action)
+            }
+        case "venue":
+            VenueResultRow(hit: hit, action: action)
+        default:
+            LoreHitRow(hit: hit, action: action)
+        }
     }
 }
 
 // MARK: - Query facet chips
 
-/// Removable chips showing how the prose query parsed (architect / style /
-/// material / year / place). Tapping ✕ re-runs the search without that facet.
+/// Removable chips showing how the query parsed (backend-computed, e.g.
+/// style/material/year/borough). Tapping ✕ re-runs search without that facet.
 struct SearchFacetChips: View {
     let vm: ExploreViewModel
     let center: CLLocationCoordinate2D?
 
+    /// User-applied filters (from the "add filter" sheet) rendered as removable
+    /// chips alongside server-parsed facets. Distinguished only by a small
+    /// slider icon per spec — same thinMaterial capsule styling.
+    private var userFilterChips: [(param: String, label: String)] {
+        let f = vm.activeFilters
+        var chips: [(String, String)] = []
+        if let yf = f.yearFrom, let yt = f.yearTo {
+            chips.append(("year_from", "\(yf)–\(yt)"))
+        } else if let yf = f.yearFrom {
+            chips.append(("year_from", "from \(yf)"))
+        } else if let yt = f.yearTo {
+            chips.append(("year_to", "to \(yt)"))
+        }
+        if let v = f.styleFamily { chips.append(("style_family", v)) }
+        if let v = f.borough { chips.append(("borough", v)) }
+        if let v = f.material { chips.append(("material", v)) }
+        if let v = f.loreStatus { chips.append(("lore_status", v)) }
+        if f.landmark == "true" { chips.append(("landmark", "Landmark")) }
+        return chips
+    }
+
     var body: some View {
-        if !vm.searchFacets.isEmpty {
+        if !vm.searchFacets.isEmpty || !userFilterChips.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(vm.searchFacets) { facet in
@@ -180,6 +178,24 @@ struct SearchFacetChips: View {
                         .contentShape(Capsule())
                         .onTapGesture { vm.removeFacet(facet, center: center) }
                     }
+
+                    ForEach(userFilterChips, id: \.param) { chip in
+                        HStack(spacing: 4) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 8, weight: .bold))
+                            Text(chip.label)
+                                .font(.appMonospacedCaption(size: 10, weight: .bold))
+                                .lineLimit(1)
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8, weight: .bold))
+                        }
+                        .foregroundStyle(AppColors.accent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(.thinMaterial, in: Capsule())
+                        .contentShape(Capsule())
+                        .onTapGesture { vm.clearFilter(param: chip.param, center: center) }
+                    }
                 }
                 .padding(.horizontal, 16)
             }
@@ -192,11 +208,14 @@ struct SearchFacetChips: View {
 struct BuildingResultRow: View {
     let building: Building
     let vm: ExploreViewModel
+    var why: String? = nil
     let userPhotoUrl: String?
     let action: () -> Void
 
-    private var score: Double { vm.matchScore(for: building) }
     private var color: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
+    private var caption: String? {
+        why ?? building.style ?? building.primaryAesthetic
+    }
 
     var body: some View {
         Button(action: action) {
@@ -219,23 +238,20 @@ struct BuildingResultRow: View {
                         Text(poi).font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(1)
                         Text(building.displayName).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
                     } else {
-                        Text(building.displayName).font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(1)
-                        if let style = building.style ?? building.primaryAesthetic {
-                            Text(style).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
+                        HStack(spacing: 4) {
+                            Text(building.displayName).font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(1)
+                            if let yearStr = building.yearBuilt, let year = Int(yearStr.prefix(while: { $0.isNumber })), year > 0 {
+                                Text("· \(year)").font(.appCaption2).foregroundStyle(.secondary)
+                            }
                         }
                     }
                     HStack(spacing: 4) {
                         Circle().fill(color).frame(width: 5, height: 5)
-                        Text("\(Int(score * 100))% MATCH")
-                            .font(.appMonospacedCaption(size: 9, weight: .bold))
-                            .foregroundStyle(color)
-                        // Provenance badge — why this row matched (name / architect
-                        // / style / semantic). Plain caption tag, no accent bar.
-                        if let src = vm.resultProvenance[building.bin.replacingOccurrences(of: ".0", with: "")] {
-                            Text("·").foregroundStyle(.tertiary)
-                            Text(src.badge.uppercased())
-                                .font(.appMonospacedCaption(size: 9))
-                                .foregroundStyle(.tertiary)
+                        if let caption, !caption.isEmpty {
+                            Text(caption)
+                                .font(.appCaption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                         if let center = vm.loadCenter {
                             let dist = CLLocation(latitude: building.latitude ?? 0, longitude: building.longitude ?? 0)
@@ -256,8 +272,6 @@ struct BuildingResultRow: View {
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
-        // Prime the image as the row scrolls into view so the thumbnail is ready
-        // without opening detail. Provider de-dupes by BIN, so this is cheap.
         .onAppear {
             if let lat = building.latitude, let lng = building.longitude {
                 BuildingImageProvider.shared.prime(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: lat, lng: lng, architect: building.architect)
@@ -266,8 +280,37 @@ struct BuildingResultRow: View {
     }
 }
 
+/// A "building" hit the backend returned but hydration didn't resolve (should
+/// be rare — network/DB hiccup). Renders directly from the hit fields.
+struct UnifiedFallbackRow: View {
+    let hit: UnifiedHit
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10).fill(Color(.systemGray5))
+                    Image(systemName: "building.columns").font(.system(size: 22)).foregroundStyle(AppColors.accent.opacity(0.6))
+                }
+                .frame(width: 64, height: 64)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(hit.name).font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(1)
+                    if let why = hit.why, !why.isEmpty {
+                        Text(why).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(8)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 struct VenueResultRow: View {
-    let venue: VenueHit
+    let hit: UnifiedHit
     let action: () -> Void
 
     var body: some View {
@@ -278,16 +321,16 @@ struct VenueResultRow: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(venue.name).font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(1)
-                    if let cat = venue.category, !cat.isEmpty {
+                    Text(hit.name).font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(1)
+                    if let cat = hit.category, !cat.isEmpty {
                         Text(cat).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    if let year = venue.buildingYear {
+                    if let year = hit.year {
                         Label("\(String(year)) building", systemImage: "building.columns")
                             .font(.appMonospacedCaption(size: 9, weight: .bold))
                             .foregroundStyle(AppColors.accent).lineLimit(1)
-                    } else {
-                        Text("NEARBY").font(.appMonospacedCaption(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                    } else if let why = hit.why, !why.isEmpty {
+                        Text(why).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
@@ -298,11 +341,9 @@ struct VenueResultRow: View {
         .buttonStyle(.plain)
     }
 
-    // Real FSQ venue photo when the backend provides one, else borrow the host
-    // building's façade via LookAroundThumb, else the category SF-Symbol.
     @ViewBuilder
     private var venueThumb: some View {
-        if let photo = venue.photoUrl, let url = URL(string: photo) {
+        if let photo = hit.photoUrl, let url = URL(string: photo) {
             CachedFirstAvailableImage(urls: [url], contentMode: .fill) { buildingBorrowThumb }
         } else {
             buildingBorrowThumb
@@ -310,34 +351,57 @@ struct VenueResultRow: View {
     }
 
     private var buildingBorrowThumb: some View {
-        LookAroundThumb(bin: venue.bin ?? "", name: venue.name, address: nil, borough: nil, lat: venue.lat, lng: venue.lng) {
-            iconPlaceholder(size: 22)
+        LookAroundThumb(bin: hit.bin ?? "", name: hit.name, address: nil, borough: nil, lat: hit.lat, lng: hit.lng) {
+            VenueTilePlaceholder(category: hit.category, glyphSize: 22)
         }
-    }
-
-    private func iconPlaceholder(size: CGFloat) -> some View {
-        VenueTilePlaceholder(venue: venue, glyphSize: size)
     }
 }
 
-struct POIResultRow: View {
-    let item: MKMapItem
+/// Compact row for lore / plaque / contribution hits. Shows a status badge
+/// (DEMOLISHED/UNBUILT/TRANSFORMED) when the lore status isn't extant. No
+/// leading accent bar — status reads as a small mono caption tag.
+struct LoreHitRow: View {
+    let hit: UnifiedHit
     let action: () -> Void
+
+    private var statusBadge: String? {
+        guard let status = hit.loreStatus?.lowercased(), status != "extant", !status.isEmpty else { return nil }
+        return status.uppercased()
+    }
+
+    private var glyph: String {
+        switch hit.type {
+        case "plaque": return "seal"
+        case "contribution": return "person.crop.circle.badge.plus"
+        default: return "book.closed"
+        }
+    }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10).fill(Color(.systemGray5))
-                    Image(systemName: "wineglass").font(.system(size: 22)).foregroundStyle(AppColors.accent.opacity(0.6))
+                    Image(systemName: glyph).font(.system(size: 20)).foregroundStyle(AppColors.accent.opacity(0.7))
                 }
                 .frame(width: 64, height: 64)
+
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(item.name ?? "Venue").font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(1)
-                    if let addr = item.placemark.thoroughfare {
-                        Text(addr).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text(hit.name).font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(1)
+                    HStack(spacing: 6) {
+                        if let badge = statusBadge {
+                            Text(badge)
+                                .font(.appMonospacedCaption(size: 9, weight: .bold))
+                                .foregroundStyle(.secondary)
+                        }
+                        if let year = hit.year {
+                            if statusBadge != nil { Text("·").foregroundStyle(.tertiary) }
+                            Text(String(year)).font(.appMonospacedCaption(size: 9)).foregroundStyle(.tertiary)
+                        }
                     }
-                    Text("APPLE MAPS").font(.appMonospacedCaption(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                    if let why = hit.why, !why.isEmpty {
+                        Text(why).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -376,132 +440,17 @@ struct RAEventResultRow: View {
     }
 }
 
-// MARK: - POI-only card (Apple Maps venue with no DB building match)
-
-struct POIResultCard: View {
-    let item: MKMapItem
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 0) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10)
-                        .fill(Color(.systemGray5))
-                    Image(systemName: "wineglass")
-                        .font(.system(size: 28))
-                        .foregroundStyle(AppColors.accent.opacity(0.6))
-                }
-                .frame(width: 148, height: 88)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.name ?? "Venue")
-                        .font(.appFootnoteBold)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if let addr = item.placemark.thoroughfare {
-                        Text(addr)
-                            .font(.appCaption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Text("APPLE MAPS")
-                        .font(.appMonospacedCaption(size: 9, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 2)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 8)
-            }
-            .frame(width: 148)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-// MARK: - Venue Result Card (FSQ venue + host-building provenance — the moat)
-
-struct VenueResultCard: View {
-    let venue: VenueHit
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 0) {
-                venueThumb
-                .frame(width: 148, height: 88)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(venue.name)
-                        .font(.appFootnoteBold)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    if let cat = venue.category, !cat.isEmpty {
-                        Text(cat)
-                            .font(.appCaption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    if let year = venue.buildingYear {
-                        Label("\(String(year)) building", systemImage: "building.columns")
-                            .font(.appMonospacedCaption(size: 9, weight: .bold))
-                            .foregroundStyle(AppColors.accent)
-                            .lineLimit(1)
-                            .padding(.top, 2)
-                    } else {
-                        Text("NEARBY")
-                            .font(.appMonospacedCaption(size: 9, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 2)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 8)
-            }
-            .frame(width: 148)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
-        }
-        .buttonStyle(.plain)
-        .onAppear {
-            if let bin = venue.bin, let lat = venue.lat, let lng = venue.lng {
-                BuildingImageProvider.shared.prime(bin: bin, name: venue.name, address: nil, borough: nil, lat: lat, lng: lng)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var venueThumb: some View {
-        if let photo = venue.photoUrl, let url = URL(string: photo) {
-            CachedFirstAvailableImage(urls: [url], contentMode: .fill) { buildingBorrowThumb }
-        } else {
-            buildingBorrowThumb
-        }
-    }
-
-    private var buildingBorrowThumb: some View {
-        LookAroundThumb(bin: venue.bin ?? "", name: venue.name, address: nil, borough: nil, lat: venue.lat, lng: venue.lng) {
-            VenueTilePlaceholder(venue: venue, glyphSize: 28)
-        }
-    }
-}
-
 // MARK: - Venue tile placeholder
 //
 // Shown when neither a venue photo nor a building Look Around is available.
-// A designed, category-tinted tile (not the bare flat wine-glass) so a
-// no-coverage venue reads as intentional. The free FSQ data carries no photos,
-// so for many neighborhood bars this tile is the honest end state.
+// A designed, category-tinted tile so a no-coverage venue reads as intentional.
 
 struct VenueTilePlaceholder: View {
-    let venue: VenueHit
+    let category: String?
     var glyphSize: CGFloat = 22
 
-    private var tint: Color { VenueCategory.color(for: venue.category) }
-    private var glyph: String { VenueCategory.glyph(for: venue.category) }
+    private var tint: Color { VenueCategory.color(for: category) }
+    private var glyph: String { VenueCategory.glyph(for: category) }
 
     var body: some View {
         ZStack {
@@ -518,7 +467,7 @@ struct VenueTilePlaceholder: View {
 }
 
 /// Category → color/glyph mapping for venues. Derived from the FSQ category
-/// string; no hardcoded venue list. Shared by row, card, and detail.
+/// string; no hardcoded venue list. Shared by rows and the detail sheet.
 enum VenueCategory {
     static func glyph(for category: String?) -> String {
         let c = (category ?? "").lowercased()
@@ -543,89 +492,5 @@ enum VenueCategory {
         if c.contains("gallery") || c.contains("museum") || c.contains("art") { return Color(hex: "#16A085") }
         if c.contains("retail") || c.contains("shop") || c.contains("store") { return Color(hex: "#2980B9") }
         return AppColors.accent
-    }
-}
-
-// MARK: - Search Result Card (DB building, optionally with POI match)
-
-struct SearchResultCard: View {
-    let building: Building
-    let vm: ExploreViewModel
-    let userPhotoUrl: String?
-    let action: () -> Void
-
-    private var score: Double { vm.matchScore(for: building) }
-    private var color: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 0) {
-                let userUrl = userPhotoUrl.flatMap { URL(string: $0) }
-                Group {
-                    if let userUrl {
-                        CachedFirstAvailableImage(urls: [userUrl], contentMode: .fill) {
-                            LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude, architect: building.architect)
-                        }
-                    } else {
-                        LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude, architect: building.architect)
-                    }
-                }
-                .frame(width: 148, height: 88)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-
-                VStack(alignment: .leading, spacing: 3) {
-                    if let poi = building.poiName {
-                        Text(poi)
-                            .font(.appFootnoteBold)
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Text(building.displayName)
-                            .font(.appCaption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    } else {
-                        Text(building.displayName)
-                            .font(.appFootnoteBold)
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        if let style = building.style ?? building.primaryAesthetic {
-                            Text(style)
-                                .font(.appCaption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(color)
-                            .frame(width: 5, height: 5)
-                        Text("\(Int(score * 100))% MATCH")
-                            .font(.appMonospacedCaption(size: 9, weight: .bold))
-                            .foregroundStyle(color)
-                        if let center = vm.loadCenter {
-                            let dist = CLLocation(latitude: building.latitude ?? 0, longitude: building.longitude ?? 0)
-                                .distance(from: CLLocation(latitude: center.latitude, longitude: center.longitude))
-                            Text("·").foregroundStyle(.tertiary)
-                            Text(dist < 1000 ? String(format: "%.0fm", dist) : String(format: "%.1fkm", dist / 1000))
-                                .font(.appMonospacedCaption(size: 9))
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                    .padding(.top, 2)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 8)
-            }
-            .frame(width: 148)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
-        }
-        .buttonStyle(.plain)
-        .onAppear {
-            if let lat = building.latitude, let lng = building.longitude {
-                BuildingImageProvider.shared.prime(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: lat, lng: lng, architect: building.architect)
-            }
-        }
     }
 }

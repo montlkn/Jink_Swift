@@ -26,9 +26,11 @@
 		15EDB6EAC352AD3DBCDCC97F /* WalkStopInsightsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7D63DCECBADFE5F0989092E /* WalkStopInsightsView.swift */; };
 		20209C2DCED04DCB865C2F0D /* ContributionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39102CAF462A4EAFA38646F1 /* ContributionsView.swift */; };
 		212DDF2E8F734F05AF0E026F /* PerforatedStampShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A85AC39E9824D7AA6FDF993 /* PerforatedStampShape.swift */; };
-		CAFE000100000000000000A1 /* StampUnlockToast.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAFE000200000000000000A1 /* StampUnlockToast.swift */; };
+		CAFE000300000000000000A1 /* ARSelectionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAFE000400000000000000A1 /* ARSelectionCard.swift */; };
+		CAFE000500000000000000A1 /* RewardToast.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAFE000600000000000000A1 /* RewardToast.swift */; };
 		2C00F5B39E029648765AEA27 /* ArchetypeInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C7BDE6E9D4F065FA60155C /* ArchetypeInfo.swift */; };
 		2DB996DEABCA63E3254A5822 /* ExploreSearchResultsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40F597144848943C730AF87 /* ExploreSearchResultsView.swift */; };
+		B40AFDFB0A5042678971EFA8 /* SearchSuggestionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ACA4FB6D4AF4190BE0C0B98 /* SearchSuggestionsView.swift */; };
 		3A5001234C2EC19624891D71 /* ArcTimeSlider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 511F1AE07AB7885D56AC64BF /* ArcTimeSlider.swift */; };
 		4769EBFFB47EC73B2950D75E /* WalkGlassCompass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D3467F162102267EEF5E11B /* WalkGlassCompass.swift */; };
 		47772115CA5F4FB330CF0A0D /* AppFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57150843F40A3A7EAAD085D4 /* AppFonts.swift */; };
@@ -71,7 +73,6 @@
 		63A0DD98888CD2BC786B7988 /* WalkBuildingCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BDDCF181E43FF2D8109D942 /* WalkBuildingCard.swift */; };
 		65644DC2228148499A37188F /* PlaqueSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AD37AA3CECF41F68D0F45AF /* PlaqueSheet.swift */; };
 		3D5DC10E957C40A0897A2B0A /* PassagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3F80A51BC641499F180A66 /* PassagesView.swift */; };
-		7D9B4704635646A4817EE513 /* SavedLoreTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE9E32C2F539496E9CFC5A8A /* SavedLoreTabView.swift */; };
 		6B9E620B436F4970B49C130E /* PlaqueMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0C562FC43C34D40A6010787 /* PlaqueMark.swift */; };
 		6FB6AD5C05B50F71D735EEAA /* GrokContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6239C9BFFB0C3EB01929CEAC /* GrokContext.swift */; };
 		7026D44E55D24C24A5B13764 /* MetalOrbView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B87067BA19B54B16B37B128B /* MetalOrbView.swift */; };
@@ -144,6 +145,7 @@
 		K1T0RB01AA01K1T0RB01AA01 /* KitOrbBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = K1T0RB01BB01K1T0RB01BB01 /* KitOrbBadge.swift */; };
 		2E97EDB73D1D49559CB9A0D2 /* MoodReranker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6FEC22545494B6199BC0D8B /* MoodReranker.swift */; };
 		K1TC4N01AA01K1TC4N01AA01 /* KitCanonService.swift in Sources */ = {isa = PBXBuildFile; fileRef = K1TC4N01BB01K1TC4N01BB01 /* KitCanonService.swift */; };
+		K1TBRF01AA01K1TBRF01AA01 /* KitAreaBriefService.swift in Sources */ = {isa = PBXBuildFile; fileRef = K1TBRF01BB01K1TBRF01BB01 /* KitAreaBriefService.swift */; };
 		P41PQ501AA01P41PQ501AA01 /* PullQuoteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = P41PQ501BB01P41PQ501BB01 /* PullQuoteService.swift */; };
 		P41BF501AA01P41BF501AA01 /* SavedConversationBackfillService.swift in Sources */ = {isa = PBXBuildFile; fileRef = P41BF501BB01P41BF501BB01 /* SavedConversationBackfillService.swift */; };
 		P42SB501AA01P42SB501AA01 /* SavedConversationBinsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = P42SB501BB01P42SB501BB01 /* SavedConversationBinsService.swift */; };
@@ -186,6 +188,7 @@
 		LL001006AA001006AA001006 /* LoreEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001006BB001006BB001006 /* LoreEvent.swift */; };
 		LL001007AA001007AA001007 /* LoreEventPin.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001007BB001007BB001007 /* LoreEventPin.swift */; };
 		LL001008AA001008AA001008 /* LoreEventSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001008BB001008BB001008 /* LoreEventSheet.swift */; };
+		LADD1008AA001008AA001008 /* LoreAddToListSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LADD1008BB001008BB001008 /* LoreAddToListSheet.swift */; };
 		CLS01BUILD01CLS01BUILD011 /* ContributeLoreSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = CLS01REF01CLS01REF01CLS01 /* ContributeLoreSheet.swift */; };
 		LCS01BUILD01LCS01BUILD011 /* LoreContributionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LCS01REF01LCS01REF01LCS01 /* LoreContributionService.swift */; };
 		TRUST1BUILD1TRUST1BUILD11 /* TrustTier.swift in Sources */ = {isa = PBXBuildFile; fileRef = TRUST1REF01TRUST1REF01TR1 /* TrustTier.swift */; };
@@ -238,7 +241,8 @@
 		21975B511EB152E6FE0DCD6D /* NotFoundView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundView.swift; sourceTree = "<group>"; };
 		22D7A6AD7692159F18C1D2E2 /* NotFoundView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundView.swift; sourceTree = "<group>"; };
 		2A85AC39E9824D7AA6FDF993 /* PerforatedStampShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerforatedStampShape.swift; sourceTree = "<group>"; };
-		CAFE000200000000000000A1 /* StampUnlockToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StampUnlockToast.swift; sourceTree = "<group>"; };
+		CAFE000400000000000000A1 /* ARSelectionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARSelectionCard.swift; sourceTree = "<group>"; };
+		CAFE000600000000000000A1 /* RewardToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RewardToast.swift; sourceTree = "<group>"; };
 		300B993FF5C144C78771909F /* ScanMatchPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanMatchPickerView.swift; sourceTree = "<group>"; };
 		28874A4000E6409FA45954E6 /* ScanMapPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanMapPickerView.swift; sourceTree = "<group>"; };
 		C0A1AR12B901456789ABCDE0 /* ARScanController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARScanController.swift; sourceTree = "<group>"; };
@@ -256,7 +260,6 @@
 		39102CAF462A4EAFA38646F1 /* ContributionsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ContributionsView.swift; sourceTree = "<group>"; };
 		3E61B8C7B4C1D50FC383D50D /* NotFoundView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundView.swift; sourceTree = "<group>"; };
 		AE3F80A51BC641499F180A66 /* PassagesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PassagesView.swift; sourceTree = "<group>"; };
-		DE9E32C2F539496E9CFC5A8A /* SavedLoreTabView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SavedLoreTabView.swift; sourceTree = "<group>"; };
 		405450330126B74B3FEE3A62 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		40762DBDB189721F082E1EB3 /* NotFoundViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundViewModel.swift; sourceTree = "<group>"; };
 		4308AC75DA3D30A1CC132000 /* NotFoundView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotFoundView.swift; sourceTree = "<group>"; };
@@ -378,6 +381,7 @@
 		B1B3598E0EC6F08C246B416E /* WalkNavHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkNavHeader.swift; sourceTree = "<group>"; };
 		B2C3D4E5F6A1B2C3D4E5F6A1 /* ShareSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareSheet.swift; sourceTree = "<group>"; };
 		B40F597144848943C730AF87 /* ExploreSearchResultsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExploreSearchResultsView.swift; sourceTree = "<group>"; };
+		3ACA4FB6D4AF4190BE0C0B98 /* SearchSuggestionsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SearchSuggestionsView.swift; sourceTree = "<group>"; };
 		B4E39678BFD360AC54E85437 /* AtkinsonHyperlegible-Regular.ttf */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; path = "AtkinsonHyperlegible-Regular.ttf"; sourceTree = "<group>"; };
 		B4E39678BFD360AC54E85438 /* AtkinsonHyperlegible-Bold.ttf */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; path = "AtkinsonHyperlegible-Bold.ttf"; sourceTree = "<group>"; };
 		B4E39678BFD360AC54E85439 /* AtkinsonHyperlegible-Italic.ttf */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; path = "AtkinsonHyperlegible-Italic.ttf"; sourceTree = "<group>"; };
@@ -397,6 +401,7 @@
 		K1T0RB01BB01K1T0RB01BB01 /* KitOrbBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitOrbBadge.swift; sourceTree = "<group>"; };
 		A6FEC22545494B6199BC0D8B /* MoodReranker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoodReranker.swift; sourceTree = "<group>"; };
 		K1TC4N01BB01K1TC4N01BB01 /* KitCanonService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitCanonService.swift; sourceTree = "<group>"; };
+		K1TBRF01BB01K1TBRF01BB01 /* KitAreaBriefService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitAreaBriefService.swift; sourceTree = "<group>"; };
 		P41PQ501BB01P41PQ501BB01 /* PullQuoteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullQuoteService.swift; sourceTree = "<group>"; };
 		P41BF501BB01P41BF501BB01 /* SavedConversationBackfillService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedConversationBackfillService.swift; sourceTree = "<group>"; };
 		P42SB501BB01P42SB501BB01 /* SavedConversationBinsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedConversationBinsService.swift; sourceTree = "<group>"; };
@@ -450,6 +455,7 @@
 		LL001006BB001006BB001006 /* LoreEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEvent.swift; sourceTree = "<group>"; };
 		LL001007BB001007BB001007 /* LoreEventPin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEventPin.swift; sourceTree = "<group>"; };
 		LL001008BB001008BB001008 /* LoreEventSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEventSheet.swift; sourceTree = "<group>"; };
+		LADD1008BB001008BB001008 /* LoreAddToListSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreAddToListSheet.swift; sourceTree = "<group>"; };
 		CLS01REF01CLS01REF01CLS01 /* ContributeLoreSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContributeLoreSheet.swift; sourceTree = "<group>"; };
 		LL001009BB001009BB001009 /* LoreStackSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreStackSheet.swift; sourceTree = "<group>"; };
 		PH001002PH001002PH001002 /* PostHogService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostHogService.swift; sourceTree = "<group>"; };
@@ -561,7 +567,7 @@
 				5592A80A2F4D4ADF006AD44E /* AppColors.swift */,
 				2E441095C5BB46AAA9822FC9 /* ArchetypeLedger.swift */,
 				2A85AC39E9824D7AA6FDF993 /* PerforatedStampShape.swift */,
-				CAFE000200000000000000A1 /* StampUnlockToast.swift */,
+				CAFE000600000000000000A1 /* RewardToast.swift */,
 				D520B2B31EE242C6A7F8D16B /* VintageStampCard.swift */,
 				D35939A30DA94527A2A1234C /* ArchetypeOrb.swift */,
 				NS001002NS001002NS001002 /* NarrativeSources.swift */,
@@ -603,7 +609,6 @@
 				5592A8112F4D4ADF006AD44E /* PassportViewModel.swift */,
 				FL001002FL001002FL001002 /* FeaturedLandmarkView.swift */,
 				AE3F80A51BC641499F180A66 /* PassagesView.swift */,
-				DE9E32C2F539496E9CFC5A8A /* SavedLoreTabView.swift */,
 				5B70D4F93859453E50FAE8F1 /* SavedConversationDetailView.swift */,
 				39102CAF462A4EAFA38646F1 /* ContributionsView.swift */,
 			);
@@ -671,6 +676,7 @@
 				A0A20F0000000000000000BA /* ARBuildingOverlayController.swift */,
 				A0A20F0000000000000000BC /* ARScanOverlayView.swift */,
 				A0A20F0000000000000000C0 /* LocalBuildingPickerView.swift */,
+				CAFE000400000000000000A1 /* ARSelectionCard.swift */,
 			);
 			path = AROverlay;
 			sourceTree = "<group>";
@@ -792,6 +798,7 @@
 				6239C9BFFB0C3EB01929CEAC /* GrokContext.swift */,
 				BN0001BN0001BN0001BN0002 /* BuildingNarrativeService.swift */,
 				K1TC4N01BB01K1TC4N01BB01 /* KitCanonService.swift */,
+				K1TBRF01BB01K1TBRF01BB01 /* KitAreaBriefService.swift */,
 				P41PQ501BB01P41PQ501BB01 /* PullQuoteService.swift */,
 				P41BF501BB01P41BF501BB01 /* SavedConversationBackfillService.swift */,
 				P42SB501BB01P42SB501BB01 /* SavedConversationBinsService.swift */,
@@ -927,6 +934,7 @@
 				F2E1D0C9B8A7B6A5D4C3B2A1 /* KitSearchSheet.swift */,
 				SQI002002SQI002002SQI002 /* SearchQueryInterpreter.swift */,
 				B40F597144848943C730AF87 /* ExploreSearchResultsView.swift */,
+				3ACA4FB6D4AF4190BE0C0B98 /* SearchSuggestionsView.swift */,
 				87036F65707A85575C3DD58E /* BuildingDossierShared.swift */,
 				50EAD2805FAAC1E77677FE7D /* ArchivalPhotoSection.swift */,
 				LL001004BB001004BB001004 /* LorePin.swift */,
@@ -934,6 +942,7 @@
 				VD00FACE00FACE00FACE02 /* VenueDetailSheet.swift */,
 				LL001007BB001007BB001007 /* LoreEventPin.swift */,
 				LL001008BB001008BB001008 /* LoreEventSheet.swift */,
+				LADD1008BB001008BB001008 /* LoreAddToListSheet.swift */,
 				CLS01REF01CLS01REF01CLS01 /* ContributeLoreSheet.swift */,
 				LL001009BB001009BB001009 /* LoreStackSheet.swift */,
 				0B489FD96BC042F1840456F0 /* PlaquePin.swift */,
@@ -1127,7 +1136,8 @@
 				5592A8412F4D4ADF006AD44E /* WalkNavView.swift in Sources */,
 				5E74404C7A5C4E7AB6AC3DD2 /* WalkVerificationCameraView.swift in Sources */,
 				212DDF2E8F734F05AF0E026F /* PerforatedStampShape.swift in Sources */,
-				CAFE000100000000000000A1 /* StampUnlockToast.swift in Sources */,
+				CAFE000300000000000000A1 /* ARSelectionCard.swift in Sources */,
+				CAFE000500000000000000A1 /* RewardToast.swift in Sources */,
 				96FAC4A22B88415EA1D5154A /* VintageStampCard.swift in Sources */,
 				F8D079DCF29E4B1181E89E4C /* ArchetypeOrb.swift in Sources */,
 				NS001001NS001001NS001001 /* NarrativeSources.swift in Sources */,
@@ -1180,6 +1190,7 @@
 				A1B2C3D4E5F6A7B8C9D0E1F2 /* KitSearchSheet.swift in Sources */,
 				SQI001001SQI001001SQI001 /* SearchQueryInterpreter.swift in Sources */,
 				2DB996DEABCA63E3254A5822 /* ExploreSearchResultsView.swift in Sources */,
+				B40AFDFB0A5042678971EFA8 /* SearchSuggestionsView.swift in Sources */,
 				0367253611E5820683D1E126 /* BuildingDossierShared.swift in Sources */,
 				D8212746CEC34CDAB9E99772 /* ArchivalPhotoSection.swift in Sources */,
 				DC62B66D7D372F4EDE721E90 /* WalkNavHeader.swift in Sources */,
@@ -1214,6 +1225,7 @@
 				LL001006AA001006AA001006 /* LoreEvent.swift in Sources */,
 				LL001007AA001007AA001007 /* LoreEventPin.swift in Sources */,
 				LL001008AA001008AA001008 /* LoreEventSheet.swift in Sources */,
+				LADD1008AA001008AA001008 /* LoreAddToListSheet.swift in Sources */,
 				CLS01BUILD01CLS01BUILD011 /* ContributeLoreSheet.swift in Sources */,
 				LL001009AA001009AA001009 /* LoreStackSheet.swift in Sources */,
 				D2992D19FCBDB07588CC3EDB /* FlowLayout.swift in Sources */,
@@ -1235,6 +1247,7 @@
 				BB22CC33DD44EE55FF66AA77 /* GrokService.swift in Sources */,
 				BN0001BN0001BN0001BN0001 /* BuildingNarrativeService.swift in Sources */,
 				K1TC4N01AA01K1TC4N01AA01 /* KitCanonService.swift in Sources */,
+				K1TBRF01AA01K1TBRF01AA01 /* KitAreaBriefService.swift in Sources */,
 				P41PQ501AA01P41PQ501AA01 /* PullQuoteService.swift in Sources */,
 				P41BF501AA01P41BF501AA01 /* SavedConversationBackfillService.swift in Sources */,
 				P42SB501AA01P42SB501AA01 /* SavedConversationBinsService.swift in Sources */,
@@ -1250,7 +1263,6 @@
 				RA004001AA004001AA004001 /* RAEventSheet.swift in Sources */,
 				C4C6788C3750A6C5FF40DECF /* SavedConversation.swift in Sources */,
 				3D5DC10E957C40A0897A2B0A /* PassagesView.swift in Sources */,
-				7D9B4704635646A4817EE513 /* SavedLoreTabView.swift in Sources */,
 				972CCA7187F8420226F27FD7 /* SavedConversationDetailView.swift in Sources */,
 				20209C2DCED04DCB865C2F0D /* ContributionsView.swift in Sources */,
 				6FB6AD5C05B50F71D735EEAA /* GrokContext.swift in Sources */,

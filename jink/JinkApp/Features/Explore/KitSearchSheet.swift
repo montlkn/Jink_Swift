@@ -49,19 +49,37 @@ struct KitOrbPanel: View {
     /// Orb tapped with no aesthetic profile yet (nudge to quiz).
     let onNeedsProfile: () -> Void
 
+    // Kit bubble — ephemeral line floating above the orb (restored here after
+    // the KitOrbBadge → KitOrbPanel migration dropped its rendering). When
+    // `areaBrief` is non-nil the bubble is the brief's hook and tapping it
+    // expands the full KitBriefCard in place.
+    var bubbleText: String? = nil
+    /// Tap on a plain (non-brief) bubble — e.g. open the referenced building.
+    var onBubbleTap: (() -> Void)? = nil
+    var areaBrief: KitAreaBrief? = nil
+    /// Brief card expanded (funnel signal).
+    var onBriefExpanded: (() -> Void)? = nil
+    /// LOOK FOR line tapped — resolved anchor BIN.
+    var onBriefLookFor: ((String) -> Void)? = nil
+
     @State private var expanded = false
-    @State private var aiExpanded = true
+    @State private var briefOpen = false
     @FocusState private var fieldFocused: Bool
 
+    /// Whether results exist ANYWHERE (drives whether this orb card still
+    /// shows suggestions, or defers to KitResultsSheet). The orb card is now
+    /// search entry + mood ONLY — results always present via KitResultsSheet,
+    /// never inline here.
     private var hasResults: Bool {
-        !vm.searchResults.isEmpty || !vm.venueHits.isEmpty || !vm.poiOnlyItems.isEmpty
+        !vm.unifiedHits.isEmpty || !vm.searchResults.isEmpty || !vm.venueHits.isEmpty || !vm.poiOnlyItems.isEmpty
     }
-    private var hasGrok: Bool { !vm.grokLiveText.isEmpty || vm.grokLiveStreaming }
 
-    private var resultCount: Int {
-        if !vm.searchResults.isEmpty { return vm.searchResults.count }
-        if !vm.venueHits.isEmpty { return vm.venueHits.count }
-        return vm.poiOnlyItems.count
+    /// Dropdown shows while the field is focused and either the text is empty
+    /// (recents-only lane) or long enough to have live suggestions — but never
+    /// once real results are already on screen (KitResultsSheet takes over).
+    private var showSuggestions: Bool {
+        guard fieldFocused, !hasResults else { return false }
+        return searchText.isEmpty || searchText.count >= 2
     }
 
     // Big orb — the bottom-right anchor. ArchetypeOrb reserves size+80 of glow
@@ -81,6 +99,36 @@ struct KitOrbPanel: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
+            // Kit speaking — brief card (expanded) or hook/one-liner bubble.
+            // Hidden while the search card is open; that surface owns the space.
+            if !expanded {
+                if briefOpen, let brief = areaBrief {
+                    KitBriefCard(
+                        brief: brief,
+                        onLookFor: brief.anchorBin.flatMap { bin in
+                            onBriefLookFor.map { handler in { handler(bin) } }
+                        },
+                        onClose: { briefOpen = false }
+                    )
+                    .padding(.trailing, 24)
+                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottomTrailing)))
+                } else if let text = bubbleText {
+                    Button {
+                        if areaBrief != nil {
+                            briefOpen = true
+                            onBriefExpanded?()
+                        } else {
+                            onBubbleTap?()
+                        }
+                    } label: {
+                        KitBubble(text: text, tappable: areaBrief != nil || onBubbleTap != nil)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 24)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottomTrailing)))
+                }
+            }
+
             HStack(spacing: 10) {
                 if !expanded, let mood = activeMood {
                     moodPill(mood)
@@ -90,6 +138,12 @@ struct KitOrbPanel: View {
             }
             .padding(.trailing, 16)
         }
+        .animation(.easeOut(duration: 0.3), value: bubbleText)
+        .animation(.easeOut(duration: 0.25), value: briefOpen)
+        .onChange(of: areaBrief) { _, newVal in
+            // A new (or cleared) brief resets the expansion.
+            if newVal == nil { briefOpen = false }
+        }
         // Bottom padding matches layerControlsToolbar's 24pt, minus the 12pt of
         // glow buffer baked into orbButton's (orbSize+24) frame — so the orb's
         // VISIBLE circle bottom-edge lines up with the LAYERS/recenter buttons'
@@ -97,10 +151,6 @@ struct KitOrbPanel: View {
         .padding(.bottom, 12)
         .animation(.spring(response: 0.4, dampingFraction: 0.82), value: expanded)
         .animation(.easeOut(duration: 0.25), value: activeMood)
-        .onChange(of: hasResults) { _, newValue in
-            // When results clear (text erased), reset AI expanded for next search.
-            if !newValue { aiExpanded = true }
-        }
     }
 
     // MARK: orb
@@ -136,31 +186,34 @@ struct KitOrbPanel: View {
             }
             .padding(16)
 
-            if hasResults {
-                // Results section — scrollable, capped at ~50% screen height so
-                // the orb + search bar always remain visible above.
-                Divider().background(Color.primary.opacity(0.12)).padding(.horizontal, 16)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if hasGrok {
-                            aiBlock
-                                .padding(.horizontal, 16)
+            if showSuggestions {
+                SearchSuggestionsView(
+                    vm: vm,
+                    query: searchText,
+                    onSelectBuilding: { building in
+                        if let lat = building.latitude, let lng = building.longitude {
+                            onRecenter(CLLocationCoordinate2D(latitude: lat, longitude: lng))
                         }
-                        SearchFacetChips(vm: vm, center: vm.loadCenter)
-                        KitResultsList(
-                            vm: vm,
-                            photosByBin: photosByBin,
-                            onSelect: onSelectResult,
-                            onRecenter: onRecenter
-                        )
-                        .padding(.horizontal, 16)
+                        searchText = building.displayName
+                        fieldFocused = false
+                        onSearch()
+                    },
+                    onSelectQuery: { text in
+                        searchText = text
+                        fieldFocused = false
+                        onSearch()
                     }
-                    .padding(.top, 12)
-                    .padding(.bottom, 16)
-                }
-                .frame(maxHeight: UIScreen.main.bounds.height * 0.45)
-            } else {
-                // No results yet — show mood picker
+                )
+                .transition(.opacity)
+            }
+
+            // Orb card is search entry + mood ONLY — results always present
+            // via KitResultsSheet (a separate draggable sheet), never inline
+            // here. Mood only shows when the field isn't focused (typing
+            // context) and no suggestions dropdown is covering it, so the
+            // dropdown always attaches directly under the field instead of
+            // fighting the mood list for space.
+            if !fieldFocused && !showSuggestions {
                 Divider().background(Color.primary.opacity(0.12)).padding(.horizontal, 16)
                 moodSection.padding(16)
             }
@@ -174,56 +227,12 @@ struct KitOrbPanel: View {
         .shadow(color: .black.opacity(0.16), radius: 16, y: 4)
     }
 
-    // MARK: AI block (collapsible, matches KitResultsSheet style)
-
-    private var aiBlock: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { aiExpanded.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
-                        .font(.appCaptionSemi)
-                        .foregroundStyle(AppColors.accent)
-                    Text("JINK AI")
-                        .font(.appMicroBold)
-                        .foregroundStyle(AppColors.accent)
-                        .kerning(1.5)
-                    Spacer()
-                    if vm.grokLiveStreaming {
-                        ProgressView().scaleEffect(0.6).tint(.secondary)
-                    } else {
-                        Image(systemName: aiExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-
-            if aiExpanded {
-                GrokLivePanel(text: vm.grokLiveText, isStreaming: vm.grokLiveStreaming)
-                    .padding(.top, 8)
-                    .transition(.opacity)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.08), lineWidth: 1))
-    }
-
     private var header: some View {
         HStack(spacing: 8) {
-            Text(hasResults ? "RESULTS" : "ASK KIT")
+            Text("ASK KIT")
                 .font(.appMonospacedCaption(size: 12, weight: .bold))
                 .kerning(1.5)
                 .foregroundStyle(.primary)
-            if hasResults {
-                Text("\(resultCount)")
-                    .font(.appMonoCaption)
-                    .foregroundStyle(.secondary)
-            }
             Spacer()
             if let mood = activeMood {
                 Button(action: onClearMood) {
@@ -347,8 +356,13 @@ struct KitResultsSheet: View {
 
     private let grabberHeight: CGFloat = 22
 
+    /// The dead-end Grok block shows ONLY when a search came up thin AND the
+    /// grounded writeup actually has something to say — the unified backend's
+    /// deterministic header covers the normal case, so JINK AI never appears
+    /// alongside a healthy results list.
     private var hasGrok: Bool { !vm.grokLiveText.isEmpty || vm.grokLiveStreaming }
     private var resultCount: Int {
+        if !vm.unifiedHits.isEmpty { return vm.unifiedHits.count }
         if !vm.searchResults.isEmpty { return vm.searchResults.count }
         if !vm.venueHits.isEmpty { return vm.venueHits.count }
         return vm.poiOnlyItems.count
@@ -364,8 +378,24 @@ struct KitResultsSheet: View {
             VStack(spacing: 0) {
                 grabber
                 header
+                // Thin progress line while the unified response is in flight
+                // (provisional local paint is already showing below). Replaces
+                // the old forever-pulse opacity on the whole list — rows stay
+                // full opacity and tappable throughout.
+                if vm.isRefining {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                        .tint(AppColors.accent)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 4)
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
+                        if let header = vm.searchHeader, !header.isEmpty {
+                            Text(header)
+                                .font(.appCaption)
+                                .foregroundStyle(.secondary)
+                        }
                         if hasGrok {
                             aiBlock
                         }
