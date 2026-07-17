@@ -1,0 +1,171 @@
+import SwiftUI
+
+// MARK: - RouteStopPin
+// Numbered map pin for a discovery-route stop, tinted by source. Buildings
+// take their archetype color; lore and wiki get fixed inks so the three
+// sources read apart at a glance.
+
+struct RouteStopPin: View {
+    let stop: RouteStop
+    let index: Int
+    let isHighlighted: Bool
+
+    private var tint: Color {
+        switch stop.source {
+        case .building: return archetypeColor(for: stop.primaryAesthetic)
+        case .lore: return Color(hex: "#7A5CFA")
+        case .wiki: return Color(hex: "#5C7A8A")
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(tint)
+                .frame(width: isHighlighted ? 30 : 22, height: isHighlighted ? 30 : 22)
+                .overlay(Circle().stroke(.white, lineWidth: isHighlighted ? 2.5 : 1.5))
+                .shadow(color: tint.opacity(0.55), radius: isHighlighted ? 7 : 4)
+            Text("\(index + 1)")
+                .font(.appMonospacedCaption(size: isHighlighted ? 13 : 10, weight: .bold))
+                .foregroundStyle(.white)
+        }
+        .animation(.spring(duration: 0.25), value: isHighlighted)
+    }
+}
+
+// MARK: - RoutePreviewCard
+// Bottom step-through card for the map's route-preview takeover mode. Pages
+// through the route's stops (name, source badge, image, writeup) with a
+// persistent Start-walk CTA that gets emphasized on the final stop.
+
+struct RoutePreviewCard: View {
+    let route: DiscoveryRoute
+    @Binding var currentIndex: Int
+    let onStartWalk: () -> Void
+    let onExit: () -> Void
+
+    private var stop: RouteStop { route.stops[currentIndex] }
+    private var isLastStop: Bool { currentIndex == route.stops.count - 1 }
+
+    private var badgeTint: Color {
+        switch stop.source {
+        case .building: return archetypeColor(for: stop.primaryAesthetic)
+        case .lore: return Color(hex: "#7A5CFA")
+        case .wiki: return Color(hex: "#5C7A8A")
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Masthead — Kit's ink language, same as KitBriefCard.
+            HStack {
+                Text("KIT'S ROUTE —")
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .foregroundStyle(AppColors.accent)
+                Text("\(currentIndex + 1)/\(route.stops.count)")
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("~\(route.tourMinutes) MIN")
+                    .font(.appMonospacedCaption(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+                Button(action: onExit) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(Color.primary.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Divider().background(Color.primary.opacity(0.15))
+
+            HStack(alignment: .top, spacing: 12) {
+                if let imageURL = stop.imageURL {
+                    AsyncImage(url: imageURL) { phase in
+                        if let image = phase.image {
+                            image.resizable().aspectRatio(contentMode: .fill)
+                        } else {
+                            Color.primary.opacity(0.06)
+                        }
+                    }
+                    .frame(width: 72, height: 72)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(stop.source.badgeLabel)
+                        .font(.appMonospacedCaption(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(badgeTint, in: Capsule())
+                    Text(stop.title)
+                        .font(.appHeadline)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                }
+            }
+
+            if let writeup = stop.writeup, !writeup.isEmpty {
+                ScrollView(showsIndicators: false) {
+                    Text(writeup)
+                        .font(.appCallout)
+                        .foregroundStyle(.primary)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 110)
+            }
+
+            HStack(spacing: 10) {
+                stepButton(icon: "chevron.left", disabled: currentIndex == 0) {
+                    currentIndex -= 1
+                }
+                stepButton(icon: "chevron.right", disabled: isLastStop) {
+                    currentIndex += 1
+                }
+                Spacer()
+                Button(action: onStartWalk) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "figure.walk")
+                            .font(.system(size: 12, weight: .bold))
+                        Text(isLastStop ? "START WALK" : "WALK IT")
+                            .font(.appMonospacedCaption(size: 12, weight: .bold))
+                    }
+                    .foregroundStyle(isLastStop ? .white : AppColors.accent)
+                    .padding(.horizontal, isLastStop ? 18 : 14)
+                    .padding(.vertical, 10)
+                    .background(
+                        isLastStop ? AppColors.accent : AppColors.accent.opacity(0.12),
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.primary.opacity(0.12), lineWidth: 1))
+        .shadow(color: .black.opacity(0.15), radius: 12, x: 0, y: 5)
+        .animation(.easeInOut(duration: 0.18), value: currentIndex)
+    }
+
+    private func stepButton(icon: String, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(disabled ? Color.secondary.opacity(0.4) : .primary)
+                .frame(width: 38, height: 38)
+                .background(Color.primary.opacity(0.06), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+}

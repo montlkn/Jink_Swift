@@ -25,6 +25,8 @@ struct WalkNavView: View {
     @State private var showWalkCoach = false
 
     private let arProximityThreshold: Double = 150 // metres
+    /// Auto-complete distance for non-building (lore/wiki) stops.
+    private let proximityCompleteThreshold: Double = 45 // metres
 
     var body: some View {
         ZStack {
@@ -99,6 +101,15 @@ struct WalkNavView: View {
                   !isVerifyCooldown,
                   let stop = vm.currentStop,
                   !vm.visitedBuildingIds.contains(stop.id) else { return }
+            // Lore/wiki stops have nothing to point a camera at — arrival is
+            // the completion. Buildings keep the AR verify gate.
+            if stop.sourceKind != .building {
+                if dist <= proximityCompleteThreshold,
+                   vm.completeProximityStop(userId: appState.currentUser?.id.uuidString ?? "") {
+                    triggerVerifyCelebration()
+                }
+                return
+            }
             if dist <= arProximityThreshold {
                 isVerifyCooldown = true
                 vm.showARProximity = true

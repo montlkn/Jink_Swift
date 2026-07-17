@@ -44,6 +44,8 @@ final class OverlayAnnotation: NSObject, MKAnnotation {
         case community(CommunityPost)
         case raEvent(RAEvent)
         case droppedPin
+        /// Discovery-route preview stop — numbered, tinted by source.
+        case routeStop(RouteStop, index: Int, highlighted: Bool)
     }
     let id: String
     let payload: Payload
@@ -129,6 +131,17 @@ struct MapKitView: UIViewRepresentable {
     /// manual screen-math drop-pin).
     var onLongPressDropPin: (CLLocationCoordinate2D) -> Void
 
+    // MARK: Discovery-route preview (takeover mode)
+    /// Ordered stops to pin (empty when preview mode is off). The polyline
+    /// connects them; the circle is the cluster's bounding radius. `routeToken`
+    /// bumps whenever the route identity changes so the coordinator rebuilds
+    /// the MKOverlays exactly once per route, not per update pass.
+    var routeStops: [RouteStop] = []
+    var highlightedRouteStopIndex: Int? = nil
+    var routeCircle: (center: CLLocationCoordinate2D, radius: CLLocationDistance)? = nil
+    var routeToken: Int = 0
+    var onSelectRouteStop: (Int) -> Void = { _ in }
+
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
         map.delegate = context.coordinator
@@ -191,6 +204,7 @@ struct MapKitView: UIViewRepresentable {
 
         context.coordinator.syncBuildingAnnotations(on: map)
         context.coordinator.syncOverlayAnnotations(on: map)
+        context.coordinator.syncRouteOverlays(on: map)
     }
 
     /// True only when the target region is far enough from the current one
@@ -372,6 +386,12 @@ struct MapKitView: UIViewRepresentable {
                 if let c = e.coordinate { add("ra_\(e.id)", .raEvent(e), c) }
             }
             if let pin = parent.droppedPin { add("droppedpin", .droppedPin, pin) }
+            for (i, stop) in parent.routeStops.enumerated() {
+                // Highlight state is baked into the id so paging the preview
+                // card re-adds just the two affected pins.
+                let highlighted = parent.highlightedRouteStopIndex == i
+                add("route_\(stop.id)_\(highlighted)", .routeStop(stop, index: i, highlighted: highlighted), stop.coordinate)
+            }
 
             let existing = Set(overlayAnnotationsByID.keys)
             let want = Set(desired.keys)
@@ -388,6 +408,50 @@ struct MapKitView: UIViewRepresentable {
                 add.append(a)
             }
             if !add.isEmpty { map.addAnnotations(add) }
+        }
+
+        // MARK: Discovery-route overlays (polyline + radius circle)
+
+        private var routeOverlays: [MKOverlay] = []
+        private var lastRouteToken = 0
+
+        func syncRouteOverlays(on map: MKMapView) {
+            guard parent.routeToken != lastRouteToken else { return }
+            lastRouteToken = parent.routeToken
+
+            if !routeOverlays.isEmpty {
+                map.removeOverlays(routeOverlays)
+                routeOverlays.removeAll()
+            }
+            guard !parent.routeStops.isEmpty else { return }
+
+            var coords = parent.routeStops.map(\.coordinate)
+            let polyline = MKPolyline(coordinates: &coords, count: coords.count)
+            routeOverlays.append(polyline)
+            if let circle = parent.routeCircle {
+                routeOverlays.append(MKCircle(center: circle.center, radius: circle.radius))
+            }
+            map.addOverlays(routeOverlays)
+        }
+
+        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let polyline = overlay as? MKPolyline {
+                let r = MKPolylineRenderer(polyline: polyline)
+                r.strokeColor = UIColor(AppColors.accent).withAlphaComponent(0.85)
+                r.lineWidth = 3
+                r.lineDashPattern = [6, 6]
+                r.lineCap = .round
+                return r
+            }
+            if let circle = overlay as? MKCircle {
+                let r = MKCircleRenderer(circle: circle)
+                r.fillColor = UIColor(AppColors.accent).withAlphaComponent(0.05)
+                r.strokeColor = UIColor(AppColors.accent).withAlphaComponent(0.45)
+                r.lineWidth = 1.5
+                r.lineDashPattern = [4, 6]
+                return r
+            }
+            return MKOverlayRenderer(overlay: overlay)
         }
 
         // MARK: Long-press drop-pin
@@ -499,6 +563,7 @@ struct MapKitView: UIViewRepresentable {
                 case .community(let c): parent.onSelectCommunityPost(c)
                 case .raEvent(let e): parent.onSelectRAEvent(e)
                 case .droppedPin: parent.onDroppedPinTap()
+                case .routeStop(_, let index, _): parent.onSelectRouteStop(index)
                 }
             }
         }
@@ -692,6 +757,7 @@ final class OverlayAnnotationView: MKAnnotationView {
         case .community(let post):      content = AnyView(CommunityPostPin(post: post))
         case .raEvent(let e):           content = AnyView(RAEventPin(event: e))
         case .droppedPin:               content = AnyView(DroppedPinView())
+        case .routeStop(let s, let i, let hl): content = AnyView(RouteStopPin(stop: s, index: i, isHighlighted: hl))
         }
         let h: UIHostingController<AnyView>
         if let existing = host {

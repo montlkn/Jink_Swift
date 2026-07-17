@@ -1,0 +1,254 @@
+import Foundation
+import CoreLocation
+
+/// Builds Kit's discovery route: on a qualifying app-open (moved since the
+/// last ping, or the last ping has gone stale) it gathers recommendable
+/// content near the user — Kit-canon buildings, lore events, wiki entries —
+/// and orders the best of it into a short walkable chain. When the immediate
+/// area is thin it hunts for the nearest cluster dense enough to be worth
+/// the detour.
+@MainActor
+final class DiscoveryRouteService {
+    static let shared = DiscoveryRouteService()
+    private init() {}
+
+    // MARK: - Tunables
+
+    private let pingCooldown: TimeInterval = 3600        // re-offer after 1h in place
+    private let pingMoveThreshold: Double = 600          // …or a 600m move
+    private let fetchRadiusMeters = 2000                 // one wide fetch feeds everything
+    private let localRadius: Double = 800                // "in the area" ≈ 10-min walk
+    private let clusterRadius: Double = 500              // sparse-fallback cluster size
+    private let gridCellMeters = 300.0
+    private let targetStops = 10
+    private let minStops = 5
+    private let maxTourMinutes = 12
+    private let walkMetersPerMinute = 80.0
+    private let dedupeRadius: Double = 25
+
+    private enum PingKey {
+        static let lat = "discovery_last_ping_lat"
+        static let lng = "discovery_last_ping_lng"
+        static let ts = "discovery_last_ping_ts"
+    }
+
+    // MARK: - Ping gate
+
+    /// True when a route should be offered for this location. This is the
+    /// spam/credit throttle: a new offer only when the user has moved, or
+    /// enough time has passed in place.
+    func qualifies(at coord: CLLocationCoordinate2D) -> Bool {
+        let defaults = UserDefaults.standard
+        guard let ts = defaults.object(forKey: PingKey.ts) as? Date else { return true }
+        let lastCoord = CLLocationCoordinate2D(
+            latitude: defaults.double(forKey: PingKey.lat),
+            longitude: defaults.double(forKey: PingKey.lng)
+        )
+        if Date().timeIntervalSince(ts) > pingCooldown { return true }
+        return coord.distance(to: lastCoord) > pingMoveThreshold
+    }
+
+    /// Record the ping after an offer attempt (built or not) so a failed
+    /// build doesn't retry on every location tick.
+    func recordPing(at coord: CLLocationCoordinate2D) {
+        let defaults = UserDefaults.standard
+        defaults.set(coord.latitude, forKey: PingKey.lat)
+        defaults.set(coord.longitude, forKey: PingKey.lng)
+        defaults.set(Date(), forKey: PingKey.ts)
+    }
+
+    // MARK: - Route building
+
+    /// A candidate with a selection priority — lower is better. Route quality
+    /// lives here: editorial picks and illustrated lore beat wiki stubs.
+    private struct Candidate {
+        let stop: RouteStop
+        let priority: Int
+    }
+
+    func buildRoute(near coord: CLLocationCoordinate2D, userVector: [Double]? = nil) async -> DiscoveryRoute? {
+        async let canonFetch = KitCanonService.shared.fetchCanon(
+            near: (lat: coord.latitude, lng: coord.longitude),
+            radiusMeters: fetchRadiusMeters,
+            userVector: userVector
+        )
+        async let eventsFetch = LoreService.shared.fetchLoreEvents(near: coord, radiusKm: Double(fetchRadiusMeters) / 1000.0)
+        async let itemsFetch = LoreService.shared.fetchLoreItems(near: coord, radiusMeters: fetchRadiusMeters)
+        let (canon, events, items) = await (canonFetch, eventsFetch, itemsFetch)
+
+        var candidates: [Candidate] = []
+        if let canon {
+            for building in canon.buildings {
+                guard let stop = RouteStop(building: building) else { continue }
+                if canon.picks.contains(building.bin) {
+                    candidates.append(Candidate(stop: stop, priority: 0))
+                } else if canon.ghosts.contains(building.bin) {
+                    candidates.append(Candidate(stop: stop, priority: 2))
+                } else {
+                    candidates.append(Candidate(stop: stop, priority: 4))
+                }
+            }
+        }
+        for event in events where event.status == .extant {
+            let hasImage = !(event.imageUrl ?? "").isEmpty
+            candidates.append(Candidate(stop: RouteStop(loreEvent: event), priority: hasImage ? 1 : 2))
+        }
+        for item in items {
+            let hasWriteup = !item.summary.isEmpty
+            candidates.append(Candidate(stop: RouteStop(loreItem: item), priority: hasWriteup ? 3 : 5))
+        }
+
+        candidates = dedupe(candidates)
+        guard candidates.count >= minStops else { return nil }
+
+        // Local first: enough within a ~10-min-walk radius of the user?
+        let local = candidates.filter { $0.stop.coordinate.distance(to: coord) <= localRadius }
+        let chosen: [RouteStop]
+        let isLocal: Bool
+        if local.count >= targetStops {
+            chosen = selectBest(from: local, near: coord)
+            isLocal = true
+        } else if let cluster = densestCluster(in: candidates, near: coord) {
+            chosen = cluster
+            isLocal = false
+        } else if local.count >= minStops {
+            // Thin but workable right here — better than nothing remote.
+            chosen = selectBest(from: local, near: coord)
+            isLocal = true
+        } else {
+            return nil
+        }
+        guard chosen.count >= minStops else { return nil }
+
+        // Order into a chain and trim to the time cap.
+        var ordered = nearestNeighborOrder(chosen, from: coord)
+        while tourMinutes(of: ordered) > maxTourMinutes && ordered.count > minStops {
+            ordered = dropCostliestStop(from: ordered)
+        }
+
+        let center = centroid(of: ordered.map(\.coordinate))
+        let radius = ordered.map { $0.coordinate.distance(to: center) }.max() ?? 0
+        let firstStop = ordered.first!
+        let walkMinutes = max(1, Int((coord.distance(to: firstStop.coordinate) / walkMetersPerMinute).rounded(.up)))
+
+        return DiscoveryRoute(
+            stops: ordered,
+            center: center,
+            radiusMeters: radius + 60,
+            isLocal: isLocal,
+            walkMinutesFromUser: walkMinutes,
+            tourMinutes: max(1, tourMinutes(of: ordered))
+        )
+    }
+
+    // MARK: - Selection helpers
+
+    /// Collapse near-duplicate coordinates (a lore event pinned on a canon
+    /// building, wiki article for the same landmark) keeping the best source.
+    private func dedupe(_ candidates: [Candidate]) -> [Candidate] {
+        let sorted = candidates.sorted { $0.priority < $1.priority }
+        var kept: [Candidate] = []
+        for candidate in sorted {
+            let isDupe = kept.contains {
+                $0.stop.coordinate.distance(to: candidate.stop.coordinate) < dedupeRadius
+            }
+            if !isDupe { kept.append(candidate) }
+        }
+        return kept
+    }
+
+    /// Best `targetStops` by priority, distance as tiebreak.
+    private func selectBest(from candidates: [Candidate], near anchor: CLLocationCoordinate2D) -> [RouteStop] {
+        candidates
+            .sorted {
+                if $0.priority != $1.priority { return $0.priority < $1.priority }
+                return $0.stop.coordinate.distance(to: anchor) < $1.stop.coordinate.distance(to: anchor)
+            }
+            .prefix(targetStops)
+            .map(\.stop)
+    }
+
+    /// Sparse fallback: grid the candidates into cells, score each cell
+    /// centroid by how much sits within the cluster radius, and take the
+    /// qualifying cluster nearest the user.
+    private func densestCluster(in candidates: [Candidate], near coord: CLLocationCoordinate2D) -> [RouteStop]? {
+        let latPerMeter = 1.0 / 111_000.0
+        let lngPerMeter = 1.0 / (111_000.0 * cos(coord.latitude * .pi / 180))
+
+        var cells: [String: [Candidate]] = [:]
+        for candidate in candidates {
+            let row = Int((candidate.stop.latitude / (gridCellMeters * latPerMeter)).rounded(.down))
+            let col = Int((candidate.stop.longitude / (gridCellMeters * lngPerMeter)).rounded(.down))
+            cells["\(row):\(col)", default: []].append(candidate)
+        }
+
+        struct Cluster {
+            let centroid: CLLocationCoordinate2D
+            let members: [Candidate]
+        }
+        let clusters: [Cluster] = cells.values.compactMap { members in
+            let c = centroid(of: members.map(\.stop.coordinate))
+            let inRange = candidates.filter { $0.stop.coordinate.distance(to: c) <= clusterRadius }
+            guard inRange.count >= minStops else { return nil }
+            return Cluster(centroid: c, members: inRange)
+        }
+        guard !clusters.isEmpty else { return nil }
+
+        // Prefer full clusters nearest the user; fall back to the biggest.
+        let full = clusters.filter { $0.members.count >= targetStops }
+        let pick = (full.isEmpty ? clusters : full).min {
+            if full.isEmpty { return $0.members.count > $1.members.count }
+            return $0.centroid.distance(to: coord) < $1.centroid.distance(to: coord)
+        }
+        guard let pick else { return nil }
+        return selectBest(from: pick.members, near: pick.centroid)
+    }
+
+    // MARK: - Ordering & trimming
+
+    private func nearestNeighborOrder(_ stops: [RouteStop], from origin: CLLocationCoordinate2D) -> [RouteStop] {
+        var remaining = stops
+        var ordered: [RouteStop] = []
+        var cursor = origin
+        while !remaining.isEmpty {
+            let nextIndex = remaining.indices.min {
+                remaining[$0].coordinate.distance(to: cursor) < remaining[$1].coordinate.distance(to: cursor)
+            }!
+            let next = remaining.remove(at: nextIndex)
+            ordered.append(next)
+            cursor = next.coordinate
+        }
+        return ordered
+    }
+
+    private func chainDistance(of stops: [RouteStop]) -> Double {
+        guard stops.count > 1 else { return 0 }
+        return zip(stops, stops.dropFirst())
+            .reduce(0) { $0 + $1.0.coordinate.distance(to: $1.1.coordinate) }
+    }
+
+    private func tourMinutes(of stops: [RouteStop]) -> Int {
+        Int((chainDistance(of: stops) / walkMetersPerMinute).rounded(.up))
+    }
+
+    /// Remove the stop whose removal shortens the chain the most.
+    private func dropCostliestStop(from stops: [RouteStop]) -> [RouteStop] {
+        guard stops.count > 1 else { return stops }
+        let base = chainDistance(of: stops)
+        let bestIndex = stops.indices.max { a, b in
+            var withoutA = stops; withoutA.remove(at: a)
+            var withoutB = stops; withoutB.remove(at: b)
+            return (base - chainDistance(of: withoutA)) < (base - chainDistance(of: withoutB))
+        }!
+        var trimmed = stops
+        trimmed.remove(at: bestIndex)
+        return trimmed
+    }
+
+    private func centroid(of coords: [CLLocationCoordinate2D]) -> CLLocationCoordinate2D {
+        guard !coords.isEmpty else { return .init(latitude: 0, longitude: 0) }
+        let lat = coords.map(\.latitude).reduce(0, +) / Double(coords.count)
+        let lng = coords.map(\.longitude).reduce(0, +) / Double(coords.count)
+        return .init(latitude: lat, longitude: lng)
+    }
+}

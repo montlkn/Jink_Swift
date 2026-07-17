@@ -26,6 +26,11 @@ final class AppState {
     }
     var passportRefreshTrigger: Int = 0
     var requestedTab: String? = nil  // "scan" | "walk" | nil
+
+    /// Kit's pending discovery route for the current area, offered on a
+    /// qualifying app-open. Lives here so the greeting survives tab switches.
+    /// Serving a new area's route replaces it — the old one is gone forever.
+    var discoveryRoute: DiscoveryRoute? = nil
     var passportVM = PassportViewModel()
     var stampsVM = StampsViewModel()
     var achievementsVM = AchievementsViewModel()

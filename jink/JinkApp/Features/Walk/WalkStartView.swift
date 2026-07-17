@@ -246,7 +246,7 @@ struct WalkStartView: View {
 
     private func startNewWalk() async {
         if vm.isWalkActive {
-            vm.cancelWalk()
+            vm.cancelWalk(userId: appState.currentUser?.id.uuidString)
         }
         await startWalk()
     }

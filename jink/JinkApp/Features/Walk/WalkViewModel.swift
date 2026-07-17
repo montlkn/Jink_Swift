@@ -20,6 +20,11 @@ struct BuildingStop: Identifiable {
     var matchedAesthetic: String? // Mutated during score sorting to store the win reason
     let latitude: Double
     let longitude: Double
+    /// Discovery-route provenance. `.building` stops keep the camera-verify
+    /// path; lore/wiki stops complete on proximity alone. Defaults keep every
+    /// legacy init site compiling unchanged.
+    var sourceKind: RouteStopSource = .building
+    var imageURL: URL? = nil
     var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
     var displayName: String {
         (name.isEmpty || name == "0") ? (address ?? "Unknown Address") : name
@@ -101,6 +106,9 @@ final class WalkViewModel {
     var currentBuildingIndex: Int = 0
     var visitedBuildingIds: Set<String> = []
     var walkXP: Int = 0
+    /// Non-building stops already completed by proximity — guards the
+    /// distance-driven auto-complete against double-firing.
+    var proximityCompletedStopIds: Set<String> = []
 
     // XP-gated map reveal state
     var mapRevealedForStopId: String? = nil
@@ -359,6 +367,25 @@ final class WalkViewModel {
         Task { await WalkLiveActivityService.shared.update(state: currentActivityState) }
     }
 
+    /// Bank server-side XP for a non-building stop the user walked up to. No
+    /// camera verify — arrival IS the proof, and there's no scan row to earn
+    /// through. Returns true when this arrival was newly banked; the caller
+    /// then runs the visit celebration (which calls `visitBuilding()` and
+    /// advances — deliberately NOT done here to avoid a double advance).
+    @discardableResult
+    func completeProximityStop(userId: String) -> Bool {
+        guard let stop = currentStop,
+              stop.sourceKind != .building,
+              !proximityCompletedStopIds.contains(stop.id),
+              !visitedBuildingIds.contains(stop.id) else { return false }
+        proximityCompletedStopIds.insert(stop.id)
+        if !userId.isEmpty {
+            Task { await ProgressService.shared.awardXP(userId: userId, amount: 25, reason: "route_stop") }
+        }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        return true
+    }
+
     func skipBuilding() {
         advanceBuilding()
         Task { await WalkLiveActivityService.shared.update(state: currentActivityState) }
@@ -402,6 +429,9 @@ final class WalkViewModel {
 
     func fetchInsightForCurrentStop() async {
         guard let stop = currentStop else { return }
+        // Lore/wiki stops carry their own writeup — a Grok "architectural
+        // detail" line about a non-building would be ungrounded.
+        guard stop.sourceKind == .building else { return }
 
         // Return cached insight immediately  no API call needed
         if let cached = insightCache[stop.id] {
@@ -721,6 +751,93 @@ final class WalkViewModel {
         }
     }
 
+    /// Start a walk over a preset, already-ordered stop list (Kit's discovery
+    /// route). Skips candidate generation/aesthetic scoring entirely — the
+    /// route was sequenced upstream. Everything downstream (nav, XP,
+    /// completion) runs the normal walk machinery.
+    func startCustomWalk(stops: [RouteStop], userId: String) async {
+        errorMessage = nil
+        guard !stops.isEmpty else {
+            errorMessage = "No stops to walk."
+            return
+        }
+        do {
+            struct WalkRow: Decodable { let id: String }
+            var params: [String: AnyJSON] = [
+                "user_id": .string(userId),
+                "started_at": .string(ISO8601DateFormatter().string(from: Date())),
+                "route_tier": .string("discovery"),
+                "route_xp_multiplier": .double(1.0),
+            ]
+            if let loc = locationService.location {
+                params["origin_lat"] = .double(loc.coordinate.latitude)
+                params["origin_lng"] = .double(loc.coordinate.longitude)
+            }
+            let row: WalkRow = try await SupabaseService.shared.client
+                .from("walks")
+                .insert(params)
+                .select("id")
+                .single()
+                .execute()
+                .value
+
+            walkId = row.id
+            isWalkActive = true
+            routeCoordinates = []
+            walkXP = 0
+            visitedBuildingIds = []
+            proximityCompletedStopIds = []
+            currentBuildingIndex = 0
+            walkStartTime = Date()
+            UserDefaults.standard.set(row.id, forKey: "active_walk_id")
+            UserDefaults.standard.set(userId, forKey: "active_walk_user_id")
+            PostHogService.shared.capture("walk_started", properties: ["route_type": "discovery", "stop_count": stops.count])
+            if let loc = locationService.location {
+                routeCoordinates.append(loc.coordinate)
+            }
+
+            buildings = stops.map { stop in
+                BuildingStop(
+                    id: stop.id,
+                    bin: stop.bin,
+                    bbl: stop.bbl,
+                    name: stop.title,
+                    address: nil,
+                    style: nil,
+                    description: stop.writeup,
+                    primaryAesthetic: stop.primaryAesthetic,
+                    secondaryAesthetic: nil,
+                    matchedAesthetic: nil,
+                    latitude: stop.latitude,
+                    longitude: stop.longitude,
+                    sourceKind: stop.source,
+                    imageURL: stop.imageURL
+                )
+            }
+
+            startTrackingLocation()
+            await requestRouteToCurrentStop()
+            await fetchInsightForCurrentStop()
+
+            let initialState = WalkActivityState(
+                buildingName: buildings.first?.name ?? "First stop",
+                distanceString: "",
+                etaString: "",
+                bearingToBuilding: 0,
+                userHeading: 0,
+                verifiedCount: 0,
+                walkXP: 0
+            )
+            WalkLiveActivityService.shared.start(
+                walkId: row.id,
+                totalBuildings: buildings.count,
+                initialState: initialState
+            )
+        } catch {
+            errorMessage = error.userMessage
+        }
+    }
+
     func completeWalk(userId: String, appState: AppState? = nil) async {
         guard let walkId else { return }
         isCompleting = true
@@ -816,14 +933,21 @@ final class WalkViewModel {
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
     }
 
-    func cancelWalk() {
+    /// Quit banks the XP accrued so far — a partial jink still counts.
+    /// `userId` nil (legacy callers without a session) skips the award.
+    func cancelWalk(userId: String? = nil) {
         if let id = walkId {
+            let accruedXP = walkXP
             Task {
                 try? await SupabaseService.shared.client
                     .from("walks")
                     .update(["ended_at": AnyJSON.string(ISO8601DateFormatter().string(from: Date()))])
                     .eq("id", value: id)
                     .execute()
+                if let userId, accruedXP > 0 {
+                    await ProgressService.shared.awardXP(userId: userId, amount: accruedXP, reason: "walk_partial")
+                    await ProgressService.shared.processWalk(userId: userId)
+                }
             }
         }
         isWalkActive = false

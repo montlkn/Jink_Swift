@@ -170,6 +170,9 @@
 		FL001001FL001001FL001001 /* FeaturedLandmarkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FL001002FL001002FL001002 /* FeaturedLandmarkView.swift */; };
 		K1T0RB01AA01K1T0RB01AA01 /* KitOrbBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = K1T0RB01BB01K1T0RB01BB01 /* KitOrbBadge.swift */; };
 		K1TBRF01AA01K1TBRF01AA01 /* KitAreaBriefService.swift in Sources */ = {isa = PBXBuildFile; fileRef = K1TBRF01BB01K1TBRF01BB01 /* KitAreaBriefService.swift */; };
+		DRRS0001AA01DRRS0001AA01 /* RouteStop.swift in Sources */ = {isa = PBXBuildFile; fileRef = DRRS0001BB01DRRS0001BB01 /* RouteStop.swift */; };
+		DRSV0001AA01DRSV0001AA01 /* DiscoveryRouteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DRSV0001BB01DRSV0001BB01 /* DiscoveryRouteService.swift */; };
+		DRPC0001AA01DRPC0001AA01 /* RoutePreviewCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DRPC0001BB01DRPC0001BB01 /* RoutePreviewCard.swift */; };
 		K1TC4N01AA01K1TC4N01AA01 /* KitCanonService.swift in Sources */ = {isa = PBXBuildFile; fileRef = K1TC4N01BB01K1TC4N01BB01 /* KitCanonService.swift */; };
 		LADD1008AA001008AA001008 /* LoreAddToListSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LADD1008BB001008BB001008 /* LoreAddToListSheet.swift */; };
 		LCS01BUILD01LCS01BUILD011 /* LoreContributionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LCS01REF01LCS01REF01LCS01 /* LoreContributionService.swift */; };
@@ -435,6 +438,9 @@
 		FL001002FL001002FL001002 /* FeaturedLandmarkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeaturedLandmarkView.swift; sourceTree = "<group>"; };
 		K1T0RB01BB01K1T0RB01BB01 /* KitOrbBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitOrbBadge.swift; sourceTree = "<group>"; };
 		K1TBRF01BB01K1TBRF01BB01 /* KitAreaBriefService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitAreaBriefService.swift; sourceTree = "<group>"; };
+		DRRS0001BB01DRRS0001BB01 /* RouteStop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouteStop.swift; sourceTree = "<group>"; };
+		DRSV0001BB01DRSV0001BB01 /* DiscoveryRouteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoveryRouteService.swift; sourceTree = "<group>"; };
+		DRPC0001BB01DRPC0001BB01 /* RoutePreviewCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutePreviewCard.swift; sourceTree = "<group>"; };
 		K1TC4N01BB01K1TC4N01BB01 /* KitCanonService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitCanonService.swift; sourceTree = "<group>"; };
 		LADD1008BB001008BB001008 /* LoreAddToListSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreAddToListSheet.swift; sourceTree = "<group>"; };
 		LCS01REF01LCS01REF01LCS01 /* LoreContributionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreContributionService.swift; sourceTree = "<group>"; };
@@ -722,6 +728,7 @@
 				LL001001BB001001BB001001 /* LoreItem.swift */,
 				LL001002BB001002BB001002 /* RedditPost.swift */,
 				LL001006BB001006BB001006 /* LoreEvent.swift */,
+				DRRS0001BB01DRRS0001BB01 /* RouteStop.swift */,
 				E0C562FC43C34D40A6010787 /* PlaqueMark.swift */,
 				13B1B7829F5C4516CC4B396F /* SavedConversation.swift */,
 				RA002001BB002001BB002001 /* RAEvent.swift */,
@@ -786,6 +793,7 @@
 				BN0001BN0001BN0001BN0002 /* BuildingNarrativeService.swift */,
 				K1TC4N01BB01K1TC4N01BB01 /* KitCanonService.swift */,
 				K1TBRF01BB01K1TBRF01BB01 /* KitAreaBriefService.swift */,
+				DRSV0001BB01DRSV0001BB01 /* DiscoveryRouteService.swift */,
 				P41PQ501BB01P41PQ501BB01 /* PullQuoteService.swift */,
 				P41BF501BB01P41BF501BB01 /* SavedConversationBackfillService.swift */,
 				P42SB501BB01P42SB501BB01 /* SavedConversationBinsService.swift */,
@@ -932,6 +940,7 @@
 				8317F8498BF4E7FD1EF2F9C8 /* ExploreHelpers.swift */,
 				46895D82EC2ACD650B92DE7B /* MapKitView.swift */,
 				F2E1D0C9B8A7B6A5D4C3B2A1 /* KitSearchSheet.swift */,
+				DRPC0001BB01DRPC0001BB01 /* RoutePreviewCard.swift */,
 				SQI002002SQI002002SQI002 /* SearchQueryInterpreter.swift */,
 				B40F597144848943C730AF87 /* ExploreSearchResultsView.swift */,
 				3ACA4FB6D4AF4190BE0C0B98 /* SearchSuggestionsView.swift */,
@@ -1248,6 +1257,9 @@
 				BN0001BN0001BN0001BN0001 /* BuildingNarrativeService.swift in Sources */,
 				K1TC4N01AA01K1TC4N01AA01 /* KitCanonService.swift in Sources */,
 				K1TBRF01AA01K1TBRF01AA01 /* KitAreaBriefService.swift in Sources */,
+				DRRS0001AA01DRRS0001AA01 /* RouteStop.swift in Sources */,
+				DRSV0001AA01DRSV0001AA01 /* DiscoveryRouteService.swift in Sources */,
+				DRPC0001AA01DRPC0001AA01 /* RoutePreviewCard.swift in Sources */,
 				P41PQ501AA01P41PQ501AA01 /* PullQuoteService.swift in Sources */,
 				P41BF501AA01P41BF501AA01 /* SavedConversationBackfillService.swift in Sources */,
 				P42SB501AA01P42SB501AA01 /* SavedConversationBinsService.swift in Sources */,

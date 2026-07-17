@@ -89,6 +89,20 @@ final class ProgressService {
         ])
     }
 
+    // MARK: - Direct XP award
+
+    /// Award XP outside the scan path — proximity route stops, partial XP on
+    /// walk quit, etc. Thin public wrapper over the `award_xp` RPC.
+    func awardXP(userId: String, amount: Int, reason: String) async {
+        guard amount > 0 else { return }
+        await callRPC("award_xp", params: [
+            "p_user_id": AnyJSON.string(userId),
+            "p_amount": AnyJSON.integer(amount),
+            "p_reason": AnyJSON.string(reason)
+        ])
+        print("[ProgressService] Awarded \(amount) XP for reason=\(reason)")
+    }
+
     // MARK: - XP Deduction
 
     /// Deduct XP from user. Returns true on success, false if insufficient balance.

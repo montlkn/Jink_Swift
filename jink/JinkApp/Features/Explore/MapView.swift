@@ -237,6 +237,21 @@ struct MapView: View {
     @State private var kitBubbleBin: String? = nil
     @State private var kitBubbleClearTask: Task<Void, Never>? = nil
     @State private var kitHasGreeted = false
+
+    // Discovery-route preview (takeover mode) state. The route itself lives on
+    // AppState so it survives tab switches; these drive the map's mode.
+    @State private var routePreviewActive = false
+    @State private var routePreviewIndex = 0
+    /// Bumped whenever the rendered route changes so MapKitView rebuilds its
+    /// MKOverlays exactly once per change.
+    @State private var routeToken = 0
+    /// True while the current Kit bubble is the discovery-route offer —
+    /// tapping it enters preview mode instead of opening a building.
+    @State private var kitBubbleIsRoute = false
+    /// The walk vm for an in-flight discovery walk. Owned here (not
+    /// WalkStartView) because the route bypasses the duration/mood flow.
+    @State private var discoveryWalkVM: WalkViewModel? = nil
+    @State private var showDiscoveryWalk = false
     @State private var kitHasCrossedThreshold = false
     @State private var lastBubbleTime: Date = .distantPast
 
@@ -392,6 +407,10 @@ struct MapView: View {
                         showKitBubble("Pick one. I get sharper as you go.", duration: 6.0)
                     }
                 }
+                // After the map has settled and everything's loaded: Kit's
+                // discovery-route offer (overrides the generic greeting when
+                // it fires — the route IS the greeting).
+                await checkDiscoveryRoute()
                 if let building = focusedBuilding {
                     vm.selectedBuilding = building
                     if let lat = building.latitude, let lng = building.longitude {
@@ -416,12 +435,15 @@ struct MapView: View {
             // gradient was reading as a black/grey overlay band at the top
             // of the screen in dark or auto color mode.
 
-            VStack(spacing: 0) {
-                topBarView
-                Spacer()
-                bottomAreaView
+            // Route-preview takeover: all chrome yields to the map + card.
+            if !routePreviewActive {
+                VStack(spacing: 0) {
+                    topBarView
+                    Spacer()
+                    bottomAreaView
+                }
+                .zIndex(1)
             }
-            .zIndex(1)
 
             // Legend is now co-located with layerControlsToolbar in bottomAreaView.
 
@@ -446,6 +468,7 @@ struct MapView: View {
         // (search entry + mood ONLY — no inline results). Results always
         // present via the separate KitResultsSheet, below.
         .overlay(alignment: .bottomTrailing) {
+            if routePreviewActive { EmptyView() } else {
             KitOrbPanel(
                 aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
                 activeMood: appState.activeMood,
@@ -479,7 +502,9 @@ struct MapView: View {
                 onClearMood: { appState.clearMood() },
                 onNeedsProfile: { showKitNudgeSheet = true },
                 bubbleText: kitBubbleText,
-                onBubbleTap: kitBubbleBin.map { bin in { openBuilding(forBin: bin) } },
+                onBubbleTap: kitBubbleIsRoute
+                    ? { enterRoutePreview() }
+                    : kitBubbleBin.map { bin in { openBuilding(forBin: bin) } },
                 areaBrief: kitBubbleIsBrief ? kitAreaBrief : nil,
                 onBriefExpanded: { MapFunnel.log("brief_expanded") },
                 onBriefLookFor: { bin in
@@ -487,6 +512,63 @@ struct MapView: View {
                     openBuilding(forBin: bin)
                 }
             )
+            }
+        }
+        // Route-preview bottom card — pages through the stops, CTA into the walk.
+        .overlay(alignment: .bottom) {
+            if routePreviewActive, let route = appState.discoveryRoute {
+                RoutePreviewCard(
+                    route: route,
+                    currentIndex: $routePreviewIndex,
+                    onStartWalk: { startDiscoveryWalk(route) },
+                    onExit: { exitRoutePreview() }
+                )
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        // Paused discovery walk — persistent resume affordance on the map.
+        .overlay(alignment: .bottom) {
+            if !routePreviewActive, !showDiscoveryWalk, discoveryWalkVM?.isWalkActive == true {
+                Button {
+                    showDiscoveryWalk = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "figure.walk")
+                            .font(.system(size: 12, weight: .bold))
+                        Text("RESUME ROUTE")
+                            .font(.appMonospacedCaption(size: 12, weight: .bold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 11)
+                    .background(AppColors.accent, in: Capsule())
+                    .shadow(color: AppColors.accent.opacity(0.4), radius: 8, y: 3)
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 8)
+            }
+        }
+        .onChange(of: routePreviewIndex) { _, newIndex in
+            guard routePreviewActive,
+                  let route = appState.discoveryRoute,
+                  route.stops.indices.contains(newIndex) else { return }
+            recenter(to: route.stops[newIndex].coordinate,
+                     span: MKCoordinateSpan(latitudeDelta: 0.004, longitudeDelta: 0.004))
+        }
+        .fullScreenCover(isPresented: $showDiscoveryWalk) {
+            if let walkVM = discoveryWalkVM {
+                NavigationStack {
+                    WalkNavView(vm: walkVM, onWalkComplete: {
+                        appState.discoveryRoute = nil
+                        discoveryWalkVM = nil
+                        showDiscoveryWalk = false
+                    })
+                }
+                .environment(appState)
+                .environment(locationService)
+            }
         }
         // Maps-style results sheet — appears once a search actually returns
         // something (unified hits, or the legacy ILIKE fallback list).
@@ -648,7 +730,14 @@ struct MapView: View {
             onSelectCommunityPost: { selectedPost = $0 },
             onSelectRAEvent: { selectedRAEvent = $0 },
             onDroppedPinTap: { showPinAskMore = true },
-            onLongPressDropPin: { handleDropPin(at: $0) }
+            onLongPressDropPin: { handleDropPin(at: $0) },
+            routeStops: routePreviewActive ? (appState.discoveryRoute?.stops ?? []) : [],
+            highlightedRouteStopIndex: routePreviewActive ? routePreviewIndex : nil,
+            routeCircle: routePreviewActive
+                ? appState.discoveryRoute.map { (center: $0.center, radius: $0.radiusMeters) }
+                : nil,
+            routeToken: routeToken,
+            onSelectRouteStop: { routePreviewIndex = $0 }
         )
         .ignoresSafeArea(.all)
         // Subtle white scrim — mutes the Apple basemap so the archetype pins
@@ -1493,6 +1582,7 @@ struct MapView: View {
         kitBubbleText = text
         kitBubbleBin = bin
         kitBubbleIsBrief = isBrief
+        kitBubbleIsRoute = false
         lastBubbleTime = Date()
         kitBubbleClearTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
@@ -1500,6 +1590,82 @@ struct MapView: View {
             kitBubbleText = nil
             kitBubbleBin = nil
             kitBubbleIsBrief = false
+            kitBubbleIsRoute = false
+        }
+    }
+
+    // MARK: - Discovery route (Kit's login offer + preview takeover)
+
+    /// On a qualifying app-open (moved since last ping, or the ping went
+    /// stale) build Kit's discovery route and offer it via the bubble.
+    private func checkDiscoveryRoute() async {
+        guard appState.currentUser != nil,
+              let coord = locationService.location?.coordinate else { return }
+        guard DiscoveryRouteService.shared.qualifies(at: coord) else { return }
+        // Record BEFORE building so a failed build doesn't retry every settle.
+        DiscoveryRouteService.shared.recordPing(at: coord)
+
+        // A new area's route replaces the old one — including an unfinished
+        // walk, whose accrued XP gets banked by cancelWalk.
+        if let vm = discoveryWalkVM, vm.isWalkActive {
+            vm.cancelWalk(userId: appState.currentUser?.id.uuidString)
+            discoveryWalkVM = nil
+        }
+
+        guard let route = await DiscoveryRouteService.shared.buildRoute(
+            near: coord,
+            userVector: appState.aestheticProfile?.normalizedVector
+        ) else { return }
+        appState.discoveryRoute = route
+        showKitBubble(route.greeting, duration: 12.0)
+        kitBubbleIsRoute = true
+        MapFunnel.log("discovery_route_offered")
+    }
+
+    private func enterRoutePreview() {
+        guard let route = appState.discoveryRoute else { return }
+        routePreviewIndex = 0
+        routeToken += 1
+        kitBubbleClearTask?.cancel()
+        kitBubbleText = nil
+        kitBubbleIsRoute = false
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.88)) {
+            routePreviewActive = true
+        }
+        fitCameraToRoute(route)
+        MapFunnel.log("discovery_route_preview_opened")
+    }
+
+    private func exitRoutePreview() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.88)) {
+            routePreviewActive = false
+        }
+        routeToken += 1
+    }
+
+    private func fitCameraToRoute(_ route: DiscoveryRoute) {
+        // Fit the dotted circle (plus padding) rather than just the pins so
+        // the radius ring never clips at the edges.
+        let degLat = (route.radiusMeters * 2.6) / 111_000.0
+        let degLng = (route.radiusMeters * 2.6) / (111_000.0 * cos(route.center.latitude * .pi / 180))
+        recenter(to: route.center, span: MKCoordinateSpan(
+            latitudeDelta: max(0.004, degLat),
+            longitudeDelta: max(0.004, degLng)
+        ))
+    }
+
+    private func startDiscoveryWalk(_ route: DiscoveryRoute) {
+        guard let userId = appState.currentUser?.id.uuidString else { return }
+        let walkVM = discoveryWalkVM ?? WalkViewModel(locationService: locationService)
+        discoveryWalkVM = walkVM
+        Task {
+            if !walkVM.isWalkActive {
+                await walkVM.startCustomWalk(stops: route.stops, userId: userId)
+            }
+            guard walkVM.isWalkActive else { return }
+            exitRoutePreview()
+            showDiscoveryWalk = true
+            MapFunnel.log("discovery_route_walk_started")
         }
     }
 
