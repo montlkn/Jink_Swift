@@ -252,6 +252,10 @@ struct MapView: View {
     /// WalkStartView) because the route bypasses the duration/mood flow.
     @State private var discoveryWalkVM: WalkViewModel? = nil
     @State private var showDiscoveryWalk = false
+    /// True once the discovery check actually ran with a GPS fix. The map's
+    /// `.task` usually fires while GPS is still acquiring, so a location
+    /// onChange retries the check until a real coordinate exists.
+    @State private var discoveryCheckRan = false
     @State private var kitHasCrossedThreshold = false
     @State private var lastBubbleTime: Date = .distantPast
 
@@ -403,8 +407,6 @@ struct MapView: View {
                     if !lensRevealShown {
                         lensRevealShown = true
                         showKitBubble("I cleared the map. What's left is what I'd point at. The rest is in LAYERS.", duration: 8.0)
-                    } else {
-                        showKitBubble("Pick one. I get sharper as you go.", duration: 6.0)
                     }
                 }
                 // After the map has settled and everything's loaded: Kit's
@@ -549,6 +551,12 @@ struct MapView: View {
                 .buttonStyle(.plain)
                 .padding(.bottom, 8)
             }
+        }
+        // GPS fix often lands AFTER the .task's discovery check — retry once
+        // a real coordinate exists.
+        .onChange(of: locationService.location) { _, loc in
+            guard loc != nil, !discoveryCheckRan else { return }
+            Task { await checkDiscoveryRoute() }
         }
         .onChange(of: routePreviewIndex) { _, newIndex in
             guard routePreviewActive,
@@ -1599,9 +1607,18 @@ struct MapView: View {
     /// On a qualifying app-open (moved since last ping, or the ping went
     /// stale) build Kit's discovery route and offer it via the bubble.
     private func checkDiscoveryRoute() async {
-        guard appState.currentUser != nil,
-              let coord = locationService.location?.coordinate else { return }
-        guard DiscoveryRouteService.shared.qualifies(at: coord) else { return }
+        guard !discoveryCheckRan, appState.currentUser != nil else { return }
+        guard let coord = locationService.location?.coordinate else {
+            // GPS not fixed yet — leave the flag unset so the location
+            // onChange below retries when the first real coordinate lands.
+            print("[DiscoveryRoute] check skipped — no GPS fix yet")
+            return
+        }
+        discoveryCheckRan = true
+        guard DiscoveryRouteService.shared.qualifies(at: coord) else {
+            print("[DiscoveryRoute] ping gate: recent ping at same spot — no offer")
+            return
+        }
         // Record BEFORE building so a failed build doesn't retry every settle.
         DiscoveryRouteService.shared.recordPing(at: coord)
 
@@ -1615,7 +1632,11 @@ struct MapView: View {
         guard let route = await DiscoveryRouteService.shared.buildRoute(
             near: coord,
             userVector: appState.aestheticProfile?.normalizedVector
-        ) else { return }
+        ) else {
+            print("[DiscoveryRoute] build returned nil — not enough candidates near \(coord)")
+            return
+        }
+        print("[DiscoveryRoute] offering \(route.stops.count) stops, local=\(route.isLocal), tour=\(route.tourMinutes)min")
         appState.discoveryRoute = route
         showKitBubble(route.greeting, duration: 12.0)
         kitBubbleIsRoute = true

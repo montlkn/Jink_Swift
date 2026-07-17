@@ -20,8 +20,8 @@ final class DiscoveryRouteService {
     private let localRadius: Double = 800                // "in the area" ≈ 10-min walk
     private let clusterRadius: Double = 500              // sparse-fallback cluster size
     private let gridCellMeters = 300.0
-    private let targetStops = 10
-    private let minStops = 5
+    private let targetStops = 6
+    private let minStops = 4
     private let maxTourMinutes = 12
     private let walkMetersPerMinute = 80.0
     private let dedupeRadius: Double = 25
@@ -99,6 +99,7 @@ final class DiscoveryRouteService {
         }
 
         candidates = dedupe(candidates)
+        print("[DiscoveryRouteService] candidates: \(canon?.buildings.count ?? 0) canon, \(events.count) lore, \(items.count) wiki → \(candidates.count) after dedupe")
         guard candidates.count >= minStops else { return nil }
 
         // Local first: enough within a ~10-min-walk radius of the user?
