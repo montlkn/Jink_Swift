@@ -49,12 +49,6 @@ final class DiscoveryRouteService {
             print("[DiscoveryRoute] gate: no prior ping → qualify")
             return true
         }
-        // An offer the user never acted on re-offers on every launch — it
-        // only lives in memory and dies with the process.
-        if !defaults.bool(forKey: PingKey.consumed) {
-            print("[DiscoveryRoute] gate: last offer unconsumed → re-qualify")
-            return true
-        }
         let lastCoord = CLLocationCoordinate2D(
             latitude: defaults.double(forKey: PingKey.lat),
             longitude: defaults.double(forKey: PingKey.lng)
@@ -87,6 +81,28 @@ final class DiscoveryRouteService {
     /// dismissed) — normal cooldown applies from here.
     func markOfferConsumed() {
         UserDefaults.standard.set(true, forKey: PingKey.consumed)
+    }
+
+    // MARK: - Pending-route cache
+
+    /// The built route is cached on disk so a quit walk or an app kill
+    /// doesn't lose it — it comes back until a new area builds a new one or
+    /// the walk completes.
+    private let pendingRouteKey = "discovery_pending_route_v1"
+
+    func savePending(_ route: DiscoveryRoute) {
+        if let data = try? JSONEncoder().encode(route) {
+            UserDefaults.standard.set(data, forKey: pendingRouteKey)
+        }
+    }
+
+    func loadPending() -> DiscoveryRoute? {
+        UserDefaults.standard.data(forKey: pendingRouteKey)
+            .flatMap { try? JSONDecoder().decode(DiscoveryRoute.self, from: $0) }
+    }
+
+    func clearPending() {
+        UserDefaults.standard.removeObject(forKey: pendingRouteKey)
     }
 
     // MARK: - Route building
@@ -166,7 +182,8 @@ final class DiscoveryRouteService {
 
         return DiscoveryRoute(
             stops: ordered,
-            center: center,
+            centerLatitude: center.latitude,
+            centerLongitude: center.longitude,
             radiusMeters: radius + 60,
             isLocal: isLocal,
             walkMinutesFromUser: walkMinutes,

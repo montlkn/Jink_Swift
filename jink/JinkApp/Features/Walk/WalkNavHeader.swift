@@ -5,6 +5,9 @@ import SwiftUI
 struct WalkNavHeader: View {
     let vm: WalkViewModel
     let onPause: () -> Void
+    /// Quit the walk for good (banks accrued XP). Optional so legacy call
+    /// sites render unchanged.
+    var onQuit: (() -> Void)? = nil
     var xpScale: Double = 1
 
     var body: some View {
@@ -22,6 +25,17 @@ struct WalkNavHeader: View {
                 .background(.regularMaterial, in: Capsule())
             }
             .foregroundStyle(.primary)
+
+            if let onQuit {
+                Button(action: onQuit) {
+                    Image(systemName: "xmark")
+                        .font(.appCaptionBold)
+                        .padding(9)
+                        .background(.regularMaterial, in: Circle())
+                }
+                .foregroundStyle(.secondary)
+                .padding(.leading, 6)
+            }
 
             Spacer()
 

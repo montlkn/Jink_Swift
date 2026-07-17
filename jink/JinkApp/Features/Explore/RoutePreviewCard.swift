@@ -183,13 +183,9 @@ struct RoutePreviewCard: View {
             )
             .id(stop.id)
         } else if let imageURL = stop.imageURL {
-            AsyncImage(url: imageURL) { phase in
-                if let image = phase.image {
-                    image.resizable().aspectRatio(contentMode: .fill)
-                } else {
-                    Color.primary.opacity(0.06)
-                }
-            }
+            // Same cached loader the lore/wiki sheets use — plain AsyncImage
+            // was flaky with Wikipedia thumb URLs.
+            CachedAsyncImage(url: imageURL, contentMode: .fill)
         } else {
             Color.primary.opacity(0.06)
                 .overlay {

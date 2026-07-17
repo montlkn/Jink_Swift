@@ -543,20 +543,20 @@ struct MapView: View {
                 Button {
                     showDiscoveryWalk = true
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Image(systemName: "figure.walk")
-                            .font(.system(size: 12, weight: .bold))
-                        Text("RESUME ROUTE")
-                            .font(.appMonospacedCaption(size: 12, weight: .bold))
+                            .font(.system(size: 10, weight: .bold))
+                        Text("RESUME")
+                            .font(.appMonospacedCaption(size: 10, weight: .bold))
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 11)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                     .background(AppColors.accent, in: Capsule())
-                    .shadow(color: AppColors.accent.opacity(0.4), radius: 8, y: 3)
+                    .shadow(color: AppColors.accent.opacity(0.4), radius: 6, y: 2)
                 }
                 .buttonStyle(.plain)
-                .padding(.bottom, 8)
+                .padding(.bottom, 10)
             }
         }
         // GPS fix often lands AFTER the .task's discovery check — retry once
@@ -564,6 +564,15 @@ struct MapView: View {
         .onChange(of: locationService.location) { _, loc in
             guard loc != nil, !discoveryCheckRan else { return }
             Task { await checkDiscoveryRoute() }
+        }
+        // Back from the walk cover. A QUIT (walk no longer active, route
+        // still pending) re-offers the route — it's cached, not gone.
+        .onChange(of: showDiscoveryWalk) { _, showing in
+            guard !showing,
+                  discoveryWalkVM?.isWalkActive == false,
+                  appState.discoveryRoute != nil else { return }
+            showKitBubble("Your route's still here if you want another go.", persistent: true)
+            kitBubbleIsRoute = true
         }
         .onChange(of: routePreviewIndex) { _, newIndex in
             guard routePreviewActive,
@@ -579,6 +588,7 @@ struct MapView: View {
                         appState.discoveryRoute = nil
                         discoveryWalkVM = nil
                         showDiscoveryWalk = false
+                        DiscoveryRouteService.shared.clearPending()
                     })
                 }
                 .environment(appState)
@@ -1635,7 +1645,18 @@ struct MapView: View {
             return
         }
         discoveryCheckRan = true
-        guard DiscoveryRouteService.shared.qualifies(at: coord) else { return }
+        guard DiscoveryRouteService.shared.qualifies(at: coord) else {
+            // Same area, inside cooldown — but a cached route the user never
+            // finished comes back instead of vanishing with the process.
+            if appState.discoveryRoute == nil,
+               let cached = DiscoveryRouteService.shared.loadPending() {
+                print("[DiscoveryRoute] restoring cached route (\(cached.stops.count) stops)")
+                appState.discoveryRoute = cached
+                showKitBubble(cached.greeting, persistent: true)
+                kitBubbleIsRoute = true
+            }
+            return
+        }
         // Record BEFORE building so a failed build doesn't retry every settle.
         DiscoveryRouteService.shared.recordPing(at: coord)
 
@@ -1655,6 +1676,7 @@ struct MapView: View {
         }
         print("[DiscoveryRoute] offering \(route.stops.count) stops, local=\(route.isLocal), tour=\(route.tourMinutes)min")
         appState.discoveryRoute = route
+        DiscoveryRouteService.shared.savePending(route)
         showKitBubble(route.greeting, persistent: true)
         kitBubbleIsRoute = true
         DiscoveryRouteService.shared.markOfferShown()

@@ -5,7 +5,7 @@ import CoreLocation
 
 /// Where a discovery-route stop came from. Buildings keep the camera-verify
 /// walk path; lore/wiki stops complete on proximity alone.
-enum RouteStopSource: String, Sendable {
+enum RouteStopSource: String, Codable, Sendable {
     case building, lore, wiki
 
     var badgeLabel: String {
@@ -20,7 +20,7 @@ enum RouteStopSource: String, Sendable {
 /// A single stop on a Kit discovery route — a unified wrapper over the three
 /// recommendable content sources (Kit-canon buildings, lore events, Wikipedia
 /// geo-items) so the preview card and walk flow can treat them uniformly.
-struct RouteStop: Identifiable, Sendable {
+struct RouteStop: Identifiable, Codable, Sendable {
     let id: String                 // "b:<bin>" / "l:<loreId>" / "w:<pageId>"
     let source: RouteStopSource
     let title: String
@@ -111,14 +111,21 @@ extension RouteStop {
 /// A ready-made mini-route Kit offers on a qualifying app-open: up to 10
 /// nearby stops ordered into a short walkable chain. Built locally when the
 /// immediate area is rich, or around the nearest dense cluster when sparse.
-struct DiscoveryRoute: Sendable {
+/// Codable so the pending route can be cached in UserDefaults and survive an
+/// app kill — a quit or unconsumed offer comes back instead of vanishing.
+struct DiscoveryRoute: Codable, Sendable {
     let stops: [RouteStop]         // ordered; starts at the stop nearest the user
-    let center: CLLocationCoordinate2D
+    let centerLatitude: Double
+    let centerLongitude: Double
     let radiusMeters: Double       // bounding radius for the dotted preview circle
     let isLocal: Bool              // false → "not much here, but…" greeting
     let walkMinutesFromUser: Int   // user → first stop at walking pace
     let tourMinutes: Int           // chained stop-to-stop estimate at walking pace
     let tourMeters: Double         // chained stop-to-stop distance
+
+    var center: CLLocationCoordinate2D {
+        .init(latitude: centerLatitude, longitude: centerLongitude)
+    }
 
     /// "650 M" / "1.2 KM" — for the preview card header.
     var tourDistanceLabel: String {

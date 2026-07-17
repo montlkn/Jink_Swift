@@ -23,6 +23,7 @@ struct WalkNavView: View {
     @State private var showAdHocScan = false
     @State private var showVerifyScan = false
     @State private var showWalkCoach = false
+    @State private var showQuitConfirm = false
 
     private let arProximityThreshold: Double = 150 // metres
     /// Auto-complete distance for non-building (lore/wiki) stops.
@@ -32,7 +33,7 @@ struct WalkNavView: View {
         ZStack {
             Color(.systemBackground).ignoresSafeArea()
             VStack(spacing: 0) {
-                WalkNavHeader(vm: vm, onPause: { dismiss() }, xpScale: xpBumpScale)
+                WalkNavHeader(vm: vm, onPause: { dismiss() }, onQuit: { showQuitConfirm = true }, xpScale: xpBumpScale)
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
 
@@ -93,6 +94,15 @@ struct WalkNavView: View {
         }
         .navigationBarHidden(true)
         .toolbar(vm.isWalkActive ? .hidden : .visible, for: .tabBar)
+        .alert("Quit this walk?", isPresented: $showQuitConfirm) {
+            Button("Quit", role: .destructive) {
+                vm.cancelWalk(userId: appState.currentUser?.id.uuidString)
+                dismiss()
+            }
+            Button("Keep going", role: .cancel) {}
+        } message: {
+            Text(vm.walkXP > 0 ? "You keep the \(vm.walkXP) XP you've earned so far." : "You can start it again later.")
+        }
         .onChange(of: vm.distanceToCurrentStop) { _, dist in
             guard let dist,
                   !vm.showARProximity,
