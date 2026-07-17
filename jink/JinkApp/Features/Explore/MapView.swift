@@ -507,6 +507,11 @@ struct MapView: View {
                 onBubbleTap: kitBubbleIsRoute
                     ? { enterRoutePreview() }
                     : kitBubbleBin.map { bin in { openBuilding(forBin: bin) } },
+                bubbleEmphasized: kitBubbleIsRoute,
+                onBubbleDismiss: kitBubbleIsRoute ? {
+                    kitBubbleText = nil
+                    kitBubbleIsRoute = false
+                } : nil,
                 areaBrief: kitBubbleIsBrief ? kitAreaBrief : nil,
                 onBriefExpanded: { MapFunnel.log("brief_expanded") },
                 onBriefLookFor: { bin in
@@ -1585,13 +1590,22 @@ struct MapView: View {
     /// Display a Kit bubble for ~5s, then clear. Calls cancel any pending
     /// clear task so back-to-back bubbles don't dismiss each other early.
     /// Provisional copy throughout — final voice pass in Phase 5.
-    private func showKitBubble(_ text: String, bin: String? = nil, duration: TimeInterval = 5.0, isBrief: Bool = false) {
+    private func showKitBubble(_ text: String, bin: String? = nil, duration: TimeInterval = 5.0, isBrief: Bool = false, persistent: Bool = false) {
+        // Never let passing commentary (idle lines, zoom crossings, brief
+        // hooks) stomp a live route offer — it stays until acted on.
+        if kitBubbleIsRoute && !persistent { return }
         kitBubbleClearTask?.cancel()
         kitBubbleText = text
         kitBubbleBin = bin
         kitBubbleIsBrief = isBrief
         kitBubbleIsRoute = false
         lastBubbleTime = Date()
+        // Persistent bubbles (the route offer) stay until acted on or
+        // manually dismissed — no auto-clear.
+        guard !persistent else {
+            kitBubbleClearTask = nil
+            return
+        }
         kitBubbleClearTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
             guard !Task.isCancelled else { return }
@@ -1638,7 +1652,7 @@ struct MapView: View {
         }
         print("[DiscoveryRoute] offering \(route.stops.count) stops, local=\(route.isLocal), tour=\(route.tourMinutes)min")
         appState.discoveryRoute = route
-        showKitBubble(route.greeting, duration: 12.0)
+        showKitBubble(route.greeting, persistent: true)
         kitBubbleIsRoute = true
         MapFunnel.log("discovery_route_offered")
     }

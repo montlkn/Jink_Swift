@@ -154,6 +154,9 @@ private struct BubbleNub: Shape {
 struct KitBubble: View {
     let text: String
     var tappable: Bool = false
+    /// CTA treatment for the discovery-route offer — accent ring + glow so
+    /// the bubble reads as "tap me", not passing commentary.
+    var emphasized: Bool = false
 
     private let cardW: CGFloat = 196
 
@@ -188,8 +191,12 @@ struct KitBubble: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
-                    .stroke(Color.primary.opacity(tappable ? 0.16 : 0.10), lineWidth: 1)
+                    .stroke(
+                        emphasized ? AppColors.accent.opacity(0.55) : Color.primary.opacity(tappable ? 0.16 : 0.10),
+                        lineWidth: emphasized ? 1.5 : 1
+                    )
             )
+            .shadow(color: emphasized ? AppColors.accent.opacity(0.30) : .clear, radius: 10)
 
             // Nub points down toward the orb, offset to the trailing side.
             BubbleNub()

@@ -56,6 +56,10 @@ struct KitOrbPanel: View {
     var bubbleText: String? = nil
     /// Tap on a plain (non-brief) bubble — e.g. open the referenced building.
     var onBubbleTap: (() -> Void)? = nil
+    /// CTA treatment (accent ring + slow pulse + manual dismiss) for bubbles
+    /// that carry an actual offer, like the discovery route.
+    var bubbleEmphasized: Bool = false
+    var onBubbleDismiss: (() -> Void)? = nil
     var areaBrief: KitAreaBrief? = nil
     /// Brief card expanded (funnel signal).
     var onBriefExpanded: (() -> Void)? = nil
@@ -64,6 +68,8 @@ struct KitOrbPanel: View {
 
     @State private var expanded = false
     @State private var briefOpen = false
+    /// Drives the emphasized bubble's slow attention ebb.
+    @State private var bubblePulse = false
     @FocusState private var fieldFocused: Bool
 
     /// Whether results exist ANYWHERE (drives whether this orb card still
@@ -86,6 +92,20 @@ struct KitOrbPanel: View {
     // buffer internally; we constrain the badge to size+24 so it sits close to
     // the corner while still letting some halo bleed.
     private let orbSize: CGFloat = 64
+
+    /// Start/stop the slow ebb on the emphasized bubble. A repeatForever
+    /// animation must be re-armed from a non-animated base state when the
+    /// emphasis flag flips.
+    private func updateBubblePulse() {
+        if bubbleEmphasized {
+            bubblePulse = false
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+                bubblePulse = true
+            }
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) { bubblePulse = false }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 10) {
@@ -121,11 +141,32 @@ struct KitOrbPanel: View {
                             onBubbleTap?()
                         }
                     } label: {
-                        KitBubble(text: text, tappable: areaBrief != nil || onBubbleTap != nil)
+                        KitBubble(
+                            text: text,
+                            tappable: areaBrief != nil || onBubbleTap != nil,
+                            emphasized: bubbleEmphasized
+                        )
                     }
                     .buttonStyle(.plain)
+                    .scaleEffect(bubblePulse ? 1.04 : 1.0, anchor: .bottomTrailing)
+                    .overlay(alignment: .topTrailing) {
+                        if bubbleEmphasized, let dismiss = onBubbleDismiss {
+                            Button(action: dismiss) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 20, height: 20)
+                                    .background(.regularMaterial, in: Circle())
+                                    .overlay(Circle().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .offset(x: 7, y: -7)
+                        }
+                    }
                     .padding(.trailing, 24)
                     .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottomTrailing)))
+                    .onAppear { updateBubblePulse() }
+                    .onChange(of: bubbleEmphasized) { _, _ in updateBubblePulse() }
                 }
             }
 
