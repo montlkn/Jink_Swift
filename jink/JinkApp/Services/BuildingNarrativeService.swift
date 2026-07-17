@@ -20,9 +20,35 @@ enum BuildingNarrativeService {
         case failed
     }
 
-    // In-memory baseline cache — keyed by BIN. Survives the session so
-    // re-tapping any building is instant with zero network round-trip.
-    private static var memoryCache: [String: String] = [:]
+    /// Serializes access to the in-memory cache and de-dupes concurrent
+    /// fetches for the same BIN. Both matter now that prefetch (map picks +
+    /// featured building) can race an interactive tap: without the actor,
+    /// concurrent `Task.detached` callers mutated a plain `static var
+    /// [String: String]` from multiple threads at once (a data race); without
+    /// the in-flight map, a prefetch and a tap landing at the same moment
+    /// would both miss the cache and pay for two separate Grok calls.
+    private actor Cache {
+        var values: [String: String] = [:]
+        var inFlight: [String: Task<Outcome, Never>] = [:]
+
+        func get(_ bin: String) -> String? { values[bin] }
+        func set(_ bin: String, _ value: String) { values[bin] = value }
+        func hasInFlight(_ bin: String) -> Bool { inFlight[bin] != nil }
+
+        func existingOrStart(
+            _ bin: String,
+            _ makeTask: () -> Task<Outcome, Never>
+        ) -> Task<Outcome, Never> {
+            if let running = inFlight[bin] { return running }
+            let task = makeTask()
+            inFlight[bin] = task
+            return task
+        }
+
+        func finish(_ bin: String) { inFlight[bin] = nil }
+    }
+
+    private static let cache = Cache()
 
     /// Returns a Grok narrative for `building` — cached if available, otherwise
     /// generated fresh and cached. Returns nil only if generation fails AND no
@@ -60,10 +86,31 @@ enum BuildingNarrativeService {
         let bin = building.bin
 
         // In-memory hit — instant, no network.
-        if let inMem = memoryCache[bin] {
+        if let inMem = await cache.get(bin) {
             return .narrative(inMem)
         }
 
+        // Join an already-running fetch for this BIN instead of starting a
+        // second one — the common case a prefetch and an interactive tap
+        // land on the same building at nearly the same time.
+        let task = await cache.existingOrStart(bin) {
+            Task {
+                let outcome = await Self.generate(
+                    for: building, perception: perception, aesthetic: aesthetic, bin: bin
+                )
+                await cache.finish(bin)
+                return outcome
+            }
+        }
+        return await task.value
+    }
+
+    private static func generate(
+        for building: Building,
+        perception: GrokContext.PerceptionAttributes?,
+        aesthetic: AestheticProfile?,
+        bin: String
+    ) async -> Outcome {
         struct NarrativeRow: Decodable { let narrative: String }
         let cachedBaselineRows: [NarrativeRow]? = try? await SupabaseService.shared.client
             .from("grok_narratives")
@@ -79,7 +126,7 @@ enum BuildingNarrativeService {
         // pre-date the isUsable check are treated as cache misses so generation
         // is retried rather than served forever.
         if let cached = cachedBaseline, isUsable(cached) {
-            memoryCache[bin] = cached
+            await cache.set(bin, cached)
             print("[JINKDIAG] narrative bin=\(bin) SOURCE=db-cache hasSOURCES=\(cached.range(of: "SOURCES:", options: .caseInsensitive) != nil) preview=\(cached.prefix(160))")
             return .narrative(cached)
         } else if cachedBaseline != nil {
@@ -107,29 +154,122 @@ enum BuildingNarrativeService {
         // genuine "nothing usable to say" case, distinct from a failed call.
         guard isUsable(cleaned) else { return .empty }
 
-        // Persist as the canonical narrative — there was no cached baseline, so
-        // this becomes the single source of truth served to every surface.
-        struct NarrativeInsert: Encodable {
-            let bin: String
-            let narrative: String
-        }
-        do {
-            _ = try await SupabaseService.shared.client
-                .from("grok_narratives")
-                .upsert(NarrativeInsert(bin: bin, narrative: cleaned))
-                .execute()
-            memoryCache[bin] = cleaned
-        } catch {
-            print("[BuildingNarrativeService] upsert failed bin=\(bin): \(error)")
-        }
-
-        // Phase 3.3.y — DB fact enrichment. Parse the FACTS: tail and backfill
-        // nulls on the buildings row. Fire-and-forget; the RPC is idempotent
-        // and COALESCE-protected.
-        let parts = NarrativeParser.split(cleaned)
-        await enrichBuildingFactsIfNeeded(building: building, facts: parts.facts)
+        // Serve the caller immediately — the DB upsert and fact-enrichment RPC
+        // are pure side effects the caller doesn't wait on. Detaching them
+        // saves two sequential network round-trips off the user-visible
+        // latency of every cold-cache narrative fetch.
+        await cache.set(bin, cleaned)
+        persistInBackground(bin: bin, narrative: cleaned, building: building)
 
         return .narrative(cleaned)
+    }
+
+    /// Streaming variant of `fetchOutcome`, for surfaces (scan) where a fresh
+    /// Grok generation is the common case rather than the exception, so
+    /// showing prose fill in progressively is worth the extra plumbing.
+    ///
+    /// Cache hits are served EXACTLY like `fetchOutcome` — instantly, whole,
+    /// via `onComplete` alone, never chunked — a cache hit "typing out" text
+    /// that's already fully available would be fake streaming, strictly worse
+    /// than the instant pop-in it would replace. Only a genuine cold Grok
+    /// call streams `onChunk`.
+    static func fetchOutcomeStreaming(
+        for building: Building,
+        perception: GrokContext.PerceptionAttributes? = nil,
+        aesthetic: AestheticProfile? = nil,
+        onChunk: @escaping @Sendable (String) -> Void,
+        onComplete: @escaping @Sendable (Outcome) -> Void
+    ) async {
+        let bin = building.bin
+
+        if let inMem = await cache.get(bin) {
+            onComplete(.narrative(inMem))
+            return
+        }
+
+        // If a fetch (prefetch or a prior tap) is already in flight for this
+        // bin, join it non-streaming — it'll resolve to the same whole-string
+        // outcome either way, just without the progressive fill-in.
+        let alreadyRunning = await cache.hasInFlight(bin)
+        if alreadyRunning {
+            onComplete(await fetchOutcome(for: building, perception: perception, aesthetic: aesthetic))
+            return
+        }
+
+        struct NarrativeRow: Decodable { let narrative: String }
+        let cachedBaselineRows: [NarrativeRow]? = try? await SupabaseService.shared.client
+            .from("grok_narratives")
+            .select("narrative")
+            .eq("bin", value: bin)
+            .limit(1)
+            .execute()
+            .value
+        if let cached = cachedBaselineRows?.first?.narrative, isUsable(cached) {
+            await cache.set(bin, cached)
+            onComplete(.narrative(cached))
+            return
+        }
+
+        // Genuine cold path — register as in-flight so a racing prefetch/tap
+        // joins this same call instead of firing a second Grok request, then
+        // stream.
+        let task: Task<Outcome, Never> = await cache.existingOrStart(bin) {
+            Task {
+                var streamedAny = false
+                var result: Outcome = .failed
+                await GrokService.streamBuildingNarrative(
+                    for: building, perception: perception, aesthetic: aesthetic,
+                    onChunk: { chunk in
+                        streamedAny = true
+                        onChunk(chunk)
+                    },
+                    onComplete: { finalText in
+                        let cleaned = finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard isUsable(cleaned) else {
+                            result = streamedAny ? .failed : .empty
+                            return
+                        }
+                        result = .narrative(cleaned)
+                    },
+                    onError: {
+                        result = .failed
+                    }
+                )
+                if case .narrative(let cleaned) = result {
+                    await cache.set(bin, cleaned)
+                    persistInBackground(bin: bin, narrative: cleaned, building: building)
+                }
+                await cache.finish(bin)
+                return result
+            }
+        }
+        onComplete(await task.value)
+    }
+
+    /// Fire the DB upsert + fact-enrichment RPC as pure background side
+    /// effects — shared by both the non-streaming and streaming fetch paths
+    /// so the write pipeline can't drift between them.
+    private static func persistInBackground(bin: String, narrative: String, building: Building) {
+        Task.detached {
+            struct NarrativeInsert: Encodable {
+                let bin: String
+                let narrative: String
+            }
+            do {
+                _ = try await SupabaseService.shared.client
+                    .from("grok_narratives")
+                    .upsert(NarrativeInsert(bin: bin, narrative: narrative))
+                    .execute()
+            } catch {
+                print("[BuildingNarrativeService] upsert failed bin=\(bin): \(error)")
+            }
+
+            // Phase 3.3.y — DB fact enrichment. Parse the FACTS: tail and
+            // backfill nulls on the buildings row. The RPC is idempotent and
+            // COALESCE-protected.
+            let parts = NarrativeParser.split(narrative)
+            await enrichBuildingFactsIfNeeded(building: building, facts: parts.facts)
+        }
     }
 
     /// Fire the buildings-DB `enrich_building_facts` RPC for any field where

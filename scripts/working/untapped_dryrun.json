@@ -1,0 +1,67 @@
+[
+  {
+    "title": "Loew\u2019s 46th St. Theatre",
+    "summary": "Opened October 9, 1927 as the Universal Theater, this 3,000-seat John Eberson atmospheric palace drew 25,000 people on its chaotic debut. Patrons once gazed at projected stars beneath a painted Italian night sky; by 1973 it became a furniture warehouse after Grateful Dead and Jefferson Airplane gigs, its stage ripped out and auditorium turned into storage.",
+    "category": "history",
+    "status": "transformed",
+    "lat": 40.6372324,
+    "lng": -73.9912456,
+    "address": "46th Street, Borough Park, Brooklyn",
+    "year": null,
+    "source_url": "https://www.untappedcities.com/10-abandoned-movie-theaters-in-nyc-and-nj/",
+    "image_url": "https://storage.ghost.io/c/3e/3b/3e3b259f-e5a2-4287-97e8-4888d22daaef/content/images/size/w1200/2024/03/348217372_812193746911203_3468883678283349742_n.jpeg",
+    "media": []
+  },
+  {
+    "title": "Freedom Tunnel",
+    "summary": "Built in the 1930s under Robert Moses\u2019 West Side Improvement Project to bury deadly \u201cDeath Avenue\u201d tracks, the tunnel was abandoned after trucking killed rail use. Hundreds of squatters lived there through the 1980s until Amtrak cleared them in 1996; graffiti artist Chris Pape (\u201cFreedom\u201d) painted Goya and Michelangelo recreations that lasted decades.",
+    "category": "history",
+    "status": "extant",
+    "lat": 40.8068797,
+    "lng": -73.9686596,
+    "address": "Riverside Park, Manhattan",
+    "year": null,
+    "source_url": "https://www.untappedcities.com/10-abandoned-places-discover-manhattan-nyc/",
+    "image_url": "https://storage.ghost.io/c/3e/3b/3e3b259f-e5a2-4287-97e8-4888d22daaef/content/images/wp-content/uploads/2017/12/feature-rko-hamilton-nyc-untapped-cities.jpg",
+    "media": []
+  },
+  {
+    "title": "Staten Island Farm Colony",
+    "summary": "At its 1940s peak the 46-acre Farm Colony sheltered 1,700 residents, among them photographer Alice Austen. Bank robber Willie Sutton worked the grounds while the 1920s Cropsey abduction-murder of a seven-year-old boy cemented its grim legend. After forty years vacant, the site is now being redeveloped into housing and commercial space.",
+    "category": "weird",
+    "status": "transformed",
+    "lat": 40.6039982,
+    "lng": -74.0924912,
+    "address": "960 Richmond Road, Staten Island",
+    "year": null,
+    "source_url": "https://www.untappedcities.com/10-abandoned-places-to-discover-on-staten-island-nyc/",
+    "image_url": "https://storage.ghost.io/c/3e/3b/3e3b259f-e5a2-4287-97e8-4888d22daaef/content/images/wp-content/uploads/2016/08/farm-colony-landmark-colony-staten-island-nycedc-untapped-cities-tour-001.jpg",
+    "media": []
+  },
+  {
+    "title": "Hamilton Grange",
+    "summary": "Alexander Hamilton commissioned this 1802 country house from John McComb Jr. on 32 acres nine miles north of the city. Moved twice\u2014first in 1889, then lifted ten feet and rolled to St. Nicholas Park in 2008\u2014it holds Washington\u2019s $400,000\u2013$600,000 silver cooler and is the only property Hamilton ever owned.",
+    "category": "history",
+    "status": "extant",
+    "lat": 40.8172902,
+    "lng": -73.9490364,
+    "address": "St. Nicholas Park, Manhattan",
+    "year": null,
+    "source_url": "https://www.untappedcities.com/10-secrets-of-hamilton-grange-in-nyc-home-of-alexander-hamilton/",
+    "image_url": "https://storage.ghost.io/c/3e/3b/3e3b259f-e5a2-4287-97e8-4888d22daaef/content/images/2024/01/Alexander-Hamilton-Grange-Hamilton-Heights-National-Park-Historic-Site-NYC-1.jpeg",
+    "media": []
+  },
+  {
+    "title": "Harlem Heights Battlefield",
+    "summary": "In September 1776, George Washington\u2019s 5,000 patriots clashed with British troops across farmland from 106th Street and Broadway to 120th Street and Riverside Drive. After six hours the Americans pushed the redcoats back to 106th Street, giving the reeling Continental Army its first morale boost since the Kip\u2019s Bay rout. Today the battlefield lies beneath Columbia\u2019s campus.",
+    "category": "history",
+    "status": "transformed",
+    "lat": 40.8077507,
+    "lng": -73.9624901,
+    "address": "Columbia University, Manhattan",
+    "year": null,
+    "source_url": "https://www.untappedcities.com/1776-battle-of-harlem-heights-fought-at-modern-day-columbia-university/",
+    "image_url": "https://storage.ghost.io/c/3e/3b/3e3b259f-e5a2-4287-97e8-4888d22daaef/content/images/wp-content/uploads/2013/12/battle-of-harlem-heights-plaque-columbia-university-math-building-morningside-heights-new-york-untapped-cities-samantha-sokol.jpg",
+    "media": []
+  }
+]

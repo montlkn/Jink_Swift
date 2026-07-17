@@ -1,0 +1,150 @@
+Discovering NYC project candidates from ArchDaily search...
+  'AD Classics New York' p1: +9 NYC (total 9)
+  'AD Classics New York' p2: +2 NYC (total 11)
+  'AD Classics New York' p3: +6 NYC (total 17)
+  'AD Classics New York' p4: +0 NYC (total 17)
+  'AD Classics New York' p5: +0 NYC (total 17)
+  'AD Classics New York' p6: +0 NYC (total 17)
+  'AD Classics New York' p7: +1 NYC (total 18)
+  'AD Classics New York' p8: +1 NYC (total 19)
+  'AD Classics New York' p9: +1 NYC (total 20)
+  'AD Classics New York' p10: +0 NYC (total 20)
+  'AD Classics Manhattan' p1: +2 NYC (total 22)
+  'AD Classics Manhattan' p2: +0 NYC (total 22)
+  'AD Classics Manhattan' p3: +0 NYC (total 22)
+  'AD Classics Manhattan' p4: +2 NYC (total 24)
+  'AD Classics Manhattan' p5: +1 NYC (total 25)
+  'AD Classics Manhattan' p6: +2 NYC (total 27)
+  'AD Classics Manhattan' p7: +0 NYC (total 27)
+  'AD Classics Manhattan' p8: +1 NYC (total 28)
+  'AD Classics Manhattan' p9: +1 NYC (total 29)
+  'AD Classics Manhattan' p10: +0 NYC (total 29)
+  'AD Classics Brooklyn' p1: +0 NYC (total 29)
+  'AD Classics Brooklyn' p2: +0 NYC (total 29)
+  'AD Classics Brooklyn' p3: +0 NYC (total 29)
+  'AD Classics Brooklyn' p4: +0 NYC (total 29)
+  'AD Classics Brooklyn' p5: +0 NYC (total 29)
+  'AD Classics Brooklyn' p6: +0 NYC (total 29)
+  'AD Classics Brooklyn' p7: +0 NYC (total 29)
+  'AD Classics Brooklyn' p8: +0 NYC (total 29)
+  'AD Classics Brooklyn' p9: +0 NYC (total 29)
+  'AD Classics Brooklyn' p10: +0 NYC (total 29)
+  'Classics New York' p1: +8 NYC (total 37)
+  'Classics New York' p2: +9 NYC (total 46)
+  'Classics New York' p3: +12 NYC (total 58)
+  'Classics New York' p4: +8 NYC (total 66)
+  'Classics New York' p5: +5 NYC (total 71)
+  'Classics New York' p6: +5 NYC (total 76)
+  'Classics New York' p7: +2 NYC (total 78)
+  'Classics New York' p8: +0 NYC (total 78)
+  'Classics New York' p9: +16 NYC (total 94)
+  'Classics New York' p10: +17 NYC (total 111)
+  'Classics Manhattan' p1: +3 NYC (total 114)
+  'Classics Manhattan' p2: +4 NYC (total 118)
+  'Classics Manhattan' p3: +3 NYC (total 121)
+  'Classics Manhattan' p4: +1 NYC (total 122)
+  'Classics Manhattan' p5: +0 NYC (total 122)
+  'Classics Manhattan' p6: +3 NYC (total 125)
+  'Classics Manhattan' p7: +0 NYC (total 125)
+  'Classics Manhattan' p8: +0 NYC (total 125)
+  'Classics Manhattan' p9: +0 NYC (total 125)
+  'Classics Manhattan' p10: +0 NYC (total 125)
+  'AD Classics building' p1: +1 NYC (total 126)
+  'AD Classics building' p2: +0 NYC (total 126)
+  'AD Classics building' p3: +0 NYC (total 126)
+  'AD Classics building' p4: +0 NYC (total 126)
+  'AD Classics building' p5: +0 NYC (total 126)
+  'AD Classics building' p6: +0 NYC (total 126)
+  'AD Classics building' p7: +0 NYC (total 126)
+  'AD Classics building' p8: +0 NYC (total 126)
+  'AD Classics building' p9: +0 NYC (total 126)
+  'AD Classics building' p10: +0 NYC (total 126)
+Found 126 NYC candidates.
+
+Fetching article bodies + extracting (name/address/summary) + geocoding...
+  [ok] New York State Pavilion (extant) → Flushing Meadows, Queens (40.7406,-73.8428)
+  [ok] New Museum (extant) → 235 Bowery, Manhattan (40.7223,-73.9928)
+  [ok] TWA Flight Center (transformed) → JFK Airport, Queens (40.6429,-73.7794)
+  [ok] Empire State Building (extant) → 350 Fifth Avenue, Manhattan (40.8022,-73.9454)
+  [ok] Austrian Cultural Forum (extant) → 11 East 52nd Street, Manhattan (40.7596,-73.9753)
+  [ok] Radio City Music Hall (extant) → Rockefeller Center, Manhattan (40.7593,-73.9800)
+  [no_geo] Pennsylvania Station → 31st–33rd Streets between 7th and 8th Avenues, Manhattan
+  [ok] Citigroup Center (extant) → 601 Lexington Avenue, Manhattan (40.7583,-73.9699)
+  [ok] AT&T Building (extant) → 550 Madison Avenue, Manhattan (40.7615,-73.9735)
+  [ok] 5 Pointz (demolished) → Long Island City, Queens (40.7455,-73.9485)
+  [ok] Lever House (extant) → 390 Park Avenue, Manhattan (40.7596,-73.9727)
+  [ok] Museum of Modern Art (extant) → 11 West 53rd Street, Manhattan (40.7616,-73.9775)
+  [ok] Trylon and Perisphere (demolished) → Flushing Meadows, Queens (40.7406,-73.8428)
+  [ok] Whitney Museum (extant) → 945 Madison Avenue, Manhattan (40.7734,-73.9638)
+  [ok] Brooklyn Bridge (extant) → East River between Manhattan and Brooklyn (40.7996,-73.8432)
+  [ok] Flatiron Building (extant) → 175 Fifth Avenue, Manhattan (40.8022,-73.9454)
+  [ok] Woolworth Building (extant) → Broadway between Park Place and Barclay Street, Manhattan (40.8495,-73.9364)
+  [ok] United Nations Headquarters (extant) → 405 East 42nd Street, Manhattan (40.7489,-73.9681)
+  [no_geo] New York Light → Between Flatiron Building and Empire State Building, Manhattan
+  [ok] 2222 Jackson (extant) → 2222 Jackson Avenue, Queens (40.7451,-73.9471)
+  [ok] 100 Norfolk (extant) → 100 Norfolk Street, Manhattan (40.7186,-73.9870)
+  [no_geo] Denizen Bushwick → former Rheingold Brewery site, Bushwick, Brooklyn
+  [ok] VIA 57 West (extant) → 625 West 57th Street, Manhattan (40.7715,-73.9936)
+  [ok] The Spiral (unbuilt) → 66 Hudson Boulevard, Manhattan (40.7553,-73.9996)
+  [ok] The Spiral (extant) → 66 Hudson Boulevard, Manhattan (40.7553,-73.9996)
+  [ok] Grosvenor Buildings (transformed) → Tribeca, Manhattan (40.7154,-74.0093)
+  [ok] 160 Leroy Street (extant) → 160 Leroy Street, Manhattan (40.7302,-74.0101)
+  [ok] Chrysler Building (extant) → 405 Lexington Avenue, Manhattan (40.7519,-73.9755)
+  [ok] Jardim (unbuilt) → 527 West 27th Street, Manhattan (40.7509,-74.0036)
+  [ok] 685 First Avenue (unbuilt) → 685 First Avenue, Manhattan (40.7474,-73.9714)
+  [no_geo] The Residences at Prince → Prince Street and Mott Street, Manhattan
+  [ok] Harbor Pair (unbuilt) → Pier 6, Brooklyn Bridge Park, Brooklyn (40.6932,-74.0027)
+  [ok] World Trade Center (demolished) → Lower Manhattan, Manhattan (40.7135,-74.0054)
+  [ok] David Zwirner Gallery (extant) → West Chelsea, Manhattan (40.7519,-74.0038)
+  [ok] Chelsea Apartment (transformed) → West Chelsea, Manhattan (40.7519,-74.0038)
+  [ok] 35 Hudson Yards (extant) → 35 Hudson Yards, Manhattan (40.7547,-74.0022)
+  [ok] Storefront for Art and Architecture (extant) → 97 Kenmare Street, Manhattan (40.7215,-73.9971)
+  [ok] XXX Times Square (extant) → Times Square, Manhattan (40.7570,-73.9860)
+  [ok] Jerome L. Greene Science Center (extant) → 3227 Broadway, Manhattan (40.8169,-73.9582)
+  [ok] 2 Columbus Circle (transformed) → 2 Columbus Circle, Manhattan (40.7673,-73.9819)
+  [ok] Baryshnikov Arts Center (extant) → 450 West 37th Street, Manhattan (40.7560,-73.9973)
+  [ok] Building 92 (transformed) → Brooklyn Navy Yard, Brooklyn (40.6998,-73.9753)
+  [ok] 3 World Trade Center (extant) → 175 Greenwich Street, Manhattan (40.7110,-74.0116)
+  [ok] Newlab (extant) → Brooklyn Navy Yard, Brooklyn (40.6998,-73.9753)
+  [ok] Sephardic Community Center (extant) → Ocean Parkway, Brooklyn (40.5763,-73.9685)
+  [ok] Fordham Law School (extant) → 150 West 62nd Street, Manhattan (40.7716,-73.9850)
+  [no_geo] Manhattan West → 9th–10th Avenues between 31st–33rd Streets, Manhattan
+  [ok] Five Manhattan West (transformed) → 450 West 33rd Street, Manhattan (40.7530,-73.9995)
+  [ok] Two Manhattan West (extant) → Manhattan West, Manhattan (40.7527,-73.9987)
+  [ok] 520 West 28th Street (extant) → 520 West 28th Street, Manhattan (40.7510,-74.0030)
+  [ok] 28-Story Luxury Tower (unbuilt) → Chrystie Street, Manhattan (40.7189,-73.9935)
+  [ok] Seagram Building (extant) → 375 Park Avenue, Manhattan (40.7584,-73.9720)
+
+Extracted 47 entries (skipped: no_extract=74 no_geo=5)
+  [lore_insert] loaded 1000 existing entries
+  [merge] TWA Flight Center → Air France robbery
+  [merge] Empire State Building → Collyer brothers
+  [merge] Citigroup Center → El Morocco's Zebra Banquettes
+  [reject:quality=4] Lever House — Specific building with some architectural detail, but Lever House is a well-documented landmark whose story feels more like standard history than surprising local lore.
+  [reject:quality=3] Museum of Modern Art — The entry offers a mildly vivid architectural note on MoMA's 2004 expansion but remains a generic institutional overview without any obscure event, person, or surprising detail a New Yorker wouldn't already know.
+  [skip:geo_dup] Trylon and Perisphere
+  [reject:quality=4] Whitney Museum — Specific building details but reads like polished Wikipedia prose without obscure facts that would surprise most New Yorkers.
+  [merge] Brooklyn Bridge → PS General Slocum
+  [merge] Flatiron Building → Collyer brothers
+  [reject:quality=3] 2222 Jackson — Specific building but reads like dry real-estate PR with little surprising or vivid lore value for most New Yorkers.
+  [reject:quality=2] 100 Norfolk — Names a real building but offers only vague marketing language with no vivid details or surprising facts.
+  [skip:title_dup] The Spiral
+  [reject:quality=4] 160 Leroy Street — Specific address and a few architectural facts, but the entry reads like dry real-estate copy without surprising or vivid details that would shock a curious New Yorker.
+  [reject:quality=3] Chrysler Building — The entry names a famous landmark and offers only generic praise of its well-known art-deco profile, with no obscure fact or vivid anecdote a New Yorker wouldn't already know.
+  [reject:quality=3] Jardim — Specific building but reads like a generic real-estate blurb with no surprising or vivid details a local wouldn't already know.
+  [reject:quality=3] 685 First Avenue — Specific building but the summary is dry promotional copy with no surprising hook or vivid lore.
+  [merge] David Zwirner Gallery → On a changing block in Chelsea, a Broadway set designer’s 1904 studio still stands
+  [merge] Chelsea Apartment → On a changing block in Chelsea, a Broadway set designer’s 1904 studio still stands
+  [reject:quality=5] 35 Hudson Yards — Specific building with a notable claim, but Hudson Yards is already widely known so it lacks the obscure "no way" punch.
+  [skip:title_dup] Storefront for Art and Architecture
+  [merge] XXX Times Square → A Very Merry Cricket
+  [reject:quality=3] Jerome L. Greene Science Center — Specific building but dry institutional description of a known Columbia expansion, unlikely to surprise curious New Yorkers.
+  [reject:quality=4] Baryshnikov Arts Center — Specific to a real venue and person but the summary stays dry and factual without vivid details or surprising lore that would make a New Yorker say "no way."
+  [merge] Building 92 → The mysterious Brooklyn manhole cover that references an electric subway
+  [merge] Newlab → The mysterious Brooklyn manhole cover that references an electric subway
+  [reject:quality=4] Sephardic Community Center — Specific to one building's 2010 expansion but reads like a dry architectural note rather than surprising or vivid local lore.
+  [merge] Fordham Law School → Damrosch Park
+  [reject:quality=2] Two Manhattan West — Dry real-estate boilerplate about a new tower that offers no obscure history, vivid anecdote, or surprising detail a curious New Yorker wouldn't already know.
+  [lore_insert] flush error 409: {"code":"23505","details":"Key (title, round(lat::numeric, 6), round(lng::numeric, 6))=(New York State Pavilion, 40.740569, -73.842830) already exists.","hint":null,"message":"duplicate key value viol
+
+inserted=0  merged=11  rejected=17

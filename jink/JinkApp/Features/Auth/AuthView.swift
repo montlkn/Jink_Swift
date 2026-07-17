@@ -1,4 +1,5 @@
 import SwiftUI
+import AuthenticationServices
 
 struct AuthView: View {
     @Environment(AppState.self) private var appState
@@ -100,6 +101,15 @@ struct AuthView: View {
                     }
                     .buttonStyle(.bordered)
                     .tint(.primary)
+                    .disabled(vm.isLoading)
+
+                    SignInWithAppleButton(.signIn) { request in
+                        vm.prepareAppleRequest(request)
+                    } onCompletion: { result in
+                        Task { await vm.signInWithApple(result: result) }
+                    }
+                    .signInWithAppleButtonStyle(.black)
+                    .frame(height: 44)
                     .disabled(vm.isLoading)
                 }
             }

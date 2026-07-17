@@ -34,17 +34,43 @@ final class QuizViewModel {
     var isFirstTimeUser = false
     var errorMessage: String? = nil
     var isFirstQuizSubmission = false
+    /// Set after a batch submits on a retake, so the view can offer Done / Keep going
+    /// instead of jumping straight to the profile reveal.
+    var showKeepGoing = false
 
     private var questionStartTime: Date = Date()
-    private static let savedIndexKey = "quiz_saved_index"
-    private static let savedResponsesKey = "quiz_saved_responses"
+    /// True when this run re-answers questions the user has already seen.
+    private var isRetake = false
+    /// Question IDs served in earlier batches of this session, so Keep going draws fresh ones.
+    private var servedQuestionIds: Set<String> = []
+    private var allQuestions: [QuizQuestion] = []
+    /// Guards against a double `submit()` double-awarding XP.
+    private var hasAwardedXP = false
+
+    /// Questions per batch. The first run and each retake batch both use this.
+    private static let batchSize = 6
 
     var currentQuestion: QuizQuestion? { questions[safe: currentIndex] }
-    var progress: Double { questions.isEmpty ? 0 : Double(currentIndex) / Double(questions.count) }
+    /// Answered-based so the bar can actually reach 1.0 on the last question.
+    var progress: Double {
+        guard !questions.isEmpty else { return 0 }
+        return Double(answeredCount) / Double(questions.count)
+    }
+    /// Number of questions answered in the current batch (skips don't count).
+    var answeredCount: Int {
+        questions.reduce(into: 0) { count, q in
+            if responses.contains(where: { $0.questionId == q.id }) { count += 1 }
+        }
+    }
+    /// XP the pill should promise — always equal to what `submit()` actually awards.
+    var earnedXP: Int {
+        guard !questions.isEmpty else { return 0 }
+        return Int(Double(ProgressService.quizCompletionXP) * Double(answeredCount) / Double(questions.count))
+    }
     var isLastQuestion: Bool { currentIndex == questions.count - 1 }
     var canGoBack: Bool { currentIndex > 0 }
 
-    func fetchQuestions(userId: String) async {
+    func fetchQuestions(userId: String, retake: Bool = false) async {
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
@@ -77,27 +103,21 @@ final class QuizViewModel {
 
             let answeredIds = Set(pastResponses.map(\.questionId))
             isFirstTimeUser = answeredIds.isEmpty
+            isRetake = retake
+            allQuestions = fetched
+            servedQuestionIds = []
 
-            let unanswered = fetched.filter { !answeredIds.contains($0.id) }
+            // A retake re-answers questions the user has already seen, so it draws
+            // from the whole bank; a first run only offers unanswered ones.
+            let pool = retake ? fetched : fetched.filter { !answeredIds.contains($0.id) }
+            let batch = Self.sampleBatch(from: pool)
 
-            if unanswered.isEmpty {
+            if batch.isEmpty {
                 isAllDone = true
                 questions = []
             } else {
                 isAllDone = false
-                var textQuestions = unanswered.filter { q in !q.options.contains(where: { $0.imageUrl != nil }) }.shuffled()
-                var imageQuestions = unanswered.filter { q in q.options.contains(where: { $0.imageUrl != nil }) }.shuffled()
-                
-                var selected: [QuizQuestion] = []
-                if let textQ = textQuestions.popLast() { selected.append(textQ) }
-                while selected.count < 6, let imgQ = imageQuestions.popLast() { selected.append(imgQ) }
-                while selected.count < 6, let textQ = textQuestions.popLast() { selected.append(textQ) }
-                
-                questions = selected.shuffled()
-                currentIndex = 0
-                responses = []
-                selectedOptionId = nil
-                clearSavedProgress()
+                loadBatch(batch)
             }
             questionStartTime = Date()
         } catch {
@@ -106,25 +126,79 @@ final class QuizViewModel {
         }
     }
 
+    /// Picks a batch weighted toward image questions, with one text question up
+    /// front so a run never opens on a wall of photos. Shared by the first run
+    /// and every retake batch.
+    private static func sampleBatch(from pool: [QuizQuestion]) -> [QuizQuestion] {
+        guard !pool.isEmpty else { return [] }
+        var textQuestions = pool.filter { q in !q.options.contains(where: { $0.imageUrl != nil }) }.shuffled()
+        var imageQuestions = pool.filter { q in q.options.contains(where: { $0.imageUrl != nil }) }.shuffled()
+
+        var selected: [QuizQuestion] = []
+        if let textQ = textQuestions.popLast() { selected.append(textQ) }
+        while selected.count < batchSize, let imgQ = imageQuestions.popLast() { selected.append(imgQ) }
+        while selected.count < batchSize, let textQ = textQuestions.popLast() { selected.append(textQ) }
+        return selected.shuffled()
+    }
+
+    private func loadBatch(_ batch: [QuizQuestion]) {
+        questions = batch
+        servedQuestionIds.formUnion(batch.map(\.id))
+        currentIndex = 0
+        responses = []
+        selectedOptionId = nil
+        showKeepGoing = false
+        questionStartTime = Date()
+    }
+
+    /// Retake only: serve another batch drawn from questions not yet seen this session.
+    func keepGoing() {
+        let pool = allQuestions.filter { !servedQuestionIds.contains($0.id) }
+        let batch = Self.sampleBatch(from: pool)
+        if batch.isEmpty {
+            isAllDone = true
+            showKeepGoing = false
+        } else {
+            loadBatch(batch)
+        }
+    }
+
+    /// True when more unseen questions remain to offer.
+    var hasMoreQuestions: Bool {
+        allQuestions.contains { !servedQuestionIds.contains($0.id) }
+    }
+
+    /// Questions served across all batches this session — what the Keep going screen reports.
+    var servedCount: Int { servedQuestionIds.count }
+
+    /// Every option image in the bank, for cache warming across batches.
+    var allOptionImageURLs: [URL] {
+        allQuestions.flatMap(\.options).compactMap(\.imageUrl).compactMap(URL.init(string:))
+    }
+
     func selectOption(_ optionId: String) {
         selectedOptionId = optionId
     }
 
-    func advance() {
-        guard let question = currentQuestion, let optionId = selectedOptionId else { return }
+    /// Records an answer, keeping the original response time if the user came back
+    /// and changed their mind — revisit time isn't decision time.
+    private func recordAnswer(question: QuizQuestion, optionId: String) {
         let timeMs = Int(Date().timeIntervalSince(questionStartTime) * 1000)
-        // Replace if already answered this question
         if let idx = responses.firstIndex(where: { $0.questionId == question.id }) {
-            responses[idx] = (questionId: question.id, optionId: optionId, timeMs: timeMs)
+            responses[idx] = (questionId: question.id, optionId: optionId, timeMs: responses[idx].timeMs)
         } else {
             responses.append((questionId: question.id, optionId: optionId, timeMs: timeMs))
         }
+    }
+
+    func advance() {
+        guard let question = currentQuestion, let optionId = selectedOptionId else { return }
+        recordAnswer(question: question, optionId: optionId)
         if currentIndex < questions.count - 1 {
             currentIndex += 1
             selectedOptionId = nil
             questionStartTime = Date()
         }
-        saveProgress()
     }
 
     func skip() {
@@ -133,7 +207,6 @@ final class QuizViewModel {
             selectedOptionId = nil
             questionStartTime = Date()
         }
-        saveProgress()
     }
 
     func goBack() {
@@ -146,14 +219,13 @@ final class QuizViewModel {
     }
 
     func submit(userId: String) async {
+        // A queued auto-advance can race the SUBMIT button; without this the
+        // second call re-runs the award path.
+        guard !isSubmitting else { return }
+
         // Record the last answer
         if let question = currentQuestion, let optionId = selectedOptionId {
-            let timeMs = Int(Date().timeIntervalSince(questionStartTime) * 1000)
-            if let idx = responses.firstIndex(where: { $0.questionId == question.id }) {
-                responses[idx] = (questionId: question.id, optionId: optionId, timeMs: timeMs)
-            } else {
-                responses.append((questionId: question.id, optionId: optionId, timeMs: timeMs))
-            }
+            recordAnswer(question: question, optionId: optionId)
         }
 
         isSubmitting = true
@@ -207,48 +279,29 @@ final class QuizViewModel {
                 print("[QuizViewModel] Profile RPC failed after 3 attempts: \(rpcError). Proceeding.")
             }
 
+            // First completion only — retakes and Keep going batches award nothing.
+            // `hasAwardedXP` covers re-entry within this session; ProgressService
+            // re-checks `xp_transactions` so a reinstall can't re-award either.
+            if isFirstQuizSubmission && !hasAwardedXP {
+                hasAwardedXP = true
+                await ProgressService.shared.awardQuizCompletionXP(userId: userId)
+            }
+
             PostHogService.shared.capture("quiz_completed", properties: ["first_time": isFirstQuizSubmission])
-            clearSavedProgress()
-            isDone = true
+
+            // On a retake, offer another batch instead of going straight to the
+            // reveal. The first run finishes as it always has.
+            if isRetake && hasMoreQuestions {
+                showKeepGoing = true
+            } else {
+                isDone = true
+            }
         } catch {
             errorMessage = error.userMessage
             print("[QuizViewModel] Submit error: \(error)")
         }
     }
 
-    // MARK: - Progress Persistence
-
-    private func saveProgress() {
-        UserDefaults.standard.set(currentIndex, forKey: Self.savedIndexKey)
-        let encoded = responses.map { ["q": $0.questionId, "o": $0.optionId, "t": String($0.timeMs)] }
-        UserDefaults.standard.set(encoded, forKey: Self.savedResponsesKey)
-    }
-
-    private func restoreSavedProgress() {
-        let savedIndex = UserDefaults.standard.integer(forKey: Self.savedIndexKey)
-        guard savedIndex > 0, savedIndex < questions.count else { return }
-        guard let saved = UserDefaults.standard.array(forKey: Self.savedResponsesKey) as? [[String: String]] else { return }
-
-        // Verify saved responses match current question IDs
-        let questionIds = Set(questions.map(\.id))
-        var restored: [(questionId: String, optionId: String, timeMs: Int)] = []
-        for entry in saved {
-            guard let q = entry["q"], let o = entry["o"], let t = entry["t"],
-                  let timeMs = Int(t), questionIds.contains(q) else { continue }
-            restored.append((questionId: q, optionId: o, timeMs: timeMs))
-        }
-        guard !restored.isEmpty else { return }
-
-        responses = restored
-        currentIndex = savedIndex
-        selectedOptionId = responses.first(where: { $0.questionId == questions[safe: savedIndex]?.id })?.optionId
-        print("[QuizViewModel] Restored progress: question \(savedIndex + 1)/\(questions.count)")
-    }
-
-    private func clearSavedProgress() {
-        UserDefaults.standard.removeObject(forKey: Self.savedIndexKey)
-        UserDefaults.standard.removeObject(forKey: Self.savedResponsesKey)
-    }
 }
 
 // MARK: - Safe subscript

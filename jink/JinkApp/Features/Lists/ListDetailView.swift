@@ -9,6 +9,8 @@ struct ListDetailView: View {
     private var list: DisplayList? { vm.lists.first { $0.id == listId } }
     @State private var showAddBuilding = false
     @State private var isEditing = false
+    @State private var selectedLoreEvent: LoreEvent? = nil
+    @State private var loadingLoreId: String? = nil
     @Environment(\.dismiss) private var dismiss
 
     // Edit fields
@@ -21,7 +23,7 @@ struct ListDetailView: View {
         VStack(spacing: 0) {
             TerminalHeader(
                 title: list.name,
-                count: list.buildings.count,
+                count: list.entryCount,
                 status: "SYNCED",
                 backAction: { dismiss() },
                 rightView: {
@@ -44,11 +46,26 @@ struct ListDetailView: View {
                 }
                 
                 Section {
-                    if list.buildings.isEmpty {
+                    if list.buildings.isEmpty && list.lore.isEmpty {
                         emptyState
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                     } else {
+                        ForEach(list.lore) { lore in
+                            ListLoreCard(lore: lore, isLoading: loadingLoreId == lore.loreEventId)
+                                .contentShape(Rectangle())
+                                .onTapGesture { openLore(lore) }
+                                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    Button(role: .destructive) {
+                                        vm.removeLore(loreId: lore.id, from: list.id)
+                                    } label: {
+                                        Label("Remove", systemImage: "trash")
+                                    }
+                                }
+                        }
                         ForEach(Array(list.buildings.enumerated()), id: \.element.id) { index, building in
                             ZStack {
                                 NavigationLink(destination: BuildingInfoView(bin: building.bin, name: building.name, address: building.address)) {
@@ -86,6 +103,9 @@ struct ListDetailView: View {
             AddBuildingSheet(list: list, vm: vm) { building in
                 vm.addBuilding(building, to: list.id)
             }
+        }
+        .sheet(item: $selectedLoreEvent) { event in
+            LoreEventSheet(event: event)
         }
         .onAppear {
             editName = list.name
@@ -131,7 +151,7 @@ struct ListDetailView: View {
 
             Divider()
 
-            Text("\(list?.buildings.count ?? 0) Buildings")
+            Text("\(list?.entryCount ?? 0) Entries")
                 .font(.appMonospacedCaption(size: 12, weight: .bold))
                 .foregroundStyle(.secondary)
                 .tracking(1)
@@ -174,6 +194,24 @@ struct ListDetailView: View {
     }
 
     // MARK: - Actions
+
+    private func openLore(_ lore: DisplayLore) {
+        guard loadingLoreId == nil else { return }
+        loadingLoreId = lore.loreEventId
+        Task {
+            let events: [LoreEvent]? = try? await SupabaseService.shared.client
+                .from("lore_events")
+                .select("id,title,summary,category,lat,lng,address,year,source_url,image_url,status,media,contributed_by")
+                .eq("id", value: lore.loreEventId)
+                .limit(1)
+                .execute()
+                .value
+            await MainActor.run {
+                loadingLoreId = nil
+                if let event = events?.first { selectedLoreEvent = event }
+            }
+        }
+    }
 
     private func toggleEditing() {
         if isEditing {
@@ -281,6 +319,82 @@ struct ListBuildingCard: View {
         .padding(12)
         .background(Color(uiColor: .secondarySystemBackground))
         .cornerRadius(12)
+    }
+}
+
+// MARK: - ListLoreCard
+
+struct ListLoreCard: View {
+    let lore: DisplayLore
+    var isLoading: Bool = false
+
+    private var accentColor: Color {
+        switch lore.category {
+        case "crime":        return Color(hex: "#8B0000")
+        case "popcult":      return Color(hex: "#6B21A8")
+        case "history":      return Color(hex: "#1E3A5F")
+        case "weird":        return Color(hex: "#065F46")
+        case "disaster":     return Color(hex: "#7C2D12")
+        case "supernatural": return Color(hex: "#3B0764")
+        case "industrial":   return Color(hex: "#7F1D1D")
+        case "skybridge":    return Color(hex: "#0E7490")
+        default:             return AppColors.accent
+        }
+    }
+
+    private var categoryIcon: String {
+        LoreEvent.Category(rawValue: lore.category)?.icon ?? "📜"
+    }
+    private var categoryLabel: String {
+        LoreEvent.Category(rawValue: lore.category)?.label ?? lore.category.capitalized
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text(categoryIcon)
+                    .font(.appCaption)
+                Text(categoryLabel.uppercased())
+                    .font(.appMonospacedCaption(size: 10, weight: .bold))
+                    .foregroundStyle(accentColor)
+                Spacer()
+                if isLoading {
+                    ProgressView().scaleEffect(0.7)
+                }
+            }
+
+            Text(lore.title)
+                .font(.appSubheadlineSemi)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+
+            Text(lore.summary)
+                .font(.appCaption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+
+            if let address = lore.address, !address.isEmpty {
+                HStack(spacing: 4) {
+                    Image(systemName: "mappin")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.tertiary)
+                    Text(address)
+                        .font(.appMonospacedCaption(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(accentColor.opacity(0.2), lineWidth: 0.5)
+        )
     }
 }
 

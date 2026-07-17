@@ -172,7 +172,7 @@ struct ListCardView: View {
                     Spacer(minLength: 0)
 
                     HStack {
-                        Text("\(list.buildings.count) ENTRIES")
+                        Text("\(list.entryCount) ENTRIES")
                             .font(.appMonospacedCaption(size: 10, weight: .bold))
                             .foregroundStyle(.tertiary)
                         Spacer()

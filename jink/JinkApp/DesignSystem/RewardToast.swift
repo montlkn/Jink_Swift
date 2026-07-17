@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// Slide-up toast shown at scan-time when one or more stamps are awarded.
-struct StampUnlockToast: View {
-    let slugs: [String]
+/// Slide-up toast shown post-scan summarizing what the scan actually earned:
+/// XP, stamps, or both. Generalizes the old stamp-only StampUnlockToast.
+struct RewardToast: View {
+    let xpAwarded: Int
+    let stampSlugs: [String]
     let onTap: () -> Void
     let onDismiss: () -> Void
 
-    // Show the first slug; indicate overflow with "+N more"
-    private var primarySlug: String { slugs.first ?? "" }
-    private var overflowCount: Int { max(0, slugs.count - 1) }
+    private var primarySlug: String { stampSlugs.first ?? "" }
+    private var overflowCount: Int { max(0, stampSlugs.count - 1) }
 
     private var rarityColor: Color {
         // Best-effort rarity from slug patterns — toast uses stamp series color, not exact rarity
@@ -24,28 +25,46 @@ struct StampUnlockToast: View {
         return Color(red: 0.54, green: 0.25, blue: 0.28) // common red
     }
 
+    private var accentColor: Color {
+        stampSlugs.isEmpty ? AppColors.accent : rarityColor
+    }
+
+    private var eyebrowText: String {
+        if xpAwarded > 0 && !stampSlugs.isEmpty { return "XP + STAMP EARNED" }
+        if !stampSlugs.isEmpty { return "STAMP EARNED" }
+        return "LOGGED"
+    }
+
+    private var titleText: String {
+        if !stampSlugs.isEmpty { return StampsViewModel.toastTitle(for: primarySlug) }
+        return "+\(xpAwarded) XP"
+    }
+
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 12) {
-                // Icon
-                Image(systemName: StampsViewModel.iconName(for: primarySlug))
+                Image(systemName: stampSlugs.isEmpty ? "bolt.fill" : StampsViewModel.iconName(for: primarySlug))
                     .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(rarityColor)
+                    .foregroundStyle(accentColor)
                     .frame(width: 36, height: 36)
-                    .background(rarityColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                    .background(accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("STAMP EARNED")
+                    Text(eyebrowText)
                         .font(.appMonospacedCaption(size: 9, weight: .black))
-                        .foregroundStyle(rarityColor.opacity(0.8))
+                        .foregroundStyle(accentColor.opacity(0.8))
                         .tracking(1.2)
 
-                    Text(StampsViewModel.toastTitle(for: primarySlug))
+                    Text(titleText)
                         .font(.appHeadlineSM)
                         .foregroundStyle(Color(red: 0.18, green: 0.15, blue: 0.12))
                         .lineLimit(1)
 
-                    if overflowCount > 0 {
+                    if !stampSlugs.isEmpty && xpAwarded > 0 {
+                        Text("+\(xpAwarded) XP\(overflowCount > 0 ? " · +\(overflowCount) more stamps" : "")")
+                            .font(.appMonospacedCaption(size: 9, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.45, green: 0.38, blue: 0.30).opacity(0.7))
+                    } else if overflowCount > 0 {
                         Text("+\(overflowCount) more")
                             .font(.appMonospacedCaption(size: 9, weight: .semibold))
                             .foregroundStyle(Color(red: 0.45, green: 0.38, blue: 0.30).opacity(0.7))
@@ -54,7 +73,6 @@ struct StampUnlockToast: View {
 
                 Spacer()
 
-                // Dismiss chevron
                 Image(systemName: "chevron.right")
                     .font(.appLabelSM)
                     .foregroundStyle(Color(red: 0.45, green: 0.38, blue: 0.30).opacity(0.5))
@@ -68,7 +86,7 @@ struct StampUnlockToast: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
-                    .stroke(rarityColor.opacity(0.25), lineWidth: 0.8)
+                    .stroke(accentColor.opacity(0.25), lineWidth: 0.8)
             )
         }
         .buttonStyle(.plain)

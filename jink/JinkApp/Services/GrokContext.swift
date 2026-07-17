@@ -114,14 +114,28 @@ struct GrokContext {
     }
 
     /// Reverse-geocode lat/lng to a neighborhood name (subLocality).
-    /// Returns nil quickly on failure — never blocks the Grok call.
+    /// Returns nil quickly on failure — never blocks the Grok call. Capped at
+    /// 3s: CLGeocoder has no built-in timeout and can hang under rate-limiting
+    /// or connectivity loss, which would otherwise sit silently in front of
+    /// the narrative's own (up to 90s) budget.
     static func reverseGeocodeNeighborhood(lat: Double, lng: Double) async -> String? {
         let location = CLLocation(latitude: lat, longitude: lng)
-        return await withCheckedContinuation { continuation in
-            CLGeocoder().reverseGeocodeLocation(location) { placemarks, _ in
-                let neighborhood = placemarks?.first?.subLocality
-                continuation.resume(returning: neighborhood)
+        let geocode: () async -> String? = {
+            await withCheckedContinuation { continuation in
+                CLGeocoder().reverseGeocodeLocation(location) { placemarks, _ in
+                    continuation.resume(returning: placemarks?.first?.subLocality)
+                }
             }
+        }
+        return await withTaskGroup(of: String??.self) { group in
+            group.addTask { await geocode() }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first ?? nil
         }
     }
 

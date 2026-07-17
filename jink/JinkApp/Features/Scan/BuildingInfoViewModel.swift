@@ -104,20 +104,51 @@ final class BuildingInfoViewModel {
         }
     }
 
+    /// Streams in progressively on a genuine cold Grok call (the common case
+    /// when opening straight from a fresh scan); a cache hit still resolves
+    /// instantly and whole via `onComplete` — `BuildingNarrativeService`
+    /// itself decides which happens, never fake-streaming already-cached text.
     func fetchGrokNarrative(aesthetic: AestheticProfile? = nil) async {
         guard let building else { return }
         isGeneratingNarrative = true
         narrativeFailed = false
         defer { isGeneratingNarrative = false }
-        switch await BuildingNarrativeService.fetchOutcome(for: building, aesthetic: aesthetic) {
-        case .narrative(let s):
-            grokNarrative = s
-        case .empty:
-            grokNarrative = nil
-        case .failed:
-            grokNarrative = nil
-            narrativeFailed = true
-        }
+        // `streamBuildingNarrative` already invokes both callbacks via
+        // `MainActor.run` internally and in strict arrival order. Mutating
+        // state directly here (no re-wrap in a fresh `Task`) keeps that same
+        // order — spawning a new unstructured Task per chunk would let a
+        // late chunk's Task land after onComplete's Task, scrambling the
+        // final text with a stray trailing fragment.
+        await BuildingNarrativeService.fetchOutcomeStreaming(
+            for: building,
+            aesthetic: aesthetic,
+            onChunk: { [weak self] chunk in
+                guard let self else { return }
+                // Reveal the first chunk immediately — the skeleton
+                // placeholder must drop as soon as real prose starts
+                // arriving, not wait for the whole stream to finish.
+                self.isGeneratingNarrative = false
+                self.grokNarrative = (self.grokNarrative ?? "") + chunk
+            },
+            onComplete: { [weak self] outcome in
+                guard let self else { return }
+                switch outcome {
+                case .narrative(let s):
+                    // Final text supersedes the streamed-in prefix — it's
+                    // the fully re-parsed version with real citations
+                    // spliced in, not just the raw concatenated chunks.
+                    self.grokNarrative = s
+                case .empty:
+                    self.grokNarrative = nil
+                case .failed:
+                    // Keep whatever prose streamed in if any did — a
+                    // transport hiccup after partial text arrived is
+                    // still more useful than discarding it. Only show the
+                    // RETRY affordance when nothing streamed at all.
+                    if self.grokNarrative == nil { self.narrativeFailed = true }
+                }
+            }
+        )
     }
 
     private func fetchContributedMaterials() async {

@@ -317,20 +317,13 @@ enum GrokService {
 
     // MARK: - Building Narratives
 
-    /// Generate a building narrative (non-streaming). Returns nil on failure.
-    /// `aesthetic`, when non-nil, prepends a light tonal lean toward the
-    /// reader's dominant archetype. This is the user's DURABLE taste signal —
-    /// it evolves slowly, so the resulting narrative stays cacheable. (The
-    /// transient mood and live conversation memory were deliberately removed
-    /// from this path: they re-rolled the prose on every open and made the same
-    /// building read differently across surfaces.)
-    static func generateBuildingNarrative(
+    /// Builds the message array shared by the non-streaming and streaming
+    /// narrative-generation entry points, so the two can never drift.
+    private static func narrativeMessages(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes? = nil,
-        aesthetic: AestheticProfile? = nil
-    ) async -> String? {
-        guard !apiKey.isEmpty else { return nil }
-
+        perception: GrokContext.PerceptionAttributes?,
+        aesthetic: AestheticProfile?
+    ) async -> [[String: Any]] {
         let neighborhood = await GrokContext.reverseGeocodeNeighborhood(
             lat: building.latitude ?? 0, lng: building.longitude ?? 0
         )
@@ -355,7 +348,7 @@ enum GrokService {
                 + "Write the full, rich 5–8 sentences regardless.\n\n"
         } ?? ""
 
-        let messages: [[String: Any]] = [
+        return [
             ["role": "system", "content": aestheticPrefix + narrativeSystemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction],
             ["role": "system", "content": "Building context:\n\(context)"],
             ["role": "user", "content": """
@@ -425,6 +418,37 @@ enum GrokService {
             FACTS: {"architect":"Philip Johnson and John Burgee","year_built":"1984","mat_prim":"pink granite"}
             """]
         ]
+    }
+
+    /// Splice a real `SOURCES:` block (built from the web_search tool's actual
+    /// citation URLs) into `prose` just before its `FACTS:` tail, or append it
+    /// if there's no tail. Shared by the non-streaming and streaming narrative
+    /// paths so citation ordering/placement can never drift between them.
+    private static func spliceSourcesBlock(into prose: String, sources: [String], architect: String?) -> String {
+        let block = sourcesBlock(from: sources, architect: architect)
+        guard !block.isEmpty else { return prose }
+        if let factsRange = prose.range(of: "FACTS:", options: [.caseInsensitive]) {
+            let head = prose[..<factsRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            let facts = prose[factsRange.lowerBound...]
+            return "\(head)\n\n\(block)\n\n\(facts)"
+        }
+        return "\(prose)\n\n\(block)"
+    }
+
+    /// Generate a building narrative (non-streaming). Returns nil on failure.
+    /// `aesthetic`, when non-nil, prepends a light tonal lean toward the
+    /// reader's dominant archetype. This is the user's DURABLE taste signal —
+    /// it evolves slowly, so the resulting narrative stays cacheable. (The
+    /// transient mood and live conversation memory were deliberately removed
+    /// from this path: they re-rolled the prose on every open and made the same
+    /// building read differently across surfaces.)
+    static func generateBuildingNarrative(
+        for building: Building,
+        perception: GrokContext.PerceptionAttributes? = nil,
+        aesthetic: AestheticProfile? = nil
+    ) async -> String? {
+        guard !apiKey.isEmpty else { return nil }
+        let messages = await narrativeMessages(for: building, perception: perception, aesthetic: aesthetic)
 
         // 1200 output tokens: enough for 5–8 sentence prose + the FACTS: tail
         // with margin, below the observed truncation limit. 90 s timeout — the
@@ -449,17 +473,189 @@ enum GrokService {
         // tool fetched, firm-domain/primary first, and INSERT it ahead of the
         // FACTS: tail so NarrativeParser (which strips FACTS: before SOURCES:)
         // still finds both. firm-page ordering comes for free from sourcesBlock.
-        let prose = result.text
-        let block = sourcesBlock(from: result.sources, architect: building.architect)
-        guard !block.isEmpty else { return prose }
+        return spliceSourcesBlock(into: result.text, sources: result.sources, architect: building.architect)
+    }
 
-        // Splice SOURCES: in just before the FACTS: tail when present, else append.
-        if let factsRange = prose.range(of: "FACTS:", options: [.caseInsensitive]) {
-            let head = prose[..<factsRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-            let facts = prose[factsRange.lowerBound...]
-            return "\(head)\n\n\(block)\n\n\(facts)"
+    /// Streaming variant of `generateBuildingNarrative`. Streams clean prose
+    /// chunks to `onChunk` as they arrive — but ONLY prose: anything from the
+    /// first `FACTS:` or `SOURCES:` marker onward is withheld from the stream
+    /// (that tail is structured metadata, not narrative text, and must never
+    /// flash into the UI). Once the SSE stream completes, the FULL raw text is
+    /// re-parsed exactly like the non-streaming path (real citation URLs
+    /// spliced in as a SOURCES: block ahead of the FACTS: tail) and handed to
+    /// `onComplete` as the final, complete string — the same shape
+    /// `BuildingNarrativeService` already caches and `NarrativeParser` already
+    /// splits. `onError` fires on transport/API failure (caller should treat
+    /// this the same as a `nil` return from the non-streaming call).
+    static func streamBuildingNarrative(
+        for building: Building,
+        perception: GrokContext.PerceptionAttributes? = nil,
+        aesthetic: AestheticProfile? = nil,
+        onChunk: @escaping @Sendable (String) -> Void,
+        onComplete: @escaping @Sendable (String) -> Void,
+        onError: @escaping @Sendable () -> Void
+    ) async {
+        guard !apiKey.isEmpty else { onError(); return }
+        let messages = await narrativeMessages(for: building, perception: perception, aesthetic: aesthetic)
+
+        var body: [String: Any] = [
+            "model": model,
+            "input": messages,
+            "tools": webSearchTool,
+            "max_output_tokens": 1200,
+            "temperature": 0.5,
+            "stream": true
+        ]
+        body["prompt_cache_key"] = "jink-narrative"
+
+        var req = URLRequest(url: responsesURL)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        // Same 90s budget as the non-streaming call — the web_search phase
+        // runs before any text is emitted either way.
+        req.timeoutInterval = 90
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { onError(); return }
+        req.httpBody = data
+
+        do {
+            let (bytes, response) = try await URLSession.shared.bytes(for: req)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                onError()
+                return
+            }
+
+            // `raw` accumulates the FULL unfiltered text (prose + FACTS tail)
+            // for final parsing, exactly like the non-streaming path reads
+            // `result.text` in one shot. `visibleBuffer` is the narrower
+            // streaming-safe withholding buffer: it holds back any suffix
+            // that could still grow into "FACTS:" or "SOURCES:" so a partial
+            // marker can never flash on screen for one frame.
+            var raw = ""
+            var visibleBuffer = ""
+            var emittedThroughMarker = false
+            var sanitizeBuffer = ""
+            var completed = false
+            // `response.completed` carries the full response object (same
+            // shape the non-streaming call parses) under a `response` key —
+            // capture it so citations can be extracted exactly like the
+            // non-streaming path does, instead of shipping a citation-free
+            // narrative from the streaming path.
+            var completedPayload: [String: Any]? = nil
+
+            for try await line in bytes.lines {
+                guard line.hasPrefix("data:") else { continue }
+                let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                if payload == "[DONE]" { break }
+                guard
+                    let jsonData = payload.data(using: .utf8),
+                    let json = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+                    let type = json["type"] as? String
+                else { continue }
+                switch type {
+                case "response.output_text.delta":
+                    guard let delta = json["delta"] as? String else { continue }
+                    raw += delta
+                    guard !emittedThroughMarker else { continue }
+                    visibleBuffer += delta
+                    let (safe, remainder, markerHit) = Self.withholdFactsOrSources(visibleBuffer)
+                    if markerHit { emittedThroughMarker = true }
+                    if !safe.isEmpty {
+                        let sanitized = sanitizeStreaming(safe, buffer: &sanitizeBuffer)
+                        if !sanitized.isEmpty { await MainActor.run { onChunk(sanitized) } }
+                    }
+                    // Carry forward whatever's still a plausible marker
+                    // prefix — never discard it, or a marker split across two
+                    // deltas (e.g. "SOUR" then "CES:...") loses the "SOUR"
+                    // half and the "CES:..." half streams to the UI unheld.
+                    visibleBuffer = remainder
+                case "response.completed":
+                    completed = true
+                    // Try the commonly-documented nested shape first
+                    // (`{"type":"response.completed","response":{...}}`); fall
+                    // back to treating the event itself as the response body
+                    // in case this deployment emits it unnested. Either way,
+                    // `parseResponses` below requires an `output` array to
+                    // succeed, so a genuinely wrong shape degrades safely to
+                    // the citation-free `trimmedRaw` fallback rather than
+                    // silently misparsing.
+                    if let nested = json["response"] as? [String: Any], nested["output"] != nil {
+                        completedPayload = nested
+                    } else if json["output"] != nil {
+                        completedPayload = json
+                    } else {
+                        completedPayload = nil
+                    }
+                default:
+                    break
+                }
+                if completed { break }
+            }
+
+            // Emit anything still safely held in the sanitizer buffer (partial
+            // special-token guard) — never anything from `visibleBuffer`,
+            // since by construction it only holds text that's still a
+            // plausible FACTS:/SOURCES: prefix.
+            if !emittedThroughMarker {
+                let tail = flushStreaming(buffer: &sanitizeBuffer)
+                if !tail.isEmpty { await MainActor.run { onChunk(tail) } }
+            }
+
+            let trimmedRaw = sanitize(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedRaw.isEmpty else { onError(); return }
+
+            // Prefer citations parsed from the completed event's full response
+            // body (parity with the non-streaming path); fall back to the
+            // accumulated delta text with no SOURCES: block if that payload
+            // wasn't present for any reason — the prose itself is unaffected
+            // either way.
+            let finalText: String
+            if let completedPayload, let parsed = parseResponses(completedPayload) {
+                print("[JINKDIAG] narrative-stream bin=\(building.bin) sources=\(parsed.sources.count) — completed-event shape confirmed")
+                finalText = spliceSourcesBlock(into: parsed.text, sources: parsed.sources, architect: building.architect)
+            } else {
+                print("[JINKDIAG] narrative-stream bin=\(building.bin) NO SOURCES — response.completed payload shape unrecognized, falling back citation-free. Check xAI SSE schema.")
+                finalText = trimmedRaw
+            }
+            await MainActor.run { onComplete(finalText) }
+        } catch {
+            onError()
         }
-        return "\(prose)\n\n\(block)"
+    }
+
+    /// Splits `buffer` into (`safe` text to emit now, `remainder` to keep
+    /// withheld and prepend to the next delta, `markerHit`). The remainder
+    /// must NEVER be discarded — a literal marker can split across two SSE
+    /// deltas (e.g. "SOUR" then "CES:..."), and the withheld suffix is the
+    /// only thing that lets the second delta still be recognized as part of
+    /// the marker instead of streaming straight to the UI.
+    ///
+    /// `markerHit == true` means the full marker was found: `safe` is
+    /// everything before it, `remainder` is always empty, and the caller must
+    /// emit nothing more for the rest of the stream.
+    private static func withholdFactsOrSources(_ buffer: String) -> (safe: String, remainder: String, markerHit: Bool) {
+        let markers = ["FACTS:", "SOURCES:"]
+        // Full marker present — cut everything from its start onward.
+        for marker in markers {
+            if let range = buffer.range(of: marker, options: [.caseInsensitive]) {
+                return (String(buffer[..<range.lowerBound]), "", true)
+            }
+        }
+        // No full marker yet — check if the buffer's tail could still grow
+        // into one (e.g. buffer ends in "FAC" or "SOUR"). Search from the
+        // longest possible suffix down to 1 char and withhold exactly that
+        // suffix as `remainder`; everything before it is safe to emit now.
+        let upper = buffer.uppercased()
+        for length in stride(from: min(buffer.count, 8), through: 1, by: -1) {
+            let suffix = String(upper.suffix(length))
+            if markers.contains(where: { $0.hasPrefix(suffix) }) {
+                let safeLength = buffer.count - length
+                let safeEnd = buffer.index(buffer.startIndex, offsetBy: safeLength)
+                return (String(buffer[..<safeEnd]), String(buffer[safeEnd...]), false)
+            }
+        }
+        // Nothing suspicious — the whole buffer is safe to emit, nothing withheld.
+        return (buffer, "", false)
     }
 
     /// Research, corroborate, and format a user-supplied lore lead into a

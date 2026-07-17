@@ -10,6 +10,9 @@ struct DisplayList: Identifiable, Hashable {
     let tagline: String
     let mood: String
     let buildings: [DisplayBuilding]
+    let lore: [DisplayLore]
+
+    var entryCount: Int { buildings.count + lore.count }
 }
 
 struct DisplayBuilding: Identifiable {
@@ -17,6 +20,17 @@ struct DisplayBuilding: Identifiable {
     let bin: String
     let name: String
     let address: String
+    let latitude: Double?
+    let longitude: Double?
+}
+
+struct DisplayLore: Identifiable {
+    let id: String
+    let loreEventId: String
+    let title: String
+    let summary: String
+    let category: String
+    let address: String?
     let latitude: Double?
     let longitude: Double?
 }
@@ -40,7 +54,10 @@ final class ListsViewModel {
             let buildings = storage.getBuildings(for: stored.id).map {
                 DisplayBuilding(id: $0.id, bin: $0.bin, name: $0.name, address: $0.address, latitude: $0.latitude, longitude: $0.longitude)
             }
-            return DisplayList(id: stored.id, name: stored.name, tagline: stored.tagline, mood: stored.mood, buildings: buildings)
+            let lore = storage.getLore(for: stored.id).map {
+                DisplayLore(id: $0.id, loreEventId: $0.loreEventId, title: $0.title, summary: $0.summary, category: $0.category, address: $0.address, latitude: $0.latitude, longitude: $0.longitude)
+            }
+            return DisplayList(id: stored.id, name: stored.name, tagline: stored.tagline, mood: stored.mood, buildings: buildings, lore: lore)
         }
         isLoading = false
     }
@@ -67,6 +84,16 @@ final class ListsViewModel {
 
     func removeBuilding(buildingId: String, from listId: String) {
         storage.removeBuilding(buildingId: buildingId, from: listId)
+        load()
+    }
+
+    func addLore(_ lore: StoredLore, to listId: String) {
+        storage.addLore(lore, to: listId)
+        load()
+    }
+
+    func removeLore(loreId: String, from listId: String) {
+        storage.removeLore(loreId: loreId, from: listId)
         load()
     }
 

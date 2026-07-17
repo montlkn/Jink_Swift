@@ -224,10 +224,12 @@ final class ScanAPIService {
     private init() {}
 
     private var apiURL: URL {
-        // Render-hosted FastAPI. Modal was retired 2026-06-03; if scan
-        // requests start returning 404s again, check the Render dashboard
-        // for a service rename before assuming the backend is dead.
-        return URL(string: "https://nyc-scanning.onrender.com")!
+        // Backend base URL from `SCAN_API_URL` (Secrets.xcconfig) so the
+        // Render↔Railway cutover is a config change, not a code edit. Falls
+        // back to Render if the key is absent.
+        let s = (Bundle.main.object(forInfoDictionaryKey: "SCAN_API_URL") as? String)
+            ?? "https://nyc-scanning.onrender.com"
+        return URL(string: s)!
     }
 
     func scan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil, tapDepthM: Float? = nil, nearestPOI: String? = nil, gpsSource: String? = nil, ocrHints: [String] = [], tapRay: ARScanController.TapRay? = nil, ocrPOIMatch: ScanPOIService.OCRPOIMatch? = nil) async throws -> ScanAPIResponse {

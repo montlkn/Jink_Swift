@@ -11,6 +11,8 @@ struct MetalOrbView: UIViewRepresentable {
     let weights: [Float]
     let dominantColor: Color
     let size: CGFloat
+    var rotation: SIMD2<Float> = .zero
+    var isDragging: Bool = false
 
     func makeUIView(context: Context) -> MTKView {
         let view = MTKView()
@@ -34,6 +36,7 @@ struct MetalOrbView: UIViewRepresentable {
 
     func updateUIView(_ uiView: MTKView, context: Context) {
         context.coordinator.updateColors(colors, weights: weights)
+        context.coordinator.setRotation(rotation, dragging: isDragging)
     }
 
     func makeCoordinator() -> OrbRenderer {
@@ -57,6 +60,12 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     private var rawTilt = SIMD2<Float>(0, 0)   // gyro-integrated accumulator
     private var tiltVel = SIMD2<Float>(0, 0)   // second-order smoothing velocity
     private var lastDrawTime: Double = 0
+    // Touch-driven sphere rotation (yaw, pitch) with inertia + idle settle
+    private var rotCurrent = SIMD2<Float>(0, 0)
+    private var rotTarget = SIMD2<Float>(0, 0)
+    private var rotVel = SIMD2<Float>(0, 0)
+    private var isDraggingOrb = false
+    private var idleTime: Float = 0
     let size: CGFloat
 
     init(size: CGFloat) {
@@ -84,6 +93,11 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
         while self.orbWeights.count < 3 { self.orbWeights.append(0) }
         self.setupTime = Date().timeIntervalSince(OrbRenderer.sharedStartTime)
         buildPipeline(view: view)
+    }
+
+    func setRotation(_ target: SIMD2<Float>, dragging: Bool) {
+        rotTarget = target
+        isDraggingOrb = dragging
     }
 
     func updateColors(_ colors: [Color], weights: [Float]) {
@@ -119,7 +133,16 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             return v;
         }
 
-        struct Uniforms { float time; float2 tilt; float colorReveal; };
+        struct Uniforms { float time; float2 tilt; float colorReveal; float2 rot; };
+
+        // Rotate a sphere normal by touch yaw/pitch (scaled per depth shell
+        // for parallax). Yaw around Y, pitch around X.
+        float3 rotateN(float3 n, float2 rot, float par) {
+            float cy = cos(rot.x * par), sy = sin(rot.x * par);
+            float cx = cos(rot.y * par), sx = sin(rot.y * par);
+            n = float3(cy*n.x - sy*n.z, n.y, sy*n.x + cy*n.z);
+            return float3(n.x, cx*n.y - sx*n.z, sx*n.y + cx*n.z);
+        }
 
         fragment float4 frag(VertOut in [[stage_in]],
                              constant Uniforms &u [[buffer(0)]],
@@ -132,75 +155,87 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             float  z    = sqrt(max(0.0, 1.0 - r*r));
             float3 norm = normalize(float3(uv, z));
 
-            // Gyro-shifted light
-            float3 L = normalize(float3(0.45 + u.tilt.x*0.25, 0.6 + u.tilt.y*0.25, 1.0));
+            // Off-axis light, upper-left — gives a real lit side / dark side.
+            // Tilt is clamped to ±0.08 upstream, so it needs a big multiplier
+            // here for the highlight/terminator to visibly track the gyro.
+            float3 L = normalize(float3(-0.45 + u.tilt.x*3.0, 0.55 + u.tilt.y*2.5, 0.62));
 
-            // === LAYER 1: WISPY SMOKE TENDRILS (inside the glass) ===
-            float ang = u.time * 0.04;
-            float2x2 rot = float2x2(cos(ang),-sin(ang),sin(ang),cos(ang));
-
-            // Increased fisheye / refraction for "thicker glass" look
-            // Pushed harder to increase warping and edge thickness
-            float2 refractedUV = uv * (1.0 - 0.45 * (1.0 - z));
-            float3 refN = normalize(float3(refractedUV, sqrt(max(0.001, 1.0 - dot(refractedUV, refractedUV)))));
-
-            float2 sp = rot * (refN.xy * 0.75 + float2(refN.z * 0.20));
-            sp += u.tilt * 0.08;
-
-            // Multi-octave warped FBM for colored wisps
-            float2 warp0 = float2(fbm(sp*1.8 + float2(0.0,  u.time*0.04), 3),
-                                  fbm(sp*1.8 + float2(3.3,  u.time*0.03), 3));
-            float2 q  = float2(fbm(sp*2.0 + 2.5*warp0 + float2(0.0,  u.time*0.05), 4),
-                               fbm(sp*2.0 + 2.5*warp0 + float2(5.2,  u.time*0.04), 4));
-            float2 rv = float2(fbm(sp*1.6 + 4.0*q + float2(1.7, u.time*0.06), 5),
-                               fbm(sp*1.6 + 4.0*q + float2(9.2, u.time*0.04), 5));
-            float rawSmoke = fbm(sp*1.2 + 3.0*rv + u.time*0.015, 6);
-
-            // Colored wisps: keep threshold high enough to see actual variation
+            float ang = u.time * 0.07;
+            float2x2 swirl = float2x2(cos(ang),-sin(ang),sin(ang),cos(ang));
             float edgeFade = 1.0 - smoothstep(0.65, 0.95, r);
-            float density = clamp((rawSmoke - 0.28) / 0.45, 0.0, 1.0);
-            density = pow(density, 0.9);
-            float smokeAlpha = density * edgeFade * 1.4;
-            smokeAlpha = clamp(smokeAlpha, 0.0, 0.85);
 
-            // Composite smoke color weighted by normalized archetype scores
-            float3 c0=col[0].rgb, c1=col[1].rgb, c2=col[2].rgb;
-            float3 smokeCol = c0 * w[0] + c1 * w[1] + c2 * w[2];
-            // Ink-in-water reveal: fade from white as color blooms in
+            // Archetype base color with ink-in-water reveal
+            float3 archCol = col[0].rgb*w[0] + col[1].rgb*w[1] + col[2].rgb*w[2];
             float inkT = smoothstep(0.0, 1.0, u.colorReveal);
-            smokeCol = mix(float3(0.96, 0.97, 0.99), smokeCol, inkT);
-            float luma = dot(smokeCol, float3(0.299, 0.587, 0.114));
-            smokeCol = mix(float3(luma), smokeCol, 1.35);
-            smokeCol = saturate(smokeCol);
+            archCol = mix(float3(0.96, 0.97, 0.99), archCol, inkT);
+            float archLuma = dot(archCol, float3(0.299, 0.587, 0.114));
 
-            // === LAYER 1B: WHITE SMOKE OVERLAY (visible through entire orb) ===
-            // Separate, higher-freq noise so tendrils are distinct from the color
-            float2 wsp = rot * (refN.xy * 1.1 + float2(refN.z * 0.2));
-            wsp += u.tilt * 0.04 + float2(7.7, 3.1);  // offset so pattern differs
-            float2 wq = float2(fbm(wsp*2.5 + float2(0.0, u.time*0.03), 3),
-                               fbm(wsp*2.5 + float2(4.1, u.time*0.025), 3));
-            float whiteRaw = fbm(wsp*1.8 + 3.5*wq + u.time*0.02, 5);
-            // Wispy threshold — shows tendrils everywhere including center
-            float whiteDensity = clamp((whiteRaw - 0.32) / 0.35, 0.0, 1.0);
-            whiteDensity = pow(whiteDensity, 1.2);
-            float whiteAlpha = whiteDensity * edgeFade * 0.45;
-            float3 whiteCol = float3(0.95, 0.96, 0.98);
+            // === VOLUMETRIC SMOKE: three depth shells, composited back → front.
+            // Depth cues per shell: deeper = more refraction warp, fewer FBM
+            // octaves + softer threshold (blur), darker + desaturated, and a
+            // smaller rotation multiplier so touch-drag produces parallax.
+            float3 smokePre = float3(0);   // premultiplied
+            float  smokeAlpha = 0.0;
+            for (int i = 0; i < 3; i++) {
+                float fi      = float(i);
+                float refrAmt = (i==0) ? 0.58 : ((i==1) ? 0.42 : 0.26);
+                float par     = (i==0) ? 0.70 : ((i==1) ? 1.00 : 1.30);
 
-            // Blend white tendrils into smoke
-            smokeCol = smokeCol * (1.0 - whiteAlpha) + whiteCol * whiteAlpha;
-            smokeAlpha = clamp(smokeAlpha + whiteAlpha * 0.6, 0.0, 0.90);
+                float2 ruv = uv * (1.0 - refrAmt * (1.0 - z));
+                float3 n = normalize(float3(ruv, sqrt(max(0.001, 1.0 - dot(ruv, ruv)))));
+                n = rotateN(n, u.rot, par);
 
-            // Volumetric self-shadowing
-            float diff = 0.5 + 0.5 * max(0.0, dot(norm, L));
-            float coreShadow = smoothstep(0.0, 0.7, density) * 0.30;
-            smokeCol = smokeCol * diff * (1.0 - coreShadow);
+                float2 sp = swirl * (n.xy * 0.75 + float2(n.z * 0.20));
+                sp += u.tilt * (0.20 + 0.20 * par) + float2(3.7, 1.3) * fi;
+
+                int oct = 3 + i;   // back = blurry (3), front = crisp (5)
+                float2 q = float2(fbm(sp*2.0 + float2(0.0, u.time*0.11), oct),
+                                  fbm(sp*2.0 + float2(5.2, u.time*0.09), oct));
+                float raw = fbm(sp*1.4 + 3.0*q + u.time*(0.03 + 0.015*fi), oct + 1);
+
+                // Threshold width doubles as blur: wide for back, tight for front
+                float hi = (i==0) ? 0.78 : ((i==1) ? 0.60 : 0.47);
+                float d  = smoothstep(0.30, hi, raw);
+
+                // Depth lighting: light attenuates into the volume
+                float bright = (i==0) ? 0.42 : ((i==1) ? 0.80 : 1.10);
+                float sat    = (i==0) ? 0.55 : ((i==1) ? 0.95 : 1.30);
+                float3 lc = saturate(mix(float3(archLuma), archCol, sat)) * bright;
+
+                float a = d * edgeFade * ((i==2) ? 0.70 : 0.55);
+                smokePre   = smokePre * (1.0 - a) + lc * a;
+                smokeAlpha = smokeAlpha * (1.0 - a) + a;
+            }
+
+            // === FRONT-MOST TENDRILS: sharpest layer, fastest parallax,
+            // rides right under the glass surface (least refraction).
+            // Tinted with the archetype blend (brightened) instead of pure
+            // white so the orb never reads as smoke-colored-white.
+            float2 wruv = uv * (1.0 - 0.18 * (1.0 - z));
+            float3 wn = normalize(float3(wruv, sqrt(max(0.001, 1.0 - dot(wruv, wruv)))));
+            wn = rotateN(wn, u.rot, 1.45);
+            float2 wsp = swirl * (wn.xy * 1.1 + float2(wn.z * 0.2));
+            wsp += u.tilt * 0.16 + float2(7.7, 3.1);
+            float2 wq = float2(fbm(wsp*2.5 + float2(0.0, u.time*0.07), 3),
+                               fbm(wsp*2.5 + float2(4.1, u.time*0.06), 3));
+            float whiteRaw = fbm(wsp*1.8 + 3.5*wq + u.time*0.045, 5);
+            float whiteDensity = pow(clamp((whiteRaw - 0.34) / 0.28, 0.0, 1.0), 1.2);
+            float wa = whiteDensity * edgeFade * 0.42;
+            float3 frontTint = saturate(mix(float3(archLuma), archCol, 1.35)) * 1.25;
+            smokePre   = smokePre * (1.0 - wa) + frontTint * wa;
+            smokeAlpha = smokeAlpha * (1.0 - wa) + wa;
+            smokeAlpha = clamp(smokeAlpha, 0.0, 0.92);
+            float3 smokeCol = smokePre; // premultiplied by smokeAlpha
 
             // === LAYER 2: CLEAR GLASS SHELL with CHROMATIC ABERRATION ===
             float ebb = 0.5 + 0.5 * sin(u.time * 1.0);
 
-            float fresnelR = pow(1.0 - z, 3.0);
-            float fresnelG = pow(1.0 - z, 3.5);
-            float fresnelB = pow(1.0 - z, 4.2);
+            // Lower exponents = the Fresnel band reaches further inward from the
+            // silhouette, so the shell reads as thick glass rather than a thin
+            // film. Keep the R<G<B spread — that's what gives the chromatic edge.
+            float fresnelR = pow(1.0 - z, 1.2);
+            float fresnelG = pow(1.0 - z, 1.5);
+            float fresnelB = pow(1.0 - z, 1.9);
             float3 chromFresnel = float3(fresnelR, fresnelG, fresnelB);
 
             float3 glassCol = float3(0.97, 0.98, 1.0) * (1.0 + chromFresnel * 0.4);
@@ -208,13 +243,21 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             glassCol += microNoise * max(fresnelR, fresnelB);
 
             float avgFresnel = (fresnelR + fresnelG + fresnelB) / 3.0;
-            float glassAlpha = avgFresnel * (0.5 + 0.12 * ebb);
+            // Multiplier trimmed as the exponents dropped: a wider Fresnel band
+            // raises avgFresnel everywhere, so without this the shell thickens
+            // but also hazes over the clear centre.
+            float glassAlpha = avgFresnel * (0.42 + 0.10 * ebb);
+            // Fresnel rim brightens on the lit side, dims opposite — lighting,
+            // not a symmetric vignette
+            float2 rimDir = normalize(uv + float2(0.001, 0.001));
+            float litSide = clamp(dot(rimDir, normalize(L.xy)), -1.0, 1.0);
+            glassAlpha *= 0.55 + 0.45 * litSide;
             glassAlpha = clamp(glassAlpha, 0.0, 0.70);
 
             // === LAYER 3: GYRO-REACTIVE ENVIRONMENT REFLECTION ===
-            float2 reflectUV = norm.xy * 0.5 + u.tilt * 0.18;
+            float2 reflectUV = norm.xy * 0.5 + u.tilt * 0.55;
             float envHighlight = exp(-dot(reflectUV - float2(0.15, 0.25), reflectUV - float2(0.15, 0.25)) * 1.8);
-            float2 reflUV2 = norm.xy * 0.5 + u.tilt * 0.10 + float2(0.3, -0.2);
+            float2 reflUV2 = norm.xy * 0.5 + u.tilt * 0.35 + float2(0.3, -0.2);
             float envHighlight2 = exp(-dot(reflUV2, reflUV2) * 3.0) * 0.4;
             float3 envCol = float3(1.0, 0.99, 0.96) * (envHighlight + envHighlight2) * 0.18;
 
@@ -228,7 +271,7 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             float3 rimCol = float3(1.0, 0.99, 0.97) * rimLight;
 
             // === LAYER 5: SPECULAR CAUSTIC (moves with tilt) ===
-            float2 specPos = float2(-0.25 + u.tilt.x * 0.08, 0.30 + u.tilt.y * 0.08);
+            float2 specPos = float2(-0.25 + u.tilt.x * 0.35, 0.30 + u.tilt.y * 0.35);
             float specDist = length(uv - specPos);
             float specular = exp(-specDist * specDist * 5.0) * 0.07;
             float3 specColor = float3(1.0, 0.98, 0.94) * specular;
@@ -241,8 +284,8 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             float3 outCol = baseTint * baseAlpha;
             float  outA   = baseAlpha;
 
-            // Smoke wisps
-            outCol = outCol * (1.0 - smokeAlpha) + smokeCol * smokeAlpha;
+            // Smoke wisps (smokeCol is premultiplied by smokeAlpha)
+            outCol = outCol * (1.0 - smokeAlpha) + smokeCol;
             outA   = clamp(outA + smokeAlpha * 0.95, 0.0, 1.0);
 
             // Chromatic glass Fresnel rim
@@ -258,6 +301,20 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
 
             // Specular caustic
             outCol += specColor * smoothstep(0.9, 0.4, r);
+
+            // === DIRECTIONAL SHADE: real terminator + dark crescent opposite
+            // the light. Applied to the whole composite so glass, smoke and
+            // rim all share one light — this is what makes it read as a sphere.
+            float lam = dot(norm, L);
+            float shade = 0.34 + 0.66 * smoothstep(-0.15, 0.80, lam);
+            outCol *= shade;
+
+            // === SPECULAR HOTSPOT: tight, near-white, the brightest thing in
+            // the render — added after the shade so nothing dims it.
+            float3 H = normalize(L + float3(0.0, 0.0, 1.0));
+            float spec = pow(max(0.0, dot(norm, H)), 240.0);
+            outCol += float3(1.0, 0.99, 0.96) * spec * 0.5;
+            outA = clamp(outA + spec * 0.35, 0.0, 1.0);
 
             // Razor-sharp outer edge
             float edgeAlpha = smoothstep(1.0, 0.99, r);
@@ -290,8 +347,29 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     func draw(in view: MTKView) {
         // Real dt so the integration is frame-rate independent
         let now = Date().timeIntervalSince(OrbRenderer.sharedStartTime)
-        _ = Float(lastDrawTime > 0 ? min(now - lastDrawTime, 0.05) : 1.0 / 60.0)
+        let dt = Float(lastDrawTime > 0 ? min(now - lastDrawTime, 0.05) : 1.0 / 60.0)
         lastDrawTime = now
+
+        // --- Touch rotation: follow finger while dragging, inertia after,
+        //     then settle back to front-facing after idle ---
+        if isDraggingOrb {
+            let prev = rotCurrent
+            rotCurrent += (rotTarget - rotCurrent) * min(1.0, dt * 18.0)
+            rotVel = (rotCurrent - prev) / max(dt, 1e-4)
+            idleTime = 0
+        } else {
+            rotCurrent += rotVel * dt
+            rotVel *= exp(-2.4 * dt)
+            if simd_length(rotVel) < 0.06 {
+                idleTime += dt
+                if idleTime > 3.0 {
+                    // Settle yaw to nearest full turn (no long spin-back), pitch to 0
+                    let twoPi = Float.pi * 2
+                    let home = SIMD2<Float>((rotCurrent.x / twoPi).rounded() * twoPi, 0)
+                    rotCurrent += (home - rotCurrent) * min(1.0, dt * 1.4)
+                }
+            }
+        }
 
         if let m = motionManager.deviceMotion {
             // Use gravity vector for absolute device attitude — no drift or
@@ -299,13 +377,13 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             // barely moves; it only shifts noticeably with deliberate tilts.
             let g = m.gravity
             let target = SIMD2<Float>(
-                min(0.08, max(-0.08, Float(g.x) * 0.12)),
-                min(0.08, max(-0.08, Float(-g.y) * 0.10))
+                min(0.35, max(-0.35, Float(g.x) * 0.45)),
+                min(0.35, max(-0.35, Float(-g.y) * 0.40))
             )
 
-            // Single-pole low-pass: alpha controls lag. 0.97 = very slow,
-            // premium feel — the highlight eases toward the new angle over ~2s.
-            let alpha: Float = 0.97
+            // Single-pole low-pass: alpha controls lag. Lower = snappier —
+            // the highlight eases toward the new angle over a few hundred ms.
+            let alpha: Float = 0.85
             tilt = tilt * alpha + target * (1.0 - alpha)
         }
 
@@ -320,13 +398,14 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
 
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: descriptor) else { return }
 
-        struct Uniforms { var time: Float; var _pad: Float = 0; var tilt: SIMD2<Float>; var colorReveal: Float; var _pad2: Float = 0 }
+        struct Uniforms { var time: Float; var _pad: Float = 0; var tilt: SIMD2<Float>; var colorReveal: Float; var _pad2: Float = 0; var rot: SIMD2<Float> }
         let elapsed = Float(now - setupTime)
         let revealDuration: Float = 2.0
         var uniforms = Uniforms(
             time: Float(now),
             tilt: tilt,
-            colorReveal: min(elapsed / revealDuration, 1.0)
+            colorReveal: min(elapsed / revealDuration, 1.0),
+            rot: rotCurrent
         )
 
         encoder.setRenderPipelineState(pipeline)

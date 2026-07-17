@@ -74,16 +74,20 @@ final class AestheticService {
         let type: String
         let weight: Double
 
+        // Explicit intentional actions (like, save) outweigh the passive
+        // default (scan) — a scan just means "looked at," a like/save means
+        // "actually preferred." Keep these values in sync with the
+        // retroactive backfill in 20260716_aesthetic_algorithm_rebalance_MAIN_DB.sql.
         switch subtype {
         case "like":
             type = "building_like"
-            weight = 0.75
+            weight = 2.0
         case "save":
             type = "building_save"
-            weight = 2.0
+            weight = 2.5
         case "dislike":
             type = "building_unlike"
-            weight = -1.0
+            weight = -1.5
         case "dwell":
             type = "dwell_time_15s"
             weight = 0.5
@@ -92,7 +96,7 @@ final class AestheticService {
             weight = 1.5
         default:
             type = "building_scan"
-            weight = 2.0
+            weight = 1.0
         }
 
         let cleanedBbl = buildingBbl.map { String($0.replacingOccurrences(of: ".0", with: "")) } ?? ""

@@ -1,0 +1,130 @@
+Discovering NY state theater IDs from CT index...
+  page 1: +30 (total 30)
+  page 2: +30 (total 60)
+  page 3: +30 (total 90)
+  page 4: +30 (total 120)
+  page 5: +30 (total 150)
+  page 6: +30 (total 180)
+  page 7: +30 (total 210)
+  page 8: +30 (total 240)
+  page 9: +30 (total 270)
+  page 10: +30 (total 300)
+  page 11: +30 (total 330)
+  page 12: +30 (total 360)
+  page 13: +30 (total 390)
+  page 14: +30 (total 420)
+  page 15: +30 (total 450)
+  page 16: +30 (total 480)
+  page 17: +30 (total 510)
+  page 18: +30 (total 540)
+  page 19: +30 (total 570)
+  page 20: +30 (total 600)
+  page 21: +30 (total 630)
+  page 22: +30 (total 660)
+  page 23: +30 (total 690)
+  page 24: +30 (total 720)
+  page 25: +30 (total 750)
+  page 26: +30 (total 780)
+  page 27: +30 (total 810)
+  page 28: +30 (total 840)
+  page 29: +30 (total 870)
+  page 30: +30 (total 900)
+  page 31: +30 (total 930)
+  page 32: +30 (total 960)
+  page 33: +30 (total 990)
+  page 34: +30 (total 1020)
+  page 35: +30 (total 1050)
+  page 36: +30 (total 1080)
+  page 37: +30 (total 1110)
+  page 38: +30 (total 1140)
+  page 39: +30 (total 1170)
+  page 40: +30 (total 1200)
+  page 41: +30 (total 1230)
+  page 42: +30 (total 1260)
+  page 43: +30 (total 1290)
+  page 44: +30 (total 1320)
+  page 45: +30 (total 1350)
+  page 46: +30 (total 1380)
+  page 47: +30 (total 1410)
+  page 48: +30 (total 1440)
+  page 49: +30 (total 1470)
+  page 50: +30 (total 1500)
+  page 51: +30 (total 1530)
+  page 52: +30 (total 1560)
+  page 53: +30 (total 1590)
+  page 54: +30 (total 1620)
+  page 55: +30 (total 1650)
+  page 56: +30 (total 1680)
+  page 57: +30 (total 1710)
+  page 58: +30 (total 1740)
+  page 59: +30 (total 1770)
+  page 60: +30 (total 1800)
+  page 61: +30 (total 1830)
+  page 62: +30 (total 1860)
+  page 63: +30 (total 1890)
+  page 64: +30 (total 1920)
+  page 65: +30 (total 1950)
+  page 66: +30 (total 1980)
+  page 67: +30 (total 2010)
+  page 68: +30 (total 2040)
+  page 69: +30 (total 2070)
+  page 70: +30 (total 2100)
+  page 71: +30 (total 2130)
+  page 72: +30 (total 2160)
+  page 73: +30 (total 2190)
+  page 74: +30 (total 2220)
+  page 75: +30 (total 2250)
+  page 76: +30 (total 2280)
+  page 77: +30 (total 2310)
+  page 78: +30 (total 2340)
+  page 79: +30 (total 2370)
+  page 80: +30 (total 2400)
+  (hit safety page cap)
+Found 2400 unique theater IDs.
+
+Fetching + parsing theater pages...
+
+Parsed 41 NYC theaters: extant=41 demolished=0 transformed=0
+  [lore_insert] loaded 1000 existing entries
+  [dead_url] AMC Bay Terrace 6 → source_url
+  [dead_url] BAM Rose Cinemas at BAM KBH → source_url
+  [skip:title_dup] Beacon Theatre
+  [merge] AMC Empire 25 → Zodiac Killer's NYC Letter
+  [skip:title_dup] Brooklyn Paramount
+  [skip:title_dup] Angelika Film Center
+  [skip:title_dup] Apollo Theater
+  [skip:title_dup] BRIC Arts Media House
+  [skip:title_dup] AMC Fresh Meadows 7
+  [merge] Carnegie Hall Cinema → A New York City painter captures the light and magic of Christmas morning
+  [skip:title_dup] AMC Newport Centre 11
+  [merge] BAM Harvey Theater → BRIC Arts Media House
+  [skip:title_dup] BAM Rose Cinemas
+  [skip:title_dup] AMC Lincoln Square 13
+  [skip:title_dup] AMC Ridgefield Park 12
+  [skip:title_dup] Bergen Performing Arts Center
+  [skip:title_dup] Atrium Stadium Cinemas
+  [skip:title_dup] AMC Jersey Gardens 20
+  [skip:title_dup] AMC Kips Bay 15
+  [skip:title_dup] AMC 84th Street 6
+  [skip:title_dup] AMC 34th Street 14
+  [skip:title_dup] AMC Wayne 14
+  [skip:title_dup] AMC Clifton Commons 16
+  [skip:title_dup] AMC Dine-In Theatres Essex Green 9
+  [skip:title_dup] Anthology Film Archives
+  [skip:title_dup] AMC 19th Street East 6
+  [skip:title_dup] Ambassador Theatre
+  [reject:no_source] AMC Bay Terrace 6
+  [skip:title_dup] AMC Village 7
+  [skip:title_dup] AMC Garden State 16
+  [skip:title_dup] AMC Magic Johnson Harlem 9
+  [skip:title_dup] AMC Orpheum 7
+  [skip:title_dup] AMC Bay Plaza 13
+  [skip:title_dup] Alamo Drafthouse Downtown Brooklyn
+  [skip:title_dup] AMC Dine-In Shops at Riverside 9
+  [skip:geo_dup] Bernard B. Jacobs Theatre
+  [skip:title_dup] Alamo Drafthouse Lower Manhattan 14
+  [skip:title_dup] Barrymore Film Center
+  [reject:no_source] BAM Rose Cinemas at BAM KBH
+  [lore_insert] ✓ flushed 4
+
+inserted=4  merged=3  rejected=34

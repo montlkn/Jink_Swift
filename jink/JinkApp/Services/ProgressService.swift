@@ -5,10 +5,19 @@ final class ProgressService {
     static let shared = ProgressService()
     private init() {}
 
-    /// Triggered after a successful building scan. Returns slugs of any stamps awarded during this scan.
+    /// What a scan actually earned — drives the reward toast.
+    struct ScanRewards {
+        var xpAwarded: Int = 0
+        var stampSlugs: [String] = []
+        var isEmpty: Bool { xpAwarded == 0 && stampSlugs.isEmpty }
+    }
+
+    /// Triggered after a successful building scan. Returns XP awarded and
+    /// slugs of any stamps awarded during this scan.
     @discardableResult
-    func processScan(userId: String, match: ScanMatch?) async -> [String] {
+    func processScan(userId: String, match: ScanMatch?) async -> ScanRewards {
         let bin = match?.bin ?? ""
+        var rewards = ScanRewards()
         var awardedSlugs: [String] = []
 
         // 1. Check if this building was already scanned (scans are on buildingsClient)
@@ -24,6 +33,7 @@ final class ProgressService {
                 "p_amount": AnyJSON.integer(50),
                 "p_reason": AnyJSON.string("scan")
             ])
+            rewards.xpAwarded += 50
             print("[ProgressService] Awarded 50 XP for new scan (bin=\(bin))")
         } else {
             print("[ProgressService] Skipped XP — already scanned bin=\(bin)")
@@ -37,6 +47,7 @@ final class ProgressService {
         // 2c. Award Daily Featured Bonus — once per day
         if let slug = await checkAndAwardDailyFeaturedBonus(userId: userId, bin: bin) {
             awardedSlugs.append(slug)
+            rewards.xpAwarded += 75
         }
 
         // 3. Update daily streak
@@ -66,7 +77,8 @@ final class ProgressService {
             "p_batch_size": AnyJSON.integer(50)
         ])
 
-        return awardedSlugs
+        rewards.stampSlugs = awardedSlugs
+        return rewards
     }
 
     /// Triggered after a completed walk
@@ -450,6 +462,43 @@ final class ProgressService {
             "p_amount": AnyJSON.integer(Self.contributionXP),
             "p_reason": AnyJSON.string("lore_contribution")
         ])
+    }
+
+    /// XP granted the first time a user completes the aesthetic quiz.
+    static let quizCompletionXP = 100
+
+    /// Award XP for a first-time quiz completion. `award_xp` has no server-side
+    /// dedup, so the `xp_transactions` check below is what makes retakes safe.
+    /// Unlike the daily bonus, this is once per lifetime — a failed lookup skips
+    /// the award rather than risking a duplicate.
+    @discardableResult
+    func awardQuizCompletionXP(userId: String) async -> Bool {
+        do {
+            let existing: [AnyJSON] = try await SupabaseService.shared.client
+                .from("xp_transactions")
+                .select("id")
+                .eq("user_id", value: userId)
+                .eq("reason", value: "quiz_completion")
+                .limit(1)
+                .execute()
+                .value
+
+            guard existing.isEmpty else {
+                print("[ProgressService] Quiz XP already awarded — skipping")
+                return false
+            }
+        } catch {
+            print("[ProgressService] Quiz XP guard lookup failed: \(error). Skipping award.")
+            return false
+        }
+
+        await callRPC("award_xp", params: [
+            "p_user_id": AnyJSON.string(userId),
+            "p_amount": AnyJSON.integer(Self.quizCompletionXP),
+            "p_reason": AnyJSON.string("quiz_completion")
+        ])
+        print("[ProgressService] ✅ Awarded quiz completion (+\(Self.quizCompletionXP) XP)")
+        return true
     }
 
     private func callRPC(_ name: String, params: [String: AnyJSON]) async {

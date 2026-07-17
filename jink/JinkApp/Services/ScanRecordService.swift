@@ -14,7 +14,20 @@ final class ScanRecordService {
     static let shared = ScanRecordService()
     private init() {}
 
-    private let photoEndpoint = URL(string: "https://nyc-scanning.onrender.com/api/scan-photo")!
+    /// The in-flight insert for the most recent confirmed scan. BuildingInfoView
+    /// awaits this before running the XP pipeline — `checkIsNewScan`'s dedup
+    /// needs the row to exist, and awaiting the actual write beats the old
+    /// blind 3-second sleep.
+    @MainActor var lastConfirmedWrite: Task<Void, Never>? = nil
+
+    /// `/api/scan-photo` on the backend base from `SCAN_API_URL`
+    /// (Secrets.xcconfig), so the Render↔Railway cutover is a config change.
+    /// Falls back to Render if the key is absent.
+    private let photoEndpoint: URL = {
+        let base = (Bundle.main.object(forInfoDictionaryKey: "SCAN_API_URL") as? String)
+            ?? "https://nyc-scanning.onrender.com"
+        return URL(string: base)!.appendingPathComponent("api/scan-photo")
+    }()
 
     /// Insert a confirmed scan row. Returns the client-generated scan id, or
     /// nil when the insert failed (progress still proceeds — the row is

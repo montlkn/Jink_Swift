@@ -1,6 +1,7 @@
 import Foundation
 import Supabase
 import GoogleSignIn
+import AuthenticationServices
 import CryptoKit
 import UIKit
 
@@ -14,6 +15,7 @@ final class AuthViewModel {
     var showSignUpSuccess = false
 
     private var client: SupabaseClient { SupabaseService.shared.client }
+    private(set) var currentAppleNonce: String?
 
     func signIn() async {
         isLoading = true
@@ -91,6 +93,42 @@ final class AuthViewModel {
             errorMessage = error.userMessage
         }
     }
+
+    /// Called from `SignInWithAppleButton`'s `onRequest` — configures the scopes/nonce for the
+    /// single authorization request the button itself presents.
+    func prepareAppleRequest(_ request: ASAuthorizationAppleIDRequest) {
+        let rawNonce = String.randomNonce()
+        currentAppleNonce = rawNonce
+        request.requestedScopes = [.fullName, .email]
+        request.nonce = rawNonce.sha256
+    }
+
+    /// Called from `SignInWithAppleButton`'s `onCompletion` with the result of that same request.
+    func signInWithApple(result: Result<ASAuthorization, Error>) async {
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+
+        do {
+            let authorization = try result.get()
+            guard let rawNonce = currentAppleNonce,
+                  let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
+                  let tokenData = credential.identityToken,
+                  let idToken = String(data: tokenData, encoding: .utf8) else {
+                throw NSError(domain: "AuthViewModel", code: 0, userInfo: [NSLocalizedDescriptionKey: "Failed to get ID token from Apple"])
+            }
+
+            try await client.auth.signInWithIdToken(
+                credentials: .init(
+                    provider: .apple,
+                    idToken: idToken,
+                    nonce: rawNonce
+                )
+            )
+        } catch {
+            errorMessage = error.userMessage
+        }
+    }
 }
 
 extension String {
@@ -111,5 +149,10 @@ extension String {
             }
         }
         return result
+    }
+
+    var sha256: String {
+        let hashed = SHA256.hash(data: Data(utf8))
+        return hashed.map { String(format: "%02x", $0) }.joined()
     }
 }

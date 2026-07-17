@@ -265,13 +265,13 @@ nonisolated func computeMapItems(
         // clustering so dense blocks collapse into a count bubble instead of a
         // churning pile.
         if !picksInCell.isEmpty {
-            // ONE labeled headliner pill per ~350m cell — the highest jink-score
-            // pick wins, the rest demote to dots. Keeps the city-zoom map clean
-            // and editorial (no stacked pills); the demoted picks return as full
-            // pills when the user zooms in and the cells shrink.
-            let headliners = picksInCell.prefix(1)
+            // Up to TWO labeled headliner pills per ~350m cell — the highest
+            // jink-score picks win, the rest demote to dots. (Was 1; with the
+            // lens-by-default map the pills ARE the map, so one per cell read
+            // as sparse.) Demoted picks return as full pills at block zoom.
+            let headliners = picksInCell.prefix(2)
             for h in headliners { items.append(.single(h)) }
-            for p in picksInCell.dropFirst(1) {
+            for p in picksInCell.dropFirst(2) {
                 items.append(.single(p))
                 demoted.insert(p.bin)
             }
@@ -387,6 +387,74 @@ private nonisolated func tierPriority(
     }
     if ghostBins.contains(b.bin) { return 100 }
     return 0
+}
+
+// MARK: - Lens lore picks
+//
+// Cross-layer picks: in lens mode (archive + lore layers off) Kit promotes a
+// handful of strong lore entries to pick status alongside the building canon.
+// No server-side lore scoring exists yet, so this is a client heuristic over
+// row data the user can verify: media richness, summary depth, and the
+// forgotten-city statuses (demolished/unbuilt/transformed) that are Jink's
+// differentiated stock. Spatial spread is enforced so lore picks scatter
+// across the viewport instead of stacking on one block, and never crowd a
+// building pick pill's cell.
+
+nonisolated func selectLensLorePicks(
+    events: [LoreEvent],
+    buildingPickCoords: [CLLocationCoordinate2D],
+    limit: Int = 5
+) -> [LoreEvent] {
+    guard !events.isEmpty, limit > 0 else { return [] }
+
+    // Day-seeded jitter: the ranking reshuffles daily (stable within a day —
+    // djb2, NOT hashValue, which is randomized per process) so opening the
+    // app each morning surfaces a slightly different set of stories from the
+    // same pool. Weight is a tiebreaker among strong entries, not enough to
+    // promote weak ones past the quality floor.
+    let daySeed: UInt64 = {
+        var h: UInt64 = 5381
+        for b in ISO8601DateFormatter.string(
+            from: Date(), timeZone: .current, formatOptions: [.withFullDate]
+        ).utf8 { h = h &* 33 &+ UInt64(b) }
+        return h
+    }()
+    func dayJitter(_ id: String) -> Double {
+        var h = daySeed
+        for b in id.utf8 { h = h &* 33 &+ UInt64(b) }
+        return Double(h % 1000) / 1000.0 * 1.5
+    }
+
+    func score(_ e: LoreEvent) -> Double {
+        var s = 0.0
+        if e.imageUrl != nil { s += 2.0 }
+        s += Double(min(e.media.count, 3))             // richer entries win
+        if e.summary.count > 200 { s += 1.0 }
+        if e.status.isGhost { s += 1.5 }               // the forgotten city
+        if e.year != nil { s += 0.5 }                  // dated = better grounded
+        return s
+    }
+
+    // ~300m minimum separation between lore picks, and from building pills.
+    let minSepDeg = 0.0027
+    func tooClose(_ e: LoreEvent, to coords: [CLLocationCoordinate2D]) -> Bool {
+        coords.contains {
+            abs($0.latitude - e.lat) < minSepDeg && abs($0.longitude - e.lng) < minSepDeg
+        }
+    }
+
+    var picked: [LoreEvent] = []
+    var occupied = buildingPickCoords
+    for e in events.sorted(by: { score($0) + dayJitter($0.id) > score($1) + dayJitter($1.id) }) {
+        guard picked.count < limit else { break }
+        // Quality floor on the RAW score — jitter reshuffles order, so a
+        // weak entry can appear mid-list; skip it rather than stopping.
+        guard score(e) >= 2.0 else { continue }
+        guard !tooClose(e, to: occupied) else { continue }
+        picked.append(e)
+        occupied.append(e.coordinate)
+    }
+    return picked
 }
 
 // MARK: - LoreMapItem

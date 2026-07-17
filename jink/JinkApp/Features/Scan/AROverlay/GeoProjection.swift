@@ -43,9 +43,19 @@ enum GeoProjection {
         cameraGeo: CLLocationCoordinate2D,
         cameraWorld: SIMD3<Float>,
         altitudeAboveGround: Double,
-        cameraHeightAboveGround: Double = 1.5
+        cameraHeightAboveGround: Double = 1.5,
+        northCorrectionDeg: Double = 0
     ) -> SIMD3<Float> {
-        let (east, north) = enuOffset(from: cameraGeo, to: target)
+        var (east, north) = enuOffset(from: cameraGeo, to: target)
+        // Rotate the ENU offset so a target at true bearing β lands at
+        // AR-frame bearing β − correction: this is how a wrong session-start
+        // north (ARKit's axes rotated vs true) is compensated at placement.
+        if northCorrectionDeg != 0 {
+            let c = northCorrectionDeg * .pi / 180
+            let e2 = east * cos(c) - north * sin(c)
+            let n2 = east * sin(c) + north * cos(c)
+            east = e2; north = n2
+        }
         return SIMD3<Float>(
             cameraWorld.x + Float(east),
             cameraWorld.y + Float(altitudeAboveGround - cameraHeightAboveGround),
@@ -53,12 +63,22 @@ enum GeoProjection {
         )
     }
 
-    /// Where on the building face to hang a label. Roughly 60% of the way up
-    /// for low/mid-rise so it reads as "on the building", capped so towers
-    /// don't push labels out of a street-level camera's view.
-    static func labelAltitude(heightRoofM: Double?) -> Double {
-        guard let h = heightRoofM, h > 0 else { return 12 }
-        return min(h * 0.6, 25)
+    /// Where on the building face to hang a label. A third of the way up for
+    /// known heights so it reads as "on the building" without craning, with an
+    /// elevation-angle clamp so nearby buildings never push the label out of a
+    /// street-level camera's view — the old fixed 12m default sat labels way
+    /// above every unknown-height building.
+    static func labelAltitude(heightRoofM: Double?, distanceM: Double) -> Double {
+        var alt: Double
+        if let h = heightRoofM, h > 0 {
+            alt = min(h * 0.35, 18)
+        } else {
+            alt = 5
+        }
+        // Never above ~12° up from the camera: at 30m that's ~7.9m, at 100m ~22m.
+        let maxByAngle = 1.5 + tan(12 * Double.pi / 180) * max(distanceM, 0)
+        alt = min(alt, maxByAngle)
+        return max(alt, 3.5)
     }
 
     // MARK: - Facade projection

@@ -55,8 +55,8 @@ struct BuildingInfoView: View {
     @State private var lastForegroundTime: Date? = nil
     @Environment(\.scenePhase) private var scenePhase
     @State private var processScanTask: Task<Void, Never>? = nil
-    @State private var newlyAwardedStampSlugs: [String] = []
-    @State private var showStampToast = false
+    @State private var scanRewards: ProgressService.ScanRewards? = nil
+    @State private var showRewardToast = false
     @State private var showVerifyScan = false
     @State private var showDossierCoach = false
 
@@ -92,23 +92,24 @@ struct BuildingInfoView: View {
                 .animation(.easeInOut(duration: 0.3), value: showPhotoBanner)
             }
 
-            // Stamp unlock toast — slides up when stamps are awarded post-scan
-            if showStampToast && !newlyAwardedStampSlugs.isEmpty {
+            // Reward toast — slides up when the scan earned XP and/or stamps
+            if showRewardToast, let rewards = scanRewards, !rewards.isEmpty {
                 VStack {
                     Spacer()
-                    StampUnlockToast(
-                        slugs: newlyAwardedStampSlugs,
+                    RewardToast(
+                        xpAwarded: rewards.xpAwarded,
+                        stampSlugs: rewards.stampSlugs,
                         onTap: {
-                            withAnimation { showStampToast = false }
+                            withAnimation { showRewardToast = false }
                             appState.requestedTab = "passport"
                         },
                         onDismiss: {
-                            withAnimation { showStampToast = false }
+                            withAnimation { showRewardToast = false }
                         }
                     )
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showStampToast)
+                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showRewardToast)
                 // Sit above the photo banner when both are present
                 .zIndex(10)
             }
@@ -206,27 +207,27 @@ struct BuildingInfoView: View {
             let lat = latitude ?? preloadedBuilding?.latitude
             let lng = longitude ?? preloadedBuilding?.longitude
             let userId = appState.currentUser?.id.uuidString
-            async let loadTask: () = vm.load(
-                bin: bin.isEmpty ? nil : bin,
-                name: name, latitude: lat, longitude: lng,
-                userId: userId,
-                preloadedBuilding: preloadedBuilding
-            )
             async let photoTask: () = {
                 if !fromScan, let uid = userId, !bin.isEmpty {
                     await vm.fetchUserPhotoUrl(userId: uid, bin: bin)
                 }
             }()
-            _ = await (loadTask, photoTask)
-            // Both of these only need the now-loaded building row and are
-            // independent of each other — run them concurrently rather than
-            // letting the prior-conversation lookup gate the (slower) Grok
-            // narrative fetch. The narrative drives its own spinner.
+            // Only the building row is needed to start the (slow, up to 90s)
+            // Grok narrative fetch — the user-photo lookup is unrelated and
+            // must not sit in front of it. Await just the load, then fan out
+            // narrative + prior-conversation immediately; photoTask keeps
+            // running fully independently in the background.
+            await vm.load(
+                bin: bin.isEmpty ? nil : bin,
+                name: name, latitude: lat, longitude: lng,
+                userId: userId,
+                preloadedBuilding: preloadedBuilding
+            )
             async let priorTask: () = {
                 if let uid = userId { await vm.fetchPriorConversation(userId: uid) }
             }()
             async let narrativeTask: () = vm.fetchGrokNarrative(aesthetic: appState.aestheticProfile)
-            _ = await (priorTask, narrativeTask)
+            _ = await (priorTask, narrativeTask, photoTask)
         }
         .onAppear {
             viewStartTime = Date()
@@ -239,17 +240,31 @@ struct BuildingInfoView: View {
             if fromScan, let match = scanMatch,
                let userId = appState.currentUser?.id.uuidString {
                 processScanTask = Task {
-                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    // Wait for the scan row insert to actually land —
+                    // checkIsNewScan's dedup reads it — with a timeout fallback
+                    // in case the write hangs. Replaces the old blind 3s sleep.
+                    if let write = ScanRecordService.shared.lastConfirmedWrite {
+                        await withTaskGroup(of: Void.self) { group in
+                            group.addTask { await write.value }
+                            group.addTask { try? await Task.sleep(nanoseconds: 3_000_000_000) }
+                            await group.next()
+                            group.cancelAll()
+                        }
+                    } else {
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    }
                     guard !Task.isCancelled else { return }
-                    let awarded = await ProgressService.shared.processScan(userId: userId, match: match)
+                    let rewards = await ProgressService.shared.processScan(userId: userId, match: match)
                     await MainActor.run {
                         appState.passportRefreshTrigger += 1
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        if !awarded.isEmpty {
-                            newlyAwardedStampSlugs = awarded
+                        if !rewards.isEmpty {
+                            scanRewards = rewards
                             withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-                                showStampToast = true
+                                showRewardToast = true
                             }
+                        } else {
+                            scanRewards = rewards
                         }
                     }
                     await appState.refreshAestheticProfile()
@@ -628,10 +643,19 @@ struct BuildingInfoView: View {
                         .tracking(1)
                         .foregroundStyle(.secondary)
                 } else if fromScan {
-                    Text("+50 XP")
-                        .font(.appMonospacedCaption(size: 11, weight: .semibold))
-                        .tracking(1)
-                        .foregroundStyle(.secondary)
+                    // Driven by the actual award — the old static "+50 XP"
+                    // lied on repeat scans.
+                    if let rewards = scanRewards {
+                        Text(rewards.xpAwarded > 0 ? "+\(rewards.xpAwarded) XP" : "ALREADY LOGGED")
+                            .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                            .tracking(1)
+                            .foregroundStyle(rewards.xpAwarded > 0 ? AppColors.accent : .secondary)
+                    } else {
+                        Text("LOGGING…")
+                            .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                            .tracking(1)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .padding(.top, 4)

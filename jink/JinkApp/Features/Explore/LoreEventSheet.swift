@@ -12,11 +12,17 @@ struct LoreEventSheet: View {
     @State private var liveURLs: Set<URL> = []
     @State private var probed = false
     @State private var isSaved = false
-    @State private var isSaveLoading = false
     @State private var showFlagConfirm = false
+    @State private var showAddToList = false
     @State private var flagState: FlagUIState = .idle
 
     private enum FlagUIState { case idle, flagging, flagged, pulled }
+
+    private var storedLore: StoredLore {
+        StoredLore(loreEventId: event.id, title: event.title, summary: event.summary,
+                   category: event.category.rawValue, address: event.address,
+                   latitude: event.lat, longitude: event.lng)
+    }
 
     /// Every external URL the sheet could render: hero image, primary source /
     /// page link, and each media item. Deduped.
@@ -220,7 +226,7 @@ struct LoreEventSheet: View {
 
                         // Save
                         Button {
-                            Task { await toggleSave() }
+                            toggleSave()
                         } label: {
                             VStack(spacing: 6) {
                                 DossierGlyphs.Diamond(filled: isSaved)
@@ -234,11 +240,14 @@ struct LoreEventSheet: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 13)
                             .background(isSaved ? accentColor.opacity(0.07) : Color.clear)
-                            .opacity(isSaveLoading ? 0.4 : 1)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(isSaveLoading)
+                        .contextMenu {
+                            Button { showAddToList = true } label: {
+                                Label("Add to List…", systemImage: "text.badge.plus")
+                            }
+                        }
 
                         if let pageURL = event.pageURL, isLive(pageURL) {
                             Rectangle().fill(Color.primary.opacity(0.85)).frame(width: 1)
@@ -274,6 +283,11 @@ struct LoreEventSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollContentBackground(.hidden)
+        .sheet(isPresented: $showAddToList) {
+            LoreAddToListSheet(lore: storedLore)
+                .environment(appState)
+        }
+        .onAppear { checkSaveState() }
         .task(id: event.id) {
             let urls = probeURLs
             guard !urls.isEmpty else { probed = true; return }
@@ -286,7 +300,6 @@ struct LoreEventSheet: View {
             }
             liveURLs = live
             probed = true
-            await checkSaveState()
         }
     }
 
@@ -355,37 +368,18 @@ struct LoreEventSheet: View {
 
     // MARK: - Save / unsave
 
-    private func checkSaveState() async {
-        guard let userId = appState.currentUser?.id.uuidString else { return }
-        let count = try? await SupabaseService.shared.client
-            .from("user_saved_lore")
-            .select("id", head: true, count: .exact)
-            .eq("user_id", value: userId)
-            .eq("lore_event_id", value: event.id)
-            .execute()
-            .count
-        isSaved = (count ?? 0) > 0
+    private func checkSaveState() {
+        isSaved = ListStorageService.shared.isLoreSavedToDefault(loreEventId: event.id)
     }
 
-    private func toggleSave() async {
-        guard let userId = appState.currentUser?.id.uuidString else { return }
-        isSaveLoading = true
+    private func toggleSave() {
         if isSaved {
-            _ = try? await SupabaseService.shared.client
-                .from("user_saved_lore")
-                .delete()
-                .eq("user_id", value: userId)
-                .eq("lore_event_id", value: event.id)
-                .execute()
+            ListStorageService.shared.removeLoreFromDefault(loreEventId: event.id)
             isSaved = false
         } else {
-            _ = try? await SupabaseService.shared.client
-                .from("user_saved_lore")
-                .insert(["user_id": userId, "lore_event_id": event.id])
-                .execute()
+            ListStorageService.shared.saveLoreToDefault(storedLore)
             isSaved = true
         }
-        isSaveLoading = false
     }
 }
 

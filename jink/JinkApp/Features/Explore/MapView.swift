@@ -1,4 +1,5 @@
 import Auth
+import os
 import SwiftUI
 import MapKit
 import UIKit
@@ -120,7 +121,13 @@ struct MapView: View {
     // fetch can't land after a fresh one and wipe the picks visible now.
     @State private var kitCanonTask: Task<Void, Never>? = nil
     @State private var selectedPost: CommunityPost? = nil
-    @State private var showBuildings = true
+    /// LENS BY DEFAULT: the archive tier (ghost dots + default-landmark
+    /// texture + era chips) is opt-in via the LAYERS panel. Picks, demoted
+    /// picks, wishlist stars, and passage dog-ears render unconditionally —
+    /// they ARE the lens. Deliberately session-only `@State` (never
+    /// `@AppStorage`): the map opens to the lens on every launch; the archive
+    /// is something you open today, not a setting you left on.
+    @State private var showArchive = false
     @State private var showCommunityPosts = false  // off by default — opt-in at block zoom
     @State private var selectedLoreItem: LoreItem? = nil
     @State private var selectedLoreEvent: LoreEvent? = nil
@@ -160,6 +167,9 @@ struct MapView: View {
     // fires after a short idle so multi-select stays possible but the panel
     // never sticks open. Tapping the map closes it immediately (see below).
     @State private var layerPanelIdleTask: Task<Void, Never>? = nil
+    /// One-time "lens reveal" — the first launch on the lens-by-default build
+    /// gets Kit explaining the edit, instead of the standard greeting.
+    @AppStorage("map_lens_reveal_shown") private var lensRevealShown = false
 
     // Kit canon state — picks (top jink_score) and ghosts (tourist-fame).
     // BINs are the lookup key. The three-tier visual treatment in
@@ -214,6 +224,14 @@ struct MapView: View {
     // Cleared after a short window. Triggered by first-launch + random
     // dwell + zoom-threshold cross. Not on every map gesture.
     @State private var kitBubbleText: String? = nil
+    /// True when the current bubble is the area brief's hook — tapping it
+    /// expands the KitBriefCard instead of opening a building.
+    @State private var kitBubbleIsBrief = false
+    /// Kit's writeup for the current ~1km brief cell (see KitAreaBriefService).
+    @State private var kitAreaBrief: KitAreaBrief? = nil
+    /// Brief cell the current `kitAreaBrief` belongs to — refetch only when
+    /// the map settles in a different cell.
+    @State private var lastBriefCell: String? = nil
     /// BIN of the building Kit's current bubble refers to. When non-nil the
     /// bubble is tappable and opens that building's info sheet.
     @State private var kitBubbleBin: String? = nil
@@ -356,12 +374,23 @@ struct MapView: View {
                 async let savedLoad: Void = refreshSavedBins()
                 async let wishlistLoad: Void = refreshWishlist()
                 _ = await (baseLoad, canonLoad, savedLoad, wishlistLoad)
+                // After canon: lens lore picks need the building-pick
+                // coordinates for spatial dedup; the area brief needs both.
+                await loadLensLorePicks()
                 recomputeMapItems()
-                // First-launch greeting from Kit. Locked copy.
+                await loadAreaBrief()
+                // First-launch greeting from Kit. Locked copy. On the very
+                // first launch of the lens-by-default build, Kit explains the
+                // edit once so the sparse map reads as curation, not data loss.
                 if !kitHasGreeted {
                     kitHasGreeted = true
                     try? await Task.sleep(nanoseconds: 700_000_000)  // let map settle
-                    showKitBubble("Pick one. I get sharper as you go.", duration: 6.0)
+                    if !lensRevealShown {
+                        lensRevealShown = true
+                        showKitBubble("I cleared the map. What's left is what I'd point at. The rest is in LAYERS.", duration: 8.0)
+                    } else {
+                        showKitBubble("Pick one. I get sharper as you go.", duration: 6.0)
+                    }
                 }
                 if let building = focusedBuilding {
                     vm.selectedBuilding = building
@@ -413,10 +442,9 @@ struct MapView: View {
         }
         #endif
         // Kit orb — the bottom-right control. Collapsed it's JUST the orb; tap
-        // it and it grows in place into a card with a search bar at the top.
-        // When a search returns results they appear inline in the same card —
-        // the panel never collapses on search submit. Clearing the text returns
-        // to the mood section. There is no separate results sheet.
+        // it and it grows in place into a card with a search bar at the top
+        // (search entry + mood ONLY — no inline results). Results always
+        // present via the separate KitResultsSheet, below.
         .overlay(alignment: .bottomTrailing) {
             KitOrbPanel(
                 aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
@@ -442,19 +470,111 @@ struct MapView: View {
                 },
                 onFocus: {
                     Task { await vm.loadHintIndex() }
+                    Task { await SearchService.shared.warm() }
                 },
                 onPickMood: { mood in
                     appState.activeMood = mood
                     pendingJinkMood = mood
                 },
                 onClearMood: { appState.clearMood() },
-                onNeedsProfile: { showKitNudgeSheet = true }
+                onNeedsProfile: { showKitNudgeSheet = true },
+                bubbleText: kitBubbleText,
+                onBubbleTap: kitBubbleBin.map { bin in { openBuilding(forBin: bin) } },
+                areaBrief: kitBubbleIsBrief ? kitAreaBrief : nil,
+                onBriefExpanded: { MapFunnel.log("brief_expanded") },
+                onBriefLookFor: { bin in
+                    MapFunnel.log("brief_lookfor_tapped")
+                    openBuilding(forBin: bin)
+                }
             )
         }
+        // Maps-style results sheet — appears once a search actually returns
+        // something (unified hits, or the legacy ILIKE fallback list).
+        .overlay(alignment: .bottom) {
+            if hasSearchResults {
+                KitResultsSheet(
+                    vm: vm,
+                    photosByBin: photosByBin,
+                    onSelect: { building in vm.selectedBuilding = building },
+                    onRecenter: { coord in
+                        recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
+                    },
+                    onClose: {
+                        searchText = ""
+                        liveSearchText = ""
+                        vm.clearSearchState()
+                        photosByBin = [:]
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.88), value: hasSearchResults)
         // Fires simultaneously with map gestures — dismisses keyboard on any tap or pan
         .simultaneousGesture(TapGesture().onEnded {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         })
+        .onChange(of: hasSearchResults) { _, hasResults in
+            if hasResults { fitCameraToTopSearchHits() }
+        }
+    }
+
+    /// The current user's own community posts — rendered even in lens mode.
+    private var ownCommunityPosts: [CommunityPost] {
+        guard let uid = appState.currentUser?.id.uuidString else { return [] }
+        return communityPosts.filter { $0.userId.caseInsensitiveCompare(uid) == .orderedSame }
+    }
+
+    /// Refresh the lens-mode cross-layer lore picks around the map center.
+    /// Fired after canon loads so building-pick coordinates are current.
+    private func loadLensLorePicks() async {
+        let pickCoords = kitPickBuildings.compactMap { b -> CLLocationCoordinate2D? in
+            guard let lat = b.latitude, let lng = b.longitude else { return nil }
+            return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+        }
+        await vm.loadLensLorePicks(
+            near: region.center,
+            buildingPickCoords: pickCoords,
+            userId: appState.currentUser?.id.uuidString.lowercased()
+        )
+    }
+
+    /// True once a search has produced anything worth showing in the sheet.
+    private var hasSearchResults: Bool {
+        !vm.unifiedHits.isEmpty || !vm.searchResults.isEmpty || !vm.venueHits.isEmpty || !vm.poiOnlyItems.isEmpty
+    }
+
+    /// Fit the camera to the top ~10 unified-hit coordinates when a search
+    /// lands. Kept minimal — no pin dimming/highlighting (would need deeper
+    /// MKMapView surgery on the reuse-pool renderer; deferred). Falls back to
+    /// a plain recenter-to-first-hit when there's only one usable coordinate.
+    private func fitCameraToTopSearchHits() {
+        let coords: [CLLocationCoordinate2D] = {
+            if !vm.unifiedHits.isEmpty {
+                return vm.unifiedHits.prefix(10).compactMap { $0.coordinate }
+            }
+            return vm.searchResults.prefix(10).compactMap { b -> CLLocationCoordinate2D? in
+                guard let lat = b.latitude, let lng = b.longitude else { return nil }
+                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+            }
+        }()
+        guard !coords.isEmpty else { return }
+        guard coords.count > 1 else {
+            recenter(to: coords[0], span: MKCoordinateSpan(latitudeDelta: 0.006, longitudeDelta: 0.006))
+            return
+        }
+        var minLat = coords[0].latitude, maxLat = coords[0].latitude
+        var minLng = coords[0].longitude, maxLng = coords[0].longitude
+        for c in coords {
+            minLat = min(minLat, c.latitude); maxLat = max(maxLat, c.latitude)
+            minLng = min(minLng, c.longitude); maxLng = max(maxLng, c.longitude)
+        }
+        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLng + maxLng) / 2)
+        let span = MKCoordinateSpan(
+            latitudeDelta: max(0.006, (maxLat - minLat) * 1.4),
+            longitudeDelta: max(0.006, (maxLng - minLng) * 1.4)
+        )
+        recenter(to: center, span: span)
     }
 
     @ViewBuilder
@@ -465,7 +585,9 @@ struct MapView: View {
             animateProgrammaticMove: animateRecenter,
             onCameraChangeLive: { handleCameraChangeLive($0) },
             onCameraChangeEnd: { handleCameraChangeEnd($0) },
-            showBuildings: showBuildings,
+            // The building layer always exists — lens vs archive is decided
+            // upstream by what recomputeMapItems feeds it, not by removal.
+            showBuildings: true,
             buildingItems: mapItems,
             buildingMeta: buildingMeta,
             selectedBin: vm.selectedBuilding?.bin,
@@ -484,13 +606,27 @@ struct MapView: View {
             // filtered via vm.filteredLoreEvents; plaques/posts filtered here).
             loreMapItems: vm.layerSearchActive
                 ? (vm.matchedLoreIds.isEmpty ? [] : loreMapItems)
-                : (((vm.showLoreEvents || vm.showGhosts) && vm.searchResults.isEmpty) ? loreMapItems : []),
+                : (((vm.showLoreEvents || vm.showGhosts) && vm.searchResults.isEmpty)
+                    ? loreMapItems
+                    // Lens mode: the user's OWN contributions still render —
+                    // their marks on the map don't need a layer toggle.
+                    : (vm.searchResults.isEmpty ? vm.lensOwnLoreEvents.map { .single($0) } : [])),
+            // Cross-layer picks only exist in lens mode — the full lore layer
+            // or an active search supersedes them.
+            lensLorePicks: (vm.showLoreEvents || vm.showGhosts || vm.layerSearchActive || !vm.searchResults.isEmpty)
+                ? [] : vm.lensLorePicks,
+            onSelectLensLorePick: { event in
+                MapFunnel.log("lore_pick_tapped")
+                selectedLoreEvent = event
+            },
             plaques: vm.layerSearchActive
                 ? vm.searchedPlaques
                 : ((vm.showPlaques && vm.searchResults.isEmpty) ? vm.plaques : []),
             communityPosts: vm.layerSearchActive
                 ? communityPosts.filter { vm.matchedContributionIds.contains($0.id) }
-                : (showCommunityPosts ? communityPosts : []),
+                // Lens mode still shows the user's OWN posts — same rule as
+                // their lore contributions above.
+                : (showCommunityPosts ? communityPosts : ownCommunityPosts),
             // During a search that matched RA events, show those pins (tonight's
             // real programming for the query). Otherwise the browse-layer set,
             // gated to when no search results are on top.
@@ -539,7 +675,11 @@ struct MapView: View {
     private func handleCameraChangeEnd(_ endRegion: MKCoordinateRegion) {
         region = endRegion
         loadCommunityPosts()
-        Task { await loadKitCanon() }
+        Task {
+            await loadKitCanon()
+            await loadLensLorePicks()
+            await loadAreaBrief()
+        }
         reloadBaseLayerIfDrifted()
         if vm.showWikipedia || vm.showLoreEvents || vm.showGhosts || vm.showPlaques || vm.showResidentAdvisor {
             Task { await vm.loadLoreItems(near: endRegion.center, span: endRegion.span) }
@@ -691,7 +831,9 @@ struct MapView: View {
         // the map's transient chrome: "search this area" and the GPS banner.
 
         // Search Here button
-        if showBuildings && (showSearchHere || vm.isLoading) {
+        // Lens mode keeps the chrome quiet — canon refetches on pan by itself,
+        // so "search this area" only earns its place once the archive is open.
+        if showArchive && (showSearchHere || vm.isLoading) {
             let searchAreaBg: AnyShapeStyle = showSearchHere ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial)
             Button {
                 guard !vm.isLoading else { return }
@@ -768,7 +910,7 @@ struct MapView: View {
                     // the LAYERS control's left edge and never sits flush against
                     // the screen — in both collapsed and expanded states.
                     VStack(alignment: .leading, spacing: 8) {
-                        if isTierKeyZoom && showBuildings && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
+                        if isTierKeyZoom && showArchive && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
                             // Intrinsic width, leading-aligned in the shared
                             // column. The column's single .padding(.horizontal,16)
                             // keeps both the collapsed "Key" pill and the
@@ -790,7 +932,7 @@ struct MapView: View {
     }
 
     private var activeLayerCount: Int {
-        [showBuildings, showCommunityPosts, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor]
+        [showArchive, showCommunityPosts, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor]
             .filter { $0 }.count
     }
 
@@ -802,29 +944,32 @@ struct MapView: View {
             if showLayersPanel {
                 // Lore category filter chips — topmost, shown when lore layer is active
                 if vm.showLoreEvents {
-                    // Wrapping flow so all category chips are visible across
-                    // multiple rows instead of one endless horizontal scroll.
-                    // Width matches the LAYERS card below. Ghosts is its own
-                    // top-level layer now (see LayerRow), not a chip here.
-                    FlowLayout(spacing: 6) {
-                        ForEach(LoreEvent.Category.allCases, id: \.self) { cat in
-                            let active = vm.activeLoreCategories.contains(cat)
-                            Button {
-                                if active && vm.activeLoreCategories.count == 1 { return }
-                                if active { vm.activeLoreCategories.remove(cat) }
-                                else { vm.activeLoreCategories.insert(cat) }
-                                bumpLayerPanelIdleTimer()
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text(cat.icon).font(.system(size: 11))
-                                    Text(cat.label).font(.appMicroSemi)
+                    // Single horizontal strip so category chips don't wrap into
+                    // a multi-row block that collides with the era strip when
+                    // both layers are active. Ghosts is its own top-level layer
+                    // now (see LayerRow), not a chip here.
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(LoreEvent.Category.allCases, id: \.self) { cat in
+                                let active = vm.activeLoreCategories.contains(cat)
+                                Button {
+                                    if active && vm.activeLoreCategories.count == 1 { return }
+                                    if active { vm.activeLoreCategories.remove(cat) }
+                                    else { vm.activeLoreCategories.insert(cat) }
+                                    bumpLayerPanelIdleTimer()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(cat.icon).font(.system(size: 11))
+                                        Text(cat.label).font(.appMicroSemi)
+                                    }
+                                    .foregroundStyle(active ? .white : .secondary)
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
+                                    .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
                                 }
-                                .foregroundStyle(active ? .white : .secondary)
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
-                                .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
                             }
                         }
+                        .padding(.horizontal, 2)
                     }
                     .frame(width: 220)
                     .padding(.vertical, 2)
@@ -833,29 +978,32 @@ struct MapView: View {
 
                 // Era filter chips — shown when the buildings layer is active.
                 // Narrows the map to selected construction eras.
-                if showBuildings {
-                    // Wrapping flow so all era chips are visible across rows
-                    // instead of one endless horizontal scroll. Width matches
-                    // the LAYERS card below.
-                    FlowLayout(spacing: 6) {
-                        ForEach(Era.allCases, id: \.self) { era in
-                            let active = vm.activeEras.contains(era)
-                            Button {
-                                if active && vm.activeEras.count == 1 { return }
-                                if active { vm.activeEras.remove(era) }
-                                else { vm.activeEras.insert(era) }
-                                bumpLayerPanelIdleTimer()
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: era.icon).font(.system(size: 10))
-                                    Text(era.label).font(.appMicroSemi)
+                if showArchive {
+                    // Single horizontal strip, mirroring the lore category strip
+                    // so the two never stack into a tangled multi-row block when
+                    // both layers are on.
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Era.allCases, id: \.self) { era in
+                                let active = vm.activeEras.contains(era)
+                                Button {
+                                    if active && vm.activeEras.count == 1 { return }
+                                    if active { vm.activeEras.remove(era) }
+                                    else { vm.activeEras.insert(era) }
+                                    bumpLayerPanelIdleTimer()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: era.icon).font(.system(size: 10))
+                                        Text(era.label).font(.appMicroSemi)
+                                    }
+                                    .foregroundStyle(active ? .white : .secondary)
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
+                                    .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
                                 }
-                                .foregroundStyle(active ? .white : .secondary)
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
-                                .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
                             }
                         }
+                        .padding(.horizontal, 2)
                     }
                     .frame(width: 220)
                     .padding(.vertical, 2)
@@ -878,8 +1026,10 @@ struct MapView: View {
                     Divider().background(Color.primary.opacity(0.18))
                         .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 2)
 
-                    LayerRow(icon: "building.2.fill", label: "buildings", on: showBuildings) {
-                        showBuildings.toggle()
+                    LayerRow(icon: "building.2.fill", label: "archive", on: showArchive) {
+                        showArchive.toggle()
+                        if showArchive { MapFunnel.log("archive_layer_on") }
+                        recomputeMapItems()
                         bumpLayerPanelIdleTimer()
                     }
                     LayerRow(icon: "globe", label: "wikipedia", on: vm.showWikipedia) {
@@ -1098,7 +1248,15 @@ struct MapView: View {
             // construction eras. Wishlist + saved-conversation buildings are
             // injected separately below and are exempt, so the user's own pins
             // never vanish when an era is deselected.
-            let source = vm.filteredByEra(vm.searchResults.isEmpty ? vm.buildings : vm.searchResults)
+            // LENS vs ARCHIVE: with the archive layer off, the base building
+            // set contributes nothing — the map is picks + the user's own
+            // marks (wishlist, passages), injected below. Search results
+            // always render regardless (an explicit query overrides the lens).
+            let baseSource: [Building] = {
+                if !vm.searchResults.isEmpty { return vm.searchResults }
+                return showArchive ? vm.buildings : []
+            }()
+            let source = vm.filteredByEra(baseSource)
             // Merge in canon picks AND ghosts that aren't already in the
             // source — the canon RPC and nearby_buildings query the same table
             // with different filters, so the sets can diverge. Without this,
@@ -1110,7 +1268,10 @@ struct MapView: View {
             func cleanBin(_ s: String) -> String { s.replacingOccurrences(of: ".0", with: "") }
             let sourceBins = Set(source.map { cleanBin($0.bin) })
             let extraPicks = vm.filteredByEra(kitPickBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) })
-            let extraGhosts = vm.filteredByEra(kitGhostBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) })
+            // Ghosts are archive-tier ("famous, not endorsed") — lens hides them.
+            let extraGhosts = showArchive
+                ? vm.filteredByEra(kitGhostBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) })
+                : []
             // Wishlist injection — wishlisted buildings must render at every
             // zoom, even if outside the current 2km fetch. Dedup against the
             // source AND injected picks/ghosts so we don't double-insert.
@@ -1248,7 +1409,9 @@ struct MapView: View {
     /// user panned. Debounced by distance and gated so it never clobbers an
     /// active search or stacks overlapping fetches.
     private func reloadBaseLayerIfDrifted() {
-        guard showBuildings, vm.searchResults.isEmpty, !vm.isLoading else { return }
+        // Base data keeps loading even in lens mode — it feeds search,
+        // dropped-pin anchoring, and detail sheets. Only rendering is gated.
+        guard vm.searchResults.isEmpty, !vm.isLoading else { return }
         let center = region.center
         if let last = lastLoadCenter {
             let dx = (center.latitude - last.latitude) * 111_000
@@ -1281,9 +1444,10 @@ struct MapView: View {
         ))
     }
 
-    /// Run a semantic search for the current `searchText`. Owns the Task so a
-    /// fresh search cancels the prior one (see `searchTask`). On results, shows
-    /// the Maps-style results sheet and recenters to the strongest hit.
+    /// Run a unified search for the current `searchText`. Owns the Task so a
+    /// fresh search cancels the prior one (see `searchTask`). On results, the
+    /// `hasSearchResults` change handler shows KitResultsSheet and fits the
+    /// camera to the top hits (see `fitCameraToTopSearchHits`).
     private func runSearch() {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else {
@@ -1292,18 +1456,12 @@ struct MapView: View {
             return
         }
         liveSearchText = query
+        vm.recordRecentSearch(query)
         searchTask?.cancel()
         searchTask = Task {
             vm.searchSuggestions = []
+            vm.suggestedCompletions = []
             await vm.search(query: query, center: region.center)
-            guard !Task.isCancelled else { return }
-            // Recenter map to strongest hit — results display inline in KitOrbPanel.
-            if let first = vm.searchResults.first, let lat = first.latitude, let lng = first.longitude {
-                recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
-                         span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
-            } else if let v = vm.venueHits.first, let c = v.coordinate {
-                recenter(to: c, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
-            }
         }
     }
 
@@ -1330,17 +1488,94 @@ struct MapView: View {
     /// Display a Kit bubble for ~5s, then clear. Calls cancel any pending
     /// clear task so back-to-back bubbles don't dismiss each other early.
     /// Provisional copy throughout — final voice pass in Phase 5.
-    private func showKitBubble(_ text: String, bin: String? = nil, duration: TimeInterval = 5.0) {
+    private func showKitBubble(_ text: String, bin: String? = nil, duration: TimeInterval = 5.0, isBrief: Bool = false) {
         kitBubbleClearTask?.cancel()
         kitBubbleText = text
         kitBubbleBin = bin
+        kitBubbleIsBrief = isBrief
         lastBubbleTime = Date()
         kitBubbleClearTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
             guard !Task.isCancelled else { return }
             kitBubbleText = nil
             kitBubbleBin = nil
+            kitBubbleIsBrief = false
         }
+    }
+
+    /// Fetch (or reuse) Kit's area brief for the map center's ~1km cell and
+    /// surface its hook as the bubble. Grounded exclusively in what's on the
+    /// map: canon picks, lens lore picks, the user's own marks. Fail-silent —
+    /// the service caches per cell per day and remembers failures.
+    private func loadAreaBrief() async {
+        let cell = KitAreaBriefService.cellKey(for: region.center)
+        guard cell != lastBriefCell else { return }
+
+        let picks = kitPickBuildings.prefix(5).map { b in
+            KitAreaBriefContext.Pick(
+                bin: b.bin.replacingOccurrences(of: ".0", with: ""),
+                name: b.displayName,
+                architect: b.architect,
+                archetype: b.primaryAesthetic ?? b.style,
+                kitReadLine: kitScoreComponents[b.bin]?.kitReadLine(for: b)
+            )
+        }
+        let loreTitles = vm.lensLorePicks.map { e in
+            e.status.badge.map { "\(e.title) (\($0))" } ?? e.title
+        }
+        // The user's own history near this viewport: passages, contributions,
+        // scans, and wishlist stars within ~2km — Kit can nod at them.
+        let center = region.center
+        func near(_ lat: Double?, _ lng: Double?) -> Bool {
+            guard let lat, let lng else { return false }
+            return abs(lat - center.latitude) < 0.018 && abs(lng - center.longitude) < 0.024
+        }
+        var ownNames: [String] = []
+        for b in savedConversationBuildings where near(b.latitude, b.longitude) {
+            ownNames.append("\(b.displayName) (saved passage)")
+        }
+        for e in vm.lensOwnLoreEvents {
+            ownNames.append("\(e.title) (their contribution)")
+        }
+        let scannedNear = BuildingCacheService.shared.scannedBuildings
+            .filter { near($0.latitude, $0.longitude) }
+            .prefix(3)
+        for s in scannedNear {
+            if let n = s.name ?? s.address { ownNames.append("\(n) (scanned)") }
+        }
+        let starredNear = wishlistBuildings
+            .filter { near($0.latitude, $0.longitude) }
+            .prefix(3)
+        for w in starredNear {
+            ownNames.append("\(w.displayName) (starred, not yet visited)")
+        }
+        let context = KitAreaBriefContext(
+            picks: Array(picks),
+            loreTitles: loreTitles,
+            ownEntryNames: ownNames,
+            hasAestheticProfile: appState.aestheticProfile != nil
+        )
+
+        guard let brief = await KitAreaBriefService.shared.brief(for: region.center, context: context)
+        else { return }
+        guard !Task.isCancelled else { return }
+        lastBriefCell = cell
+        kitAreaBrief = brief
+        // The hook takes the bubble slot — it outranks idle flavor lines.
+        showKitBubble(brief.hook, duration: 10.0, isBrief: true)
+    }
+
+    /// Open a building's detail sheet from a BIN reference (bubble/brief tap).
+    private func openBuilding(forBin bin: String) {
+        let clean = bin.replacingOccurrences(of: ".0", with: "")
+        let all = kitPickBuildings + vm.buildings + kitGhostBuildings
+        guard let b = all.first(where: { $0.bin.replacingOccurrences(of: ".0", with: "") == clean })
+        else { return }
+        if let lat = b.latitude, let lng = b.longitude {
+            recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                     span: MKCoordinateSpan(latitudeDelta: 0.004, longitudeDelta: 0.004))
+        }
+        vm.selectedBuilding = b
     }
 
     /// Random idle bubble — only fires if enough time has passed since the
@@ -1506,6 +1741,25 @@ struct MapView: View {
         kitCanonCenter = center
         recomputeMapItems()
 
+        // Warm the grok_narratives cache for the strongest picks in this
+        // canon refresh so tapping one is a cache hit instead of a cold (up
+        // to 90s) Grok call. Gated by the same 800m debounce as the canon
+        // fetch itself (this function only runs past it), so it can't fire a
+        // prefetch storm on ordinary panning. Capped to the top jink-score
+        // picks to bound concurrent Grok calls per refresh.
+        Self.prefetchNarratives(for: Array(pickBuildings.prefix(6)))
+
+        // Empty-lens fallback: in lens mode a pickless area renders a blank
+        // map, which reads as "broken" unless Kit owns it in voice. Fires at
+        // most once per canon refresh cell (this code only runs past the
+        // 800m debounce) and respects the global bubble throttle.
+        if pickBuildings.isEmpty && !showArchive && vm.searchResults.isEmpty,
+           Date().timeIntervalSince(lastBubbleTime) > 30 {
+            MapFunnel.log("empty_lens_shown")
+            showKitBubble("Thin out here — nothing I'd vouch for yet. The archive's in LAYERS, or add something you know.", duration: 7.0)
+            return
+        }
+
         // After a meaningful pan (this code only runs when the debounce
         // threshold was crossed), nudge Kit to surface one pick. Building-
         // specific, tappable. Throttle-respecting via showKitBubble's caller
@@ -1521,6 +1775,20 @@ struct MapView: View {
             _ = name  // line built below uses displayName via helper
             let line = KitBubbleCopy.lineForArrival(top)
             showKitBubble(line, bin: top.bin, duration: 5.0)
+        }
+    }
+
+    /// Fire-and-forget narrative warm-up for freshly-loaded picks. Equivalent
+    /// quality to the existing tap path — the same sparse `Building` (no
+    /// description/materials/use, per `KitCanonService.CanonRow.toBuilding()`)
+    /// is what the detail sheet already sends into
+    /// `BuildingNarrativeService` today via `preloadedBuilding`, so warming it
+    /// here ahead of the tap isn't a quality regression.
+    private static func prefetchNarratives(for buildings: [Building]) {
+        for building in buildings {
+            Task.detached(priority: .utility) {
+                _ = await BuildingNarrativeService.fetch(for: building)
+            }
         }
     }
 
@@ -1549,6 +1817,19 @@ struct MapView: View {
                 print("[MapView] Failed to load community posts: \(error)")
             }
         }
+    }
+}
+
+// MARK: - Map funnel logging
+// Instrumentation for the lens-by-default hypothesis ("fewer pins on launch
+// = better"). Routed through PostHog for the real funnel, mirrored to os_log
+// so a TestFlight session is inspectable in Console without dashboards.
+
+enum MapFunnel {
+    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "jink", category: "map_funnel")
+    static func log(_ event: String) {
+        PostHogService.shared.capture(event)
+        logger.log("funnel_event=\(event, privacy: .public)")
     }
 }
 
@@ -1711,6 +1992,18 @@ struct BuildingCallout: View {
     }
 
     var body: some View {
+        // A saved passage promotes any dot tier to the dedicated memory pin —
+        // your own passages are among the loudest marks on the lens, not a
+        // glyph on the faintest dot. Pick/wishlist keep their pill + dog-ear.
+        if hasMemory, role != .pick, role != .wantToVisit {
+            memoryPin
+        } else {
+            tierBody
+        }
+    }
+
+    @ViewBuilder
+    private var tierBody: some View {
         switch role {
         case .wantToVisit:
             wishlistStar
@@ -1732,6 +2025,29 @@ struct BuildingCallout: View {
         case .defaultLandmark:
             defaultDot.opacity(defaultOpacity)
         }
+    }
+
+    /// Dedicated pin for buildings with a saved passage: the quote glyph IS
+    /// the mark (tap → re-read the conversation), with the building name
+    /// captioned at block zoom (tap caption/rest → building sheet).
+    private var memoryPin: some View {
+        VStack(spacing: 1) {
+            DogEar(tint: color, onTap: onMemoryTap)
+                .scaleEffect(isSelected ? 1.15 : 1.0)
+                .animation(.easeOut(duration: 0.15), value: isSelected)
+            if registerStrength < 0.4, labelAllowed, let n = building.name, !n.isEmpty, n != "0" {
+                Text(n)
+                    .font(.appNanoBold)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .frame(maxWidth: 96)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+            }
+        }
+        .frame(width: 44, height: 44, alignment: .top)
+        .contentShape(Rectangle())
     }
 
     private var wishlistStar: some View {

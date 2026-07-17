@@ -8,16 +8,20 @@ struct ContributionsView: View {
 
     @State private var selectedContribution: CommunityPost? = nil
     @State private var contributionToDelete: CommunityPost? = nil
+    @State private var selectedLore: LoreContributionService.MyContribution? = nil
+    @State private var loreToDelete: LoreContributionService.MyContribution? = nil
+
+    private var totalCount: Int { vm.contributions.count + vm.loreContributions.count }
 
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
                 title: "Contributions",
-                count: vm.contributions.count,
+                count: totalCount,
                 backAction: { dismiss() }
             )
 
-            if vm.contributions.isEmpty {
+            if totalCount == 0 {
                 VStack(spacing: 12) {
                     Image(systemName: "camera.badge.plus")
                         .font(.appLargeTitle)
@@ -25,7 +29,7 @@ struct ContributionsView: View {
                     Text("No contributions yet.")
                         .font(.appBody)
                         .foregroundStyle(.secondary)
-                    Text("Scan a building and submit photos or data to contribute.")
+                    Text("Scan a building and submit photos or data, or add lore to the map to contribute.")
                         .font(.appCaption)
                         .foregroundStyle(.tertiary)
                         .multilineTextAlignment(.center)
@@ -34,19 +38,44 @@ struct ContributionsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
-                    ForEach(vm.contributions) { post in
-                        Button { selectedContribution = post } label: {
-                            ContributionCard(post: post)
+                    if !vm.loreContributions.isEmpty {
+                        Section("Lore on the map") {
+                            ForEach(vm.loreContributions) { item in
+                                Button { selectedLore = item } label: {
+                                    LoreContributionRow(item: item)
+                                }
+                                .buttonStyle(.plain)
+                                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(role: .destructive) {
+                                        loreToDelete = item
+                                    } label: {
+                                        Label("Delete", systemImage: "trash")
+                                    }
+                                }
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                contributionToDelete = post
-                            } label: {
-                                Label("Delete", systemImage: "trash")
+                    }
+
+                    if !vm.contributions.isEmpty {
+                        Section("Photos") {
+                            ForEach(vm.contributions) { post in
+                                Button { selectedContribution = post } label: {
+                                    ContributionCard(post: post)
+                                }
+                                .buttonStyle(.plain)
+                                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button(role: .destructive) {
+                                        contributionToDelete = post
+                                    } label: {
+                                        Label("Delete", systemImage: "trash")
+                                    }
+                                }
                             }
                         }
                     }
@@ -56,6 +85,9 @@ struct ContributionsView: View {
         }
         .sheet(item: $selectedContribution) { post in
             ContributionDetailSheet(post: post)
+        }
+        .sheet(item: $selectedLore) { item in
+            LoreContributionEditSheet(item: item)
         }
         .confirmationDialog(
             "Delete this contribution?",
@@ -73,7 +105,122 @@ struct ContributionsView: View {
             }
             Button("Cancel", role: .cancel) { contributionToDelete = nil }
         }
+        .confirmationDialog(
+            "Delete this lore entry?",
+            isPresented: Binding(
+                get: { loreToDelete != nil },
+                set: { if !$0 { loreToDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                if let item = loreToDelete {
+                    Task { await vm.deleteLoreContribution(item) }
+                }
+                loreToDelete = nil
+            }
+            Button("Cancel", role: .cancel) { loreToDelete = nil }
+        } message: {
+            Text(loreToDelete?.isPublished == true
+                 ? "This is live on the map and will be removed for everyone."
+                 : "This removes your submission.")
+        }
         .terminalHeaderScreenChrome()
+    }
+}
+
+// MARK: - Lore contribution row
+
+private struct LoreContributionRow: View {
+    let item: LoreContributionService.MyContribution
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(item.isPublished ? "LIVE" : "PENDING")
+                    .font(.appCaption2Bold)
+                    .foregroundStyle(item.isPublished ? AppColors.accent : .secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        (item.isPublished ? AppColors.accent : Color.secondary).opacity(0.12),
+                        in: Capsule()
+                    )
+                if let cat = item.category, !cat.isEmpty {
+                    Text(cat.uppercased())
+                        .font(.appCaption2)
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer()
+            }
+            Text(item.formattedNarrative)
+                .font(.appBody)
+                .foregroundStyle(.primary)
+                .lineLimit(3)
+            if let date = item.createdAt {
+                Text(date.formatted(date: .abbreviated, time: .omitted))
+                    .font(.appCaption)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(14)
+        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+// MARK: - Lore contribution edit sheet
+
+private struct LoreContributionEditSheet: View {
+    let item: LoreContributionService.MyContribution
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppState.self) private var appState
+    private var vm: PassportViewModel { appState.passportVM }
+
+    @State private var narrative = ""
+    @State private var isSaving = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if item.isPublished {
+                        Text("Live on the map — edits update it for everyone.")
+                            .font(.appCaption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Pending review — edits update your submission.")
+                            .font(.appCaption)
+                            .foregroundStyle(.secondary)
+                    }
+                    TextEditor(text: $narrative)
+                        .font(.appBody)
+                        .frame(minHeight: 260)
+                        .padding(8)
+                        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
+                }
+                .padding()
+            }
+            .navigationTitle("Edit lore")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Save") {
+                        isSaving = true
+                        let text = narrative.trimmingCharacters(in: .whitespacesAndNewlines)
+                        Task {
+                            await vm.updateLoreContribution(item, narrative: text)
+                            isSaving = false
+                            dismiss()
+                        }
+                    }
+                    .disabled(isSaving || narrative.trimmingCharacters(in: .whitespacesAndNewlines).count < 120)
+                }
+            }
+        }
+        .onAppear { narrative = item.formattedNarrative }
     }
 }
 
@@ -87,6 +234,15 @@ private struct ContributionDetailSheet: View {
     @State private var isLiked = false
     @State private var likeCount = 0
     @State private var isTogglingLike = false
+    @State private var isEditing = false
+    @State private var editCaption = ""
+    @State private var editPlaceName = ""
+    @State private var isSaving = false
+
+    private var vm: PassportViewModel { appState.passportVM }
+    // Compare UUIDs, not strings: Postgres renders uuid lowercase, UUID.uuidString
+    // is uppercase, so string equality is never true.
+    private var isOwner: Bool { appState.currentUser?.id == UUID(uuidString: post.userId) }
 
     var body: some View {
         NavigationStack {
@@ -111,21 +267,54 @@ private struct ContributionDetailSheet: View {
                                 .allowsHitTesting(false)
                         }
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let place = post.placeName, !place.isEmpty {
-                            Text(place)
+                    if isEditing {
+                        VStack(alignment: .leading, spacing: 10) {
+                            TextField("Place name", text: $editPlaceName)
                                 .font(.appFootnoteBold)
-                                .foregroundStyle(AppColors.accent)
+                                .textFieldStyle(.roundedBorder)
+                            TextField("Caption", text: $editCaption, axis: .vertical)
+                                .font(.appBody)
+                                .lineLimit(2...6)
+                                .textFieldStyle(.roundedBorder)
+                            HStack {
+                                Button("Cancel") { isEditing = false }
+                                    .buttonStyle(.bordered)
+                                Spacer()
+                                Button("Save") {
+                                    isSaving = true
+                                    Task {
+                                        await vm.updateContribution(
+                                            id: post.id,
+                                            caption: editCaption.trimmingCharacters(in: .whitespacesAndNewlines),
+                                            placeName: editPlaceName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        )
+                                        isSaving = false
+                                        isEditing = false
+                                        dismiss()
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(isSaving)
+                            }
                         }
-                        Text(post.caption.isEmpty ? "Untitled contribution" : post.caption)
-                            .font(.appTitle5)
-                        if let date = post.createdAt {
-                            Text(date.formatted(date: .long, time: .omitted))
-                                .font(.appCaption)
-                                .foregroundStyle(.tertiary)
+                        .padding(.horizontal)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if let place = post.placeName, !place.isEmpty {
+                                Text(place)
+                                    .font(.appFootnoteBold)
+                                    .foregroundStyle(AppColors.accent)
+                            }
+                            Text(post.caption.isEmpty ? "Untitled contribution" : post.caption)
+                                .font(.appTitle5)
+                            if let date = post.createdAt {
+                                Text(date.formatted(date: .long, time: .omitted))
+                                    .font(.appCaption)
+                                    .foregroundStyle(.tertiary)
+                            }
                         }
+                        .padding(.horizontal)
                     }
-                    .padding(.horizontal)
 
                     // Like button
                     HStack(spacing: 10) {
@@ -161,6 +350,15 @@ private struct ContributionDetailSheet: View {
             .navigationTitle("Contribution")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if isOwner && !isEditing {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button("Edit") {
+                            editCaption = post.caption
+                            editPlaceName = post.placeName ?? ""
+                            isEditing = true
+                        }
+                    }
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Done") { dismiss() }
                 }

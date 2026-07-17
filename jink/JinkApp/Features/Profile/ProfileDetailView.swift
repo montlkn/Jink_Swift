@@ -9,6 +9,7 @@ struct ProfileDetailView: View {
     @Environment(AppState.self) private var appState
     @State private var selectedArchetype: ArchetypeInfo? = nil
     @State private var showQuiz = false
+    @State private var showRetakeConfirm = false
     @State private var showSignOutConfirm = false
     @State private var showTuneKit = false
 
@@ -205,19 +206,25 @@ struct ProfileDetailView: View {
                     // ── ACTIONS ───────────────────────────────────
                     VStack(spacing: 0) {
                         Button {
-                            showQuiz = true
+                            showRetakeConfirm = true
                         } label: {
                             HStack {
-                                Text("Take the quiz")
+                                Text("Retake the quiz")
                                     .font(.appSubheadlineBold)
                                 Spacer()
-                                Image(systemName: "plus.bubble")
+                                Image(systemName: "arrow.clockwise")
                             }
                             .padding(.horizontal, 20)
                             .padding(.vertical, 16)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .confirmationDialog("Retake the quiz?", isPresented: $showRetakeConfirm, titleVisibility: .visible) {
+                            Button("Retake") { showQuiz = true }
+                            Button("Cancel", role: .cancel) { }
+                        } message: {
+                            Text("This replaces your current aesthetic profile with new answers to all questions.")
+                        }
                         Divider()
 
                         Button(role: .destructive) {
@@ -254,7 +261,7 @@ struct ProfileDetailView: View {
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showQuiz) {
-            OnboardingQuizView(isPresented: $showQuiz)
+            OnboardingQuizView(isPresented: $showQuiz, retake: true)
         }
         .sheet(isPresented: $showTuneKit) {
             TuneKitSheet()

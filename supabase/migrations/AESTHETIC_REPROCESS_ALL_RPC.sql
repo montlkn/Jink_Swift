@@ -14,8 +14,7 @@ BEGIN
   -- Reset all profiles to zero
   UPDATE user_aesthetic_profiles SET
     raw_scores = '{"classicist":0,"romantic":0,"stylist":0,"modernist":0,"industrialist":0,"visionary":0,"pop_culturalist":0,"vernacularist":0,"austerist":0}'::jsonb,
-    total_events_processed = 0,
-    last_decay_timestamp = NULL;
+    total_events_processed = 0;
 
   -- Mark all events unprocessed
   UPDATE user_aesthetic_events SET processed = FALSE, processed_at = NULL;

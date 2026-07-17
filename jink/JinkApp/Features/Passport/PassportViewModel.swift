@@ -12,6 +12,7 @@ final class PassportViewModel {
     var walkSummaries: [WalkSummary] = []
     var featuredBuilding: Building? = nil
     var contributions: [CommunityPost] = []
+    var loreContributions: [LoreContributionService.MyContribution] = []
     var listCount: Int = 0
     var conversationCount: Int = 0
     var isLoading = false
@@ -54,6 +55,7 @@ final class PassportViewModel {
             group.addTask { await self.fetchScannedBuildings(userId: userId, force: force) }
             group.addTask { await self.fetchFeaturedBuilding() }
             group.addTask { await self.fetchContributions(userId: userId) }
+            group.addTask { await self.fetchLoreContributions(userId: userId) }
             group.addTask { await self.fetchConversationCount(userId: userId) }
             group.addTask { await self.fetchListCount() }
         }
@@ -237,6 +239,39 @@ final class PassportViewModel {
         }
     }
 
+    private func fetchLoreContributions(userId: String) async {
+        loreContributions = await LoreContributionService.fetchMine(userId: userId)
+    }
+
+    @MainActor
+    func updateLoreContribution(_ item: LoreContributionService.MyContribution, narrative: String) async {
+        let ok = await LoreContributionService.updateMine(
+            submissionId: item.id, publishedEventId: item.publishedEventId, narrative: narrative
+        )
+        if ok, let userId = userId { await fetchLoreContributions(userId: userId) }
+    }
+
+    @MainActor
+    func deleteLoreContribution(_ item: LoreContributionService.MyContribution) async {
+        let ok = await LoreContributionService.deleteMine(
+            submissionId: item.id, publishedEventId: item.publishedEventId
+        )
+        if ok { loreContributions.removeAll { $0.id == item.id } }
+    }
+
+    @MainActor
+    func updateContribution(id: String, caption: String, placeName: String?) async {
+        do {
+            try await CommunityPostService.shared.updatePost(id: id, caption: caption, placeName: placeName)
+            // Refetch the user's posts so the edited row reflects DB truth.
+            if let userId = userId {
+                contributions = try await CommunityPostService.shared.fetchUserPosts(userId: userId)
+            }
+        } catch {
+            print("[PassportViewModel] Update contribution error: \(error)")
+        }
+    }
+
     private static func persistFeaturedBuilding(_ building: Building) {
         let d = UserDefaults.standard
         if let data = try? JSONEncoder().encode(building) {
@@ -251,6 +286,7 @@ final class PassportViewModel {
            let cachedDate = cachedFeaturedBuildingDate,
            Calendar.current.isDateInToday(cachedDate) {
             featuredBuilding = cached
+            Self.prefetchNarrative(for: cached)
             return
         }
 
@@ -264,6 +300,7 @@ final class PassportViewModel {
             cachedFeaturedBuilding = storedBuilding
             cachedFeaturedBuildingDate = storedDate
             print("[PassportViewModel] Featured building loaded from UserDefaults: \(storedBuilding.displayName)")
+            Self.prefetchNarrative(for: storedBuilding)
             return
         }
 
@@ -315,6 +352,7 @@ final class PassportViewModel {
                         cachedFeaturedBuildingDate = Date()
                         Self.persistFeaturedBuilding(building)
                         print("[PassportViewModel] Featured building fallback success: \(building.displayName)")
+                        Self.prefetchNarrative(for: building)
                         return
                     }
                 }
@@ -330,6 +368,19 @@ final class PassportViewModel {
             cachedFeaturedBuildingDate = Date()
             Self.persistFeaturedBuilding(result)
             print("[PassportViewModel] Featured building: \(result.displayName)")
+            Self.prefetchNarrative(for: result)
+    }
+
+    /// Warm the `grok_narratives` cache for the featured building the moment
+    /// it's resolved, so the near-certain subsequent tap into its detail view
+    /// is a cache hit instead of paying the (up to 90s) cold Grok call live.
+    /// Fire-and-forget: narrative fetch/caching failures are handled the same
+    /// way the on-tap path already handles them (RETRY affordance), this is
+    /// purely a best-effort warm-up.
+    private static func prefetchNarrative(for building: Building) {
+        Task.detached(priority: .utility) {
+            _ = await BuildingNarrativeService.fetch(for: building)
+        }
     }
 
     func walkSummaryText(for walk: WalkSummary, userId: String) async -> String? {

@@ -41,6 +41,30 @@ struct StoredBuilding: Identifiable, Codable {
     }
 }
 
+struct StoredLore: Identifiable, Codable {
+    let id: String
+    let loreEventId: String
+    let title: String
+    let summary: String
+    let category: String
+    let address: String?
+    let latitude: Double?
+    let longitude: Double?
+    let addedAt: Date
+
+    init(id: String = UUID().uuidString, loreEventId: String, title: String, summary: String, category: String, address: String? = nil, latitude: Double? = nil, longitude: Double? = nil, addedAt: Date = Date()) {
+        self.id = id
+        self.loreEventId = loreEventId
+        self.title = title
+        self.summary = summary
+        self.category = category
+        self.address = address
+        self.latitude = latitude
+        self.longitude = longitude
+        self.addedAt = addedAt
+    }
+}
+
 // MARK: - ListStorageService
 
 /// Local UserDefaults is the offline cache + synchronous read source for views.
@@ -52,11 +76,15 @@ struct StoredBuilding: Identifiable, Codable {
 final class ListStorageService {
     static let shared = ListStorageService()
 
+    static let defaultLoreListId = "default-saved-lore"
+
     private let listsKey = "jink_stored_lists"
     private let buildingsKey = "jink_list_buildings"
+    private let loreKey = "jink_list_lore"
 
     private var lists: [StoredList] = []
     private var buildingsByListId: [String: [StoredBuilding]] = [:]
+    private var loreByListId: [String: [StoredLore]] = [:]
 
     /// Set once the signed-in user is known. nil ⇒ cloud calls are skipped and
     /// the service behaves exactly as the old local-only store.
@@ -78,6 +106,10 @@ final class ListStorageService {
         return buildingsByListId[listId] ?? []
     }
 
+    func getLore(for listId: String) -> [StoredLore] {
+        return loreByListId[listId] ?? []
+    }
+
     // MARK: - Create
 
     func createList(name: String, tagline: String = "", mood: String = "") -> StoredList {
@@ -92,8 +124,11 @@ final class ListStorageService {
     // MARK: - Delete
 
     func deleteList(id: String) {
+        // The pinned "Saved Lore" list is non-deletable.
+        guard id != Self.defaultLoreListId else { return }
         lists.removeAll { $0.id == id }
         buildingsByListId.removeValue(forKey: id)
+        loreByListId.removeValue(forKey: id)
         saveToDisk()
         deleteListInCloud(id: id)
     }
@@ -147,6 +182,100 @@ final class ListStorageService {
         for (pos, b) in buildings.enumerated() { pushBuilding(b, to: listId, position: pos) }
     }
 
+    // MARK: - Lore
+
+    func addLore(_ lore: StoredLore, to listId: String) {
+        var items = loreByListId[listId] ?? []
+        guard !items.contains(where: { $0.loreEventId == lore.loreEventId }) else { return }
+        items.append(lore)
+        loreByListId[listId] = items
+        saveToDisk()
+        pushLore(lore, to: listId, position: items.count - 1)
+    }
+
+    func removeLore(loreId: String, from listId: String) {
+        loreByListId[listId]?.removeAll { $0.id == loreId }
+        saveToDisk()
+        deleteLoreInCloud(loreId: loreId)
+    }
+
+    /// True when the given lore event is present in the pinned default list.
+    func isLoreSavedToDefault(loreEventId: String) -> Bool {
+        (loreByListId[Self.defaultLoreListId] ?? []).contains { $0.loreEventId == loreEventId }
+    }
+
+    // MARK: - Default "Saved Lore" list
+
+    /// Lazily create (and persist) the pinned, non-deletable default lore list.
+    @discardableResult
+    func defaultLoreList() -> StoredList {
+        if let existing = lists.first(where: { $0.id == Self.defaultLoreListId }) {
+            return existing
+        }
+        let list = StoredList(id: Self.defaultLoreListId, name: "Saved Lore",
+                              tagline: "Lore you've bookmarked")
+        lists.append(list)
+        buildingsByListId[list.id] = []
+        loreByListId[list.id] = []
+        saveToDisk()
+        pushList(list)
+        return list
+    }
+
+    func saveLoreToDefault(_ lore: StoredLore) {
+        let list = defaultLoreList()
+        addLore(lore, to: list.id)
+    }
+
+    func removeLoreFromDefault(loreEventId: String) {
+        guard let item = (loreByListId[Self.defaultLoreListId] ?? []).first(where: { $0.loreEventId == loreEventId }) else { return }
+        removeLore(loreId: item.id, from: Self.defaultLoreListId)
+    }
+
+    /// One-time fold of legacy `user_saved_lore` bookmarks into the default list.
+    /// Idempotent (addLore dedups on loreEventId) but gated behind a flag to skip
+    /// the network round-trip on subsequent launches.
+    func migrateSavedLore(userId: String) async {
+        let flag = "jink_saved_lore_migrated"
+        guard !UserDefaults.standard.bool(forKey: flag) else { return }
+
+        struct SavedRow: Decodable { let lore_event_id: String }
+        struct EventRow: Decodable {
+            let id: String
+            let title: String
+            let summary: String
+            let category: String
+            let address: String?
+            let lat: Double?
+            let lng: Double?
+        }
+        do {
+            let saved: [SavedRow] = try await client
+                .from("user_saved_lore")
+                .select("lore_event_id")
+                .eq("user_id", value: userId)
+                .execute()
+                .value
+            let ids = saved.map(\.lore_event_id)
+            if !ids.isEmpty {
+                let events: [EventRow] = try await client
+                    .from("lore_events")
+                    .select("id,title,summary,category,address,lat,lng")
+                    .in("id", values: ids)
+                    .execute()
+                    .value
+                for e in events {
+                    saveLoreToDefault(StoredLore(loreEventId: e.id, title: e.title, summary: e.summary,
+                                                 category: e.category, address: e.address,
+                                                 latitude: e.lat, longitude: e.lng))
+                }
+            }
+            UserDefaults.standard.set(true, forKey: flag)
+        } catch {
+            print("[ListStorageService] migrateSavedLore failed: \(error)")
+        }
+    }
+
     // MARK: - Local Persistence
 
     private func saveToDisk() {
@@ -156,6 +285,9 @@ final class ListStorageService {
         }
         if let buildingsData = try? encoder.encode(buildingsByListId) {
             UserDefaults.standard.set(buildingsData, forKey: buildingsKey)
+        }
+        if let loreData = try? encoder.encode(loreByListId) {
+            UserDefaults.standard.set(loreData, forKey: loreKey)
         }
     }
 
@@ -168,6 +300,10 @@ final class ListStorageService {
         if let buildingsData = UserDefaults.standard.data(forKey: buildingsKey),
            let decoded = try? decoder.decode([String: [StoredBuilding]].self, from: buildingsData) {
             buildingsByListId = decoded
+        }
+        if let loreData = UserDefaults.standard.data(forKey: loreKey),
+           let decoded = try? decoder.decode([String: [StoredLore]].self, from: loreData) {
+            loreByListId = decoded
         }
     }
 
@@ -214,6 +350,30 @@ final class ListStorageService {
         let latitude: Double?
         let longitude: Double?
     }
+    private struct CloudLoreInsert: Encodable {
+        let id: String
+        let list_id: String
+        let user_id: String
+        let lore_event_id: String
+        let title: String
+        let summary: String
+        let category: String
+        let address: String?
+        let lat: Double?
+        let lng: Double?
+        let position: Int
+    }
+    private struct CloudLore: Decodable {
+        let id: String
+        let list_id: String
+        let lore_event_id: String
+        let title: String
+        let summary: String
+        let category: String
+        let address: String?
+        let lat: Double?
+        let lng: Double?
+    }
 
     /// Attach the signed-in user and reconcile local ⇄ cloud. Cloud wins on
     /// conflicting list `id`s; local-only lists/buildings are pushed up so a
@@ -239,6 +399,13 @@ final class ListStorageService {
                 .order("position", ascending: true)
                 .execute()
                 .value
+            let cloudLore: [CloudLore] = (try? await client
+                .from("user_list_lore")
+                .select("id, list_id, lore_event_id, title, summary, category, address, lat, lng")
+                .eq("user_id", value: userId)
+                .order("position", ascending: true)
+                .execute()
+                .value) ?? []
 
             // Index cloud buildings by list.
             var cloudBuildingsByList: [String: [StoredBuilding]] = [:]
@@ -291,8 +458,32 @@ final class ListStorageService {
                 }
             }
 
+            // Index cloud lore by list, then merge local-only lore (matched by
+            // list id, or by name-mapped cloud id) up to the cloud.
+            var mergedLore: [String: [StoredLore]] = [:]
+            for l in cloudLore {
+                mergedLore[l.list_id, default: []].append(
+                    StoredLore(id: l.id, loreEventId: l.lore_event_id, title: l.title, summary: l.summary,
+                               category: l.category, address: l.address, latitude: l.lat, longitude: l.lng)
+                )
+            }
+            for local in lists {
+                guard let targetId = cloudIds.contains(local.id)
+                        ? local.id
+                        : cloudIdByName[local.name.lowercased()]
+                        ?? (mergedLists.contains(where: { $0.id == local.id }) ? local.id : nil)
+                else { continue }
+                let localL = loreByListId[local.id] ?? []
+                let cloudEventIds = Set((mergedLore[targetId] ?? []).map { $0.loreEventId })
+                for l in localL where !cloudEventIds.contains(l.loreEventId) {
+                    mergedLore[targetId, default: []].append(l)
+                    pushLore(l, to: targetId, position: (mergedLore[targetId]?.count ?? 0))
+                }
+            }
+
             lists = mergedLists
             buildingsByListId = mergedBuildings
+            loreByListId = mergedLore
             saveToDisk()
         } catch {
             print("[ListStorageService] syncFromCloud failed: \(error)")
@@ -338,6 +529,28 @@ final class ListStorageService {
             do {
                 _ = try await client.from("user_list_buildings").delete().eq("id", value: buildingId).execute()
             } catch { print("[ListStorageService] deleteBuilding(cloud) failed: \(error)") }
+        }
+    }
+
+    private func pushLore(_ lore: StoredLore, to listId: String, position: Int) {
+        guard let userId else { return }
+        let row = CloudLoreInsert(id: lore.id, list_id: listId, user_id: userId,
+                                  lore_event_id: lore.loreEventId, title: lore.title, summary: lore.summary,
+                                  category: lore.category, address: lore.address,
+                                  lat: lore.latitude, lng: lore.longitude, position: position)
+        Task {
+            do {
+                _ = try await client.from("user_list_lore").upsert(row).execute()
+            } catch { print("[ListStorageService] pushLore failed: \(error)") }
+        }
+    }
+
+    private func deleteLoreInCloud(loreId: String) {
+        guard userId != nil else { return }
+        Task {
+            do {
+                _ = try await client.from("user_list_lore").delete().eq("id", value: loreId).execute()
+            } catch { print("[ListStorageService] deleteLore(cloud) failed: \(error)") }
         }
     }
 }

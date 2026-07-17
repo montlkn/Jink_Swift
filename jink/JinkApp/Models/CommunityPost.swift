@@ -85,6 +85,18 @@ class CommunityPostService {
             .execute()
     }
 
+    /// Edit an existing post's caption / place name. Only the owner's rows are
+    /// writable (enforced by RLS). Returns nothing — caller updates local state.
+    func updatePost(id: String, caption: String, placeName: String?) async throws {
+        var payload: [String: AnyJSON] = ["caption": .string(caption)]
+        payload["place_name"] = (placeName?.isEmpty == false) ? .string(placeName!) : .null
+        try await SupabaseService.shared.client
+            .from("community_posts")
+            .update(payload)
+            .eq("id", value: id)
+            .execute()
+    }
+
     func flagPost(id: String) async throws {
         try await SupabaseService.shared.client
             .from("community_posts")

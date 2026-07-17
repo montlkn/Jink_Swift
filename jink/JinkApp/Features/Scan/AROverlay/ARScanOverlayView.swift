@@ -18,6 +18,10 @@ struct ARScanOverlayView: View {
     @State private var vm = ScanOverlayViewModel()
     @State private var controller = ARBuildingOverlayController()
     @State private var selected: OverlayCandidate? = nil
+    /// Tapped-but-not-confirmed candidate — drives the confirm card. The scan
+    /// row is only written on CONFIRM; dismissing costs nothing.
+    @State private var pendingCandidate: OverlayCandidate? = nil
+    @State private var pendingMethod = "ar_label"
     @State private var showDebugHUD = false
     @State private var capturedPhoto: UIImage? = nil
     @State private var currentScanId: String? = nil
@@ -40,10 +44,22 @@ struct ARScanOverlayView: View {
                     topBar
                     if showDebugHUD { debugHUD }
                     Spacer()
-                    trustBanner
-                    if communityMode { communityAffordance }
-                    pickerAffordance
+                    if let pending = pendingCandidate {
+                        ARSelectionCard(
+                            candidate: pending,
+                            distanceM: distanceTo(pending),
+                            onConfirm: { confirmSelection(pending) },
+                            onDismiss: { clearPendingSelection() }
+                        )
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .padding(.bottom, 16)
+                    } else {
+                        trustBanner
+                        if communityMode { communityAffordance }
+                        pickerAffordance
+                    }
                 }
+                .animation(.spring(response: 0.35, dampingFraction: 0.85), value: pendingCandidate)
 
                 if showCoach {
                     SpotlightCoachOverlay(
@@ -73,7 +89,8 @@ struct ARScanOverlayView: View {
                     occluderFootprints: vm.occluderFootprints,
                     onPick: { candidate in
                         showPicker = false
-                        handleSelect(candidate, method: "map_picker")
+                        // Same confirm gate as an AR-label tap.
+                        handleTap(candidate, method: "map_picker")
                     }
                 )
                 .presentationDetents([.large])
@@ -115,7 +132,7 @@ struct ARScanOverlayView: View {
         .onAppear {
             locationService.startUpdating()
             controller.configure(locationService: locationService)
-            controller.onSelect = { candidate in handleSelect(candidate) }
+            controller.onSelect = { candidate in handleTap(candidate) }
             controller.start()
             Task {
                 await vm.loadCandidates(locationService: locationService)
@@ -127,27 +144,62 @@ struct ARScanOverlayView: View {
         }
     }
 
-    /// Tap on a label = the identification. Snapshot the frame (for the
-    /// opt-in photo banner), write the scan row instantly (passport/XP read
-    /// it), then push the result.
-    private func handleSelect(_ candidate: OverlayCandidate, method: String = "ar_label") {
-        // Guard against a fast double-tap: a second tap before navigation would
-        // write a duplicate `scans` row (flipping the XP dedup's count>1 gate
-        // and denying legitimate XP) and push the dossier twice.
+    /// Distance from the user to the candidate's centroid — display only.
+    private func distanceTo(_ candidate: OverlayCandidate) -> Double? {
+        guard let loc = locationService.smoothedLocation ?? locationService.location else { return nil }
+        return loc.coordinate.distance(to: candidate.footprint.centroid)
+    }
+
+    /// Tap on a label opens the confirm card. The camera frame is deep-copied
+    /// the instant the tap lands (so the photo matches what was framed) and
+    /// converted off-main while the user reads the card.
+    private func handleTap(_ candidate: OverlayCandidate, method: String = "ar_label") {
+        // Guard against a fast double-tap: a second confirm before navigation
+        // would write a duplicate `scans` row (flipping the XP dedup's count>1
+        // gate and denying legitimate XP) and push the dossier twice.
         guard selected == nil else { return }
-        // Instant tactile confirmation — the tap registers before the push.
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+
+        capturedPhoto = nil
+        if let buffer = controller.captureFrame() {
+            let tappedBin = candidate.bin
+            Task {
+                let image = await controller.renderPhoto(from: buffer)
+                // Ignore late conversions for a selection the user abandoned.
+                if pendingCandidate?.bin == tappedBin || selected?.bin == tappedBin {
+                    capturedPhoto = image
+                }
+            }
+        }
+        controller.highlight(bin: candidate.bin)
+        pendingMethod = method
+        pendingCandidate = candidate
+    }
+
+    private func clearPendingSelection() {
+        pendingCandidate = nil
+        capturedPhoto = nil
+    }
+
+    /// CONFIRM on the card = the identification. Writes the scan row (passport
+    /// / XP read it) and pushes the dossier.
+    private func confirmSelection(_ candidate: OverlayCandidate) {
+        guard selected == nil else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
 
-        capturedPhoto = controller.snapshot()
         let scanId = UUID().uuidString
         currentScanId = scanId
+        let method = pendingMethod
+        pendingCandidate = nil
 
         let loc = locationService.smoothedLocation ?? locationService.location
         let userId = appState.currentUser?.id.uuidString
-        let bearing = controller.arHeadingDegrees ?? locationService.smoothedHeading
+        let bearing = controller.correctedARHeading ?? locationService.smoothedHeading
         let candidateCount = vm.candidates.count
-        Task {
-            await ScanRecordService.shared.recordConfirmedScan(
+        // Handle retained so BuildingInfoView can await the row before running
+        // the XP pipeline (replaces the old blind 3s sleep).
+        ScanRecordService.shared.lastConfirmedWrite = Task {
+            _ = await ScanRecordService.shared.recordConfirmedScan(
                 scanId: scanId,
                 userId: userId,
                 bin: candidate.bin,
@@ -207,11 +259,16 @@ struct ARScanOverlayView: View {
             let compass = locationService.smoothedHeading
             let ar = controller.arHeadingDegrees
             Text("GPS_ACC: \(gpsAcc >= 0 ? String(format: "%.1fm", gpsAcc) : "—")")
-            Text("COMPASS: \(String(format: "%.0f°", compass))  ARKIT: \(ar.map { String(format: "%.0f°", $0) } ?? "—")")
+            Text("COMPASS: \(String(format: "%.0f°", compass))  ARKIT: \(ar.map { String(format: "%.0f°", $0) } ?? "—")  CORR: \(String(format: "%+.1f°", controller.northCorrectionDeg))")
             Text("TRACKING: \(controller.worldTrackingNormal ? "normal" : "not_normal")")
             Text("CANDIDATES: \(vm.candidates.count)  VISIBLE: \(controller.visibleLabelCount)")
             Text("TRUST: \(trustLabel)")
             if vm.isLoading { Text("// loading footprints…") }
+            Button(action: { controller.setGeoMode(!controller.geoModeEnabled) }) {
+                Text("GEO TRACKING: \(controller.geoModeEnabled ? "ON — \(controller.geoStatusText)" : "OFF")")
+                    .foregroundStyle(controller.geoModeEnabled ? AppColors.accent : .white.opacity(0.7))
+            }
+            .disabled(!controller.geoTrackingSupported)
         }
         .font(.appCaption)
         .foregroundStyle(.white)
@@ -288,8 +345,11 @@ struct ARScanOverlayView: View {
     /// post-compose sheet, pinning the find to the user's current location.
     private var communityAffordance: some View {
         Button(action: {
-            communityPhoto = controller.snapshot()
-            if communityPhoto != nil { showCommunityPost = true }
+            guard let buffer = controller.captureFrame() else { return }
+            Task {
+                communityPhoto = await controller.renderPhoto(from: buffer)
+                if communityPhoto != nil { showCommunityPost = true }
+            }
         }) {
             Label("POST A FIND TO THE MAP", systemImage: "lightbulb.fill")
                 .font(.appSubheadlineSemi)

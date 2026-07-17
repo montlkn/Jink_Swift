@@ -6,9 +6,6 @@ import PostgREST
 struct PassagesView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
-    @State private var selectedTab: Tab = .convos
-
-    enum Tab { case convos, saved }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -17,47 +14,13 @@ struct PassagesView: View {
                 backAction: { dismiss() }
             )
 
-            // Tab picker
-            HStack(spacing: 0) {
-                tabButton("Convos", tab: .convos)
-                tabButton("Saved", tab: .saved)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-            .padding(.bottom, 4)
-
             Divider()
-                .padding(.top, 8)
 
-            switch selectedTab {
-            case .convos:
-                ConvosTabView()
-                    .environment(appState)
-            case .saved:
-                SavedLoreTabView()
-                    .environment(appState)
-            }
+            ConvosTabView()
+                .environment(appState)
         }
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
-    }
-
-    @ViewBuilder
-    private func tabButton(_ label: String, tab: Tab) -> some View {
-        let active = selectedTab == tab
-        Button { withAnimation(.easeInOut(duration: 0.15)) { selectedTab = tab } } label: {
-            VStack(spacing: 6) {
-                Text(label)
-                    .font(active ? .appSubheadlineSemi : .appSubheadline)
-                    .foregroundStyle(active ? .primary : .secondary)
-                Rectangle()
-                    .fill(active ? AppColors.accent : Color.clear)
-                    .frame(height: 2)
-                    .clipShape(Capsule())
-            }
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: .infinity)
     }
 }
 

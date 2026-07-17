@@ -151,7 +151,7 @@ private struct BubbleNub: Shape {
 // line itself in a non-italic editorial body. A small downward nub points at
 // the orb so it still reads as Kit speaking. Replaces the old cartoon cloud.
 
-private struct KitBubble: View {
+struct KitBubble: View {
     let text: String
     var tappable: Bool = false
 
@@ -203,6 +203,93 @@ private struct KitBubble: View {
                 .offset(y: -1)   // tuck under the card edge so the seam reads clean
         }
         .shadow(color: .black.opacity(0.15), radius: 12, x: 0, y: 5)
+    }
+}
+
+// MARK: - Kit Brief Card
+// Expanded form of Kit's area writeup — the bubble's hook grows into this
+// card on tap. Same ink language as KitBubble (KIT — masthead, hairline,
+// nub), just wider and with the body + optional tappable LOOK FOR line.
+
+struct KitBriefCard: View {
+    let brief: KitAreaBrief
+    /// Set when `brief.anchorBin` resolves to a real pick — tapping the
+    /// LOOK FOR line walks the user into it.
+    var onLookFor: (() -> Void)? = nil
+    let onClose: () -> Void
+
+    private let cardW: CGFloat = 280
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("KIT —")
+                        .font(.appMonospacedCaption(size: 11, weight: .bold))
+                        .foregroundStyle(AppColors.accent)
+                    Spacer()
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                            .background(Color.primary.opacity(0.06), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Divider().background(Color.primary.opacity(0.15))
+
+                Text(brief.body)
+                    .font(.appCallout)
+                    .foregroundStyle(.primary)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let look = brief.lookFor {
+                    lookForLine(look)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(width: cardW, alignment: .leading)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.12), lineWidth: 1))
+
+            BubbleNub()
+                .fill(.regularMaterial)
+                .frame(width: 18, height: 10)
+                .overlay(BubbleNub().stroke(Color.primary.opacity(0.10), lineWidth: 1))
+                .padding(.trailing, 28)
+                .frame(width: cardW, alignment: .trailing)
+                .offset(y: -1)
+        }
+        .shadow(color: .black.opacity(0.15), radius: 12, x: 0, y: 5)
+    }
+
+    @ViewBuilder
+    private func lookForLine(_ look: String) -> some View {
+        let line = HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("LOOK FOR")
+                .font(.appMonospacedCaption(size: 9, weight: .bold))
+                .foregroundStyle(.secondary)
+            Text(look)
+                .font(.appFootnote)
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            if onLookFor != nil {
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(AppColors.accent)
+            }
+        }
+        .padding(.top, 2)
+        if let onLookFor {
+            Button(action: onLookFor) { line }.buttonStyle(.plain)
+        } else {
+            line
+        }
     }
 }
 

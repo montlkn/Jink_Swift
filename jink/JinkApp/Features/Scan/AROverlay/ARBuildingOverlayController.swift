@@ -138,11 +138,95 @@ final class ARBuildingOverlayController: NSObject {
     /// pattern as ARScanController's frame throttle.)
     nonisolated(unsafe) private var lastMainHopTime: TimeInterval = 0
 
+    // MARK: North self-healing (compass↔ARKit fusion)
+    //
+    // `.gravityAndHeading` seeds north from the compass once at session start
+    // and never revisits it — a bad seed used to persist for the whole session,
+    // masked only by the calibrating gate (which is why the surface felt like
+    // it was "constantly recalibrating": the delta never shrank). Instead we
+    // maintain a slow correction angle from the smoothed compass and rotate
+    // label placement by it, so a wrong session north heals in a few seconds.
+    /// Committed correction: true heading ≈ ARKit heading + this.
+    private(set) var northCorrectionDeg: Double = 0
+    /// EMA target the correction converges toward before committing.
+    private var pendingCorrectionDeg: Double = 0
+    private var hasPendingCorrection = false
+    /// Recent raw compass−ARKit deltas (timestamp, signed degrees) — the
+    /// correction only moves while these are stable, rejecting magnetometer
+    /// spikes from passing trucks / subway grates.
+    private var recentDeltaSamples: [(t: TimeInterval, d: Double)] = []
+    private let correctionEMAAlpha = 0.05
+    private let correctionCommitThresholdDeg = 3.0
+    private let deltaStabilityWindowSeconds: TimeInterval = 2.0
+    private let deltaStabilitySpreadDeg = 10.0
+    /// Sustained-bad-compass timer: `needsCompassCalibration` must hold this
+    /// long before we blank labels — brief accuracy dips shouldn't wipe the UI.
+    private var compassBadSince: TimeInterval? = nil
+    private let compassBadGraceSeconds: TimeInterval = 8.0
+
+    /// ARKit heading with the committed north correction applied — the value
+    /// all placement/visibility math should trust.
+    var correctedARHeading: Double? {
+        arHeadingDegrees.map { normalizeDeg($0 + northCorrectionDeg) }
+    }
+
+    private func normalizeDeg(_ a: Double) -> Double {
+        var v = a.truncatingRemainder(dividingBy: 360)
+        if v < 0 { v += 360 }
+        return v
+    }
+
+    /// Signed shortest angular difference a−b in (−180, 180].
+    private func signedDelta(_ a: Double, _ b: Double) -> Double {
+        var d = (a - b).truncatingRemainder(dividingBy: 360)
+        if d > 180 { d -= 360 }
+        if d < -180 { d += 360 }
+        return d
+    }
+
+    /// Feed one 10Hz heading observation into the correction estimator.
+    private func updateNorthCorrection(now: TimeInterval) {
+        guard worldTrackingNormal,
+              let ar = arHeadingDegrees,
+              let ls = locationService,
+              !ls.needsCompassCalibration,
+              let since = trackingNormalSince, now - since >= headingSettleSeconds
+        else {
+            recentDeltaSamples.removeAll(keepingCapacity: true)
+            return
+        }
+        let raw = signedDelta(ls.smoothedHeading, ar)
+        recentDeltaSamples.append((now, raw))
+        recentDeltaSamples.removeAll { now - $0.t > deltaStabilityWindowSeconds }
+        guard let first = recentDeltaSamples.first,
+              now - first.t >= deltaStabilityWindowSeconds * 0.75 else { return }
+        // Spread around the newest sample (all deltas are near each other when
+        // stable, so signed distance to the latest is wrap-safe).
+        let spread = recentDeltaSamples
+            .map { abs(signedDelta($0.d, raw)) }
+            .max() ?? 0
+        guard spread < deltaStabilitySpreadDeg else { return }
+
+        if !hasPendingCorrection {
+            pendingCorrectionDeg = northCorrectionDeg
+            hasPendingCorrection = true
+        }
+        pendingCorrectionDeg += correctionEMAAlpha * signedDelta(raw, pendingCorrectionDeg)
+        if abs(signedDelta(pendingCorrectionDeg, northCorrectionDeg)) > correctionCommitThresholdDeg {
+            northCorrectionDeg = pendingCorrectionDeg
+            // Rotate the whole label frame: force a re-anchor epoch (cheap —
+            // recomputes ≤ a few dozen cached positions, rebuilds ≤5 nodes).
+            anchorGPS = nil
+            print(String(format: "[AROverlay] north correction committed: %+.1f°", northCorrectionDeg))
+        }
+    }
+
     // MARK: - Lifecycle
 
     func attach(to view: ARSCNView) {
         scnView = view
         view.session = session
+        view.delegate = self
         view.automaticallyUpdatesLighting = true
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         view.addGestureRecognizer(tap)
@@ -156,10 +240,15 @@ final class ARBuildingOverlayController: NSObject {
         guard !running else { return }
         running = true
         session.delegate = self
-        let cfg = ARWorldTrackingConfiguration()
-        cfg.planeDetection = []
-        cfg.worldAlignment = .gravityAndHeading
-        session.run(cfg, options: [.removeExistingAnchors, .resetTracking])
+        resetHeadingEstimation()
+        if geoModeEnabled {
+            startGeoSession()
+        } else {
+            let cfg = ARWorldTrackingConfiguration()
+            cfg.planeDetection = []
+            cfg.worldAlignment = .gravityAndHeading
+            session.run(cfg, options: [.removeExistingAnchors, .resetTracking])
+        }
     }
 
     func stop() {
@@ -167,23 +256,82 @@ final class ARBuildingOverlayController: NSObject {
         session.pause()
         running = false
         clearAllNodes()
+        clearGeoAnchors()
         anchorGPS = nil
         cachedWorldPositions = [:]
         trackingNormalSince = nil
+        resetHeadingEstimation()
         // Clear any compass override we were feeding.
         locationService?.updateARKitHeading(nil)
     }
 
-    /// Raw camera frame at the moment of selection — becomes the scan photo
-    /// the user can opt into saving. Reads the ARKit pixel buffer directly
-    /// (not `scnView.snapshot()`) so the label pills never get baked in.
-    func snapshot() -> UIImage? {
-        guard let frame = session.currentFrame else { return nil }
-        let ciImage = CIImage(cvPixelBuffer: frame.capturedImage)
-        let oriented = ciImage.oriented(.right)
-        let context = CIContext(options: [.useSoftwareRenderer: false])
-        guard let cg = context.createCGImage(oriented, from: oriented.extent) else { return nil }
-        return UIImage(cgImage: cg)
+    /// A fresh session means a fresh ARKit north — start estimating over.
+    private func resetHeadingEstimation() {
+        northCorrectionDeg = 0
+        pendingCorrectionDeg = 0
+        hasPendingCorrection = false
+        recentDeltaSamples.removeAll()
+        compassBadSince = nil
+    }
+
+    /// Deep-copies the current camera pixel buffer the instant it's called.
+    /// ARKit recycles `capturedImage` buffers from a small pool, so holding the
+    /// original past the frame is unsafe — copying both bi-planar YCbCr planes
+    /// (~a few ms) freezes the exact frame the user saw at tap time. Reads the
+    /// ARKit buffer directly (not `scnView.snapshot()`) so pills aren't baked in.
+    func captureFrame() -> CVPixelBuffer? {
+        guard let source = session.currentFrame?.capturedImage else { return nil }
+        var copy: CVPixelBuffer?
+        CVPixelBufferCreate(
+            nil,
+            CVPixelBufferGetWidth(source),
+            CVPixelBufferGetHeight(source),
+            CVPixelBufferGetPixelFormatType(source),
+            CVBufferCopyAttachments(source, .shouldPropagate),
+            &copy
+        )
+        guard let copy else { return nil }
+        CVPixelBufferLockBaseAddress(source, .readOnly)
+        CVPixelBufferLockBaseAddress(copy, [])
+        for plane in 0..<CVPixelBufferGetPlaneCount(source) {
+            guard let src = CVPixelBufferGetBaseAddressOfPlane(source, plane),
+                  let dst = CVPixelBufferGetBaseAddressOfPlane(copy, plane) else { continue }
+            let srcStride = CVPixelBufferGetBytesPerRowOfPlane(source, plane)
+            let dstStride = CVPixelBufferGetBytesPerRowOfPlane(copy, plane)
+            let height = CVPixelBufferGetHeightOfPlane(source, plane)
+            if srcStride == dstStride {
+                memcpy(dst, src, srcStride * height)
+            } else {
+                for row in 0..<height {
+                    memcpy(dst + row * dstStride, src + row * srcStride, min(srcStride, dstStride))
+                }
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(copy, [])
+        CVPixelBufferUnlockBaseAddress(source, .readOnly)
+        CVBufferPropagateAttachments(source, copy)
+        return copy
+    }
+
+    /// Shared across captures — building a CIContext per shot was a visible
+    /// main-thread hitch in the old `snapshot()` path.
+    nonisolated(unsafe) private static let photoContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    /// Converts a captured buffer to a display-oriented UIImage off the main
+    /// actor. Portrait sessions need `.right`; landscape follows the interface.
+    func renderPhoto(from buffer: CVPixelBuffer) async -> UIImage? {
+        let orientation: CGImagePropertyOrientation
+        switch scnView?.window?.windowScene?.interfaceOrientation {
+        case .landscapeLeft: orientation = .down
+        case .landscapeRight: orientation = .up
+        case .portraitUpsideDown: orientation = .left
+        default: orientation = .right
+        }
+        return await Task.detached(priority: .userInitiated) {
+            let oriented = CIImage(cvPixelBuffer: buffer).oriented(orientation)
+            guard let cg = Self.photoContext.createCGImage(oriented, from: oriented.extent) else { return nil }
+            return UIImage(cgImage: cg)
+        }.value
     }
 
     /// `occluders` is every footprint near the user (labelable or not); pass
@@ -226,11 +374,21 @@ final class ARBuildingOverlayController: NSObject {
         // tell. `needsCompassCalibration` is >15° or invalid (see LocationService
         // — the LIC courthouse case reported 13° while truly ~50° off).
         if locationService?.needsCompassCalibration == true {
-            return .calibrating("COMPASS — SWEEP PHONE IN A FIGURE-8")
+            // Persistence gate: brief accuracy dips used to blank the whole
+            // surface instantly; only hide labels when the compass has been
+            // bad for a sustained stretch.
+            if compassBadSince == nil { compassBadSince = now }
+            if now - compassBadSince! > compassBadGraceSeconds {
+                return .calibrating("COMPASS — SWEEP PHONE IN A FIGURE-8")
+            }
+        } else {
+            compassBadSince = nil
         }
 
+        // Delta measured against the CORRECTED heading: once the north
+        // correction has healed a bad session start, the gate stops re-firing.
         var delta: Double? = nil
-        if let ar = arHeadingDegrees, let compass = locationService?.smoothedHeading {
+        if let ar = correctedARHeading, let compass = locationService?.smoothedHeading {
             var d = abs(ar - compass)
             if d > 180 { d = 360 - d }
             delta = d
@@ -242,9 +400,9 @@ final class ARBuildingOverlayController: NSObject {
         // kept hiding, now via calibrating so the copy points at the fix.)
         if let d = delta, d > 60 { return .calibrating("COMPASS — SWEEP PHONE IN A FIGURE-8") }
         if acc > 35 { return .degraded("GPS \(Int(acc))M") }
-        // >30° split: previously shown dimmed. A 30°+ heading error throws a
-        // 120m-distant label ~60m sideways — onto the wrong building. Hide.
-        if let d = delta, d > 30 { return .calibrating("COMPASS Δ\(Int(d))° — SWEEP TO RE-ALIGN") }
+        // 30–60° split: the correction loop is actively converging on it —
+        // show dimmed instead of blanking while it heals.
+        if let d = delta, d > 30 { return .degraded("ALIGNING Δ\(Int(d))°") }
         // Centroid-only fallback (footprint tiles missing for this area): no
         // occlusion possible and distances are to block centroids, so labels
         // can land on the building behind the one you're facing. Never claim
@@ -256,6 +414,18 @@ final class ARBuildingOverlayController: NSObject {
     // MARK: - Placement
 
     private func refreshPlacement(frame: ARFrame) {
+        // Geo mode: VPS owns placement via ARGeoAnchors — none of the
+        // GPS/heading math below applies. Trust mirrors localization state.
+        if geoModeEnabled {
+            if geoLocalized {
+                placeGeoAnchorsIfNeeded()
+                trust = .confident
+            } else {
+                trust = .calibrating("GEO — \(geoStatusText)")
+            }
+            visibleLabelCount = geoNodes.count
+            return
+        }
         guard let ls = locationService else { return }
         let gps = ls.smoothedLocation ?? ls.location
 
@@ -270,14 +440,11 @@ final class ARBuildingOverlayController: NSObject {
         let cam = frame.camera.transform.columns.3
         let cameraWorld = SIMD3<Float>(cam.x, cam.y, cam.z)
 
-        // Re-anchor epoch: first placement, or GPS corrected by >8m. Heading is
-        // deliberately NOT a re-anchor trigger: world positions come purely from
-        // GPS→ENU mapped onto ARKit's gravityAndHeading axes (see
-        // GeoProjection.worldPosition — no heading term), so re-seeding with the
-        // same GPS reproduces identical positions. A wrong session-start north
-        // rotates the whole world frame and can't be corrected by re-anchoring;
-        // it's handled upstream by the calibrating gate, which withholds labels
-        // until heading is trustworthy and ARKit has refined its north.
+        // Re-anchor epoch: first placement, GPS corrected by >8m, or a new
+        // north correction was committed (which nils anchorGPS). World
+        // positions come from GPS→ENU rotated by `northCorrectionDeg` onto
+        // ARKit's axes: the correction is how a wrong session-start north
+        // heals — see `updateNorthCorrection`.
         if anchorGPS == nil || anchorGPS!.distance(from: gps) > reAnchorThresholdM {
             anchorGPS = gps
             cachedWorldPositions = [:]
@@ -291,18 +458,24 @@ final class ARBuildingOverlayController: NSObject {
                     from: gps.coordinate
                 )
                 cachedFacades[c.bin] = facade
+                let (fe, fn) = GeoProjection.enuOffset(from: gps.coordinate, to: facade.coordinate)
+                let facadeDist = (fe * fe + fn * fn).squareRoot()
                 cachedWorldPositions[c.bin] = SCNVector3(GeoProjection.worldPosition(
                     target: facade.coordinate,
                     cameraGeo: gps.coordinate,
                     cameraWorld: cameraWorld,
-                    altitudeAboveGround: GeoProjection.labelAltitude(heightRoofM: c.footprint.heightM)
+                    altitudeAboveGround: GeoProjection.labelAltitude(
+                        heightRoofM: c.footprint.heightM,
+                        distanceM: facadeDist
+                    ),
+                    northCorrectionDeg: northCorrectionDeg
                 ))
             }
             // Anchors moved — rebuild shown nodes from scratch.
             clearAllNodes()
         }
 
-        guard let camHeading = arHeadingDegrees else { return }
+        guard let camHeading = correctedARHeading else { return }
 
         // ENU of every candidate relative to the user, plus polygon rings in
         // ENU for the occlusion test (only buildings near enough to matter).
@@ -466,6 +639,131 @@ final class ARBuildingOverlayController: NSObject {
         }
     }
 
+    /// Scale-pulse the label for `bin` so the selection card visibly
+    /// corresponds to a building. No-op when the label isn't shown.
+    func highlight(bin: String) {
+        guard let node = shownNodes[bin] ?? geoNodes[bin] else { return }
+        let up = SCNAction.scale(to: 1.18, duration: 0.12)
+        up.timingMode = .easeOut
+        let down = SCNAction.scale(to: 1.0, duration: 0.18)
+        down.timingMode = .easeInEaseOut
+        node.runAction(.sequence([up, down]))
+    }
+
+    // MARK: - ARGeoTracking experiment (DBG-only)
+    //
+    // Field-comparison mode: Apple's VPS owns north and position, so labels
+    // should lock to facades with none of the compass fusion above. Scoped as
+    // an experiment — no coaching UI, no fallback polish. Toggled from the
+    // debug HUD; restarts the session.
+
+    private(set) var geoModeEnabled = false
+    private(set) var geoStatusText = "OFF"
+    private(set) var geoLocalized = false
+    private var geoAnchorBins: [UUID: String] = [:]
+    private var geoNodes: [String: SCNNode] = [:]
+    private var geoAnchorsPlaced = false
+
+    var geoTrackingSupported: Bool { ARGeoTrackingConfiguration.isSupported }
+
+    func setGeoMode(_ on: Bool) {
+        guard geoModeEnabled != on else { return }
+        geoModeEnabled = on
+        guard running else { return }
+        session.pause()
+        clearAllNodes()
+        clearGeoAnchors()
+        anchorGPS = nil
+        cachedWorldPositions = [:]
+        cachedFacades = [:]
+        trackingNormalSince = nil
+        resetHeadingEstimation()
+        if on {
+            startGeoSession()
+        } else {
+            geoStatusText = "OFF"
+            let cfg = ARWorldTrackingConfiguration()
+            cfg.planeDetection = []
+            cfg.worldAlignment = .gravityAndHeading
+            session.run(cfg, options: [.removeExistingAnchors, .resetTracking])
+        }
+    }
+
+    private func startGeoSession() {
+        guard ARGeoTrackingConfiguration.isSupported else {
+            geoStatusText = "UNSUPPORTED DEVICE"
+            geoModeEnabled = false
+            let cfg = ARWorldTrackingConfiguration()
+            cfg.planeDetection = []
+            cfg.worldAlignment = .gravityAndHeading
+            session.run(cfg, options: [.removeExistingAnchors, .resetTracking])
+            return
+        }
+        geoStatusText = "CHECKING COVERAGE"
+        session.run(ARGeoTrackingConfiguration(), options: [.removeExistingAnchors, .resetTracking])
+        ARGeoTrackingConfiguration.checkAvailability { [weak self] available, _ in
+            Task { @MainActor in
+                guard let self, self.geoModeEnabled else { return }
+                if !available { self.geoStatusText = "NO VPS COVERAGE HERE" }
+            }
+        }
+    }
+
+    private func clearGeoAnchors() {
+        for (uuid, _) in geoAnchorBins {
+            if let anchor = session.currentFrame?.anchors.first(where: { $0.identifier == uuid }) {
+                session.remove(anchor: anchor)
+            }
+        }
+        for node in geoNodes.values { node.removeFromParentNode() }
+        geoAnchorBins = [:]
+        geoNodes = [:]
+        geoAnchorsPlaced = false
+    }
+
+    /// Once localized, drop one ARGeoAnchor per nearby labelable candidate at
+    /// its facade point; VPS keeps them glued from then on.
+    private func placeGeoAnchorsIfNeeded() {
+        guard geoModeEnabled, !geoAnchorsPlaced, !candidates.isEmpty,
+              let gps = locationService?.smoothedLocation ?? locationService?.location else { return }
+        geoAnchorsPlaced = true
+        let nearby = candidates
+            .map { c -> (OverlayCandidate, GeoProjection.Facade, Double) in
+                let facade = GeoProjection.nearestFacade(
+                    rings: c.footprint.rings,
+                    centroid: c.footprint.centroid,
+                    from: gps.coordinate
+                )
+                let (e, n) = GeoProjection.enuOffset(from: gps.coordinate, to: facade.coordinate)
+                return (c, facade, (e * e + n * n).squareRoot())
+            }
+            .filter { $0.2 <= maxLabelDistanceM && $0.2 > 5 }
+            .sorted { $0.2 < $1.2 }
+            .prefix(8)
+        for (c, facade, dist) in nearby {
+            let anchor = ARGeoAnchor(coordinate: facade.coordinate)
+            geoAnchorBins[anchor.identifier] = c.bin
+            session.add(anchor: anchor)
+            // Node is attached in renderer(_:didAdd:for:); pre-build it here
+            // so the delegate only has to parent it.
+            let node = ARBuildingLabelNode.make(
+                bin: c.bin,
+                title: c.displayName,
+                aesthetic: c.aesthetic,
+                distanceM: dist
+            )
+            // Geo anchors resolve to ground level; lift the label up the face.
+            node.position = SCNVector3(
+                0,
+                Float(GeoProjection.labelAltitude(heightRoofM: c.footprint.heightM, distanceM: dist)),
+                0
+            )
+            geoNodes[c.bin] = node
+        }
+        visibleLabelCount = geoNodes.count
+        print("[AROverlay] geo mode placed \(geoNodes.count) anchors")
+    }
+
     // MARK: - Bearing math
 
     /// Absolute smallest angle (0–180) between two compass bearings.
@@ -507,6 +805,7 @@ extension ARBuildingOverlayController: ARSessionDelegate {
             // Keep the app-wide compass override alive (LocationService uses
             // it for everything heading-dependent, same as the old scan path).
             self.locationService?.updateARKitHeading(normal ? headingDeg : nil)
+            self.updateNorthCorrection(now: timestamp)
 
             if timestamp - self.lastRefreshTime >= self.refreshInterval {
                 self.lastRefreshTime = timestamp
@@ -517,10 +816,43 @@ extension ARBuildingOverlayController: ARSessionDelegate {
         }
     }
 
+    nonisolated func session(_ session: ARSession, didChange geoTrackingStatus: ARGeoTrackingStatus) {
+        let state = geoTrackingStatus.state
+        let reason = geoTrackingStatus.stateReason
+        Task { @MainActor in
+            guard self.geoModeEnabled else { return }
+            self.geoLocalized = (state == .localized)
+            switch state {
+            case .localized: self.geoStatusText = "LOCALIZED"
+            case .localizing: self.geoStatusText = "LOCALIZING — AIM AT BUILDINGS"
+            case .initializing: self.geoStatusText = "INITIALIZING"
+            case .notAvailable: self.geoStatusText = "NOT AVAILABLE"
+            @unknown default: self.geoStatusText = "UNKNOWN"
+            }
+            if reason != .none {
+                print("[AROverlay] geo state=\(state.rawValue) reason=\(reason.rawValue)")
+            }
+        }
+    }
+
     nonisolated func session(_ session: ARSession, didFailWithError error: Error) {
         Task { @MainActor in
             print("[AROverlay] session failed: \(error)")
             self.trust = .fallback("AR FAILED")
+        }
+    }
+}
+
+// MARK: - ARSCNViewDelegate (geo-anchor node attachment)
+
+extension ARBuildingOverlayController: ARSCNViewDelegate {
+    nonisolated func renderer(_ renderer: SCNSceneRenderer, didAdd node: SCNNode, for anchor: ARAnchor) {
+        guard anchor is ARGeoAnchor else { return }
+        let id = anchor.identifier
+        Task { @MainActor in
+            guard let bin = self.geoAnchorBins[id],
+                  let label = self.geoNodes[bin] else { return }
+            node.addChildNode(label)
         }
     }
 }

@@ -76,8 +76,10 @@ final class AppState {
                 await refreshAestheticProfile()
                 await refreshLoreTaste()
                 if let userId = currentUser?.id.uuidString {
-                    // Pull cloud-synced lists and push any local-only ones up.
+                    // Pull cloud-synced lists and push any local-only ones up,
+                    // then fold legacy saved-lore bookmarks into the default list.
                     await ListStorageService.shared.attachUser(userId)
+                    await ListStorageService.shared.migrateSavedLore(userId: userId)
                     Task.detached(priority: .background) {
                         await SavedConversationBackfillService.run(userId: userId)
                         await SavedConversationBinBackfillService.run(userId: userId)

@@ -941,6 +941,14 @@ final class ExploreViewModel {
             searchIntent = response.intent
             searchFacets = response.facets
 
+            // RA events only depend on `searchCenter` (known up-front) and
+            // `response.intent` (known now) — kick it off immediately so it
+            // runs concurrently with building hydration + layer loading below
+            // instead of waiting behind them.
+            async let raEventsTask: [RAEvent] = response.intent == "event"
+                ? RAService.shared.fetchEvents(near: searchCenter)
+                : []
+
             let buildingBins = response.hits.compactMap { $0.type == "building" ? $0.cleanBin : nil }
             let hydrated = await SearchService.shared.hydrateBuildings(bins: buildingBins)
             guard currentToken == token else { return }
@@ -980,9 +988,11 @@ final class ExploreViewModel {
 
             // RA events only surface for event-flavoured queries — POI queries
             // (e.g. "art deco bar") should lead with venue/building hits, not
-            // Resident Advisor listings burying the real results.
+            // Resident Advisor listings burying the real results. `raEventsTask`
+            // was already kicked off above, concurrently with hydration/layer
+            // loading, so this just joins it.
             if response.intent == "event" {
-                let raAll = await RAService.shared.fetchEvents(near: searchCenter)
+                let raAll = await raEventsTask
                 let raTerms = Self.eventMatchTerms(cleanQuery)
                 searchedRAEvents = raTerms.isEmpty ? [] : raAll.filter { ev in
                     let hay = ([ev.title, ev.venue.name] + ev.artists.map { $0.name })

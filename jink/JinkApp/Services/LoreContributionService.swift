@@ -309,6 +309,111 @@ enum LoreContributionService {
         return String(firstSentence.prefix(60)).trimmingCharacters(in: .whitespaces)
     }
 
+    // MARK: - My contributions (fetch / edit / delete)
+
+    /// A user's own staged lore contribution, as stored on `lore_submissions`.
+    /// `publishedEventId` is non-nil once it went live on the map.
+    struct MyContribution: Identifiable, Decodable {
+        let id: String
+        let rawLead: String
+        let formattedNarrative: String
+        let category: String?
+        let moderationStatus: String       // pending | published
+        let publishedEventId: String?
+        let createdAt: Date?
+
+        var isPublished: Bool { publishedEventId != nil && moderationStatus == "published" }
+
+        enum CodingKeys: String, CodingKey {
+            case id
+            case rawLead = "raw_lead"
+            case formattedNarrative = "formatted_narrative"
+            case category
+            case moderationStatus = "moderation_status"
+            case publishedEventId = "published_event_id"
+            case createdAt = "created_at"
+        }
+    }
+
+    /// Fetch the signed-in user's own lore submissions, newest first.
+    static func fetchMine(userId: String) async -> [MyContribution] {
+        do {
+            let rows: [MyContribution] = try await SupabaseService.shared.client
+                .from("lore_submissions")
+                .select("id,raw_lead,formatted_narrative,category,moderation_status,published_event_id,created_at")
+                .eq("user_id", value: userId)
+                .order("created_at", ascending: false)
+                .execute()
+                .value
+            return rows
+        } catch {
+            print("[LoreContributionService] fetchMine failed: \(error)")
+            return []
+        }
+    }
+
+    /// Edit the narrative of an own submission. If it's already live on the map,
+    /// the linked `lore_events` summary is updated in lockstep so the public map
+    /// reflects the edit. RLS restricts writes to the owner. Returns success.
+    @discardableResult
+    static func updateMine(
+        submissionId: String,
+        publishedEventId: String?,
+        narrative: String
+    ) async -> Bool {
+        do {
+            // Select the rows back: an RLS-blocked update returns 204 with zero
+            // rows, which is indistinguishable from success unless we count them.
+            let updated: [MyContribution] = try await SupabaseService.shared.client
+                .from("lore_submissions")
+                .update(["formatted_narrative": narrative])
+                .eq("id", value: submissionId)
+                .select("id,raw_lead,formatted_narrative,category,moderation_status,published_event_id,created_at")
+                .execute()
+                .value
+            guard !updated.isEmpty else {
+                print("[LoreContributionService] updateMine matched 0 rows for \(submissionId) — write was blocked")
+                return false
+            }
+            if let eventId = publishedEventId {
+                try await SupabaseService.shared.client
+                    .from("lore_events")
+                    .update(["summary": narrative])
+                    .eq("id", value: eventId)
+                    .execute()
+            }
+            return true
+        } catch {
+            print("[LoreContributionService] updateMine failed: \(error)")
+            return false
+        }
+    }
+
+    /// Delete an own submission. If it was published, the live `lore_events` row
+    /// is removed first so it disappears from the map. RLS restricts deletes to
+    /// the owner. Returns success.
+    @discardableResult
+    static func deleteMine(submissionId: String, publishedEventId: String?) async -> Bool {
+        do {
+            if let eventId = publishedEventId {
+                try await SupabaseService.shared.client
+                    .from("lore_events")
+                    .delete()
+                    .eq("id", value: eventId)
+                    .execute()
+            }
+            try await SupabaseService.shared.client
+                .from("lore_submissions")
+                .delete()
+                .eq("id", value: submissionId)
+                .execute()
+            return true
+        } catch {
+            print("[LoreContributionService] deleteMine failed: \(error)")
+            return false
+        }
+    }
+
     // MARK: - Flagging
 
     /// Number of distinct user flags that auto-unpublishes a contributed event.

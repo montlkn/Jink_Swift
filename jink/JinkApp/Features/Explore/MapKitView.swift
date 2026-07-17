@@ -35,6 +35,9 @@ final class OverlayAnnotation: NSObject, MKAnnotation {
     enum Payload {
         case loreItem(LoreItem)
         case loreEvent(LoreEvent)
+        /// Lens-mode cross-layer pick — a lore entry promoted to pick status.
+        /// Renders as a pill (LorePickPill) instead of the lore layer's dot pin.
+        case lorePick(LoreEvent)
         case loreCluster(count: Int, category: LoreEvent.Category?)
         case loreStack(events: [LoreEvent])
         case plaque(PlaqueMark)
@@ -105,6 +108,11 @@ struct MapKitView: UIViewRepresentable {
     /// the parent; we just render whatever arrays we're handed.
     var loreItems: [LoreItem]
     var loreMapItems: [LoreMapItem]
+    /// Lens-mode cross-layer picks (lore promoted to pick pills). Parent gates
+    /// these to lens mode; taps route through `onSelectLensLorePick` so the
+    /// funnel can distinguish them from lore-layer taps.
+    var lensLorePicks: [LoreEvent]
+    var onSelectLensLorePick: (LoreEvent) -> Void
     var plaques: [PlaqueMark]
     var communityPosts: [CommunityPost]
     var raEvents: [RAEvent]
@@ -312,11 +320,11 @@ struct MapKitView: UIViewRepresentable {
                 guard let ann = buildingAnnotationsByBin[bin],
                       let (_, meta, _) = desired[bin] else { continue }
                 guard ann.meta != meta else { continue }
-                let oldNeedsPill = (view(forRole: ann.meta.role) == .pill)
+                let oldNeedsPill = (family(for: ann.meta) == .pill)
                 ann.meta = meta
                 // Reconfigure the on-screen view if this annotation has one.
                 if let v = map.view(for: ann) {
-                    let nowNeedsPill = (view(forRole: meta.role) == .pill)
+                    let nowNeedsPill = (family(for: meta) == .pill)
                     if oldNeedsPill == nowNeedsPill {
                         reconfigure(view: v, for: ann, on: map)
                     } else {
@@ -342,6 +350,7 @@ struct MapKitView: UIViewRepresentable {
                 desired[id] = OverlayAnnotation(id: id, payload: payload, coordinate: coord)
             }
             for i in parent.loreItems { add("lore_\(i.id)", .loreItem(i), i.coordinate) }
+            for e in parent.lensLorePicks { add("lenspick_\(e.id)", .lorePick(e), e.coordinate) }
             for item in parent.loreMapItems {
                 switch item {
                 case .single(let e): add("loreev_\(e.id)", .loreEvent(e), e.coordinate)
@@ -391,8 +400,12 @@ struct MapKitView: UIViewRepresentable {
         }
 
         private enum ViewFamily { case pill, dot }
-        private func view(forRole role: MapView.KitRole) -> ViewFamily {
-            switch role {
+        private func family(for meta: BuildingPinMeta) -> ViewFamily {
+            // Memory (saved-passage) buildings always take the hosted-pill
+            // family regardless of tier — the CALayer dot can't render the
+            // quote glyph, which made passage marks invisible on dot tiers.
+            if meta.hasMemory { return .pill }
+            switch meta.role {
             case .pick, .wantToVisit: return .pill
             case .demotedPick, .ghost, .defaultLandmark: return .dot
             }
@@ -402,8 +415,8 @@ struct MapKitView: UIViewRepresentable {
         /// (used for in-place updates). Routes to the same configure paths as
         /// `viewFor` without dequeuing a fresh view.
         private func reconfigure(view: MKAnnotationView, for ann: BuildingAnnotation, on map: MKMapView) {
-            switch ann.meta.role {
-            case .pick, .wantToVisit:
+            switch family(for: ann.meta) {
+            case .pill:
                 if let v = view as? BuildingPillAnnotationView {
                     v.configure(
                         annotation: ann,
@@ -414,7 +427,7 @@ struct MapKitView: UIViewRepresentable {
                         onMemoryTap: ann.meta.hasMemory ? { [weak self] in self?.parent.onMemoryTap(ann.building.bin) } : nil
                     )
                 }
-            case .demotedPick, .ghost, .defaultLandmark:
+            case .dot:
                 if let v = view as? BuildingDotAnnotationView { v.configure(annotation: ann) }
             }
         }
@@ -439,9 +452,9 @@ struct MapKitView: UIViewRepresentable {
             }
 
             guard let b = annotation as? BuildingAnnotation else { return nil }
-            switch b.meta.role {
-            case .pick, .wantToVisit:
-                // Hosted SwiftUI pill / star — low count, exact look.
+            switch family(for: b.meta) {
+            case .pill:
+                // Hosted SwiftUI pill / star / memory pin — low count, exact look.
                 let v = mapView.dequeueReusableAnnotationView(withIdentifier: BuildingPillAnnotationView.reuseID, for: b) as! BuildingPillAnnotationView
                 v.configure(
                     annotation: b,
@@ -454,7 +467,7 @@ struct MapKitView: UIViewRepresentable {
                 v.clusteringIdentifier = nil   // picks never cluster
                 v.displayPriority = .required
                 return v
-            case .demotedPick, .ghost, .defaultLandmark:
+            case .dot:
                 // All dots: NO clustering (no number-bubbles at city zoom — the
                 // map should read as editorial pills + a sparse colored-dot
                 // texture, not a soup of count circles). `.required` opts out of
@@ -479,6 +492,7 @@ struct MapKitView: UIViewRepresentable {
                 switch o.payload {
                 case .loreItem(let i): parent.onSelectLoreItem(i)
                 case .loreEvent(let e): parent.onSelectLoreEvent(e)
+                case .lorePick(let e): parent.onSelectLensLorePick(e)
                 case .loreCluster: parent.onSelectLoreCluster(o.coordinate)
                 case .loreStack(let events): parent.onSelectLoreStack(events)
                 case .plaque(let p): parent.onSelectPlaque(p)
@@ -499,6 +513,10 @@ struct MapKitView: UIViewRepresentable {
 final class BuildingDotAnnotationView: MKAnnotationView {
     static let reuseID = "BuildingDot"
     private let dot = CALayer()
+    /// Small white core shown when the building is scanned — the "collected"
+    /// mark. Scanned places read as filled-in; unexplored picks keep their
+    /// solid glow, so the map doubles as a record of your coverage.
+    private let core = CALayer()
 
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
@@ -508,6 +526,8 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         // masksToBounds MUST be false so the colored glow (layer shadow) shows.
         dot.masksToBounds = false
         layer.addSublayer(dot)
+        core.backgroundColor = UIColor.white.withAlphaComponent(0.9).cgColor
+        dot.addSublayer(core)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -549,6 +569,11 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         dot.shadowOpacity = 1.0
         dot.shadowRadius = glowRadius
         dot.shadowOffset = .zero
+        // Collected core for scanned buildings.
+        core.isHidden = !annotation.meta.isScanned
+        let coreD = diameter * 0.35
+        core.frame = CGRect(x: (diameter - coreD) / 2, y: (diameter - coreD) / 2, width: coreD, height: coreD)
+        core.cornerRadius = coreD / 2
         CATransaction.commit()
     }
 
@@ -660,6 +685,7 @@ final class OverlayAnnotationView: MKAnnotationView {
         switch annotation.payload {
         case .loreItem(let i):          content = AnyView(LorePin(item: i))
         case .loreEvent(let e):         content = AnyView(LoreEventPin(event: e))
+        case .lorePick(let e):          content = AnyView(LorePickPill(event: e))
         case .loreCluster(let n, let c): content = AnyView(LoreClusterPin(count: n, dominantCategory: c))
         case .loreStack(let events):     content = AnyView(LoreStackPin(events: events))
         case .plaque(let p):            content = AnyView(PlaquePin(plaque: p))
