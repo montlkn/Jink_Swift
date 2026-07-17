@@ -511,6 +511,7 @@ struct MapView: View {
                 onBubbleDismiss: kitBubbleIsRoute ? {
                     kitBubbleText = nil
                     kitBubbleIsRoute = false
+                    DiscoveryRouteService.shared.markOfferConsumed()
                 } : nil,
                 areaBrief: kitBubbleIsBrief ? kitAreaBrief : nil,
                 onBriefExpanded: { MapFunnel.log("brief_expanded") },
@@ -1622,7 +1623,11 @@ struct MapView: View {
     /// On a qualifying app-open (moved since last ping, or the ping went
     /// stale) build Kit's discovery route and offer it via the bubble.
     private func checkDiscoveryRoute() async {
-        guard !discoveryCheckRan, appState.currentUser != nil else { return }
+        guard !discoveryCheckRan else { return }
+        guard appState.currentUser != nil else {
+            print("[DiscoveryRoute] check skipped — not logged in yet")
+            return
+        }
         guard let coord = locationService.location?.coordinate else {
             // GPS not fixed yet — leave the flag unset so the location
             // onChange below retries when the first real coordinate lands.
@@ -1630,10 +1635,7 @@ struct MapView: View {
             return
         }
         discoveryCheckRan = true
-        guard DiscoveryRouteService.shared.qualifies(at: coord) else {
-            print("[DiscoveryRoute] ping gate: recent ping at same spot — no offer")
-            return
-        }
+        guard DiscoveryRouteService.shared.qualifies(at: coord) else { return }
         // Record BEFORE building so a failed build doesn't retry every settle.
         DiscoveryRouteService.shared.recordPing(at: coord)
 
@@ -1655,6 +1657,7 @@ struct MapView: View {
         appState.discoveryRoute = route
         showKitBubble(route.greeting, persistent: true)
         kitBubbleIsRoute = true
+        DiscoveryRouteService.shared.markOfferShown()
         MapFunnel.log("discovery_route_offered")
     }
 
@@ -1669,6 +1672,7 @@ struct MapView: View {
             routePreviewActive = true
         }
         fitCameraToRoute(route)
+        DiscoveryRouteService.shared.markOfferConsumed()
         MapFunnel.log("discovery_route_preview_opened")
     }
 

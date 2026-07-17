@@ -30,6 +30,12 @@ final class DiscoveryRouteService {
         static let lat = "discovery_last_ping_lat"
         static let lng = "discovery_last_ping_lng"
         static let ts = "discovery_last_ping_ts"
+        /// False from the moment an offer is made until the user acts on it
+        /// (opens preview, starts the walk, or dismisses the bubble). An
+        /// unconsumed offer re-offers on relaunch regardless of cooldown —
+        /// the route only lives in memory, so a kill would otherwise mute it
+        /// for a full hour.
+        static let consumed = "discovery_offer_consumed"
     }
 
     // MARK: - Ping gate
@@ -39,13 +45,25 @@ final class DiscoveryRouteService {
     /// enough time has passed in place.
     func qualifies(at coord: CLLocationCoordinate2D) -> Bool {
         let defaults = UserDefaults.standard
-        guard let ts = defaults.object(forKey: PingKey.ts) as? Date else { return true }
+        guard let ts = defaults.object(forKey: PingKey.ts) as? Date else {
+            print("[DiscoveryRoute] gate: no prior ping → qualify")
+            return true
+        }
+        // An offer the user never acted on re-offers on every launch — it
+        // only lives in memory and dies with the process.
+        if !defaults.bool(forKey: PingKey.consumed) {
+            print("[DiscoveryRoute] gate: last offer unconsumed → re-qualify")
+            return true
+        }
         let lastCoord = CLLocationCoordinate2D(
             latitude: defaults.double(forKey: PingKey.lat),
             longitude: defaults.double(forKey: PingKey.lng)
         )
-        if Date().timeIntervalSince(ts) > pingCooldown { return true }
-        return coord.distance(to: lastCoord) > pingMoveThreshold
+        let age = Date().timeIntervalSince(ts)
+        let moved = coord.distance(to: lastCoord)
+        let ok = age > pingCooldown || moved > pingMoveThreshold
+        print("[DiscoveryRoute] gate: age=\(Int(age))s moved=\(Int(moved))m → \(ok ? "qualify" : "muted")")
+        return ok
     }
 
     /// Record the ping after an offer attempt (built or not) so a failed
@@ -55,6 +73,20 @@ final class DiscoveryRouteService {
         defaults.set(coord.latitude, forKey: PingKey.lat)
         defaults.set(coord.longitude, forKey: PingKey.lng)
         defaults.set(Date(), forKey: PingKey.ts)
+        // Consumed until an offer is actually shown — a failed build must not
+        // re-qualify every launch forever.
+        defaults.set(true, forKey: PingKey.consumed)
+    }
+
+    /// An offer was shown — arm the re-offer-until-acted-on behavior.
+    func markOfferShown() {
+        UserDefaults.standard.set(false, forKey: PingKey.consumed)
+    }
+
+    /// The user acted on the offer (preview opened, walk started, or bubble
+    /// dismissed) — normal cooldown applies from here.
+    func markOfferConsumed() {
+        UserDefaults.standard.set(true, forKey: PingKey.consumed)
     }
 
     // MARK: - Route building
