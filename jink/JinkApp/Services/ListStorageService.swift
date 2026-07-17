@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Supabase
 
@@ -91,6 +92,37 @@ final class ListStorageService {
     private var userId: String? = nil
 
     private var client: SupabaseClient { SupabaseService.shared.client }
+
+    // MARK: - Default-list cloud id mapping
+
+    /// The local sentinel id `default-saved-lore` is not a UUID, but the cloud
+    /// tables' id/list_id columns are — pushing it raised 22P02 and silently
+    /// kept every user's Saved Lore local-only. The cloud row instead uses a
+    /// deterministic per-user UUID (same on every device/reinstall), translated
+    /// at the cloud boundary in both directions.
+    private var cloudDefaultLoreListId: String? {
+        guard let userId else { return nil }
+        return Self.deterministicUUID(from: "\(Self.defaultLoreListId):\(userId.lowercased())")
+    }
+
+    private static func deterministicUUID(from string: String) -> String {
+        let digest = SHA256.hash(data: Data(string.utf8))
+        var bytes = Array(digest.prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50   // version bits (v5-style)
+        bytes[8] = (bytes[8] & 0x3F) | 0x80   // RFC 4122 variant
+        return (NSUUID(uuidBytes: bytes) as UUID).uuidString.lowercased()
+    }
+
+    /// Local list id → the id the cloud row uses. Identity for everything but
+    /// the default Saved Lore list.
+    private func cloudListId(for listId: String) -> String? {
+        listId == Self.defaultLoreListId ? cloudDefaultLoreListId : listId
+    }
+
+    /// Cloud list id → local id (the reverse mapping, applied on sync-down).
+    private func localListId(for cloudId: String) -> String {
+        cloudId == cloudDefaultLoreListId ? Self.defaultLoreListId : cloudId
+    }
 
     private init() {
         loadFromDisk()
@@ -386,26 +418,42 @@ final class ListStorageService {
     private func syncFromCloud() async {
         guard let userId else { return }
         do {
-            let cloudLists: [CloudList] = try await client
+            let rawCloudLists: [CloudList] = try await client
                 .from("user_lists")
                 .select("id, name, tagline, mood")
                 .eq("user_id", value: userId)
                 .execute()
                 .value
-            let cloudBuildings: [CloudBuilding] = try await client
+            let rawCloudBuildings: [CloudBuilding] = try await client
                 .from("user_list_buildings")
                 .select("id, list_id, bin, name, address, latitude, longitude")
                 .eq("user_id", value: userId)
                 .order("position", ascending: true)
                 .execute()
                 .value
-            let cloudLore: [CloudLore] = (try? await client
+            var cloudLore: [CloudLore] = (try? await client
                 .from("user_list_lore")
                 .select("id, list_id, lore_event_id, title, summary, category, address, lat, lng")
                 .eq("user_id", value: userId)
                 .order("position", ascending: true)
                 .execute()
                 .value) ?? []
+
+            // Translate the default Saved Lore list's cloud UUID back to the
+            // local sentinel id so it merges with (not alongside) the pinned
+            // local list. Mirrors the outgoing mapping in pushList/pushLore.
+            let cloudLists = rawCloudLists.map { cl in
+                CloudList(id: localListId(for: cl.id), name: cl.name, tagline: cl.tagline, mood: cl.mood)
+            }
+            let cloudBuildings = rawCloudBuildings.map { b in
+                CloudBuilding(id: b.id, list_id: localListId(for: b.list_id), bin: b.bin, name: b.name,
+                              address: b.address, latitude: b.latitude, longitude: b.longitude)
+            }
+            cloudLore = cloudLore.map { l in
+                CloudLore(id: l.id, list_id: localListId(for: l.list_id), lore_event_id: l.lore_event_id,
+                          title: l.title, summary: l.summary, category: l.category,
+                          address: l.address, lat: l.lat, lng: l.lng)
+            }
 
             // Index cloud buildings by list.
             var cloudBuildingsByList: [String: [StoredBuilding]] = [:]
@@ -491,8 +539,8 @@ final class ListStorageService {
     }
 
     private func pushList(_ list: StoredList) {
-        guard let userId else { return }
-        let row = CloudListInsert(id: list.id, user_id: userId, name: list.name,
+        guard let userId, let cloudId = cloudListId(for: list.id) else { return }
+        let row = CloudListInsert(id: cloudId, user_id: userId, name: list.name,
                                   tagline: list.tagline, mood: list.mood)
         Task {
             do {
@@ -502,8 +550,8 @@ final class ListStorageService {
     }
 
     private func pushBuilding(_ building: StoredBuilding, to listId: String, position: Int) {
-        guard let userId else { return }
-        let row = CloudBuildingInsert(id: building.id, list_id: listId, user_id: userId,
+        guard let userId, let cloudListId = cloudListId(for: listId) else { return }
+        let row = CloudBuildingInsert(id: building.id, list_id: cloudListId, user_id: userId,
                                       bin: building.bin, name: building.name, address: building.address,
                                       latitude: building.latitude, longitude: building.longitude,
                                       position: position)
@@ -515,10 +563,10 @@ final class ListStorageService {
     }
 
     private func deleteListInCloud(id: String) {
-        guard userId != nil else { return }
+        guard userId != nil, let cloudId = cloudListId(for: id) else { return }
         Task {
             do {
-                _ = try await client.from("user_lists").delete().eq("id", value: id).execute()
+                _ = try await client.from("user_lists").delete().eq("id", value: cloudId).execute()
             } catch { print("[ListStorageService] deleteList(cloud) failed: \(error)") }
         }
     }
@@ -533,8 +581,8 @@ final class ListStorageService {
     }
 
     private func pushLore(_ lore: StoredLore, to listId: String, position: Int) {
-        guard let userId else { return }
-        let row = CloudLoreInsert(id: lore.id, list_id: listId, user_id: userId,
+        guard let userId, let cloudListId = cloudListId(for: listId) else { return }
+        let row = CloudLoreInsert(id: lore.id, list_id: cloudListId, user_id: userId,
                                   lore_event_id: lore.loreEventId, title: lore.title, summary: lore.summary,
                                   category: lore.category, address: lore.address,
                                   lat: lore.latitude, lng: lore.longitude, position: position)
