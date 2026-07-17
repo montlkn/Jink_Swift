@@ -763,23 +763,34 @@ final class WalkViewModel {
         }
         do {
             struct WalkRow: Decodable { let id: String }
-            var params: [String: AnyJSON] = [
-                "user_id": .string(userId),
-                "started_at": .string(ISO8601DateFormatter().string(from: Date())),
-                "route_tier": .string("discovery"),
-                "route_xp_multiplier": .double(1.0),
-            ]
-            if let loc = locationService.location {
-                params["origin_lat"] = .double(loc.coordinate.latitude)
-                params["origin_lng"] = .double(loc.coordinate.longitude)
+            func insertWalk(tier: String) async throws -> WalkRow {
+                var params: [String: AnyJSON] = [
+                    "user_id": .string(userId),
+                    "started_at": .string(ISO8601DateFormatter().string(from: Date())),
+                    "route_tier": .string(tier),
+                    "route_xp_multiplier": .double(1.0),
+                ]
+                if let loc = locationService.location {
+                    params["origin_lat"] = .double(loc.coordinate.latitude)
+                    params["origin_lng"] = .double(loc.coordinate.longitude)
+                }
+                return try await SupabaseService.shared.client
+                    .from("walks")
+                    .insert(params)
+                    .select("id")
+                    .single()
+                    .execute()
+                    .value
             }
-            let row: WalkRow = try await SupabaseService.shared.client
-                .from("walks")
-                .insert(params)
-                .select("id")
-                .single()
-                .execute()
-                .value
+            // "discovery" may violate a route_tier check constraint the app
+            // can't see — fall back to a known-good tier rather than dying.
+            let row: WalkRow
+            do {
+                row = try await insertWalk(tier: "discovery")
+            } catch {
+                print("[WalkViewModel] startCustomWalk: discovery tier insert failed (\(error)) — retrying as behavioral")
+                row = try await insertWalk(tier: "behavioral")
+            }
 
             walkId = row.id
             isWalkActive = true
@@ -802,7 +813,7 @@ final class WalkViewModel {
                     bin: stop.bin,
                     bbl: stop.bbl,
                     name: stop.title,
-                    address: nil,
+                    address: stop.address,
                     style: nil,
                     description: stop.writeup,
                     primaryAesthetic: stop.primaryAesthetic,

@@ -32,6 +32,8 @@ struct RouteStop: Identifiable, Sendable {
     let bbl: String?
     let sourceURL: URL?
     let primaryAesthetic: String?  // building only — drives pin/badge tint
+    let address: String?           // building only — feeds BuildingImageProvider
+    let architect: String?         // building only — feeds BuildingImageProvider
 
     var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
 }
@@ -39,18 +41,31 @@ struct RouteStop: Identifiable, Sendable {
 extension RouteStop {
     init?(building: Building) {
         guard let lat = building.latitude, let lng = building.longitude else { return nil }
+        // Canon rows arrive with `description: nil` (prose loads separately),
+        // so fall back to a factual style · architect · year line — the card
+        // should never be blank for a building.
+        let year = building.yearBuilt?.replacingOccurrences(of: ".0", with: "")
+        let detailBits = [building.style, building.architect, year.map { "built \($0)" }]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty && $0 != "0" }
+        let fallbackWriteup = detailBits.isEmpty ? nil : detailBits.joined(separator: " · ")
         self.init(
             id: "b:\(building.bin)",
             source: .building,
             title: building.displayName,
-            writeup: building.description,
+            writeup: building.description ?? fallbackWriteup,
+            // Building imagery resolves through BuildingImageProvider (via
+            // LookAroundThumb) — the same chain as the rest of the app. This
+            // URL is only the lore/wiki path's field.
             imageURL: building.heroImageUrl.flatMap { URL(string: $0) },
             latitude: lat,
             longitude: lng,
             bin: building.bin,
             bbl: building.bbl,
             sourceURL: nil,
-            primaryAesthetic: building.primaryAesthetic
+            primaryAesthetic: building.primaryAesthetic,
+            address: building.address,
+            architect: building.architect
         )
     }
 
@@ -66,7 +81,9 @@ extension RouteStop {
             bin: nil,
             bbl: nil,
             sourceURL: loreEvent.pageURL,
-            primaryAesthetic: nil
+            primaryAesthetic: nil,
+            address: nil,
+            architect: nil
         )
     }
 
@@ -82,7 +99,9 @@ extension RouteStop {
             bin: nil,
             bbl: nil,
             sourceURL: loreItem.pageURL,
-            primaryAesthetic: nil
+            primaryAesthetic: nil,
+            address: nil,
+            architect: nil
         )
     }
 }
@@ -99,6 +118,14 @@ struct DiscoveryRoute: Sendable {
     let isLocal: Bool              // false → "not much here, but…" greeting
     let walkMinutesFromUser: Int   // user → first stop at walking pace
     let tourMinutes: Int           // chained stop-to-stop estimate at walking pace
+    let tourMeters: Double         // chained stop-to-stop distance
+
+    /// "650 M" / "1.2 KM" — for the preview card header.
+    var tourDistanceLabel: String {
+        tourMeters < 950
+            ? "\(Int((tourMeters / 10).rounded() * 10)) M"
+            : String(format: "%.1f KM", tourMeters / 1000)
+    }
 
     /// Deterministic Kit greeting — templated on purpose, no LLM call.
     var greeting: String {

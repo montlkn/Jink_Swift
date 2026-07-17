@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreLocation
 
 // MARK: - RouteStopPin
 // Numbered map pin for a discovery-route stop, tinted by source. Buildings
@@ -41,11 +42,26 @@ struct RouteStopPin: View {
 struct RoutePreviewCard: View {
     let route: DiscoveryRoute
     @Binding var currentIndex: Int
+    /// Live user location — anchors the first stop's "from you" distance.
+    var userCoordinate: CLLocationCoordinate2D? = nil
     let onStartWalk: () -> Void
     let onExit: () -> Void
 
     private var stop: RouteStop { route.stops[currentIndex] }
     private var isLastStop: Bool { currentIndex == route.stops.count - 1 }
+
+    /// "180 M FROM YOU" for the first stop, "120 M FROM STOP n" after.
+    private var legLabel: String? {
+        let from: CLLocationCoordinate2D? = currentIndex == 0
+            ? userCoordinate
+            : route.stops[currentIndex - 1].coordinate
+        guard let from else { return nil }
+        let meters = from.distance(to: stop.coordinate)
+        let dist = meters < 950
+            ? "\(max(10, Int((meters / 10).rounded() * 10))) M"
+            : String(format: "%.1f KM", meters / 1000)
+        return currentIndex == 0 ? "\(dist) FROM YOU" : "\(dist) FROM STOP \(currentIndex)"
+    }
 
     private var badgeTint: Color {
         switch stop.source {
@@ -66,7 +82,7 @@ struct RoutePreviewCard: View {
                     .font(.appMonospacedCaption(size: 11, weight: .bold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text("~\(route.tourMinutes) MIN")
+                Text("\(route.tourDistanceLabel) (~\(route.tourMinutes) MIN)")
                     .font(.appMonospacedCaption(size: 10, weight: .bold))
                     .foregroundStyle(.secondary)
                 Button(action: onExit) {
@@ -82,25 +98,24 @@ struct RoutePreviewCard: View {
             Divider().background(Color.primary.opacity(0.15))
 
             HStack(alignment: .top, spacing: 12) {
-                if let imageURL = stop.imageURL {
-                    AsyncImage(url: imageURL) { phase in
-                        if let image = phase.image {
-                            image.resizable().aspectRatio(contentMode: .fill)
-                        } else {
-                            Color.primary.opacity(0.06)
-                        }
-                    }
+                stopImage
                     .frame(width: 72, height: 72)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
-                }
 
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(stop.source.badgeLabel)
-                        .font(.appMonospacedCaption(size: 9, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2.5)
-                        .background(badgeTint, in: Capsule())
+                    HStack(spacing: 8) {
+                        Text(stop.source.badgeLabel)
+                            .font(.appMonospacedCaption(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(badgeTint, in: Capsule())
+                        if let leg = legLabel {
+                            Text(leg)
+                                .font(.appMonospacedCaption(size: 9, weight: .bold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Text(stop.title)
                         .font(.appHeadline)
                         .foregroundStyle(.primary)
@@ -109,15 +124,13 @@ struct RoutePreviewCard: View {
             }
 
             if let writeup = stop.writeup, !writeup.isEmpty {
-                ScrollView(showsIndicators: false) {
-                    Text(writeup)
-                        .font(.appCallout)
-                        .foregroundStyle(.primary)
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 110)
+                Text(writeup)
+                    .font(.appCallout)
+                    .foregroundStyle(.primary)
+                    .lineSpacing(2)
+                    .lineLimit(4)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             HStack(spacing: 10) {
@@ -152,6 +165,39 @@ struct RoutePreviewCard: View {
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.primary.opacity(0.12), lineWidth: 1))
         .shadow(color: .black.opacity(0.15), radius: 12, x: 0, y: 5)
         .animation(.easeInOut(duration: 0.18), value: currentIndex)
+    }
+
+    /// Building stops resolve through BuildingImageProvider (the app-wide
+    /// image chain) via LookAroundThumb; lore/wiki stops use their own URL.
+    @ViewBuilder
+    private var stopImage: some View {
+        if stop.source == .building, let bin = stop.bin {
+            LookAroundThumb(
+                bin: bin,
+                name: stop.title,
+                address: stop.address,
+                lat: stop.latitude,
+                lng: stop.longitude,
+                architect: stop.architect,
+                snapshotSize: CGSize(width: 300, height: 300)
+            )
+            .id(stop.id)
+        } else if let imageURL = stop.imageURL {
+            AsyncImage(url: imageURL) { phase in
+                if let image = phase.image {
+                    image.resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    Color.primary.opacity(0.06)
+                }
+            }
+        } else {
+            Color.primary.opacity(0.06)
+                .overlay {
+                    Image(systemName: stop.source == .lore ? "text.book.closed" : "globe")
+                        .font(.system(size: 20, weight: .ultraLight))
+                        .foregroundStyle(.tertiary)
+                }
+        }
     }
 
     private func stepButton(icon: String, disabled: Bool, action: @escaping () -> Void) -> some View {

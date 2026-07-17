@@ -148,7 +148,8 @@ struct KitOrbPanel: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .scaleEffect(bubblePulse ? 1.04 : 1.0, anchor: .bottomTrailing)
+                    // Dismiss X is applied BEFORE the pulse scale so it moves
+                    // with the bubble instead of floating detached.
                     .overlay(alignment: .topTrailing) {
                         if bubbleEmphasized, let dismiss = onBubbleDismiss {
                             Button(action: dismiss) {
@@ -163,6 +164,7 @@ struct KitOrbPanel: View {
                             .offset(x: 7, y: -7)
                         }
                     }
+                    .scaleEffect(bubblePulse ? 1.04 : 1.0, anchor: .bottomTrailing)
                     .padding(.trailing, 24)
                     .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottomTrailing)))
                     .onAppear { updateBubblePulse() }

@@ -21,7 +21,7 @@ final class DiscoveryRouteService {
     private let clusterRadius: Double = 500              // sparse-fallback cluster size
     private let gridCellMeters = 300.0
     private let targetStops = 6
-    private let minStops = 4
+    private let minStops = 3
     private let maxTourMinutes = 12
     private let walkMetersPerMinute = 80.0
     private let dedupeRadius: Double = 25
@@ -138,7 +138,8 @@ final class DiscoveryRouteService {
             radiusMeters: radius + 60,
             isLocal: isLocal,
             walkMinutesFromUser: walkMinutes,
-            tourMinutes: max(1, tourMinutes(of: ordered))
+            tourMinutes: max(1, tourMinutes(of: ordered)),
+            tourMeters: chainDistance(of: ordered)
         )
     }
 
@@ -158,15 +159,30 @@ final class DiscoveryRouteService {
         return kept
     }
 
-    /// Best `targetStops` by priority, distance as tiebreak.
+    /// Best `targetStops` by priority, distance as tiebreak — but every source
+    /// that has candidates gets up to 2 seats first, so a pick-dense block
+    /// doesn't produce an all-building route. Remaining seats fill by global
+    /// rank.
     private func selectBest(from candidates: [Candidate], near anchor: CLLocationCoordinate2D) -> [RouteStop] {
-        candidates
-            .sorted {
+        func ranked(_ list: [Candidate]) -> [Candidate] {
+            list.sorted {
                 if $0.priority != $1.priority { return $0.priority < $1.priority }
                 return $0.stop.coordinate.distance(to: anchor) < $1.stop.coordinate.distance(to: anchor)
             }
-            .prefix(targetStops)
-            .map(\.stop)
+        }
+        let perSourceSeats = 2
+        var chosen: [Candidate] = []
+        var chosenIds = Set<String>()
+        for source in [RouteStopSource.building, .lore, .wiki] {
+            for c in ranked(candidates.filter { $0.stop.source == source }).prefix(perSourceSeats)
+            where chosenIds.insert(c.stop.id).inserted {
+                chosen.append(c)
+            }
+        }
+        for c in ranked(candidates) where chosen.count < targetStops {
+            if chosenIds.insert(c.stop.id).inserted { chosen.append(c) }
+        }
+        return chosen.prefix(targetStops).map(\.stop)
     }
 
     /// Sparse fallback: grid the candidates into cells, score each cell

@@ -527,6 +527,7 @@ struct MapView: View {
                 RoutePreviewCard(
                     route: route,
                     currentIndex: $routePreviewIndex,
+                    userCoordinate: locationService.location?.coordinate,
                     onStartWalk: { startDiscoveryWalk(route) },
                     onExit: { exitRoutePreview() }
                 )
@@ -1697,7 +1698,11 @@ struct MapView: View {
             if !walkVM.isWalkActive {
                 await walkVM.startCustomWalk(stops: route.stops, userId: userId)
             }
-            guard walkVM.isWalkActive else { return }
+            guard walkVM.isWalkActive else {
+                print("[DiscoveryRoute] startCustomWalk failed: \(walkVM.errorMessage ?? "unknown")")
+                showKitBubble(walkVM.errorMessage ?? "Couldn't start the walk — try again.", duration: 6.0)
+                return
+            }
             exitRoutePreview()
             showDiscoveryWalk = true
             MapFunnel.log("discovery_route_walk_started")
