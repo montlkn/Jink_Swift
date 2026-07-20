@@ -29,7 +29,7 @@ Secrets live in `jink/Secrets.xcconfig` (not committed). Required keys: `SUPABAS
 - `SupabaseService.shared` — two clients: `client` (users/progress) and `buildingsClient` (separate Supabase project for NYC buildings data)
 - `ProgressService.shared` — processes scan events, awards XP/stamps/achievements, updates streaks
 - `LocationService` — `@Observable`, holds live GPS + compass heading. Injected via environment.
-- `ScanAPIService` — posts camera frames to Modal-hosted FastAPI ML endpoint
+- `ScanAPIService` — posts camera frames to a Railway-hosted FastAPI ML endpoint (`SCAN_API_URL` in Secrets.xcconfig; migrated off Render 2026-07-19 to kill cold-start latency)
 - `GeminiService` — Google Gemini for AI building descriptions
 
 ## Key Data Flow Patterns
@@ -42,7 +42,7 @@ Secrets live in `jink/Secrets.xcconfig` (not committed). Required keys: `SUPABAS
 - Main (`client`): `profiles`, `user_stamps`, `user_achievements`, `walk_summaries`, `community_posts`, `user_aesthetic_profiles`, `walks`
 - Buildings (`buildingsClient`): `buildings_full_merge_scanning`, **`scans`** — primary table for all building lookups AND scan history
 
-**`scans` lives on the BUILDINGS project, not the main one.** The intuitive "main = user data, buildings = building data" split does NOT hold for `scans`. The backend (Modal-hosted FastAPI) writes scan rows to the buildings project alongside `buildings_full_merge_scanning`. Schema: `confirmed_bin character varying`, `user_contributed_address text`, plus all the GPS/CLIP/timing columns. The main project has an empty stub `scans` table with a different schema (`confirmed_bbl bigint`) — do NOT read or write to it. Commit `56b846d` made this mistake and blanked out every user's passport.
+**`scans` lives on the BUILDINGS project, not the main one.** The intuitive "main = user data, buildings = building data" split does NOT hold for `scans`. The backend (Railway-hosted FastAPI) writes scan rows to the buildings project alongside `buildings_full_merge_scanning`. Schema: `confirmed_bin character varying`, `user_contributed_address text`, plus all the GPS/CLIP/timing columns. The main project has an empty stub `scans` table with a different schema (`confirmed_bbl bigint`) — do NOT read or write to it. Commit `56b846d` made this mistake and blanked out every user's passport.
 
 **DB ACCESS (verified 2026-06-17 — this is the OPPOSITE of what an older note claimed):** Claude's Supabase MCP can reach the **BUILDINGS** project (`cglsuoymdcchrxyzofjb`) and run SQL there directly. Claude has **NO access to the MAIN** project (`gzzvhmmywaaxljpmoacm`) — `execute_sql` returns "permission denied". So: hand the user any MAIN-DB SQL to run; Claude runs BUILDINGS-DB SQL itself. Note `grok_narratives` lives on **MAIN** (app reads/writes it via `SupabaseService.shared.client`); there is no `grok_narratives` table on buildings. Always confirm which project a table is on before assuming.
 
