@@ -80,9 +80,10 @@ final class SearchService {
     private init() {}
 
     private var apiURL: URL {
-        // Same Render backend as ScanAPIService. If /api/search starts 404ing,
-        // check the Render dashboard for a service rename before assuming dead.
-        return URL(string: "https://nyc-scanning.onrender.com")!
+        // Same Railway backend as ScanAPIService (migrated off Render for
+        // cold-start latency). If /api/search starts 404ing, check the
+        // Railway dashboard for a service rename before assuming dead.
+        return URL(string: "https://nycscanning-production.up.railway.app")!
     }
 
     /// Semantic search → full `Building` rows in relevance order.

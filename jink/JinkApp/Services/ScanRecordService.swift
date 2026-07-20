@@ -14,7 +14,7 @@ final class ScanRecordService {
     static let shared = ScanRecordService()
     private init() {}
 
-    private let photoEndpoint = URL(string: "https://nyc-scanning.onrender.com/api/scan-photo")!
+    private let photoEndpoint = URL(string: "https://nycscanning-production.up.railway.app/api/scan-photo")!
 
     /// Insert a confirmed scan row. Returns the client-generated scan id, or
     /// nil when the insert failed (progress still proceeds — the row is

@@ -224,10 +224,11 @@ final class ScanAPIService {
     private init() {}
 
     private var apiURL: URL {
-        // Render-hosted FastAPI. Modal was retired 2026-06-03; if scan
-        // requests start returning 404s again, check the Render dashboard
+        // Railway-hosted FastAPI (migrated off Render 2026-07-19 for
+        // cold-start latency; Modal was retired 2026-06-03). If scan
+        // requests start returning 404s again, check the Railway dashboard
         // for a service rename before assuming the backend is dead.
-        return URL(string: "https://nyc-scanning.onrender.com")!
+        return URL(string: "https://nycscanning-production.up.railway.app")!
     }
 
     func scan(image: UIImage, lat: Double, lng: Double, bearing: Double, pitch: Double, gpsAccuracy: Double, headingAccuracy: Double = -1, userId: String? = nil, isUltraWide: Bool = false, tapPoint: CGPoint? = nil, tapMask: ScanTapMask? = nil, tapDepthM: Float? = nil, nearestPOI: String? = nil, gpsSource: String? = nil, ocrHints: [String] = [], tapRay: ARScanController.TapRay? = nil, ocrPOIMatch: ScanPOIService.OCRPOIMatch? = nil) async throws -> ScanAPIResponse {
