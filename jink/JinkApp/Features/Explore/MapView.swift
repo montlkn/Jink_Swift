@@ -134,6 +134,10 @@ struct MapView: View {
     @State private var selectedLoreStack: LoreStackPresentation? = nil
     @State private var selectedPlaque: PlaqueMark? = nil
     @State private var selectedRAEvent: RAEvent? = nil
+    /// Named-area layer (parks + cemeteries). Fetched from the `places_near`
+    /// RPC on camera settle; a small citywide seed set.
+    @State private var places: [Place] = []
+    @State private var selectedPlace: Place? = nil
     @State private var loreMapItems: [LoreMapItem] = []
     @State private var loreClusterDebounceTask: Task<Void, Never>? = nil
     @State private var clusterDebounceTask: Task<Void, Never>? = nil
@@ -296,6 +300,7 @@ struct MapView: View {
                 selectedLoreStack: $selectedLoreStack,
                 selectedPlaque: $selectedPlaque,
                 selectedRAEvent: $selectedRAEvent,
+                selectedPlace: $selectedPlace,
                 showPinAskMore: $showPinAskMore,
                 droppedPin: $droppedPin,
                 droppedPinNearby: $droppedPinNearby,
@@ -392,7 +397,8 @@ struct MapView: View {
                 async let canonLoad: Void = loadKitCanon()
                 async let savedLoad: Void = refreshSavedBins()
                 async let wishlistLoad: Void = refreshWishlist()
-                _ = await (baseLoad, canonLoad, savedLoad, wishlistLoad)
+                async let placesLoad: Void = loadPlaces(near: coord)
+                _ = await (baseLoad, canonLoad, savedLoad, wishlistLoad, placesLoad)
                 // After canon: lens lore picks need the building-pick
                 // coordinates for spatial dedup; the area brief needs both.
                 await loadLensLorePicks()
@@ -729,6 +735,9 @@ struct MapView: View {
             plaques: vm.layerSearchActive
                 ? vm.searchedPlaques
                 : ((vm.showPlaques && vm.searchResults.isEmpty) ? vm.plaques : []),
+            // Named-area layer (parks + cemeteries). Browse-layer: hidden while
+            // a building search owns the map, otherwise always on.
+            places: vm.searchResults.isEmpty ? places : [],
             communityPosts: vm.layerSearchActive
                 ? communityPosts.filter { vm.matchedContributionIds.contains($0.id) }
                 // Lens mode still shows the user's OWN posts — same rule as
@@ -752,6 +761,7 @@ struct MapView: View {
                 selectedLoreStack = LoreStackPresentation(events: events)
             },
             onSelectPlaque: { selectedPlaque = $0 },
+            onSelectPlace: { selectedPlace = $0 },
             onSelectCommunityPost: { selectedPost = $0 },
             onSelectRAEvent: { selectedRAEvent = $0 },
             onDroppedPinTap: { showPinAskMore = true },
@@ -794,6 +804,7 @@ struct MapView: View {
             await loadLensLorePicks()
             await loadAreaBrief()
         }
+        Task { await loadPlaces(near: endRegion.center) }
         reloadBaseLayerIfDrifted()
         if vm.showWikipedia || vm.showLoreEvents || vm.showGhosts || vm.showPlaques || vm.showResidentAdvisor {
             Task { await vm.loadLoreItems(near: endRegion.center, span: endRegion.span) }
@@ -806,6 +817,18 @@ struct MapView: View {
         }
         // Occasional idle commentary as the user pans around.
         maybeShowIdleBubble()
+    }
+
+    /// Fetch the named-area layer (parks + cemeteries) near a coordinate and
+    /// swap it in. The seed set is tiny and citywide, so a single wide-radius
+    /// fetch covers the viewport; PlacesService caches by tile so pan-backs are
+    /// instant. A superseded task is guarded so a stale fetch can't win a race.
+    private func loadPlaces(near center: CLLocationCoordinate2D) async {
+        let fetched = await PlacesService.shared.fetchPlaces(
+            near: (lat: center.latitude, lng: center.longitude)
+        )
+        if Task.isCancelled { return }
+        places = fetched
     }
 
     /// All the data-reactive `.onChange` listeners for the map, bundled into a
@@ -1051,6 +1074,20 @@ struct MapView: View {
     }
 
 
+    /// Trailing-edge fade for the horizontal chip strips. Lets chips run the
+    /// full row and scroll off screen-right without a hard mid-pill clip that
+    /// reads as a layout bug. Opaque through the body, feathering the last ~24pt.
+    private var chipStripFade: some View {
+        LinearGradient(
+            stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 0.90),
+                .init(color: .clear, location: 1.0)
+            ],
+            startPoint: .leading, endPoint: .trailing
+        )
+    }
+
     @ViewBuilder
     private var layerControlsToolbar: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1085,7 +1122,8 @@ struct MapView: View {
                         }
                         .padding(.horizontal, 2)
                     }
-                    .frame(width: 220)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .mask(chipStripFade)
                     .padding(.vertical, 2)
                     .transition(.opacity.combined(with: .offset(y: 8)))
                 }
@@ -1119,7 +1157,8 @@ struct MapView: View {
                         }
                         .padding(.horizontal, 2)
                     }
-                    .frame(width: 220)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .mask(chipStripFade)
                     .padding(.vertical, 2)
                     .transition(.opacity.combined(with: .offset(y: 8)))
                 }
@@ -1312,11 +1351,11 @@ struct MapView: View {
         }
         let rows = await WishlistService.shared.loadAll(userId: userId)
         wishlistBuildings = rows.compactMap { row -> Building? in
-            guard let lat = row.lat, let lng = row.lng else { return nil }
+            guard row.kind == .building, let lat = row.lat, let lng = row.lng else { return nil }
             return Building(
-                bin: row.bin,
+                bin: row.refId,
                 bbl: nil,
-                name: row.building_name,
+                name: row.title,
                 address: row.address,
                 architect: nil,
                 yearBuilt: nil,
@@ -2818,6 +2857,7 @@ private struct ExploreSheetsModifier: ViewModifier {
     @Binding var selectedLoreStack: LoreStackPresentation?
     @Binding var selectedPlaque: PlaqueMark?
     @Binding var selectedRAEvent: RAEvent?
+    @Binding var selectedPlace: Place?
     @Binding var showPinAskMore: Bool
     @Binding var droppedPin: CLLocationCoordinate2D?
     @Binding var droppedPinNearby: [String]
@@ -2871,11 +2911,13 @@ private struct ExploreSheetsModifier: ViewModifier {
             }
             .sheet(item: $selectedLoreItem) { item in
                 LoreDetailSheet(item: item)
+                    .environment(appState)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
             .sheet(item: $selectedLoreEvent) { event in
                 LoreEventSheet(event: event)
+                    .environment(appState)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
@@ -2891,11 +2933,18 @@ private struct ExploreSheetsModifier: ViewModifier {
             }
             .sheet(item: $selectedPlaque) { plaque in
                 PlaqueSheet(plaque: plaque)
+                    .environment(appState)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
             .sheet(item: $selectedRAEvent) { event in
                 RAEventSheet(event: event)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $selectedPlace) { place in
+                PlaceDetailSheet(place: place)
+                    .environment(appState)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }

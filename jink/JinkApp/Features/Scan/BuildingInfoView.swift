@@ -39,7 +39,7 @@ struct BuildingInfoView: View {
     @State private var showAddToList = false
     @State private var showSimilar = false
     @State private var showFilter: BuildingFilter? = nil
-    @State private var shareImage: UIImage? = nil
+    @State private var shareItems: [Any] = []
     @State private var showShare = false
     @State private var showAskMore = false
     @State private var showPriorConversation = false
@@ -184,8 +184,8 @@ struct BuildingInfoView: View {
             }
         }
         .sheet(isPresented: $showShare) {
-            if let img = shareImage {
-                ShareSheet(items: [img, "Discover more on jink.app"])
+            if !shareItems.isEmpty {
+                ShareSheet(items: shareItems)
             }
         }
         .sheet(item: $showFilter) { filter in
@@ -195,7 +195,9 @@ struct BuildingInfoView: View {
             // Independent of the load/narrative chain below so it isn't
             // delayed by a slow (uncached) Grok call eating into its own
             // auto-dismiss window.
-            if fromScan, scanId != nil {
+            // Only offer the save when there is actually a photo to save —
+            // picker-confirmed scans carry none.
+            if fromScan, scanId != nil, scanPhoto != nil {
                 withAnimation { showPhotoBanner = true }
                 // Auto-dismiss after 20s — defaults to Keep Private
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
@@ -223,6 +225,9 @@ struct BuildingInfoView: View {
                 userId: userId,
                 preloadedBuilding: preloadedBuilding
             )
+            // Prewarm the similar-structures cache so the sheet opens with
+            // rows already in hand (the RPC costs ~0.5s server-side).
+            if let loaded = vm.building { SimilarBuildingsViewModel.prewarm(for: loaded) }
             async let priorTask: () = {
                 if let uid = userId { await vm.fetchPriorConversation(userId: uid) }
             }()
@@ -787,7 +792,7 @@ struct BuildingInfoView: View {
             }
             if let profile = building.aestheticProfile {
                 ArchetypeLedger(profile: profile) { archetype in
-                    showFilter = BuildingFilter(field: "Style", value: archetype)
+                    showFilter = BuildingFilter(field: "Archetype", value: archetype)
                 }
             } else {
                 Text("No reading on this one.")
@@ -847,19 +852,18 @@ struct BuildingInfoView: View {
             loreEyebrow(canToggle: !vm.isGeneratingNarrative && displayText != nil)
 
             if vm.isGeneratingNarrative {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(0..<3, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(Color.primary.opacity(0.1))
-                            .frame(height: 14)
-                            .frame(maxWidth: .infinity)
-                    }
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(Color.primary.opacity(0.1))
-                        .frame(height: 14)
-                        .frame(maxWidth: UIScreen.main.bounds.width * 0.6, alignment: .leading)
-                }
-                .redacted(reason: .placeholder)
+                // No skeleton bars — a single live status line is the whole
+                // loading state, then prose streams in beneath the eyebrow.
+                let status = vm.narrativeSearchStatus ?? ""
+                Text(status.isEmpty
+                     ? "KIT IS SEARCHING THE WEB…"
+                     : "SEARCHING — \(status.uppercased())")
+                    .font(.appMonospacedCaption(size: 10, weight: .bold))
+                    .tracking(1)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .transition(.opacity)
+                    .animation(.easeInOut(duration: 0.2), value: vm.narrativeSearchStatus)
             } else if let text = displayText {
                 let parts = NarrativeParser.split(text)
                 if loreExpanded {
@@ -969,13 +973,22 @@ struct BuildingInfoView: View {
             heroImage = UIImage(data: data)
         }
 
-        let narrativeForShare = vm.grokNarrative.map { NarrativeParser.split($0).prose }
-        let card = BuildingShareCard(building: building, heroImage: heroImage, narrative: narrativeForShare)
-        let renderer = ImageRenderer(content: card)
-        renderer.scale = UIScreen.main.scale
-        guard let img = renderer.uiImage else { return }
+        // Native link-preview share: the building's real photo + name as a
+        // tappable jink.quest link card, rather than an alien rendered image.
+        let shareURL = URL(string: "https://jink.quest")!
+        let linkItem = BuildingLinkShareItem(url: shareURL,
+                                             title: building.displayName,
+                                             image: heroImage)
 
-        shareImage = img
+        var items: [Any] = [linkItem]
+        // One-line bio caption (first sentence of Kit's narrative) so recipients
+        // get a hook alongside the link card.
+        if let prose = vm.grokNarrative.map({ NarrativeParser.split($0).prose }),
+           let bio = firstSentence(of: prose) {
+            items.insert(bio, at: 0)
+        }
+
+        shareItems = items
         showShare = true
 
         if let userId = appState.currentUser?.id.uuidString {
@@ -991,6 +1004,16 @@ struct BuildingInfoView: View {
             _ = await AestheticService.shared.processProfile(userId: userId)
             await appState.refreshAestheticProfile()
         }
+    }
+
+    /// First sentence of a narrative, for a compact share caption.
+    private func firstSentence(of text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let end = trimmed.firstIndex(where: { $0 == "." || $0 == "!" || $0 == "?" }) {
+            return String(trimmed[...end]).trimmingCharacters(in: .whitespaces)
+        }
+        return trimmed.count <= 160 ? trimmed : String(trimmed.prefix(160)) + "…"
     }
 }
 

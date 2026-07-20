@@ -13,6 +13,22 @@ enum AppColors {
     static let text = Color.primary
     static let textSecondary = Color.secondary
 
+    // MARK: - Field Dossier surfaces (JNK-DS-001 · A1)
+    // Warm "paper" ramp + ink text ramp. Surfaces are printed, not glassy:
+    // cards sit flat on paper, separated by a 1px hairline and a very soft shadow.
+    enum paper {
+        static let background = Color(hex: "#FAF7F1") // app background
+        static let card       = Color(hex: "#FFFFFF") // base card
+        static let inset      = Color(hex: "#F0EBE2") // inset wells
+    }
+    enum ink {
+        static let primary   = Color(hex: "#171512")
+        static let secondary = Color(hex: "#5F5A51")
+        static let tertiary  = Color(hex: "#8C8578")
+        static let hairline  = Color(hex: "#B8B2A8")
+    }
+    static let accentWash = accent.opacity(0.09)
+
     // MARK: - Passport
     enum passport {
         static let streak = Color(hex: "#F50057")
@@ -74,9 +90,41 @@ extension Color {
     }
 }
 
+// MARK: - Dossier Section Label
+
+/// Mono-caps section label with a trailing hairline rule — the dossier "file divider".
+struct DossierSectionLabel: View {
+    let text: String
+    var tint: Color = AppColors.ink.tertiary
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(text)
+                .font(.appMonospacedCaption(size: 10, weight: .bold))
+                .foregroundStyle(tint)
+                .tracking(1.5)
+                .fixedSize()
+            Rectangle()
+                .fill(AppColors.ink.hairline.opacity(0.45))
+                .frame(height: 1)
+        }
+    }
+}
+
 // MARK: - View Extensions
 
 extension View {
+    /// Field Dossier card: flat paper surface + 1px hairline + soft print shadow.
+    func dossierCard(radius: CGFloat = 14, surface: Color = AppColors.paper.card) -> some View {
+        self
+            .background(surface, in: RoundedRectangle(cornerRadius: radius))
+            .overlay(
+                RoundedRectangle(cornerRadius: radius)
+                    .stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1)
+            )
+            .shadow(color: AppColors.ink.primary.opacity(0.06), radius: 3, x: 0, y: 1)
+    }
+
     func tacticalBorder(width: CGFloat, edges: [Edge], color: Color) -> some View {
         overlay(EdgeBorder(width: width, edges: edges).foregroundColor(color))
     }

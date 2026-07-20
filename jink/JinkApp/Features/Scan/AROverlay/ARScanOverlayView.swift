@@ -11,6 +11,10 @@ struct ARScanOverlayView: View {
     /// Hide the close button when hosted as a tab (nothing to dismiss to);
     /// shown when presented modally (the walk/verify covers).
     var showDismissButton: Bool = true
+    /// Walk-verify hook: when set, CONFIRM hands the identification to the
+    /// caller as a ScanMatch instead of pushing the dossier. The scan row is
+    /// still written first so the XP pipeline's dedup sees it.
+    var onVerified: ((ScanMatch) -> Void)? = nil
 
     @Environment(LocationService.self) private var locationService
     @Environment(\.dismiss) private var dismiss
@@ -161,7 +165,11 @@ struct ARScanOverlayView: View {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
         capturedPhoto = nil
-        if let buffer = controller.captureFrame() {
+        // Only a direct label tap has a meaningful frame — the camera was
+        // framing the building. A map-picker pick happens while the phone is
+        // tilted down at the sheet; attaching that frame produced
+        // floor-photo contribution offers.
+        if method == "ar_label", let buffer = controller.captureFrame() {
             let tappedBin = candidate.bin
             Task {
                 let image = await controller.renderPhoto(from: buffer)
@@ -212,7 +220,22 @@ struct ARScanOverlayView: View {
                 numCandidates: candidateCount
             )
         }
-        selected = candidate
+        if let onVerified {
+            let match = ScanMatch(
+                bin: candidate.bin,
+                name: candidate.hasRealName ? candidate.displayName : nil,
+                address: candidate.address,
+                latitude: candidate.footprint.centroid.latitude,
+                longitude: candidate.footprint.centroid.longitude
+            )
+            Task {
+                // Let the scans row land before the caller's XP pipeline reads it.
+                await ScanRecordService.shared.lastConfirmedWrite?.value
+                onVerified(match)
+            }
+        } else {
+            selected = candidate
+        }
     }
 
     private var topBar: some View {

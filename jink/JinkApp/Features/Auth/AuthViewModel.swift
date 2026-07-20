@@ -17,6 +17,30 @@ final class AuthViewModel {
     private var client: SupabaseClient { SupabaseService.shared.client }
     private(set) var currentAppleNonce: String?
 
+    // MARK: - Client-side validation
+
+    /// A minimally-valid email: non-empty, exactly one `@`, a dot in the domain,
+    /// no whitespace. Not RFC-perfect — just enough to stop obvious typos and
+    /// empty submissions from burning a network round-trip.
+    var isEmailValid: Bool {
+        let e = email.trimmingCharacters(in: .whitespaces)
+        guard !e.contains(" "), e.count >= 5, let at = e.firstIndex(of: "@") else { return false }
+        let local = e[e.startIndex..<at]
+        let domain = e[e.index(after: at)...]
+        return !local.isEmpty && domain.contains(".") && !domain.hasPrefix(".") && !domain.hasSuffix(".") && !e.dropFirst().contains("@")
+    }
+
+    /// Supabase's default minimum password length is 6.
+    var isPasswordValid: Bool { password.count >= 6 }
+
+    /// Reset transient UI state. Called when the user switches between Sign In /
+    /// Sign Up so a stale error or success banner never bleeds across modes.
+    func resetTransientState() {
+        errorMessage = nil
+        showSignUpSuccess = false
+        showMagicLinkSent = false
+    }
+
     func signIn() async {
         isLoading = true
         errorMessage = nil
@@ -77,16 +101,14 @@ final class AuthViewModel {
                 throw NSError(domain: "AuthViewModel", code: 0, userInfo: [NSLocalizedDescriptionKey: "Failed to get ID token from Google"])
             }
 
-            let rawNonce = String.randomNonce()
-            // In a production app, you might want to hash the nonce, but Supabase signInWithIdToken
-            // often takes the raw nonce to match what's in the ID token.
-            // Check your Supabase configuration if this needs to be the SHA256 of the nonce.
-
+            // No nonce: GIDSignIn.signIn(withPresenting:) does not embed a nonce
+            // claim in the ID token, so we must NOT hand Supabase a nonce to
+            // compare against — doing so fails validation. (Apple is different:
+            // there we request a hashed nonce up front and pass the raw one here.)
             try await client.auth.signInWithIdToken(
                 credentials: .init(
                     provider: .google,
-                    idToken: idToken,
-                    nonce: rawNonce
+                    idToken: idToken
                 )
             )
         } catch {

@@ -1,6 +1,25 @@
 import SwiftUI
 import Supabase
 import Auth
+import CoreLocation
+
+/// A saved list item resolved to its concrete detail sheet. Lists are mixed
+/// containers, so a saved entry can reopen as any of these.
+enum SavedDetail: Identifiable {
+    case lore(LoreEvent)
+    case plaque(PlaqueMark)
+    case wiki(LoreItem)
+    case place(Place)
+
+    var id: String {
+        switch self {
+        case .lore(let e):   return "lore:\(e.id)"
+        case .plaque(let p): return "plaque:\(p.id)"
+        case .wiki(let i):   return "wiki:\(i.id)"
+        case .place(let p):  return "place:\(p.id)"
+        }
+    }
+}
 
 struct ListDetailView: View {
     let listId: String
@@ -9,9 +28,10 @@ struct ListDetailView: View {
     private var list: DisplayList? { vm.lists.first { $0.id == listId } }
     @State private var showAddBuilding = false
     @State private var isEditing = false
-    @State private var selectedLoreEvent: LoreEvent? = nil
+    @State private var presentedDetail: SavedDetail? = nil
     @State private var loadingLoreId: String? = nil
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppState.self) private var appState
 
     // Edit fields
     @State private var editName = ""
@@ -95,7 +115,8 @@ struct ListDetailView: View {
                 }
             }
             .listStyle(.plain)
-            .background(Color(uiColor: .systemBackground))
+            .scrollContentBackground(.hidden)
+            .background(Color.white.ignoresSafeArea())
             .environment(\.editMode, .constant(.inactive)) // Keep interactive links
         }
         .terminalHeaderScreenChrome()
@@ -104,8 +125,17 @@ struct ListDetailView: View {
                 vm.addBuilding(building, to: list.id)
             }
         }
-        .sheet(item: $selectedLoreEvent) { event in
-            LoreEventSheet(event: event)
+        .sheet(item: $presentedDetail) { detail in
+            switch detail {
+            case .lore(let event):
+                LoreEventSheet(event: event).environment(appState)
+            case .plaque(let plaque):
+                PlaqueSheet(plaque: plaque).environment(appState)
+            case .wiki(let item):
+                LoreDetailSheet(item: item).environment(appState)
+            case .place(let place):
+                PlaceDetailSheet(place: place).environment(appState)
+            }
         }
         .onAppear {
             editName = list.name
@@ -124,7 +154,7 @@ struct ListDetailView: View {
                 Button(action: toggleEditing) {
                     Text(isEditing ? "DONE" : "EDIT")
                         .font(.appCaptionBold)
-                        .foregroundStyle(isEditing ? AppColors.accent : .secondary)
+                        .foregroundStyle(isEditing ? AppColors.accent : AppColors.ink.tertiary)
                         .tracking(1)
                 }
             }
@@ -140,21 +170,24 @@ struct ListDetailView: View {
             } else {
                 Text(list?.name ?? "")
                     .font(.appMonospacedCaption(size: 24, weight: .bold))
+                    .foregroundStyle(AppColors.ink.primary)
 
                 if !(list?.tagline.isEmpty ?? true) {
                     Text("\"\(list?.tagline ?? "")\"")
                         .font(.appMonospacedCaption(size: 15))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColors.ink.secondary)
                         .italic()
                 }
             }
 
-            Divider()
+            Rectangle()
+                .fill(AppColors.ink.hairline.opacity(0.45))
+                .frame(height: 1)
 
-            Text("\(list?.entryCount ?? 0) Entries")
-                .font(.appMonospacedCaption(size: 12, weight: .bold))
-                .foregroundStyle(.secondary)
-                .tracking(1)
+            Text("\(list?.entryCount ?? 0) ENTRIES")
+                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                .foregroundStyle(AppColors.ink.tertiary)
+                .tracking(1.5)
         }
         .padding(.vertical, 16)
     }
@@ -163,15 +196,16 @@ struct ListDetailView: View {
         VStack(spacing: 12) {
             Image(systemName: "building.2")
                 .font(.appNumericMD)
-                .foregroundStyle(.secondary)
-            
+                .foregroundStyle(AppColors.ink.tertiary)
+
             Text("NO BUILDINGS YET")
-                .font(.appCalloutBold)
-                .tracking(1)
-            
+                .font(.appMonospacedCaption(size: 12, weight: .bold))
+                .tracking(1.5)
+                .foregroundStyle(AppColors.ink.secondary)
+
             Text("Tap + to add buildings to this list")
                 .font(.appSubheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColors.ink.tertiary)
 
             Button(action: { showAddBuilding = true }) {
                     HStack(spacing: 8) {
@@ -195,22 +229,88 @@ struct ListDetailView: View {
 
     // MARK: - Actions
 
+    /// Route a saved list item back to its detail sheet by kind. Lore events
+    /// refetch from `lore_events` for the full record; plaques and wiki/Atlas
+    /// entries (which live in other sources) reconstruct from the stored fields
+    /// — hence StoredLore carries sourceURL/imageURL.
     private func openLore(_ lore: DisplayLore) {
         guard loadingLoreId == nil else { return }
-        loadingLoreId = lore.loreEventId
-        Task {
-            let events: [LoreEvent]? = try? await SupabaseService.shared.client
-                .from("lore_events")
-                .select("id,title,summary,category,lat,lng,address,year,source_url,image_url,status,media,contributed_by")
-                .eq("id", value: lore.loreEventId)
-                .limit(1)
-                .execute()
-                .value
-            await MainActor.run {
-                loadingLoreId = nil
-                if let event = events?.first { selectedLoreEvent = event }
+
+        switch lore.kind {
+        case .plaque:
+            presentedDetail = .plaque(Self.reconstructPlaque(lore))
+        case .wiki:
+            if let item = Self.reconstructWiki(lore) { presentedDetail = .wiki(item) }
+        case .place:
+            presentedDetail = .place(Self.reconstructPlace(lore))
+        default:
+            loadingLoreId = lore.loreEventId
+            Task {
+                let events: [LoreEvent]? = try? await SupabaseService.shared.client
+                    .from("lore_events")
+                    .select("id,title,summary,category,lat,lng,address,year,source_url,image_url,status,media,contributed_by")
+                    .eq("id", value: lore.loreEventId)
+                    .limit(1)
+                    .execute()
+                    .value
+                await MainActor.run {
+                    loadingLoreId = nil
+                    if let event = events?.first { presentedDetail = .lore(event) }
+                }
             }
         }
+    }
+
+    private static func reconstructPlaque(_ lore: DisplayLore) -> PlaqueMark {
+        PlaqueMark(
+            id: lore.loreEventId,
+            title: lore.title,
+            inscription: lore.summary.isEmpty ? nil : lore.summary,
+            lat: lore.latitude ?? 0,
+            lng: lore.longitude ?? 0,
+            address: lore.address,
+            subject: nil,
+            year: nil,
+            series: nil,
+            sourceUrl: lore.sourceURL,
+            imageUrl: lore.imageURL
+        )
+    }
+
+    /// Rebuild a Place from a saved list entry. `category` holds the kind
+    /// ("park"/"cemetery"); the Wikipedia slug is recovered from the source URL.
+    private static func reconstructPlace(_ lore: DisplayLore) -> Place {
+        let kind = Place.Kind(rawValue: lore.category.lowercased()) ?? .park
+        var slug: String? = nil
+        if let urlStr = lore.sourceURL, let comps = URLComponents(string: urlStr),
+           let last = comps.path.split(separator: "/").last {
+            slug = last.removingPercentEncoding?.replacingOccurrences(of: "_", with: " ")
+        }
+        return Place(
+            id: lore.loreEventId,
+            name: lore.title,
+            kind: kind,
+            borough: lore.address,
+            acres: nil,
+            latitude: lore.latitude ?? 0,
+            longitude: lore.longitude ?? 0,
+            wikipedia: slug,
+            distanceMeters: nil
+        )
+    }
+
+    private static func reconstructWiki(_ lore: DisplayLore) -> LoreItem? {
+        guard let urlStr = lore.sourceURL, let pageURL = URL(string: urlStr) else { return nil }
+        return LoreItem(
+            id: lore.loreEventId,
+            source: LoreItem.Source(rawValue: lore.category) ?? .wikipedia,
+            title: lore.title,
+            summary: lore.summary,
+            thumbnailURL: lore.imageURL.flatMap { URL(string: $0) },
+            imageURLs: [],
+            coordinate: CLLocationCoordinate2D(latitude: lore.latitude ?? 0, longitude: lore.longitude ?? 0),
+            pageURL: pageURL
+        )
     }
 
     private func toggleEditing() {
@@ -248,21 +348,39 @@ struct ListBuildingCard: View {
     // cached image the detail sheet does.
     @State private var enriched: Building? = nil
 
+    // Façade thumbnail resolved ONLY from the hydrated Building. Resolving off
+    // the thin DisplayBuilding (no coords/architect/name) pins `.unavailable` in
+    // the session image cache and can't be upgraded, so the row stayed blank
+    // until the detail sheet resolved it. Waiting for `enriched` makes the row's
+    // first resolve carry the same params the detail sheet uses.
+    @ViewBuilder private var enrichedThumb: some View {
+        if let enriched {
+            LookAroundThumb(
+                bin: enriched.bin.replacingOccurrences(of: ".0", with: ""),
+                name: enriched.displayName,
+                address: enriched.address,
+                borough: enriched.borough,
+                lat: enriched.latitude,
+                lng: enriched.longitude,
+                architect: enriched.architect
+            )
+        } else {
+            Color(.systemGray6).overlay { ProgressView().scaleEffect(0.7) }
+        }
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             // Building thumbnail — user photo first when available, else
             // BuildingImageProvider (architect → Wikipedia → Look Around → R2).
-            let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
             let userUrl = userPhotoUrl.flatMap { URL(string: $0) }
-            let thumbLat = enriched?.latitude ?? building.latitude
-            let thumbLng = enriched?.longitude ?? building.longitude
             Group {
                 if let userUrl {
                     CachedFirstAvailableImage(urls: [userUrl], contentMode: .fill) {
-                        LookAroundThumb(bin: cleanBin, name: building.name, address: building.address, borough: enriched?.borough, lat: thumbLat, lng: thumbLng, architect: enriched?.architect)
+                        enrichedThumb
                     }
                 } else {
-                    LookAroundThumb(bin: cleanBin, name: building.name, address: building.address, borough: enriched?.borough, lat: thumbLat, lng: thumbLng, architect: enriched?.architect)
+                    enrichedThumb
                 }
             }
             .frame(width: 56, height: 56)
@@ -303,22 +421,21 @@ struct ListBuildingCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(building.name)
                     .font(.appSubheadlineBold)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(AppColors.ink.primary)
                     .lineLimit(1)
                 Text(building.address)
                     .font(.appCaption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColors.ink.secondary)
                     .lineLimit(1)
             }
 
             Spacer()
 
             Image(systemName: "line.3.horizontal")
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(AppColors.ink.tertiary)
         }
         .padding(12)
-        .background(Color(uiColor: .secondarySystemBackground))
-        .cornerRadius(12)
+        .dossierCard()
     }
 }
 
@@ -365,13 +482,13 @@ struct ListLoreCard: View {
 
             Text(lore.title)
                 .font(.appSubheadlineSemi)
-                .foregroundStyle(.primary)
+                .foregroundStyle(AppColors.ink.primary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
 
             Text(lore.summary)
                 .font(.appCaption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppColors.ink.secondary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
 
@@ -379,22 +496,17 @@ struct ListLoreCard: View {
                 HStack(spacing: 4) {
                     Image(systemName: "mappin")
                         .font(.system(size: 9))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(AppColors.ink.tertiary)
                     Text(address)
                         .font(.appMonospacedCaption(size: 10))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(AppColors.ink.tertiary)
                         .lineLimit(1)
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(accentColor.opacity(0.2), lineWidth: 0.5)
-        )
+        .dossierCard()
     }
 }
 
@@ -420,7 +532,7 @@ struct AddBuildingSheet: View {
                 // Search field
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColors.ink.tertiary)
                     TextField("Search by name or address…", text: $query)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
@@ -440,26 +552,32 @@ struct AddBuildingSheet: View {
                     if !query.isEmpty {
                         Button { query = ""; searchResults = [] } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppColors.ink.tertiary)
                         }
                     }
                 }
                 .padding(10)
-                .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 10))
+                .background(AppColors.paper.inset, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1)
+                )
                 .padding(.horizontal)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
 
-                Divider()
+                Rectangle()
+                    .fill(AppColors.ink.hairline.opacity(0.45))
+                    .frame(height: 1)
 
                 if query.count >= 2 && searchResults.isEmpty {
                     Spacer()
                     VStack(spacing: 8) {
                         Image(systemName: "building.2")
                             .font(.appLargeTitle)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppColors.ink.tertiary)
                         Text("No results for \"\(query)\"")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppColors.ink.secondary)
                     }
                     Spacer()
                 } else if !searchResults.isEmpty {
@@ -470,9 +588,7 @@ struct AddBuildingSheet: View {
                         VStack(alignment: .leading, spacing: 16) {
                             if !suggestions.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    Text("SUGGESTED FOR THIS LIST")
-                                        .font(.appMonospacedCaption(size: 11, weight: .bold))
-                                        .foregroundStyle(.secondary)
+                                    DossierSectionLabel(text: "SUGGESTED FOR THIS LIST")
                                         .padding(.horizontal)
                                         .padding(.top, 16)
 
@@ -485,12 +601,12 @@ struct AddBuildingSheet: View {
                                                 VStack(alignment: .leading, spacing: 3) {
                                                     Text(building.name)
                                                         .font(.appSubheadlineBold)
-                                                        .foregroundStyle(.primary)
+                                                        .foregroundStyle(AppColors.ink.primary)
                                                         .lineLimit(1)
                                                     if !building.address.isEmpty {
                                                         Text(building.address)
                                                             .font(.appCaption)
-                                                            .foregroundStyle(.secondary)
+                                                            .foregroundStyle(AppColors.ink.secondary)
                                                             .lineLimit(1)
                                                     }
                                                 }
@@ -499,7 +615,7 @@ struct AddBuildingSheet: View {
                                                     .foregroundStyle(AppColors.accent)
                                             }
                                             .padding(12)
-                                            .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
+                                            .dossierCard()
                                         }
                                         .buttonStyle(.plain)
                                         .padding(.horizontal)
@@ -510,7 +626,7 @@ struct AddBuildingSheet: View {
                                 HStack {
                                     Spacer()
                                     Text("Type to search buildings")
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(AppColors.ink.tertiary)
                                     Spacer()
                                 }
                             }
@@ -518,6 +634,7 @@ struct AddBuildingSheet: View {
                     }
                 }
             }
+            .background(Color.white.ignoresSafeArea())
             .navigationTitle("Add Building")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -554,12 +671,12 @@ struct AddBuildingSheet: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(building.name)
                                     .font(.appSubheadlineBold)
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(AppColors.ink.primary)
                                     .lineLimit(1)
                                 if !building.address.isEmpty {
                                     Text(building.address)
                                         .font(.appCaption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(AppColors.ink.secondary)
                                         .lineLimit(1)
                                 }
                             }
@@ -568,7 +685,7 @@ struct AddBuildingSheet: View {
                                 .foregroundStyle(AppColors.accent)
                         }
                         .padding(12)
-                        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
+                        .dossierCard()
                     }
                     .buttonStyle(.plain)
                 }

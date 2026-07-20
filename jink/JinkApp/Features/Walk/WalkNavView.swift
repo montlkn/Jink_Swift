@@ -137,10 +137,12 @@ struct WalkNavView: View {
                 .environment(locationService)
         }
         .fullScreenCover(isPresented: $showAdHocScan) {
-            ScanView(showDismissButton: true)
+            ARScanOverlayView(showDismissButton: true)
+                .environment(appState)
+                .environment(locationService)
         }
         .fullScreenCover(isPresented: $showVerifyScan) {
-            ScanView(showDismissButton: true, onVerified: { match in
+            ARScanOverlayView(showDismissButton: true, onVerified: { match in
                 let userId = appState.currentUser?.id.uuidString ?? ""
                 Task { await vm.handleWalkVerification(match: match, userId: userId) }
             })

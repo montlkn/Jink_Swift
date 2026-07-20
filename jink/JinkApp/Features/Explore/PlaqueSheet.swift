@@ -2,8 +2,16 @@ import SwiftUI
 
 struct PlaqueSheet: View {
     let plaque: PlaqueMark
+    @Environment(AppState.self) private var appState
 
     private let bronzeAccent = Color(hex: "#7B5C2E")
+
+    private var storedLore: StoredLore {
+        StoredLore(loreEventId: plaque.id, title: plaque.title,
+                   summary: plaque.inscription ?? "", category: "plaque",
+                   address: plaque.address, latitude: plaque.lat, longitude: plaque.lng,
+                   sourceURL: plaque.sourceUrl, imageURL: plaque.imageUrl)
+    }
 
     var body: some View {
         ScrollView {
@@ -98,41 +106,16 @@ struct PlaqueSheet: View {
                         year: plaque.year.map { String($0) }
                     ))
 
-                    // ── Directions + Source ────────────────────────────────
-                    HStack(spacing: 10) {
-                        Button {
-                            let coords = "\(plaque.lat),\(plaque.lng)"
-                            if let url = URL(string: "maps://?daddr=\(coords)&dirflg=w") {
-                                UIApplication.shared.open(url)
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "arrow.triangle.turn.up.right.circle")
-                                    .font(.appFootnote)
-                                Text("Directions")
-                                    .font(.appSubheadlineSemi)
-                            }
-                            .foregroundStyle(bronzeAccent)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(bronzeAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
-                        }
-
-                        if let pageURL = plaque.pageURL {
-                            Link(destination: pageURL) {
-                                HStack(spacing: 6) {
-                                    Text("Source")
-                                        .font(.appSubheadlineSemi)
-                                    Image(systemName: "arrow.up.right.square")
-                                        .font(.appFootnote)
-                                }
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 14)
-                                .background(bronzeAccent, in: RoundedRectangle(cornerRadius: 13))
-                            }
-                        }
-                    }
+                    // ── Action strip ───────────────────────────────────────
+                    DossierActionStrip(
+                        lore: storedLore,
+                        kind: .plaque,
+                        accent: bronzeAccent,
+                        sourceURL: plaque.pageURL,
+                        shareSubtitle: "Historic Plaque",
+                        shareImageURL: plaque.imageUrl.flatMap { URL(string: $0) }
+                    )
+                    .environment(appState)
 
                     Spacer(minLength: 32)
                 }

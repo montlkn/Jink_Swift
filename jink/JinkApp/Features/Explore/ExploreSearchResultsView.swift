@@ -7,28 +7,12 @@ struct GrokLivePanel: View {
     let text: String
     let isStreaming: Bool
 
+    /// Shared renderer — native bold/italic, citations stripped, no stray
+    /// asterisks. `stripStreaming` additionally withholds a half-arrived
+    /// citation token while this panel is live-streaming.
     private var richText: Text {
-        var result = Text("")
-        var remaining = text
-        while let boldStart = remaining.range(of: "**") {
-            let plain = String(remaining[..<boldStart.lowerBound])
-            if !plain.isEmpty {
-                result = result + Text(plain).font(.appCaption)
-            }
-            remaining = String(remaining[boldStart.upperBound...])
-            if let boldEnd = remaining.range(of: "**") {
-                let boldContent = String(remaining[..<boldEnd.lowerBound])
-                result = result + Text(boldContent).font(.appCaption).bold()
-                remaining = String(remaining[boldEnd.upperBound...])
-            } else {
-                result = result + Text(remaining).font(.appCaption)
-                remaining = ""
-            }
-        }
-        if !remaining.isEmpty {
-            result = result + Text(remaining).font(.appCaption)
-        }
-        return result
+        Text(narrativeAttributed(InlineCitations.stripStreaming(text)))
+            .font(.appCaption)
     }
 
     var body: some View {

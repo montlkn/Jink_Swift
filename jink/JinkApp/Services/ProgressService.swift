@@ -441,30 +441,6 @@ final class ProgressService {
         }
     }
 
-    func logScanTelemetry(userId: String, method: String, result: ScanAPIResponse, gpsAccuracy: Double) async {
-        let top = result.topMatch
-        var row: [String: AnyJSON] = [
-            "user_id": .string(userId),
-            "method": .string(method),
-            "matched": .bool(result.verified),
-            "gps_accuracy": .double(gpsAccuracy)
-        ]
-        if let confidence = top?.confidence { row["confidence"] = .double(confidence) }
-        if let style = top?.style { row["top_archetype"] = .string(style) }
-        if let totalMs = result.performance?.totalMs { row["total_ms"] = .integer(totalMs) }
-        if let clipMs = result.performance?.clipMs { row["clip_ms"] = .integer(clipMs) }
-        if let candidates = result.performance?.numCandidates { row["num_candidates"] = .integer(candidates) }
-        do {
-            try await SupabaseService.shared.client
-                .from("scan_telemetry")
-                .insert(row)
-                .execute()
-            print("[Telemetry] Logged scan: method=\(method) matched=\(result.verified) confidence=\(top?.confidence.map { String(format: "%.2f", $0) } ?? "nil")")
-        } catch {
-            print("[Telemetry] Failed to log scan: \(error)")
-        }
-    }
-
     /// XP granted when a user's lore contribution is published to the map.
     static let contributionXP = 50
 

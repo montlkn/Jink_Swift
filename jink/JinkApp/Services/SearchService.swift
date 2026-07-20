@@ -168,10 +168,10 @@ final class SearchService {
 
     /// Backend base URL. Driven by `SCAN_API_URL` in Secrets.xcconfig so the
     /// Render↔Railway cutover is a one-line config change (no rebuild of
-    /// hardcoded strings). Falls back to Render if the key is absent.
+    /// hardcoded strings). Falls back to Railway if the key is absent.
     private static var baseURLString: String {
         (Bundle.main.object(forInfoDictionaryKey: "SCAN_API_URL") as? String)
-            ?? "https://nyc-scanning.onrender.com"
+            ?? "https://nycscanning-production.up.railway.app"
     }
 
     private var apiURL: URL {

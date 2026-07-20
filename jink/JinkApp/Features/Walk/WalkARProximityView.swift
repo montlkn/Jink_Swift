@@ -9,7 +9,8 @@ import CoreLocation
 
 /// Fullscreen AR overlay triggered when the user is within ~50m of the current walk stop.
 /// The user must aim at the building for 3 continuous seconds to verify it.
-/// During the 3-second dwell a silent camera scan fires against ScanAPIService.
+/// Verification is fully on-device: GPS proximity + sustained bearing alignment
+/// IS the proof of presence — no backend scan on the path.
 struct WalkARProximityView: View {
     @Bindable var vm: WalkViewModel
     @Environment(AppState.self) private var appState
@@ -24,7 +25,6 @@ struct WalkARProximityView: View {
     @State private var arSession = ARSession()
     @State private var currentDeviceBearing: Double = 0
     @State private var currentDevicePitch: Double = 0
-    @State private var scanImage: UIImage? = nil
     @State private var hapticFired = false
 
     private let dwellDuration: Double = 3.0
@@ -157,7 +157,7 @@ struct WalkARProximityView: View {
         arSession.run(config, options: [.resetTracking])
     }
 
-    private func handleFrame(frame: ARFrame, image: UIImage) {
+    private func handleFrame(frame: ARFrame) {
         // Extract device bearing from AR camera transform
         let transform = frame.camera.transform
         // Camera -Z is the look direction; project onto horizontal plane for bearing
@@ -180,10 +180,6 @@ struct WalkARProximityView: View {
             let newAligned = abs(diff) <= alignmentTolerance && pitch > -30
             if newAligned != isAligned {
                 isAligned = newAligned
-            }
-            // Capture snapshot for scan
-            if newAligned && scanImage == nil {
-                scanImage = image
             }
         }
     }
@@ -224,19 +220,26 @@ struct WalkARProximityView: View {
         withAnimation(.easeOut(duration: 0.2)) { dwellProgress = 0 }
     }
 
-    // MARK: - Scan
+    // MARK: - Verify
 
+    /// Dwell complete = the user stood at the stop and aimed at it for 3s.
+    /// Hand the stop itself to the walk pipeline as the verified match — the
+    /// dwell already proved proximity + bearing, which is all the old silent
+    /// backend scan ever added on top of GPS.
     private func fireScan() async {
-        guard let userId = appState.currentUser?.id.uuidString,
-              let image = scanImage else {
-            // Fallback: complete without scan verification
-            await MainActor.run {
-                vm.showARProximity = false
-                dismiss()
-            }
-            return
+        if let userId = appState.currentUser?.id.uuidString,
+           let stop = vm.currentStop,
+           stop.bin != nil || stop.bbl != nil {
+            let match = ScanMatch(
+                bin: stop.bin ?? "",
+                bbl: stop.bbl,
+                name: stop.name.isEmpty ? nil : stop.name,
+                address: stop.address,
+                latitude: stop.latitude,
+                longitude: stop.longitude
+            )
+            await vm.handleWalkVerification(match: match, userId: userId)
         }
-        await vm.verifyWithImage(image, userId: userId)
         await MainActor.run {
             vm.showARProximity = false
             dismiss()
@@ -340,7 +343,7 @@ private struct Crosshair: View {
 
 struct ARViewContainer: UIViewRepresentable {
     let session: ARSession
-    let onFrame: (ARFrame, UIImage) -> Void
+    let onFrame: (ARFrame) -> Void
 
     func makeUIView(context: Context) -> ARSCNView {
         let view = ARSCNView()
@@ -356,7 +359,7 @@ struct ARViewContainer: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     class Coordinator: NSObject, ARSCNViewDelegate {
-        var onFrame: ((ARFrame, UIImage) -> Void)?
+        var onFrame: ((ARFrame) -> Void)?
         private var lastFrameTime: TimeInterval = 0
         private let frameInterval: TimeInterval = 0.1 // 10fps for frame processing
 
@@ -365,8 +368,7 @@ struct ARViewContainer: UIViewRepresentable {
                   let sceneView = renderer as? ARSCNView,
                   let frame = sceneView.session.currentFrame else { return }
             lastFrameTime = time
-            let image = sceneView.snapshot()
-            onFrame?(frame, image)
+            onFrame?(frame)
         }
     }
 }

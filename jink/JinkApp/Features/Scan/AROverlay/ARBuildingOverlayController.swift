@@ -17,6 +17,15 @@ struct OverlayCandidate: Identifiable {
 
     var id: String { footprint.bin }
     var bin: String { footprint.bin }
+
+    /// One-line card metadata: the street address when the card's title is a
+    /// real name (when the title IS the address there's nothing to add).
+    /// Simplified to the part before the first comma — borough/zip is noise
+    /// when you're standing in front of the building.
+    var subtitleLine: String? {
+        guard hasRealName, let address, !address.isEmpty else { return nil }
+        return address.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
 }
 
 extension OverlayCandidate: Hashable {
@@ -134,8 +143,7 @@ final class ARBuildingOverlayController: NSObject {
     private var trackingNormalSince: TimeInterval? = nil
     /// Delegate frames arrive at 60Hz on ARKit's queue; hop to the main
     /// actor at most 10Hz — heading/trust don't need more, and per-frame
-    /// MainActor tasks starve the UI. (Atomic-enough single Double, same
-    /// pattern as ARScanController's frame throttle.)
+    /// MainActor tasks starve the UI. (Atomic-enough single Double.)
     nonisolated(unsafe) private var lastMainHopTime: TimeInterval = 0
 
     // MARK: North self-healing (compass↔ARKit fusion)
@@ -485,6 +493,8 @@ final class ARBuildingOverlayController: NSObject {
             let north: Double
             let distance: Double
             let bearing: Double
+            /// How far off the camera's sightline this candidate sits (deg).
+            let bearingOff: Double
         }
         var inRange: [Placed] = []
 
@@ -530,7 +540,7 @@ final class ARBuildingOverlayController: NSObject {
                 if (180 - faceAway) > maxFacadeAwayDegrees { continue }
             }
 
-            inRange.append(Placed(candidate: c, east: e, north: n, distance: dist, bearing: bearing))
+            inRange.append(Placed(candidate: c, east: e, north: n, distance: dist, bearing: bearing, bearingOff: diff))
         }
 
         // Occlusion: a candidate is hidden when ANOTHER, nearer footprint
@@ -561,13 +571,23 @@ final class ARBuildingOverlayController: NSObject {
         // — show just it (plus anything nearer still). Stops a far building
         // across the street from getting a co-equal label when you're standing
         // right in front of something. Only trusted with real footprints.
+        let gpsAcc = gps.horizontalAccuracy
+        func confidence(_ p: Placed, dominant: Bool = false) -> Double {
+            registrationConfidence(
+                bearingOffDeg: p.bearingOff,
+                distanceM: p.distance,
+                gpsAccuracy: gpsAcc,
+                dominant: dominant
+            )
+        }
+
         let nearestFirst = prioritized.sorted { $0.distance < $1.distance }
         if hasFootprints, let lead = nearestFirst.first,
            bearingDelta(lead.bearing, camHeading) <= 12 {
             let next = nearestFirst.first { $0.candidate.bin != lead.candidate.bin }
             let dominates = next.map { lead.distance / $0.distance < 0.6 } ?? true
             if dominates {
-                applyVisibleSet([(lead.candidate, lead.distance)])
+                applyVisibleSet([(lead.candidate, lead.distance, confidence(lead, dominant: true))])
                 return
             }
         }
@@ -581,10 +601,30 @@ final class ARBuildingOverlayController: NSObject {
             if separated { chosen.append(p) }
         }
 
-        applyVisibleSet(chosen.map { ($0.candidate, $0.distance) })
+        applyVisibleSet(chosen.map { ($0.candidate, $0.distance, confidence($0)) })
     }
 
-    private func applyVisibleSet(_ visible: [(OverlayCandidate, Double)]) {
+    /// Honest-ish registration confidence for one shown label, derived from
+    /// the same signals the trust gate uses: footprint geometry available,
+    /// how centred the candidate is in the sightline, its distance, GPS
+    /// accuracy, and the current trust band. Deliberately capped below 100% —
+    /// this is dead reckoning, not recognition.
+    private func registrationConfidence(
+        bearingOffDeg: Double,
+        distanceM: Double,
+        gpsAccuracy: Double,
+        dominant: Bool
+    ) -> Double {
+        var conf = hasFootprints ? 0.92 : 0.55
+        conf -= (bearingOffDeg / halfFOVDegrees) * 0.15
+        conf -= min(distanceM / maxLabelDistanceM, 1) * 0.12
+        if gpsAccuracy > 20 { conf -= 0.08 }
+        if case .degraded = trust { conf -= 0.15 }
+        if dominant { conf += 0.04 }
+        return min(max(conf, 0.25), 0.97)
+    }
+
+    private func applyVisibleSet(_ visible: [(OverlayCandidate, Double, Double)]) {
         guard let view = scnView else { return }
         if labelRoot == nil {
             let root = SCNNode()
@@ -598,14 +638,16 @@ final class ARBuildingOverlayController: NSObject {
             node.removeFromParentNode()
             shownNodes[bin] = nil
         }
-        for (candidate, distance) in visible {
+        for (candidate, distance, confidence) in visible {
             if shownNodes[candidate.bin] == nil,
                let world = cachedWorldPositions[candidate.bin] {
                 let node = ARBuildingLabelNode.make(
                     bin: candidate.bin,
                     title: candidate.displayName,
+                    subtitle: candidate.subtitleLine,
                     aesthetic: candidate.aesthetic,
-                    distanceM: distance
+                    distanceM: distance,
+                    confidence: confidence
                 )
                 node.position = world
                 root.addChildNode(node)
@@ -749,8 +791,11 @@ final class ARBuildingOverlayController: NSObject {
             let node = ARBuildingLabelNode.make(
                 bin: c.bin,
                 title: c.displayName,
+                subtitle: c.subtitleLine,
                 aesthetic: c.aesthetic,
-                distanceM: dist
+                distanceM: dist,
+                // VPS owns registration in geo mode — flat high confidence.
+                confidence: 0.9
             )
             // Geo anchors resolve to ground level; lift the label up the face.
             node.position = SCNVector3(

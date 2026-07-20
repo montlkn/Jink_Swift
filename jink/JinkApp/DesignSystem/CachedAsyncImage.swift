@@ -56,12 +56,16 @@ struct CachedAsyncImage: View {
     var contentMode: ContentMode = .fill
 
     @State private var image: UIImage?
+    /// URL the current `image` was loaded for — a stale image from a previous
+    /// URL must not suppress the reload when the view is reused with a new URL.
+    @State private var loadedKey: String?
 
     init(url: URL?, contentMode: ContentMode = .fill) {
         self.url = url
         self.contentMode = contentMode
         let hit = url.flatMap { RemoteImageCache.cachedUIImage(for: $0) }
         _image = State(initialValue: hit)
+        _loadedKey = State(initialValue: hit != nil ? url?.absoluteString : nil)
     }
 
     var body: some View {
@@ -76,16 +80,20 @@ struct CachedAsyncImage: View {
             }
         }
         .task(id: url?.absoluteString ?? "_nil_") {
-            guard let url else { image = nil; return }
-            // Don't clear an image already pre-populated from the sync init cache check
-            if image != nil { return }
+            guard let url else { image = nil; loadedKey = nil; return }
+            let key = url.absoluteString
+            // Skip only if the image we hold is actually for THIS url.
+            if image != nil, loadedKey == key { return }
             if let cached = RemoteImageCache.cachedUIImage(for: url) {
                 image = cached
+                loadedKey = key
                 return
             }
+            image = nil
             image = await withImageTimeout(seconds: 3) {
                 await RemoteImageCache.loadImage(from: url)
             }
+            loadedKey = key
         }
     }
 }
@@ -114,6 +122,8 @@ struct CachedFirstAvailableImage<Placeholder: View>: View {
 
     @State private var image: UIImage?
     @State private var isLoading: Bool
+    /// URL-list key the current `image` was loaded for — see CachedAsyncImage.
+    @State private var loadedKey: String?
 
     init(urls: [URL], contentMode: ContentMode = .fill, @ViewBuilder placeholder: @escaping () -> Placeholder) {
         self.urls = urls
@@ -122,6 +132,7 @@ struct CachedFirstAvailableImage<Placeholder: View>: View {
         let hit = urls.lazy.compactMap { RemoteImageCache.cachedUIImage(for: $0) }.first
         _image = State(initialValue: hit)
         _isLoading = State(initialValue: hit == nil)
+        _loadedKey = State(initialValue: hit != nil ? urls.map(\.absoluteString).joined(separator: "|") : nil)
     }
 
     var body: some View {
@@ -138,13 +149,16 @@ struct CachedFirstAvailableImage<Placeholder: View>: View {
             }
         }
         .task(id: urls.map(\.absoluteString).joined(separator: "|")) {
-            // Don't clear an image already pre-populated from the sync init cache check
-            if image != nil { isLoading = false; return }
+            let key = urls.map(\.absoluteString).joined(separator: "|")
+            // Skip only if the image we hold is actually for THIS url list.
+            if image != nil, loadedKey == key { return }
+            image = nil
             isLoading = true
             for url in urls {
                 if let cached = RemoteImageCache.cachedUIImage(for: url) {
                     image = cached
                     isLoading = false
+                    loadedKey = key
                     return
                 }
             }
@@ -155,6 +169,7 @@ struct CachedFirstAvailableImage<Placeholder: View>: View {
                 return nil
             }
             isLoading = false
+            loadedKey = key
         }
     }
 }

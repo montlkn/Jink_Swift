@@ -294,7 +294,7 @@ struct FeaturedLandmarkView: View {
             loadingNarrative = false
         }
         .sheet(isPresented: $showScanVerify) {
-            ScanView(showDismissButton: true)
+            ARScanOverlayView(showDismissButton: true)
                 .environment(appState)
                 .environment(locationService)
                 .onDisappear {

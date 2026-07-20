@@ -51,9 +51,13 @@ struct StoredLore: Identifiable, Codable {
     let address: String?
     let latitude: Double?
     let longitude: Double?
+    /// External "read the original" link + hero image — carried so a saved
+    /// plaque/wiki item can be reopened fully (not just refetched lore events).
+    let sourceURL: String?
+    let imageURL: String?
     let addedAt: Date
 
-    init(id: String = UUID().uuidString, loreEventId: String, title: String, summary: String, category: String, address: String? = nil, latitude: Double? = nil, longitude: Double? = nil, addedAt: Date = Date()) {
+    init(id: String = UUID().uuidString, loreEventId: String, title: String, summary: String, category: String, address: String? = nil, latitude: Double? = nil, longitude: Double? = nil, sourceURL: String? = nil, imageURL: String? = nil, addedAt: Date = Date()) {
         self.id = id
         self.loreEventId = loreEventId
         self.title = title
@@ -62,7 +66,19 @@ struct StoredLore: Identifiable, Codable {
         self.address = address
         self.latitude = latitude
         self.longitude = longitude
+        self.sourceURL = sourceURL
+        self.imageURL = imageURL
         self.addedAt = addedAt
+    }
+
+    /// Which detail sheet this reopens to, derived from `category`.
+    var kind: SavedRef.Kind {
+        switch category.lowercased() {
+        case "plaque":                       return .plaque
+        case "wikipedia", "atlasobscura", "wiki": return .wiki
+        case "park", "cemetery", "place":    return .place
+        default:                             return .lore
+        }
     }
 }
 
@@ -231,9 +247,11 @@ final class ListStorageService {
         deleteLoreInCloud(loreId: loreId)
     }
 
-    /// True when the given lore event is present in the pinned default list.
-    func isLoreSavedToDefault(loreEventId: String) -> Bool {
-        (loreByListId[Self.defaultLoreListId] ?? []).contains { $0.loreEventId == loreEventId }
+    /// True when the given lore event is present in ANY list (default or custom).
+    func isLoreSavedAnywhere(loreEventId: String) -> Bool {
+        loreByListId.values.contains { items in
+            items.contains { $0.loreEventId == loreEventId }
+        }
     }
 
     // MARK: - Default "Saved Lore" list
@@ -259,11 +277,6 @@ final class ListStorageService {
         addLore(lore, to: list.id)
     }
 
-    func removeLoreFromDefault(loreEventId: String) {
-        guard let item = (loreByListId[Self.defaultLoreListId] ?? []).first(where: { $0.loreEventId == loreEventId }) else { return }
-        removeLore(loreId: item.id, from: Self.defaultLoreListId)
-    }
-
     /// One-time fold of legacy `user_saved_lore` bookmarks into the default list.
     /// Idempotent (addLore dedups on loreEventId) but gated behind a flag to skip
     /// the network round-trip on subsequent launches.
@@ -280,6 +293,8 @@ final class ListStorageService {
             let address: String?
             let lat: Double?
             let lng: Double?
+            let source_url: String?
+            let image_url: String?
         }
         do {
             let saved: [SavedRow] = try await client
@@ -292,14 +307,15 @@ final class ListStorageService {
             if !ids.isEmpty {
                 let events: [EventRow] = try await client
                     .from("lore_events")
-                    .select("id,title,summary,category,address,lat,lng")
+                    .select("id,title,summary,category,address,lat,lng,source_url,image_url")
                     .in("id", values: ids)
                     .execute()
                     .value
                 for e in events {
                     saveLoreToDefault(StoredLore(loreEventId: e.id, title: e.title, summary: e.summary,
                                                  category: e.category, address: e.address,
-                                                 latitude: e.lat, longitude: e.lng))
+                                                 latitude: e.lat, longitude: e.lng,
+                                                 sourceURL: e.source_url, imageURL: e.image_url))
                 }
             }
             UserDefaults.standard.set(true, forKey: flag)
@@ -393,6 +409,8 @@ final class ListStorageService {
         let address: String?
         let lat: Double?
         let lng: Double?
+        let source_url: String?
+        let image_url: String?
         let position: Int
     }
     private struct CloudLore: Decodable {
@@ -405,6 +423,8 @@ final class ListStorageService {
         let address: String?
         let lat: Double?
         let lng: Double?
+        let source_url: String?
+        let image_url: String?
     }
 
     /// Attach the signed-in user and reconcile local ⇄ cloud. Cloud wins on
@@ -433,7 +453,7 @@ final class ListStorageService {
                 .value
             var cloudLore: [CloudLore] = (try? await client
                 .from("user_list_lore")
-                .select("id, list_id, lore_event_id, title, summary, category, address, lat, lng")
+                .select("id, list_id, lore_event_id, title, summary, category, address, lat, lng, source_url, image_url")
                 .eq("user_id", value: userId)
                 .order("position", ascending: true)
                 .execute()
@@ -452,7 +472,8 @@ final class ListStorageService {
             cloudLore = cloudLore.map { l in
                 CloudLore(id: l.id, list_id: localListId(for: l.list_id), lore_event_id: l.lore_event_id,
                           title: l.title, summary: l.summary, category: l.category,
-                          address: l.address, lat: l.lat, lng: l.lng)
+                          address: l.address, lat: l.lat, lng: l.lng,
+                          source_url: l.source_url, image_url: l.image_url)
             }
 
             // Index cloud buildings by list.
@@ -512,7 +533,8 @@ final class ListStorageService {
             for l in cloudLore {
                 mergedLore[l.list_id, default: []].append(
                     StoredLore(id: l.id, loreEventId: l.lore_event_id, title: l.title, summary: l.summary,
-                               category: l.category, address: l.address, latitude: l.lat, longitude: l.lng)
+                               category: l.category, address: l.address, latitude: l.lat, longitude: l.lng,
+                               sourceURL: l.source_url, imageURL: l.image_url)
                 )
             }
             for local in lists {
@@ -585,7 +607,8 @@ final class ListStorageService {
         let row = CloudLoreInsert(id: lore.id, list_id: cloudListId, user_id: userId,
                                   lore_event_id: lore.loreEventId, title: lore.title, summary: lore.summary,
                                   category: lore.category, address: lore.address,
-                                  lat: lore.latitude, lng: lore.longitude, position: position)
+                                  lat: lore.latitude, lng: lore.longitude,
+                                  source_url: lore.sourceURL, image_url: lore.imageURL, position: position)
         Task {
             do {
                 _ = try await client.from("user_list_lore").upsert(row).execute()

@@ -20,9 +20,9 @@ struct RootView: View {
     var body: some View {
         ZStack {
             TabView(selection: $selectedTab) {
-                // The scan tab is now the AR label overlay (passive labeling +
-                // tap-to-confirm). The shutter ScanView is kept only for the
-                // walk/verify flows that need its onVerified callback.
+                // The scan tab is the AR label overlay (passive labeling +
+                // tap-to-confirm). Walk verify rides the same surface via its
+                // onVerified hook; the old shutter pipeline is gone.
                 ARScanOverlayView(showDismissButton: false)
                     .tabItem { Label("Scan", systemImage: "camera.viewfinder") }
                     .tag(Tab.scan)

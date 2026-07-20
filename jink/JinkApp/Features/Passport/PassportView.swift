@@ -836,12 +836,22 @@ private struct WalkStatCell: View {
 struct ContributionCard: View {
     let post: CommunityPost
 
-    var displayName: String {
+    // Title is always the place/address when we have it; the caption becomes a
+    // separate descriptor line rather than being swallowed by the title.
+    private var title: String {
         if let place = post.placeName, !place.isEmpty { return place }
-        return post.caption.isEmpty ? "Untitled contribution" : post.caption
+        if !post.caption.isEmpty { return post.caption }
+        return "Untitled contribution"
     }
 
-    var dateStr: String {
+    // Only show a caption subtitle when it adds information beyond the title.
+    private var subtitle: String? {
+        let trimmed = post.caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != title else { return nil }
+        return trimmed
+    }
+
+    private var dateStr: String {
         guard let date = post.createdAt else { return "" }
         return date.formatted(date: .abbreviated, time: .omitted)
     }
@@ -850,38 +860,48 @@ struct ContributionCard: View {
         HStack(spacing: 12) {
             let encodedUrl = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
             CachedAsyncImage(url: encodedUrl, contentMode: .fill)
-                .frame(width: 64, height: 64)
+                .frame(width: 60, height: 60)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(displayName)
+                Text(title)
                     .font(.appSubheadlineBold)
-                    .lineLimit(2)
-                if !dateStr.isEmpty {
-                    Text(dateStr)
-                        .font(.appCaption2)
-                        .foregroundStyle(.tertiary)
-                }
-            }
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
 
-            Spacer()
-
-            if post.likeCount > 0 {
-                HStack(spacing: 3) {
-                    Image(systemName: "heart.fill")
-                        .font(.appCaption2)
-                        .foregroundStyle(.red)
-                    Text("\(post.likeCount)")
-                        .font(.appCaption2)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.appCaption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+
+                HStack(spacing: 8) {
+                    if !dateStr.isEmpty {
+                        Text(dateStr)
+                            .font(.appCaption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    if post.likeCount > 0 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "heart.fill")
+                                .font(.appCaption2)
+                                .foregroundStyle(.red.opacity(0.7))
+                            Text("\(post.likeCount)")
+                                .font(.appCaption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
                 }
             }
+
+            Spacer(minLength: 4)
 
             Image(systemName: "chevron.right")
                 .font(.appCaption)
                 .foregroundStyle(.tertiary)
         }
-        .padding(12)
+        .padding(10)
         .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
     }
 }

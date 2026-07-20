@@ -33,6 +33,18 @@ struct DisplayLore: Identifiable {
     let address: String?
     let latitude: Double?
     let longitude: Double?
+    let sourceURL: String?
+    let imageURL: String?
+
+    /// Which detail sheet this reopens to, derived from `category`.
+    var kind: SavedRef.Kind {
+        switch category.lowercased() {
+        case "plaque":                            return .plaque
+        case "wikipedia", "atlasobscura", "wiki": return .wiki
+        case "park", "cemetery", "place":         return .place
+        default:                                  return .lore
+        }
+    }
 }
 
 @Observable
@@ -55,7 +67,7 @@ final class ListsViewModel {
                 DisplayBuilding(id: $0.id, bin: $0.bin, name: $0.name, address: $0.address, latitude: $0.latitude, longitude: $0.longitude)
             }
             let lore = storage.getLore(for: stored.id).map {
-                DisplayLore(id: $0.id, loreEventId: $0.loreEventId, title: $0.title, summary: $0.summary, category: $0.category, address: $0.address, latitude: $0.latitude, longitude: $0.longitude)
+                DisplayLore(id: $0.id, loreEventId: $0.loreEventId, title: $0.title, summary: $0.summary, category: $0.category, address: $0.address, latitude: $0.latitude, longitude: $0.longitude, sourceURL: $0.sourceURL, imageURL: $0.imageURL)
             }
             return DisplayList(id: stored.id, name: stored.name, tagline: stored.tagline, mood: stored.mood, buildings: buildings, lore: lore)
         }

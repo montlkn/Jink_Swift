@@ -94,11 +94,9 @@ final class WalkViewModel {
     var seededMood: JinkMood? = nil
     
     // Verification State
-    var isVerifying = false
     var showInsights = false
     var showARProximity = false
     var verifiedBuildingDetail: ScanMatch? = nil
-    var verificationLoadingMessage = ""
     var verificationSucceeded = false
 
     // Navigation state
@@ -244,82 +242,9 @@ final class WalkViewModel {
 
     // MARK: - Visit / Skip
 
-    func verifyWithImage(_ image: UIImage, userId: String) async {
-        guard let location = locationService.location else {
-            errorMessage = "Waiting for GPS¦"
-            return
-        }
-
-        isVerifying = true
-        errorMessage = nil
-        verificationLoadingMessage = "Analyzing architecture..."
-
-        let bearing = locationService.compassBearing
-        let pitch = locationService.devicePitch
-        let lat = location.coordinate.latitude
-        let lng = location.coordinate.longitude
-        let gpsAccuracy = location.horizontalAccuracy
-
-        do {
-            let result = try await ScanAPIService.shared.scan(
-                image: image,
-                lat: lat,
-                lng: lng,
-                bearing: bearing,
-                pitch: pitch,
-                gpsAccuracy: gpsAccuracy,
-                userId: userId
-            )
-
-            if let match = result.topMatch, let stop = currentStop, matchesStop(match: match, stop: stop) {
-                // Success: Verified the correct building
-                if let wId = walkId {
-                    // Only insert walk_seen_points if not already recorded for this stop
-                    let buildingId = stop.bbl ?? stop.bin ?? stop.id
-                    let existingCount = (try? await SupabaseService.shared.client
-                        .from("walk_seen_points")
-                        .select("id", head: true, count: .exact)
-                        .eq("walk_id", value: wId)
-                        .eq("building_id", value: buildingId)
-                        .execute()
-                        .count) ?? 0
-                    if existingCount == 0 {
-                        let seenPayload: [String: AnyJSON] = [
-                            "walk_id": .string(wId),
-                            "building_id": .string(buildingId),
-                            "lat": .double(lat),
-                            "lng": .double(lng),
-                            "scanned": .bool(true),
-                            "timestamp": .string(ISO8601DateFormatter().string(from: Date()))
-                        ]
-                        _ = try? await SupabaseService.shared.client
-                            .from("walk_seen_points")
-                            .insert(seenPayload)
-                            .execute()
-                    }
-                }
-                // Award XP and record in scans table (handles deduplication)
-                await ProgressService.shared.processScan(userId: userId, match: match)
-                self.verificationSucceeded = true
-                self.verifiedBuildingDetail = match
-                self.showInsights = true
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            } else if result.verified {
-                errorMessage = "Found \(result.topMatch?.name ?? "a different building"). Keep looking for \(currentStop?.name ?? "the destination")!"
-            } else {
-                errorMessage = "Building not recognized. Try getting closer or a clearer angle."
-            }
-        } catch is CancellationError {
-            // Task was cancelled (e.g. view dismissed mid-scan) — not a user-visible error
-        } catch {
-            errorMessage = error.userMessage
-        }
-
-        isVerifying = false
-    }
-
-    /// Called when ScanView (used as walk verify screen) returns a match.
-    /// Checks if the match corresponds to the current stop and triggers the insights flow.
+    /// Called when the AR verify surface confirms a building (label tap or
+    /// proximity dwell). Checks the match against the current stop and
+    /// triggers the insights flow.
     func handleWalkVerification(match: ScanMatch, userId: String) async {
         guard let stop = currentStop else { return }
         if matchesStop(match: match, stop: stop) {

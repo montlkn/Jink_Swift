@@ -414,6 +414,76 @@ enum LoreContributionService {
         }
     }
 
+    // MARK: - Owning a live event (edit / delete from the map sheet)
+    //
+    // The map's LoreEventSheet only has the `lore_events` id (not the
+    // `lore_submissions` id fetchMine returns). These two helpers let the
+    // author edit or remove their own live pin in place. RLS gates both to
+    // `contributed_by = auth.uid()`, so a non-owner call matches zero rows.
+
+    /// Edit the summary of a live event the caller contributed. Updates the
+    /// public `lore_events` row (what the map renders) and keeps the linked
+    /// `lore_submissions` narrative in sync so the Passport view agrees.
+    /// Returns success — an RLS-blocked update matches zero rows and reports false.
+    @discardableResult
+    static func updateOwnedEvent(eventId: String, narrative: String) async -> Bool {
+        do {
+            // Select back: an RLS-blocked update returns 204 / zero rows, which
+            // is otherwise indistinguishable from a real edit.
+            struct Row: Decodable { let id: String }
+            let updated: [Row] = try await SupabaseService.shared.client
+                .from("lore_events")
+                .update(["summary": narrative])
+                .eq("id", value: eventId)
+                .select("id")
+                .execute()
+                .value
+            guard !updated.isEmpty else {
+                print("[LoreContributionService] updateOwnedEvent matched 0 rows for \(eventId) — write was blocked")
+                return false
+            }
+            // Best-effort mirror onto the submission row (no-op if none links).
+            try? await SupabaseService.shared.client
+                .from("lore_submissions")
+                .update(["formatted_narrative": narrative])
+                .eq("published_event_id", value: eventId)
+                .execute()
+            return true
+        } catch {
+            print("[LoreContributionService] updateOwnedEvent failed: \(error)")
+            return false
+        }
+    }
+
+    /// Delete a live event the caller contributed. Removes the public
+    /// `lore_events` row (pulls the pin) and the linked `lore_submissions` row.
+    @discardableResult
+    static func deleteOwnedEvent(eventId: String) async -> Bool {
+        do {
+            struct Row: Decodable { let id: String }
+            let deleted: [Row] = try await SupabaseService.shared.client
+                .from("lore_events")
+                .delete()
+                .eq("id", value: eventId)
+                .select("id")
+                .execute()
+                .value
+            guard !deleted.isEmpty else {
+                print("[LoreContributionService] deleteOwnedEvent matched 0 rows for \(eventId) — delete was blocked")
+                return false
+            }
+            try? await SupabaseService.shared.client
+                .from("lore_submissions")
+                .delete()
+                .eq("published_event_id", value: eventId)
+                .execute()
+            return true
+        } catch {
+            print("[LoreContributionService] deleteOwnedEvent failed: \(error)")
+            return false
+        }
+    }
+
     // MARK: - Flagging
 
     /// Number of distinct user flags that auto-unpublishes a contributed event.

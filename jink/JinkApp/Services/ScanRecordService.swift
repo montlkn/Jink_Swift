@@ -22,10 +22,10 @@ final class ScanRecordService {
 
     /// `/api/scan-photo` on the backend base from `SCAN_API_URL`
     /// (Secrets.xcconfig), so the Render↔Railway cutover is a config change.
-    /// Falls back to Render if the key is absent.
+    /// Falls back to Railway if the key is absent.
     private let photoEndpoint: URL = {
         let base = (Bundle.main.object(forInfoDictionaryKey: "SCAN_API_URL") as? String)
-            ?? "https://nyc-scanning.onrender.com"
+            ?? "https://nycscanning-production.up.railway.app"
         return URL(string: base)!.appendingPathComponent("api/scan-photo")
     }()
 

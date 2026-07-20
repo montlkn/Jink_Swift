@@ -1,0 +1,63 @@
+{
+  "_meta": {
+    "version": "v1",
+    "generated": "2026-07-19",
+    "purpose": "First cut of a new 'places' map entity type (areas, not building footprints). ~43 hand-quality, Wikipedia-anchored locations to prove the layer before widening.",
+    "sources": {
+      "parks": "NYC OpenData 'Parks Properties' (resource enfh-gkve). geometry_ref.gispropnum joins to the authoritative MultiPolygon + acreage. borough/acres are from that dataset.",
+      "cemeteries": "OpenStreetMap landuse=cemetery. centroid + wikipedia/wikidata come straight from OSM tags (accurate). No official NYC cemetery-boundary dataset exists, so OSM is the cleanest polygon source."
+    },
+    "notes": [
+      "Park wikipedia slugs are derived from names (all 15 are unambiguous, famous parks) — verify the disambiguated ones (Prospect/Forest/Highland, Randalls Island) before wiring lore.",
+      "Cemetery centroids are OSM way/relation centers — good enough for a pin; pull the real polygon from OSM by wikidata id if you want the boundary.",
+      "borough codes in raw parks data: X=Bronx Q=Queens M=Manhattan R=Staten Island B=Brooklyn (already expanded below).",
+      "Widening later = drop the parks filter from 'Flagship Park' to acres>=20 (~150 places) — no new schema."
+    ]
+  },
+  "places": [
+    { "id": "park-central", "name": "Central Park", "kind": "park", "borough": "Manhattan", "acres": 840.01, "centroid": { "lat": 40.7829, "lon": -73.9654 }, "wikipedia": "Central Park", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "M010" } },
+    { "id": "park-prospect", "name": "Prospect Park", "kind": "park", "borough": "Brooklyn", "acres": 526.25, "centroid": { "lat": 40.6602, "lon": -73.9690 }, "wikipedia": "Prospect Park (Brooklyn)", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "B073" } },
+    { "id": "park-pelham-bay", "name": "Pelham Bay Park", "kind": "park", "borough": "Bronx", "acres": 2771.75, "centroid": { "lat": 40.8690, "lon": -73.8050 }, "wikipedia": "Pelham Bay Park", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "X039" } },
+    { "id": "park-van-cortlandt", "name": "Van Cortlandt Park", "kind": "park", "borough": "Bronx", "acres": 1146.43, "centroid": { "lat": 40.8970, "lon": -73.8860 }, "wikipedia": "Van Cortlandt Park", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "X092" } },
+    { "id": "park-flushing-meadows", "name": "Flushing Meadows Corona Park", "kind": "park", "borough": "Queens", "acres": 870.76, "centroid": { "lat": 40.7400, "lon": -73.8400 }, "wikipedia": "Flushing Meadows–Corona Park", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "Q099" } },
+    { "id": "park-latourette", "name": "LaTourette Park & Golf Course", "kind": "park", "borough": "Staten Island", "acres": 760.79, "centroid": { "lat": 40.5880, "lon": -74.1380 }, "wikipedia": "LaTourette Park", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "R013" } },
+    { "id": "park-bronx", "name": "Bronx Park", "kind": "park", "borough": "Bronx", "acres": 718.37, "centroid": { "lat": 40.8560, "lon": -73.8760 }, "wikipedia": "Bronx Park", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "X002" } },
+    { "id": "park-alley-pond", "name": "Alley Pond Park", "kind": "park", "borough": "Queens", "acres": 635.51, "centroid": { "lat": 40.7450, "lon": -73.7450 }, "wikipedia": "Alley Pond Park", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "Q001" } },
+    { "id": "park-forest", "name": "Forest Park", "kind": "park", "borough": "Queens", "acres": 506.86, "centroid": { "lat": 40.6990, "lon": -73.8560 }, "wikipedia": "Forest Park (Queens)", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "Q015" } },
+    { "id": "park-ferry-point", "name": "Ferry Point Park", "kind": "park", "borough": "Bronx", "acres": 413.8, "centroid": { "lat": 40.8180, "lon": -73.8280 }, "wikipedia": "Ferry Point Park", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "X126" } },
+    { "id": "park-cunningham", "name": "Cunningham Park", "kind": "park", "borough": "Queens", "acres": 358.0, "centroid": { "lat": 40.7350, "lon": -73.7650 }, "wikipedia": "Cunningham Park", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "Q021" } },
+    { "id": "park-soundview", "name": "Soundview Park", "kind": "park", "borough": "Bronx", "acres": 269.42, "centroid": { "lat": 40.8100, "lon": -73.8690 }, "wikipedia": "Soundview Park", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "X118" } },
+    { "id": "park-randalls-island", "name": "Randall's Island Park", "kind": "park", "borough": "Manhattan", "acres": 254.3, "centroid": { "lat": 40.7930, "lon": -73.9210 }, "wikipedia": "Randalls Island", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "M104" } },
+    { "id": "park-crotona", "name": "Crotona Park", "kind": "park", "borough": "Bronx", "acres": 127.5, "centroid": { "lat": 40.8380, "lon": -73.8950 }, "wikipedia": "Crotona Park", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "X010" } },
+    { "id": "park-highland", "name": "Highland Park", "kind": "park", "borough": "Brooklyn", "acres": 45.06, "centroid": { "lat": 40.6900, "lon": -73.8880 }, "wikipedia": "Highland Park (Brooklyn)", "geometry_ref": { "source": "nyc_parks_properties", "gispropnum": "B047" } },
+
+    { "id": "cem-green-wood", "name": "Green-Wood Cemetery", "kind": "cemetery", "borough": "Brooklyn", "centroid": { "lat": 40.6519, "lon": -73.9924 }, "wikipedia": "Green-Wood Cemetery", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-woodlawn", "name": "Woodlawn Cemetery", "kind": "cemetery", "borough": "Bronx", "centroid": { "lat": 40.8883, "lon": -73.8720 }, "wikipedia": "Woodlawn Cemetery (Bronx, New York)", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-calvary", "name": "Calvary Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.7330, "lon": -73.9308 }, "wikipedia": "Calvary Cemetery (Queens)", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-evergreens", "name": "Cemetery of the Evergreens", "kind": "cemetery", "borough": "Brooklyn", "centroid": { "lat": 40.6865, "lon": -73.8990 }, "wikipedia": "Cemetery of the Evergreens", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-cypress-hills", "name": "Cypress Hills Cemetery", "kind": "cemetery", "borough": "Brooklyn", "centroid": { "lat": 40.6949, "lon": -73.8762 }, "wikipedia": "Cypress Hills Cemetery", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-cypress-hills-national", "name": "Cypress Hills National Cemetery", "kind": "cemetery", "borough": "Brooklyn", "centroid": { "lat": 40.6876, "lon": -73.8821 }, "wikipedia": "Cypress Hills National Cemetery", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-flushing", "name": "Flushing Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.7517, "lon": -73.7994 }, "wikipedia": "Flushing Cemetery", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-mount-olivet", "name": "Mount Olivet Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.7202, "lon": -73.8966 }, "wikipedia": "Mount Olivet Cemetery (Queens)", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-mount-zion", "name": "Mount Zion Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.7321, "lon": -73.9064 }, "wikipedia": "Mount Zion Cemetery (New York City)", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-mount-hebron", "name": "Mount Hebron Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.7369, "lon": -73.8310 }, "wikipedia": "Mount Hebron Cemetery (New York City)", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-mount-carmel", "name": "Mount Carmel Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.6963, "lon": -73.8829 }, "wikipedia": "Mount Carmel Cemetery (Queens)", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-all-faiths", "name": "All Faiths Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.7125, "lon": -73.8875 }, "wikipedia": "All Faiths Cemetery", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-machpelah", "name": "Machpelah Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.6939, "lon": -73.8863 }, "wikipedia": "Machpelah Cemetery (Queens)", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-maple-grove", "name": "Maple Grove Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.7086, "lon": -73.8234 }, "wikipedia": "Maple Grove Cemetery (Queens)", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-salem-fields", "name": "Salem Fields Cemetery", "kind": "cemetery", "borough": "Brooklyn", "centroid": { "lat": 40.6884, "lon": -73.8794 }, "wikipedia": "Salem Fields Cemetery", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-union-field", "name": "Union Field Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.6932, "lon": -73.8910 }, "wikipedia": "Union Field Cemetery", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-st-john", "name": "St. John Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.7148, "lon": -73.8661 }, "wikipedia": "St. John Cemetery (Queens)", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-st-michaels", "name": "St. Michael's Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.7637, "lon": -73.8989 }, "wikipedia": "St. Michael's Cemetery (Queens)", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-montefiore", "name": "Montefiore Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.6859, "lon": -73.7420 }, "wikipedia": "Montefiore Cemetery", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-beth-olom", "name": "Beth Olom Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.6906, "lon": -73.8802 }, "wikipedia": "Beth Olam Cemetery", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-prospect", "name": "Prospect Cemetery", "kind": "cemetery", "borough": "Queens", "centroid": { "lat": 40.7015, "lon": -73.7997 }, "wikipedia": "Prospect Cemetery (Queens)", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-moravian", "name": "Moravian Cemetery", "kind": "cemetery", "borough": "Staten Island", "centroid": { "lat": 40.5831, "lon": -74.1175 }, "wikipedia": "Moravian Cemetery", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-st-raymonds", "name": "St. Raymond's Cemetery", "kind": "cemetery", "borough": "Bronx", "centroid": { "lat": 40.8272, "lon": -73.8318 }, "wikipedia": "Saint Raymond's Cemetery (Bronx)", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-trinity-uptown", "name": "Trinity Church Cemetery", "kind": "cemetery", "borough": "Manhattan", "centroid": { "lat": 40.8322, "lon": -73.9463 }, "wikipedia": "Trinity Church Cemetery", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-trinity-churchyard", "name": "Trinity Churchyard", "kind": "cemetery", "borough": "Manhattan", "centroid": { "lat": 40.7082, "lon": -74.0120 }, "wikipedia": "Trinity Church (Manhattan)", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-ny-marble", "name": "New York Marble Cemetery", "kind": "cemetery", "borough": "Manhattan", "centroid": { "lat": 40.7256, "lon": -73.9910 }, "wikipedia": "New York Marble Cemetery", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-washington", "name": "Washington Cemetery", "kind": "cemetery", "borough": "Brooklyn", "centroid": { "lat": 40.6202, "lon": -73.9765 }, "wikipedia": "Washington Cemetery (Brooklyn)", "geometry_ref": { "source": "osm" } },
+    { "id": "cem-frederick-douglass", "name": "Frederick Douglass Memorial Park", "kind": "cemetery", "borough": "Staten Island", "centroid": { "lat": 40.5634, "lon": -74.1351 }, "wikipedia": "Frederick Douglass Memorial Park", "geometry_ref": { "source": "osm" } }
+  ]
+}

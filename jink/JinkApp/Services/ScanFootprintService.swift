@@ -1,5 +1,6 @@
 import Foundation
 import CoreLocation
+import Supabase
 
 /// A building footprint from the static R2 tile set, ready for the AR
 /// overlay and the local map picker.
@@ -35,6 +36,8 @@ actor ScanFootprintService {
     private static let baseURL = "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/footprints/v1"
 
     private var memoryCache: [String: [FootprintBuilding]] = [:]
+    /// Cell keys whose coverage miss was already reported this session.
+    private var reportedMissKeys: Set<String> = []
 
     private let session: URLSession
 
@@ -64,7 +67,28 @@ actor ScanFootprintService {
             }
             var all: [FootprintBuilding] = []
             for await tile in group { all.append(contentsOf: tile) }
+            if all.isEmpty { reportCoverageMiss(at: coordinate) }
             return all
+        }
+    }
+
+    /// A user standing somewhere with an entirely empty 3×3 neighbourhood is
+    /// a real coverage hole (people don't scan from open water) — breadcrumb
+    /// it so tile-generation gaps surface before users report "approx" labels.
+    /// Fire-and-forget; write-only table, once per cell per session.
+    private func reportCoverageMiss(at coordinate: CLLocationCoordinate2D) {
+        let key = Self.cellKey(for: coordinate)
+        guard !reportedMissKeys.contains(key) else { return }
+        reportedMissKeys.insert(key)
+        Task.detached(priority: .utility) {
+            try? await SupabaseService.shared.buildingsClient
+                .from("footprint_tile_misses")
+                .insert([
+                    "cell_key": AnyJSON.string(key),
+                    "lat": AnyJSON.double(coordinate.latitude),
+                    "lng": AnyJSON.double(coordinate.longitude)
+                ])
+                .execute()
         }
     }
 

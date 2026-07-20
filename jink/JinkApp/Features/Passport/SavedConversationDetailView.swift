@@ -108,22 +108,11 @@ private struct StaticFormattedResponse: View {
         }
     }
 
+    /// Shared renderer — parses bold/italic natively, strips inline citation
+    /// tokens, scrubs stray asterisks (saved rows may predate the strip).
     private func styledText(_ raw: String) -> Text {
-        var result = Text("")
-        var remaining = raw[raw.startIndex...]
-        while !remaining.isEmpty {
-            if let start = remaining.range(of: "**"),
-               let end = remaining[start.upperBound...].range(of: "**") {
-                let before = String(remaining[remaining.startIndex..<start.lowerBound])
-                let bold = String(remaining[start.upperBound..<end.lowerBound])
-                if !before.isEmpty { result = result + Text(before).font(.appBody).foregroundStyle(.primary.opacity(0.85)) }
-                result = result + Text(bold).font(.appBodyBold).foregroundStyle(.primary)
-                remaining = remaining[end.upperBound...]
-            } else {
-                result = result + Text(String(remaining)).font(.appBody).foregroundStyle(.primary.opacity(0.85))
-                break
-            }
-        }
-        return result
+        Text(narrativeAttributed(raw))
+            .font(.appBody)
+            .foregroundStyle(.primary.opacity(0.85))
     }
 }

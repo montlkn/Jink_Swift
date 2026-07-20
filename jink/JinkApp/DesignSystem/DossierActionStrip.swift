@@ -1,0 +1,188 @@
+import SwiftUI
+import UIKit
+import Auth
+
+// Shared two-row action strip for lore-family detail sheets (lore events,
+// plaques, wiki / Atlas Obscura). Mirrors BuildingInfoView's inked utility
+// register so every detail sheet speaks the same vocabulary.
+//
+//   Row 1 :  DIRECTIONS │ SAVE │ SOURCE
+//   Row 2 :  CONTRIBUTE │ WANT │ SHARE
+//
+// SAVE  → opens the list picker (LoreAddToListSheet) exactly like a building's
+//         SAVE. Lists are containers for lore as well as buildings.
+// WANT  → unified WishlistService toggle — the exact same store + proximity
+//         push notifications buildings use, via SavedRef.
+// SHARE → renders a LoreShareCard and hands it to the same ShareSheet buildings
+//         use ("Discover more on jink.app").
+// CONTRIBUTE → placeholder for now (wired up later); optional handler.
+struct DossierActionStrip: View {
+    /// Drives SAVE (list picker) + DIRECTIONS coordinate.
+    let lore: StoredLore
+    /// Which kind of place this is — routes the WANT SavedRef.
+    let kind: SavedRef.Kind
+    let accent: Color
+    /// External "read the original" link. Hidden when nil.
+    var sourceURL: URL? = nil
+    /// Category / source / "HISTORIC PLAQUE" — the share card eyebrow.
+    let shareSubtitle: String
+    /// Hero image for the share card + wishlist affordance. Optional.
+    var shareImageURL: URL? = nil
+    /// Wired up later. When nil the button still renders (per spec) but no-ops.
+    var onContribute: (() -> Void)? = nil
+
+    @Environment(AppState.self) private var appState
+    @State private var showAddToList = false
+    @State private var shareImage: UIImage? = nil
+    @State private var showShare = false
+
+    private var savedRef: SavedRef {
+        SavedRef(
+            kind: kind,
+            refId: lore.loreEventId,
+            title: lore.title,
+            address: lore.address,
+            lat: lore.latitude,
+            lng: lore.longitude,
+            imageURL: shareImageURL?.absoluteString
+        )
+    }
+
+    private var isSaved: Bool {
+        ListStorageService.shared.isLoreSavedAnywhere(loreEventId: lore.loreEventId)
+    }
+
+    var body: some View {
+        let isWanted = WishlistService.shared.contains(savedRef)
+
+        VStack(spacing: 0) {
+            // ── Row 1 : DIRECTIONS · SAVE · SOURCE ───────────────────
+            HStack(spacing: 0) {
+                cell(glyph: AnyView(Image(systemName: "arrow.triangle.turn.up.right.circle")
+                        .font(.appSubheadline)),
+                     label: "DIRECTIONS", active: false) {
+                    openDirections()
+                }
+
+                divider
+
+                cell(glyph: AnyView(DossierGlyphs.Postmark(stamped: isSaved)
+                        .frame(width: 16, height: 16)),
+                     label: isSaved ? "SAVED" : "SAVE", active: isSaved) {
+                    showAddToList = true
+                }
+
+                if let sourceURL {
+                    divider
+                    Link(destination: sourceURL) {
+                        cellBody(glyph: AnyView(Image(systemName: "arrow.up.right.square")
+                                    .font(.appSubheadline)),
+                                 label: "SOURCE", active: false)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            hRule
+
+            // ── Row 2 : CONTRIBUTE · WANT · SHARE ────────────────────
+            HStack(spacing: 0) {
+                cell(glyph: AnyView(Image(systemName: "plus.bubble")
+                        .font(.appSubheadline)),
+                     label: "CONTRIBUTE", active: false) {
+                    onContribute?()
+                }
+
+                divider
+
+                cell(glyph: AnyView(DossierGlyphs.Diamond(filled: isWanted)
+                        .frame(width: 16, height: 16)),
+                     label: isWanted ? "WANTED" : "WANT", active: isWanted) {
+                    guard let userId = appState.currentUser?.id.uuidString else { return }
+                    Task { await WishlistService.shared.toggle(savedRef, userId: userId) }
+                }
+
+                divider
+
+                cell(glyph: AnyView(DossierGlyphs.Route()
+                        .stroke(Color.primary, lineWidth: 1.6)
+                        .frame(width: 16, height: 16)),
+                     label: "SHARE", active: false) {
+                    Task { await shareLore() }
+                }
+            }
+        }
+        .background(Color(uiColor: .systemBackground))
+        .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+        .sheet(isPresented: $showAddToList) {
+            LoreAddToListSheet(lore: lore)
+                .environment(appState)
+        }
+        .sheet(isPresented: $showShare) {
+            if let img = shareImage {
+                ShareSheet(items: [img, "Discover more on jink.app"])
+            }
+        }
+    }
+
+    // MARK: - Cell chrome
+
+    private var divider: some View {
+        Rectangle().fill(Color.primary.opacity(0.85)).frame(width: 1)
+    }
+    private var hRule: some View {
+        Rectangle().fill(Color.primary.opacity(0.85)).frame(height: 1)
+    }
+
+    private func cell(glyph: AnyView, label: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) { cellBody(glyph: glyph, label: label, active: active) }
+            .buttonStyle(.plain)
+    }
+
+    private func cellBody(glyph: AnyView, label: String, active: Bool) -> some View {
+        VStack(spacing: 6) {
+            glyph.foregroundStyle(active ? accent : .primary)
+            Text(label)
+                .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                .tracking(1)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(active ? accent : .primary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 13)
+        .background(active ? accent.opacity(0.07) : Color.clear)
+        .contentShape(Rectangle())
+    }
+
+    // MARK: - Actions
+
+    private func openDirections() {
+        guard let lat = lore.latitude, let lng = lore.longitude else { return }
+        if let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    @MainActor
+    private func shareLore() async {
+        var hero: UIImage? = nil
+        if let url = shareImageURL,
+           let (data, _) = try? await URLSession.shared.data(from: url) {
+            hero = UIImage(data: data)
+        }
+        let card = LoreShareCard(
+            title: lore.title,
+            subtitle: shareSubtitle,
+            address: lore.address,
+            summary: lore.summary,
+            heroImage: hero,
+            accent: accent
+        )
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = UIScreen.main.scale
+        guard let img = renderer.uiImage else { return }
+        shareImage = img
+        showShare = true
+    }
+}

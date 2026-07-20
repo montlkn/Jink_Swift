@@ -10,7 +10,7 @@ struct ListsView: View {
 
     var body: some View {
         ZStack {
-            Color(uiColor: .systemBackground).ignoresSafeArea()
+            Color.white.ignoresSafeArea()
             
             VStack(spacing: 0) {
                 TerminalHeader(
@@ -78,7 +78,7 @@ struct ListsView: View {
                                 .frame(width: 56, height: 56)
                                 .background(AppColors.accent)
                                 .clipShape(Circle())
-                                .shadow(color: .black.opacity(0.3), radius: 8, x: 0, y: 4)
+                                .shadow(color: AppColors.ink.primary.opacity(0.2), radius: 6, x: 0, y: 3)
                         }
                         .padding(24)
                     }
@@ -99,27 +99,29 @@ struct ListsView: View {
         VStack(spacing: 16) {
             Image(systemName: "albums")
                 .font(.appNumericMD)
-                .foregroundStyle(.secondary)
-            
+                .foregroundStyle(AppColors.ink.tertiary)
+
             Text("NO LISTS YET")
-                .font(.appHeadline)
-            
+                .font(.appMonospacedCaption(size: 12, weight: .bold))
+                .tracking(1.5)
+                .foregroundStyle(AppColors.ink.secondary)
+
             Text("Create your first list")
                 .font(.appSubheadline)
-                .foregroundStyle(.secondary)
-            
+                .foregroundStyle(AppColors.ink.tertiary)
+
             Button(action: { vm.showCreateSheet = true }) {
                 HStack(spacing: 8) {
                     Image(systemName: "plus")
                         .font(.appFootnoteBold)
                     Text("CREATE LIST")
                         .font(.appFootnoteBold)
+                        .tracking(1)
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
-                .background(AppColors.accent)
-                .cornerRadius(8)
+                .background(AppColors.accent, in: RoundedRectangle(cornerRadius: 8))
             }
             .padding(.top, 8)
         }
@@ -160,31 +162,35 @@ struct ListCardView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(list.name)
                         .font(.appCalloutBold)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(AppColors.ink.primary)
                         .lineLimit(2)
 
                     Text(list.tagline.isEmpty ? "No description" : list.tagline)
                         .font(.appFootnote)
                         .italic()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColors.ink.secondary)
                         .lineLimit(2)
 
                     Spacer(minLength: 0)
 
+                    Rectangle()
+                        .fill(AppColors.ink.hairline.opacity(0.45))
+                        .frame(height: 1)
+
                     HStack {
                         Text("\(list.entryCount) ENTRIES")
                             .font(.appMonospacedCaption(size: 10, weight: .bold))
-                            .foregroundStyle(.tertiary)
+                            .tracking(1)
+                            .foregroundStyle(AppColors.ink.tertiary)
                         Spacer()
                         Image(systemName: "arrow.right")
                             .font(.appCaption2Bold)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppColors.accent)
                     }
                 }
-                .padding(14)
+                .padding(16)
                 .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
-                .background(Color(uiColor: .secondarySystemBackground))
-                .cornerRadius(12)
+                .dossierCard()
 
                 if isEditing {
                     Image(systemName: "trash.fill")
@@ -223,42 +229,47 @@ struct CreateListSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
-                
+                Color.white.ignoresSafeArea()
+
                 VStack(spacing: 24) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("LIST DETAILS")
-                            .font(.appCaptionBold)
-                            .foregroundStyle(AppColors.accent)
+                        DossierSectionLabel(text: "LIST DETAILS", tint: AppColors.accent)
                             .padding(.horizontal, 20)
-                        
+
                         VStack(spacing: 0) {
                             TacticalField(label: "NAME", text: $vm.newListName, placeholder: "e.g. Modernist Masterpieces")
-                            Divider().padding(.leading, 16)
+                            Rectangle()
+                                .fill(AppColors.ink.hairline.opacity(0.45))
+                                .frame(height: 1)
+                                .padding(.leading, 16)
                             TacticalField(label: "TAGLINE", text: $vm.newListTagline, placeholder: "A short summary")
-                            Divider().padding(.leading, 16)
+                            Rectangle()
+                                .fill(AppColors.ink.hairline.opacity(0.45))
+                                .frame(height: 1)
+                                .padding(.leading, 16)
                             TacticalField(label: "DETAILS", text: $vm.newListMood, placeholder: "e.g. Bold geometry and raw concrete", isMultiline: true)
                         }
-                        .background(Color(uiColor: .secondarySystemBackground))
-                        .cornerRadius(12)
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(uiColor: .separator), lineWidth: 1))
+                        .dossierCard()
                         .padding(.horizontal, 20)
                     }
                     .padding(.top, 20)
-                    
+
                     Spacer()
-                    
+
                     Button(action: {
                         vm.createList()
                         dismiss()
                     }) {
                         Text("CREATE LIST")
                             .font(.appHeadline)
+                            .tracking(1)
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 16)
-                            .background(vm.newListName.isEmpty ? Color.secondary : AppColors.accent)
-                            .cornerRadius(12)
+                            .background(
+                                vm.newListName.isEmpty ? AppColors.ink.tertiary : AppColors.accent,
+                                in: RoundedRectangle(cornerRadius: 14)
+                            )
                     }
                     .disabled(vm.newListName.isEmpty)
                     .padding(20)
@@ -285,7 +296,8 @@ struct TacticalField: View {
         HStack(alignment: isMultiline ? .top : .center, spacing: 16) {
             Text(label)
                 .font(.appMicroBold)
-                .foregroundStyle(.secondary)
+                .tracking(1)
+                .foregroundStyle(AppColors.ink.tertiary)
                 .frame(width: 80, alignment: .leading)
                 .padding(.top, isMultiline ? 12 : 0)
             

@@ -66,6 +66,7 @@ enum GrokService {
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         req.httpBody = data
 
+        let t0 = Date()
         let respData: Data, response: URLResponse
         do {
             (respData, response) = try await URLSession.shared.data(for: req)
@@ -82,6 +83,12 @@ enum GrokService {
         guard let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any] else {
             return nil
         }
+        // Perf audit: how long did the whole call take, and how much of the
+        // response was web-search agent loop? Grep [KITPERF] in the console.
+        let searches = (json["output"] as? [[String: Any]])?
+            .filter { ($0["type"] as? String) == "web_search_call" }.count ?? 0
+        print(String(format: "[KITPERF] label=%@ total=%.1fs searches=%d (non-streaming)",
+                     label, Date().timeIntervalSince(t0), searches))
         return parseResponses(json)
     }
 
@@ -487,10 +494,15 @@ enum GrokService {
     /// `BuildingNarrativeService` already caches and `NarrativeParser` already
     /// splits. `onError` fires on transport/API failure (caller should treat
     /// this the same as a `nil` return from the non-streaming call).
+    /// `onStatus` (optional) fires on the main actor whenever the web_search
+    /// tool starts a query — the argument is the query text ("" when the event
+    /// didn't carry one) — so the UI can show what Kit is doing during the
+    /// long pre-prose search phase instead of a blank skeleton.
     static func streamBuildingNarrative(
         for building: Building,
         perception: GrokContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil,
+        onStatus: (@Sendable (String) -> Void)? = nil,
         onChunk: @escaping @Sendable (String) -> Void,
         onComplete: @escaping @Sendable (String) -> Void,
         onError: @escaping @Sendable () -> Void
@@ -536,6 +548,10 @@ enum GrokService {
             var emittedThroughMarker = false
             var sanitizeBuffer = ""
             var completed = false
+            // Perf audit markers — [KITPERF] narrative-stream.
+            let t0 = Date()
+            var tFirstText: Date? = nil
+            var searchCount = 0
             // `response.completed` carries the full response object (same
             // shape the non-streaming call parses) under a `response` key —
             // capture it so citations can be extracted exactly like the
@@ -555,6 +571,7 @@ enum GrokService {
                 switch type {
                 case "response.output_text.delta":
                     guard let delta = json["delta"] as? String else { continue }
+                    if tFirstText == nil { tFirstText = Date() }
                     raw += delta
                     guard !emittedThroughMarker else { continue }
                     visibleBuffer += delta
@@ -587,10 +604,26 @@ enum GrokService {
                         completedPayload = nil
                     }
                 default:
-                    break
+                    // Surface web-search activity: `response.output_item.added`
+                    // (and `.done`) events wrap a `web_search_call` item whose
+                    // action may carry the live query text.
+                    if let item = json["item"] as? [String: Any],
+                       (item["type"] as? String) == "web_search_call" {
+                        if type == "response.output_item.added" { searchCount += 1 }
+                        if let onStatus {
+                            let q = ((item["action"] as? [String: Any])?["query"] as? String) ?? ""
+                            await MainActor.run { onStatus(q) }
+                        }
+                    }
                 }
                 if completed { break }
             }
+            print(String(
+                format: "[KITPERF] label=narrative-stream bin=%@ firstText=%.1fs total=%.1fs searches=%d",
+                building.bin,
+                tFirstText.map { $0.timeIntervalSince(t0) } ?? -1,
+                Date().timeIntervalSince(t0), searchCount
+            ))
 
             // Emit anything still safely held in the sanitizer buffer (partial
             // special-token guard) — never anything from `visibleBuffer`,
@@ -858,6 +891,7 @@ enum GrokService {
         injectGeographicGrounding: Bool = false,
         maxTokens: Int = 350,
         temperature: Double = 0.7,
+        onStatus: (@Sendable (String) -> Void)? = nil,
         onChunk: @escaping @Sendable (String) -> Void,
         onComplete: @escaping @Sendable () -> Void,
         onError: @escaping @Sendable (String) -> Void
@@ -931,6 +965,9 @@ enum GrokService {
             // on `response.completed`.
             var sanitizeBuffer = ""
             var completed = false
+            let t0 = Date()
+            var tFirstText: Date? = nil
+            var searchCount = 0
             for try await line in bytes.lines {
                 guard line.hasPrefix("data:") else { continue }
                 let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
@@ -943,16 +980,31 @@ enum GrokService {
                 switch type {
                 case "response.output_text.delta":
                     guard let text = json["delta"] as? String else { continue }
+                    if tFirstText == nil { tFirstText = Date() }
                     let safe = sanitizeStreaming(text, buffer: &sanitizeBuffer)
                     if !safe.isEmpty { await MainActor.run { onChunk(safe) } }
                 case "response.completed":
                     completed = true
                 default:
-                    // reasoning deltas, tool-call events, lifecycle events — ignore.
-                    break
+                    // reasoning deltas + lifecycle events are ignored, but
+                    // web_search_call items feed the "Kit is searching…"
+                    // status line so the pre-prose wait isn't a blank bubble.
+                    if let item = json["item"] as? [String: Any],
+                       (item["type"] as? String) == "web_search_call" {
+                        if type == "response.output_item.added" { searchCount += 1 }
+                        if let onStatus {
+                            let q = ((item["action"] as? [String: Any])?["query"] as? String) ?? ""
+                            await MainActor.run { onStatus(q) }
+                        }
+                    }
                 }
                 if completed { break }
             }
+            print(String(
+                format: "[KITPERF] label=chat firstText=%.1fs total=%.1fs searches=%d",
+                tFirstText.map { $0.timeIntervalSince(t0) } ?? -1,
+                Date().timeIntervalSince(t0), searchCount
+            ))
             // Emit any held-back tail (sanitized — a dangling partial token is
             // dropped here rather than shown).
             let tail = flushStreaming(buffer: &sanitizeBuffer)

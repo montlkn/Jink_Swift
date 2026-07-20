@@ -71,29 +71,29 @@ final class WishlistProximityService: NSObject {
     }
 
     private func checkProximity(from location: CLLocation) {
-        let wishlist = WishlistService.shared.wishlistedBuildings
         let current = location.coordinate
 
-        for row in wishlist {
-            guard let lat = row.lat, let lng = row.lng else { continue }
-            let coord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+        // One loop over every wanted place, all kinds (SavedRef).
+        for ref in WishlistService.shared.wishlisted {
+            guard let coord = ref.coordinate else { continue }
             let distM = current.distance(to: coord)
             guard distM <= triggerRadiusMeters else { continue }
-            let key = "wishlist_building_\(row.bin)"
+            let key = "wishlist_\(ref.key)"
             guard !isOnCooldown(key: key) else { continue }
-            let name = row.building_name ?? row.address ?? "a saved building"
-            scheduleNotification(
-                identifier: key,
-                title: "You're right there",
-                body: "\(name) is on your list — this is it."
-            )
+            let name = ref.title.isEmpty ? (ref.address ?? "a saved place") : ref.title
+            let (title, body): (String, String) = ref.kind == .building
+                ? ("You're right there", "\(name) is on your list — this is it.")
+                : ("Lore site nearby", "\(name) — it's on your want list.")
+            scheduleNotification(identifier: key, title: title, body: body)
             markCooldown(key: key)
         }
 
+        // Saved-to-list lore proximity (distinct from WANT — the pinned Saved
+        // Lore list, fed by updateLoreCoordinates).
         for item in loreCoordinates {
             let distM = current.distance(to: item.coord)
             guard distM <= triggerRadiusMeters else { continue }
-            let key = "wishlist_lore_\(item.id)"
+            let key = "saved_lore_\(item.id)"
             guard !isOnCooldown(key: key) else { continue }
             scheduleNotification(
                 identifier: key,

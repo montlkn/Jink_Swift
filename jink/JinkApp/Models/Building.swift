@@ -104,7 +104,7 @@ struct Building: Identifiable, Codable, Sendable {
         } else if let binDouble = try? container.decode(Double.self, forKey: .bin) {
             self.bin = String(Int(binDouble))
         } else if let binStr = try? container.decode(String.self, forKey: .bin) {
-            self.bin = binStr.replacingOccurrences(of: ".0", with: "")
+            self.bin = Building.cleanIdString(binStr)
         } else {
             self.bin = ""
         }
@@ -115,7 +115,7 @@ struct Building: Identifiable, Codable, Sendable {
         } else if let bblDouble = try? container.decode(Double.self, forKey: .bbl) {
             self.bbl = String(Int(bblDouble))
         } else if let bblStr = try? container.decode(String.self, forKey: .bbl) {
-            self.bbl = bblStr.replacingOccurrences(of: ".0", with: "")
+            self.bbl = Building.cleanIdString(bblStr)
         } else {
             self.bbl = nil
         }
@@ -273,6 +273,13 @@ struct Building: Identifiable, Codable, Sendable {
         try c.encodeIfPresent(poiName, forKey: .poiName)
     }
 
+    /// Strip a float tail ("1016004.0" → "1016004") from a BIN/BBL string.
+    /// Suffix-anchored so it can only remove a trailing ".0"/".00", never
+    /// digits from the middle of an id.
+    nonisolated static func cleanIdString(_ s: String) -> String {
+        s.replacingOccurrences(of: #"\.0+$"#, with: "", options: .regularExpression)
+    }
+
     /// Factory method for placeholder/fallback instances
     nonisolated static func placeholder(
         bin: String,
@@ -309,8 +316,12 @@ struct Building: Identifiable, Codable, Sendable {
     }
 
     nonisolated init(bin: String, bbl: String?, name: String?, address: String?, architect: String?, yearBuilt: String?, style: String?, description: String?, aestheticProfile: AestheticProfile?, latitude: Double?, longitude: Double?, materials: String?, use: String?, landmark: String?, historicDistrict: String?, borough: String?, primaryAesthetic: String?, secondaryAesthetic: String?, heroImageUrl: String?, colloquialNames: [String]? = nil) {
-        self.bin = bin
-        self.bbl = bbl
+        // Clean at the model boundary — EVERY construction path runs through
+        // here (Decodable, placeholder, and direct callers), so a float-tail
+        // bin ("1016004.0") from an RPC/search payload can never survive into
+        // cache keys, grok_narratives rows, or R2 URLs.
+        self.bin = Building.cleanIdString(bin)
+        self.bbl = bbl.map(Building.cleanIdString)
         self.name = name
         self.address = address
         self.architect = architect

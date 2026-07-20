@@ -63,22 +63,22 @@ enum GeoProjection {
         )
     }
 
-    /// Where on the building face to hang a label. A third of the way up for
-    /// known heights so it reads as "on the building" without craning, with an
-    /// elevation-angle clamp so nearby buildings never push the label out of a
-    /// street-level camera's view — the old fixed 12m default sat labels way
-    /// above every unknown-height building.
+    /// Where on the building face to hang a label. Kept close to the user's
+    /// natural sightline: field feedback was that facade-fraction placement
+    /// (h*0.35, 12° clamp) still floated cards uncomfortably high. A quarter
+    /// of the face capped low, with an ~8° elevation clamp, keeps cards a
+    /// storey or two up — pinned to the building without craning.
     static func labelAltitude(heightRoofM: Double?, distanceM: Double) -> Double {
         var alt: Double
         if let h = heightRoofM, h > 0 {
-            alt = min(h * 0.35, 18)
+            alt = min(h * 0.25, 9)
         } else {
-            alt = 5
+            alt = 3.5
         }
-        // Never above ~12° up from the camera: at 30m that's ~7.9m, at 100m ~22m.
-        let maxByAngle = 1.5 + tan(12 * Double.pi / 180) * max(distanceM, 0)
+        // Never above ~8° up from the camera: at 30m that's ~5.7m, at 100m ~15.6m.
+        let maxByAngle = 1.5 + tan(8 * Double.pi / 180) * max(distanceM, 0)
         alt = min(alt, maxByAngle)
-        return max(alt, 3.5)
+        return max(alt, 2.5)
     }
 
     // MARK: - Facade projection

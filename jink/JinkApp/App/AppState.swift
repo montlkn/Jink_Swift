@@ -112,6 +112,7 @@ final class AppState {
 
     func signOut() async throws {
         WishlistProximityService.shared.stop()
+        WishlistService.shared.clear()
         try await SupabaseService.shared.client.auth.signOut()
     }
 

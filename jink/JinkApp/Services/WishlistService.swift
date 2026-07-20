@@ -2,121 +2,138 @@ import Foundation
 import Supabase
 import PostgREST
 
+// Unified "WANT" list for every kind of saveable place (buildings, lore,
+// plaques, wiki). One @Observable store, one MAIN table `user_wishlist`,
+// keyed on (kind, ref_id). The building-facing API (`wishlistedBins`,
+// `toggle(building:)`) is kept as thin wrappers so existing callers are
+// untouched; new callers use the SavedRef API directly.
 @Observable
 final class WishlistService {
     static let shared = WishlistService()
 
-    private(set) var wishlistedBins: Set<String> = []
-    private(set) var wishlistedBuildings: [WishlistRow] = []
+    /// Every wanted place, all kinds, newest first.
+    private(set) var wishlisted: [SavedRef] = []
+    /// `kind:refId` keys for O(1) membership.
+    private(set) var keys: Set<String> = []
 
     private init() {}
 
-    struct WishlistRow: Identifiable, Decodable, Hashable {
-        let bin: String
-        let building_name: String?
+    /// Clean bins of the building-kind entries — the map + BuildingInfoView
+    /// read this exactly as before.
+    var wishlistedBins: Set<String> {
+        Set(wishlisted.filter { $0.kind == .building }.map { $0.refId })
+    }
+
+    // MARK: - Wire types
+
+    private struct Row: Decodable {
+        let kind: String
+        let ref_id: String
+        let title: String?
         let address: String?
         let lat: Double?
         let lng: Double?
-        let created_at: String?
-
-        var id: String { bin }
     }
 
     private struct InsertPayload: Encodable {
         let user_id: String
-        let bin: String
-        let building_name: String?
+        let kind: String
+        let ref_id: String
+        let title: String?
         let address: String?
         let lat: Double?
         let lng: Double?
     }
 
+    // MARK: - Membership
+
+    func contains(_ ref: SavedRef) -> Bool { keys.contains(ref.key) }
     func contains(bin: String) -> Bool {
-        wishlistedBins.contains(bin)
+        keys.contains(SavedRef.Kind.building.rawValue + ":" + bin.replacingOccurrences(of: ".0", with: ""))
     }
 
+    // MARK: - Load / clear
+
     @discardableResult
-    func loadAll(userId: String) async -> [WishlistRow] {
+    func loadAll(userId: String) async -> [SavedRef] {
         do {
-            let rows: [WishlistRow] = try await SupabaseService.shared.client
-                .from("user_wishlist_buildings")
-                .select("bin,building_name,address,lat,lng,created_at")
+            let rows: [Row] = try await SupabaseService.shared.client
+                .from("user_wishlist")
+                .select("kind,ref_id,title,address,lat,lng,created_at")
                 .eq("user_id", value: userId)
                 .order("created_at", ascending: false)
                 .execute()
                 .value
-            wishlistedBuildings = rows
-            wishlistedBins = Set(rows.map { $0.bin })
-            return rows
+            let refs: [SavedRef] = rows.compactMap { r in
+                guard let kind = SavedRef.Kind(rawValue: r.kind) else { return nil }
+                return SavedRef(kind: kind, refId: r.ref_id, title: r.title ?? "",
+                                address: r.address, lat: r.lat, lng: r.lng)
+            }
+            wishlisted = refs
+            keys = Set(refs.map { $0.key })
+            return refs
         } catch {
             print("[WishlistService] load failed: \(error)")
-            return wishlistedBuildings
+            return wishlisted
         }
     }
 
     func clear() {
-        wishlistedBins = []
-        wishlistedBuildings = []
+        wishlisted = []
+        keys = []
     }
 
-    func add(building: Building, userId: String) async {
-        let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
-        guard !cleanBin.isEmpty else { return }
-        wishlistedBins.insert(cleanBin)
+    // MARK: - Generic mutation (the real path)
+
+    func add(_ ref: SavedRef, userId: String) async {
+        guard !ref.refId.isEmpty, !keys.contains(ref.key) else { return }
+        keys.insert(ref.key)
+        wishlisted.insert(ref, at: 0)
 
         let payload = InsertPayload(
-            user_id: userId,
-            bin: cleanBin,
-            building_name: building.name,
-            address: building.address,
-            lat: building.latitude,
-            lng: building.longitude
+            user_id: userId, kind: ref.kind.rawValue, ref_id: ref.refId,
+            title: ref.title, address: ref.address, lat: ref.lat, lng: ref.lng
         )
         do {
             try await SupabaseService.shared.client
-                .from("user_wishlist_buildings")
-                .upsert(payload, onConflict: "user_id,bin")
+                .from("user_wishlist")
+                .upsert(payload, onConflict: "user_id,kind,ref_id")
                 .execute()
-            let row = WishlistRow(
-                bin: cleanBin,
-                building_name: building.name,
-                address: building.address,
-                lat: building.latitude,
-                lng: building.longitude,
-                created_at: ISO8601DateFormatter().string(from: Date())
-            )
-            if !wishlistedBuildings.contains(where: { $0.bin == cleanBin }) {
-                wishlistedBuildings.insert(row, at: 0)
-            }
         } catch {
-            wishlistedBins.remove(cleanBin)
+            keys.remove(ref.key)
+            wishlisted.removeAll { $0.key == ref.key }
             print("[WishlistService] add failed: \(error)")
         }
     }
 
-    func remove(bin: String, userId: String) async {
-        let cleanBin = bin.replacingOccurrences(of: ".0", with: "")
-        guard !cleanBin.isEmpty else { return }
-        wishlistedBins.remove(cleanBin)
-        wishlistedBuildings.removeAll { $0.bin == cleanBin }
+    func remove(_ ref: SavedRef, userId: String) async {
+        guard keys.contains(ref.key) else { return }
+        keys.remove(ref.key)
+        wishlisted.removeAll { $0.key == ref.key }
         do {
             try await SupabaseService.shared.client
-                .from("user_wishlist_buildings")
+                .from("user_wishlist")
                 .delete()
                 .eq("user_id", value: userId)
-                .eq("bin", value: cleanBin)
+                .eq("kind", value: ref.kind.rawValue)
+                .eq("ref_id", value: ref.refId)
                 .execute()
         } catch {
             print("[WishlistService] remove failed: \(error)")
         }
     }
 
-    func toggle(building: Building, userId: String) async {
-        let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
-        if wishlistedBins.contains(cleanBin) {
-            await remove(bin: cleanBin, userId: userId)
+    func toggle(_ ref: SavedRef, userId: String) async {
+        if keys.contains(ref.key) {
+            await remove(ref, userId: userId)
         } else {
-            await add(building: building, userId: userId)
+            await add(ref, userId: userId)
         }
+    }
+
+    // MARK: - Building convenience (kept for existing callers)
+
+    func toggle(building: Building, userId: String) async {
+        await toggle(building.savedRef, userId: userId)
     }
 }

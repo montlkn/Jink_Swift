@@ -11,17 +11,25 @@ struct StampsView: View {
 
     var body: some View {
         ZStack {
+            Color.white.ignoresSafeArea()
             Group {
             if vm.isLoading && vm.stamps.isEmpty {
                 ProgressView("Collecting stamps…")
+                    .tint(AppColors.accent)
+                    .foregroundStyle(AppColors.ink.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if vm.stamps.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "mappin.circle")
                         .font(.appLargeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("No stamps yet")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColors.ink.tertiary)
+                    Text("NO STAMPS YET")
+                        .font(.appMonospacedCaption(size: 12, weight: .bold))
+                        .tracking(1.5)
+                        .foregroundStyle(AppColors.ink.secondary)
+                    Text("Scan buildings to earn your first stamp")
+                        .font(.appFootnote)
+                        .foregroundStyle(AppColors.ink.tertiary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -39,7 +47,7 @@ struct StampsView: View {
                         if vm.isLoading {
                             ProgressView()
                                 .progressViewStyle(.linear)
-                                .tint(Color(red: 0.54, green: 0.47, blue: 0.22))
+                                .tint(AppColors.accent)
                                 .padding(.horizontal)
                                 .padding(.top, 4)
                                 .transition(.opacity.animation(.easeInOut(duration: 0.2)))
@@ -52,11 +60,7 @@ struct StampsView: View {
                     LazyVStack(spacing: 16) {
                         if !legendary.isEmpty {
                             VStack(spacing: 10) {
-                                Text("LEGENDARY")
-                                    .font(.appMonospacedCaption(size: 10, weight: .black))
-                                    .foregroundStyle(Color(red: 0.54, green: 0.47, blue: 0.22).opacity(0.8))
-                                    .tracking(1.5)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                DossierSectionLabel(text: "LEGENDARY", tint: Color(red: 0.54, green: 0.47, blue: 0.22).opacity(0.8))
                                     .padding(.horizontal)
 
                                 ScrollView(.horizontal, showsIndicators: false) {
@@ -80,6 +84,10 @@ struct StampsView: View {
                         }
 
                         if !rest.isEmpty {
+                            if !legendary.isEmpty {
+                                DossierSectionLabel(text: "COLLECTION")
+                                    .padding(.horizontal)
+                            }
                             LazyVGrid(columns: columns, spacing: 12) {
                                 ForEach(rest) { stamp in
                                     NavigationLink(destination: StampDetailSheet(stamp: stamp)) {
@@ -146,13 +154,13 @@ struct LockedStampCard: View {
 
     var body: some View {
         ZStack {
-            // Ghost parchment background clipped to stamp shape
-            Color(red: 0.88, green: 0.85, blue: 0.80)
-                .opacity(0.65)
+            // Un-earned slot: an inset paper well clipped to the stamp shape
+            AppColors.paper.inset
+                .opacity(0.85)
 
             // Faint medallion circle hint
             Circle()
-                .stroke(Color(red: 0.55, green: 0.45, blue: 0.35).opacity(0.25),
+                .stroke(AppColors.ink.hairline.opacity(0.6),
                         style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 .frame(width: 56, height: 56)
                 .offset(y: hasProgress ? -14 : -8)
@@ -161,10 +169,10 @@ struct LockedStampCard: View {
                 Spacer()
                 Image(systemName: "lock.fill")
                     .font(.appBodySM)
-                    .foregroundStyle(Color(red: 0.45, green: 0.35, blue: 0.28).opacity(0.5))
+                    .foregroundStyle(AppColors.ink.tertiary.opacity(0.7))
                 Text(stamp.title)
                     .font(.appBadge)
-                    .foregroundStyle(Color(red: 0.35, green: 0.28, blue: 0.22).opacity(0.45))
+                    .foregroundStyle(AppColors.ink.secondary.opacity(0.7))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .padding(.horizontal, 8)
@@ -172,7 +180,7 @@ struct LockedStampCard: View {
                 if hasProgress {
                     Text("\(stamp.progress!) / \(stamp.goal!)")
                         .font(.appMonospacedCaption(size: 9, weight: .bold))
-                        .foregroundStyle(Color(red: 0.45, green: 0.35, blue: 0.28).opacity(0.6))
+                        .foregroundStyle(AppColors.ink.tertiary)
                         .padding(.top, 1)
                 }
                 Spacer().frame(height: hasProgress ? 2 : 6)
@@ -184,8 +192,8 @@ struct LockedStampCard: View {
                     Spacer()
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
-                            Color(red: 0.55, green: 0.45, blue: 0.35).opacity(0.15)
-                            Color(red: 0.55, green: 0.38, blue: 0.25).opacity(0.45)
+                            AppColors.ink.hairline.opacity(0.35)
+                            AppColors.accent.opacity(0.75)
                                 .frame(width: geo.size.width * progressFraction)
                         }
                         .frame(height: 2)
@@ -259,7 +267,7 @@ struct StampDetailSheet: View {
                                                 .font(.appMonospacedCaption(size: 10, weight: .bold))
                                                 .foregroundStyle(rarityFrameColor)
 
-                                            Text("jink.app")
+                                            Text("jink.quest")
                                                 .font(.appMonospacedCaption(size: 9, weight: .semibold))
                                                 .foregroundStyle(Color(red: 0.4, green: 0.35, blue: 0.30))
                                         }
@@ -298,13 +306,18 @@ struct StampDetailSheet: View {
                         .padding(.top, 40)
                         .padding(.bottom, 32)
                     } else {
-                        RoundedRectangle(cornerRadius: 16)
-                            .fill(Color(.systemGray6))
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(AppColors.paper.inset)
                             .frame(width: 240, height: 300)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .stroke(AppColors.ink.hairline.opacity(0.6),
+                                            style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                            )
                             .overlay(
                                 Image(systemName: "lock.fill")
                                     .font(.appNumericXL)
-                                    .foregroundStyle(.tertiary)
+                                    .foregroundStyle(AppColors.ink.tertiary)
                             )
                             .padding(.top, 40)
                             .padding(.bottom, 32)
@@ -322,7 +335,7 @@ struct StampDetailSheet: View {
 
                         Text(stamp.title)
                             .font(.appDisplaySM)
-                            .foregroundStyle(Color(red: 0.18, green: 0.15, blue: 0.12))
+                            .foregroundStyle(AppColors.ink.primary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 24)
                     }
@@ -335,21 +348,22 @@ struct StampDetailSheet: View {
                             VStack(spacing: 12) {
                                 Text(rarityLore)
                                     .font(.appFootnote)
-                                    .foregroundStyle(Color(red: 0.35, green: 0.30, blue: 0.25))
+                                    .foregroundStyle(AppColors.ink.secondary)
                                     .italic()
                                     .multilineTextAlignment(.center)
 
-                                Divider().opacity(0.5)
+                                Rectangle()
+                                    .fill(AppColors.ink.hairline.opacity(0.45))
+                                    .frame(height: 1)
 
                                 Text(stamp.description)
                                     .font(.appHeadlineSM)
-                                    .foregroundStyle(Color(red: 0.18, green: 0.15, blue: 0.12))
+                                    .foregroundStyle(AppColors.ink.primary)
                                     .multilineTextAlignment(.leading)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .padding(20)
-                            .background(rarityFrameColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(rarityFrameColor.opacity(0.2), lineWidth: 0.8))
+                            .dossierCard()
                             .padding(.horizontal, 20)
                             .padding(.bottom, 8)
 
@@ -378,17 +392,17 @@ struct StampDetailSheet: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("HOW TO CLAIM")
                                     .font(.appMonospacedCaption(size: 10, weight: .black))
-                                    .foregroundStyle(Color.orange.opacity(0.8))
-                                    .tracking(1)
+                                    .foregroundStyle(AppColors.accent)
+                                    .tracking(1.5)
                                 Text(StampsViewModel.requirementText(for: stamp.stampSlug, description: stamp.description))
                                     .font(.appHeadlineSM)
-                                    .foregroundStyle(Color(red: 0.35, green: 0.30, blue: 0.25))
+                                    .foregroundStyle(AppColors.ink.secondary)
                                     .lineSpacing(4)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .padding(18)
-                            .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.orange.opacity(0.25), lineWidth: 0.8))
+                            .background(AppColors.accentWash, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.accent.opacity(0.3), lineWidth: 1))
                             .padding(.horizontal, 20)
                         }
                     }
@@ -397,6 +411,7 @@ struct StampDetailSheet: View {
                 }
             }
         }
+        .background(Color.white.ignoresSafeArea())
         .terminalHeaderScreenChrome()
         .sheet(isPresented: $showShare) {
             if let img = shareItem {
@@ -435,13 +450,13 @@ private struct StatPill: View {
 
             Text(value)
                 .font(.appLabelSM)
-                .foregroundStyle(Color(red: 0.18, green: 0.15, blue: 0.12))
+                .foregroundStyle(AppColors.ink.primary)
                 .lineLimit(1)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(accentColor.opacity(0.2), lineWidth: 0.8))
+        .background(accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(accentColor.opacity(0.2), lineWidth: 1))
     }
 }

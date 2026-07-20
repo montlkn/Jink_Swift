@@ -271,7 +271,7 @@ final class LocationService: NSObject {
     /// Passed to the scan API so the backend can widen the cone appropriately.
     var headingAccuracy: Double { heading?.headingAccuracy ?? -1 }
 
-    /// ARKit-provided heading override, set by ARScanController per frame when
+    /// ARKit-provided heading override, set by the AR overlay per frame when
     /// world tracking is .normal AND it diverges from the compass by >30°.
     /// Apple's `headingAccuracy` measures uncertainty around the *reported*
     /// heading, not bias — in urban Queens (rebar, subway grates) the compass
@@ -293,7 +293,7 @@ final class LocationService: NSObject {
         arKitHeadingOverride ?? smoothedHeading
     }
 
-    /// Called by ARScanController on every frame where it has trustworthy AR
+    /// Called by the AR overlay on every frame where it has trustworthy AR
     /// heading. Sets or clears the override based on circular delta vs compass.
     /// Threshold 30° is a deliberate trade-off: low enough to catch the LIC
     /// 50°-off case, high enough not to flicker on normal 10-15° magnetic jitter.

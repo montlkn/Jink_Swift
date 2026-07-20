@@ -177,6 +177,7 @@ enum BuildingNarrativeService {
         for building: Building,
         perception: GrokContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil,
+        onStatus: (@Sendable (String) -> Void)? = nil,
         onChunk: @escaping @Sendable (String) -> Void,
         onComplete: @escaping @Sendable (Outcome) -> Void
     ) async {
@@ -219,6 +220,7 @@ enum BuildingNarrativeService {
                 var result: Outcome = .failed
                 await GrokService.streamBuildingNarrative(
                     for: building, perception: perception, aesthetic: aesthetic,
+                    onStatus: onStatus,
                     onChunk: { chunk in
                         streamedAny = true
                         onChunk(chunk)

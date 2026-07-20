@@ -11,8 +11,71 @@ import SwiftUI
 // `sources` array and the disclosure stays hidden.
 
 /// Parse a prose string as inline markdown, falling back to plain text.
+///
+/// Every Grok-authored string in the app renders through here (or through a
+/// caller that pre-cleans with `InlineCitations`), so this is where the two
+/// classes of raw-markup leakage are killed globally:
+/// - xAI's web_search tool injects inline `[[n]](url)` citation tokens into
+///   the prose itself — stripped (the URLs surface via SourcesDisclosure).
+/// - Unpaired or cross-line `**`/`*` markers that the markdown parser leaves
+///   as literal text — scrubbed so an asterisk can never reach the screen.
 func narrativeAttributed(_ string: String) -> AttributedString {
-    (try? AttributedString(markdown: string, options: .init(interpretedSyntax: .inlineOnly))) ?? AttributedString(string)
+    let clean = InlineCitations.extract(from: string).clean
+    var attr = (try? AttributedString(markdown: clean, options: .init(interpretedSyntax: .inlineOnly)))
+        ?? AttributedString(clean)
+    while let r = attr.range(of: "*") { attr.removeSubrange(r) }
+    return attr
+}
+
+// MARK: - Inline citations
+//
+// The Agent Tools web_search flow writes citation tokens directly into the
+// assistant prose — `creek.[[1]](https://…)` — in addition to the structured
+// annotations. The narrative path already rebuilds a SOURCES: block from the
+// real annotation URLs; the chat path streams raw prose, so the tokens must be
+// stripped at parse time and the URLs harvested for the same SourcesDisclosure
+// treatment the building sheets use.
+enum InlineCitations {
+    /// Matches a complete citation token: `[[3]]` with an optional `(url)`.
+    private static let token = try! NSRegularExpression(
+        pattern: #"\[\[\d+\]\](\((https?://[^)\s]+)\))?"#
+    )
+
+    /// Strip every complete citation token and return the cleaned prose plus
+    /// the cited URLs in first-seen order, de-duplicated.
+    static func extract(from text: String) -> (clean: String, urls: [URL]) {
+        guard text.contains("[[") else { return (text, []) }
+        let ns = text as NSString
+        var clean = ""
+        var urls: [URL] = []
+        var cursor = 0
+        for m in token.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            clean += ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
+            if m.range(at: 2).location != NSNotFound,
+               let u = URL(string: ns.substring(with: m.range(at: 2))) {
+                urls.append(u)
+            }
+            cursor = m.range.location + m.range.length
+        }
+        clean += ns.substring(from: cursor)
+        var seen = Set<String>()
+        return (clean, urls.filter { seen.insert($0.absoluteString).inserted })
+    }
+
+    /// Streaming-safe variant: additionally withholds a trailing PARTIAL
+    /// citation (`[[`, `[[1]](https://ny…`) that hasn't finished arriving, so
+    /// half a token never flashes on screen mid-stream. Withhold runs before
+    /// extract — otherwise a bare `[[1]]` prefix of a still-arriving link
+    /// would be stripped and its dangling `(https://…` leak through.
+    static func stripStreaming(_ text: String) -> String {
+        var working = text
+        if let r = working.range(
+            of: #"\[\[?\d*(\]\]?(\([^)]*)?)?$"#, options: .regularExpression
+        ) {
+            working = String(working[..<r.lowerBound])
+        }
+        return extract(from: working).clean
+    }
 }
 
 /// Split prose into non-empty paragraph strings.

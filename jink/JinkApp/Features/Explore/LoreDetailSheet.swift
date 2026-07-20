@@ -5,6 +5,15 @@ import CoreLocation
 
 struct LoreDetailSheet: View {
     let item: LoreItem
+    @Environment(AppState.self) private var appState
+
+    private var storedLore: StoredLore {
+        StoredLore(loreEventId: item.id, title: item.title, summary: item.summary,
+                   category: item.source.rawValue, address: nil,
+                   latitude: item.coordinate.latitude, longitude: item.coordinate.longitude,
+                   sourceURL: item.pageURL.absoluteString,
+                   imageURL: item.thumbnailURL?.absoluteString)
+    }
 
     private var sourceLabel: String {
         switch item.source {
@@ -88,40 +97,16 @@ struct LoreDetailSheet: View {
                         coordinate: item.coordinate
                     ))
 
-                    // ── Directions + Read more buttons ───────────────
-                    HStack(spacing: 10) {
-                        Button {
-                            let lat = item.coordinate.latitude
-                            let lng = item.coordinate.longitude
-                            if let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") {
-                                UIApplication.shared.open(url)
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "arrow.triangle.turn.up.right.circle")
-                                    .font(.appFootnote)
-                                Text("Directions")
-                                    .font(.appSubheadlineSemi)
-                            }
-                            .foregroundStyle(sourceBadgeColor)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(sourceBadgeColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
-                        }
-
-                        Link(destination: item.pageURL) {
-                            HStack(spacing: 6) {
-                                Text("Read more")
-                                    .font(.appSubheadlineSemi)
-                                Image(systemName: "arrow.up.right.square")
-                                    .font(.appFootnote)
-                            }
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(sourceBadgeColor, in: RoundedRectangle(cornerRadius: 13))
-                        }
-                    }
+                    // ── Action strip ─────────────────────────────────
+                    DossierActionStrip(
+                        lore: storedLore,
+                        kind: .wiki,
+                        accent: sourceBadgeColor,
+                        sourceURL: item.pageURL,
+                        shareSubtitle: sourceLabel,
+                        shareImageURL: item.thumbnailURL
+                    )
+                    .environment(appState)
 
                     Spacer(minLength: 32)
                 }

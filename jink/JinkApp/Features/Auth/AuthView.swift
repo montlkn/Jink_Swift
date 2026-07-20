@@ -6,7 +6,7 @@ struct AuthView: View {
     @State private var vm = AuthViewModel()
     @State private var mode: AuthMode = .signIn
 
-    enum AuthMode { case signIn, signUp, magicLink }
+    enum AuthMode { case signIn, signUp }
 
     var body: some View {
         NavigationStack {
@@ -29,17 +29,26 @@ struct AuthView: View {
             }
             .pickerStyle(.segmented)
             .padding(.horizontal)
+            .onChange(of: mode) { _, _ in vm.resetTransientState() }
 
             // Fields
             VStack(spacing: 16) {
                 TextField("Email", text: $vm.email)
                     .textFieldStyle(.roundedBorder)
                     .textInputAutocapitalization(.never)
+                    .textContentType(.emailAddress)
+                    .autocorrectionDisabled()
                     .keyboardType(.emailAddress)
 
-                if mode != .magicLink {
-                    SecureField("Password", text: $vm.password)
-                        .textFieldStyle(.roundedBorder)
+                SecureField("Password", text: $vm.password)
+                    .textFieldStyle(.roundedBorder)
+                    .textContentType(mode == .signUp ? .newPassword : .password)
+
+                if mode == .signUp && !vm.password.isEmpty && !vm.isPasswordValid {
+                    Text("Password must be at least 6 characters.")
+                        .font(.appCaption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .padding(.horizontal)
@@ -87,45 +96,42 @@ struct AuthView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(AppColors.accent)
-                .disabled(vm.isLoading || vm.email.isEmpty || (mode == .signUp && vm.showSignUpSuccess))
+                .disabled(!ctaEnabled)
 
-                if mode != .magicLink {
-                    Button(action: {
-                        Task { await vm.signInWithGoogle() }
-                    }) {
-                        HStack {
-                            Image(systemName: "g.circle.fill") // Placeholder for Google icon
-                            Text("Sign in with Google")
-                        }
-                        .frame(maxWidth: .infinity)
+                Button(action: {
+                    Task { await vm.signInWithGoogle() }
+                }) {
+                    HStack {
+                        Image(systemName: "g.circle.fill") // Placeholder for Google icon
+                        Text("Sign in with Google")
                     }
-                    .buttonStyle(.bordered)
-                    .tint(.primary)
-                    .disabled(vm.isLoading)
-
-                    SignInWithAppleButton(.signIn) { request in
-                        vm.prepareAppleRequest(request)
-                    } onCompletion: { result in
-                        Task { await vm.signInWithApple(result: result) }
-                    }
-                    .signInWithAppleButtonStyle(.black)
-                    .frame(height: 44)
-                    .disabled(vm.isLoading)
+                    .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.bordered)
+                .tint(.primary)
+                .disabled(vm.isLoading)
+
+                SignInWithAppleButton(.signIn) { request in
+                    vm.prepareAppleRequest(request)
+                } onCompletion: { result in
+                    Task { await vm.signInWithApple(result: result) }
+                }
+                .signInWithAppleButtonStyle(.black)
+                .frame(height: 44)
+                .disabled(vm.isLoading)
             }
             .padding(.horizontal)
 
             // Magic link as secondary option
             if mode == .signIn {
                 Button(action: {
-                    mode = .magicLink
                     Task { await vm.sendMagicLink() }
                 }) {
                     Text("Trouble signing in? Send a magic link")
                         .font(.appCaption)
                         .foregroundStyle(AppColors.accent)
                 }
-                .disabled(vm.email.isEmpty || vm.isLoading)
+                .disabled(!vm.isEmailValid || vm.isLoading)
             }
 
             Spacer()
@@ -137,8 +143,16 @@ struct AuthView: View {
         switch mode {
         case .signIn: return "Sign In"
         case .signUp: return "Create Account"
-        case .magicLink: return "Send Magic Link"
         }
+    }
+
+    /// Gate the primary CTA on client-side validity so we never burn a network
+    /// round-trip on an empty/malformed submission, and block re-submits after a
+    /// successful sign-up.
+    private var ctaEnabled: Bool {
+        guard !vm.isLoading, vm.isEmailValid, vm.isPasswordValid else { return false }
+        if mode == .signUp && vm.showSignUpSuccess { return false }
+        return true
     }
 
     private func handleAction() {
@@ -146,7 +160,6 @@ struct AuthView: View {
             switch mode {
             case .signIn: await vm.signIn()
             case .signUp: await vm.signUp()
-            case .magicLink: await vm.sendMagicLink()
             }
         }
     }

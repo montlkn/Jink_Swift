@@ -148,7 +148,14 @@ actor BuildingImageProvider {
         //    named article. EXACT-TITLE ONLY: the coordinate geosearch path was
         //    removed because "nearest geotagged Commons file" returns portraits,
         //    neighbours, and unrelated street scenes (proven for 16 W 40th).
-        if let img = await wikimediaImage(name: cleanName) {
+        //    GEO-GATED when we have building coords: a bare building name is
+        //    often a common word that collides with an unrelated article (the
+        //    building literally named "Albea" matched the Fiat Albea car). The
+        //    gate accepts the article ONLY if it is geotagged within ~300m of
+        //    the building — a real named building has an on-site geotag; a car /
+        //    person / far-away place does not, and we fall through to a real
+        //    street photo instead of pinning a confident wrong hero.
+        if let img = await wikimediaImage(name: cleanName, lat: lat, lng: lng) {
             return (.bytes(img), .wikimedia)
         }
 
@@ -276,8 +283,26 @@ actor BuildingImageProvider {
     /// Radiator Building, and unrelated street scenes for 16 W 40th). A wrong
     /// confident photo is worse than falling through to Look Around.
     /// Returns nil on any miss; the caller falls through to the next source.
-    private static func wikimediaImage(name: String?) async -> UIImage? {
-        guard let name, let url = await wikipediaPageImageURL(title: name) else { return nil }
+    private static func wikimediaImage(name: String?, lat: Double?, lng: Double?) async -> UIImage? {
+        guard let name, let (url, articleCoord) = await wikipediaPageImageURL(title: name) else { return nil }
+        // Subject-verification gate: when we know where the building is, the
+        // matched article must be geotagged near it. Rejects name-collision
+        // false positives ("Albea" → Fiat Albea car, which has no on-site
+        // geotag) while landmarks geotagged on their footprint pass. Skipped
+        // only when we have no building coords to check against.
+        if let lat, let lng {
+            let maxDistance = 300.0 // metres — generous for centroid-vs-article geotag
+            guard let articleCoord else {
+                print("[JINKDIAG] wikimedia REJECT title=\(name) — article has no geotag (name collision guard)")
+                return nil
+            }
+            let dist = CLLocation(latitude: articleCoord.latitude, longitude: articleCoord.longitude)
+                .distance(from: CLLocation(latitude: lat, longitude: lng))
+            if dist > maxDistance {
+                print("[JINKDIAG] wikimedia REJECT title=\(name) — article geotag \(Int(dist))m away (> \(Int(maxDistance))m)")
+                return nil
+            }
+        }
         guard let img = await RemoteImageCache.loadImage(from: url) else { return nil }
         if isLikelyLogo(img) {
             print("[JINKDIAG] wikimedia REJECT logo-heuristic url=\(url.absoluteString)")
@@ -355,9 +380,9 @@ actor BuildingImageProvider {
     /// caller falls through to a real photo (Look Around / aerial) instead of
     /// pinning a monogram as the hero. `piprop=...|name` carries the source
     /// filename needed for that check.
-    private static func wikipediaPageImageURL(title: String) async -> URL? {
+    private static func wikipediaPageImageURL(title: String) async -> (url: URL, coord: CLLocationCoordinate2D?)? {
         guard let enc = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let api = URL(string: "https://en.wikipedia.org/w/api.php?action=query&format=json&prop=pageimages&piprop=thumbnail%7Cname&pithumbsize=800&redirects=1&titles=\(enc)")
+              let api = URL(string: "https://en.wikipedia.org/w/api.php?action=query&format=json&prop=pageimages%7Ccoordinates&piprop=thumbnail%7Cname&pithumbsize=800&redirects=1&titles=\(enc)")
         else { return nil }
         guard let data = await jsonData(from: api),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -371,10 +396,18 @@ actor BuildingImageProvider {
                 print("[JINKDIAG] wikimedia REJECT non-photo pageimage=\(name)")
                 continue
             }
+            // Article's own geotag (first `coordinates` entry), if any — the
+            // caller uses it to reject name-collision false matches.
+            var coord: CLLocationCoordinate2D?
+            if let coords = p["coordinates"] as? [[String: Any]],
+               let first = coords.first,
+               let clat = first["lat"] as? Double, let clng = first["lon"] as? Double {
+                coord = CLLocationCoordinate2D(latitude: clat, longitude: clng)
+            }
             if let thumb = p["thumbnail"] as? [String: Any],
                let src = thumb["source"] as? String,
                let url = URL(string: src) {
-                return url
+                return (url, coord)
             }
         }
         return nil
@@ -411,7 +444,7 @@ actor BuildingImageProvider {
 
         for cand in candidates {
             print("[JINKDIAG] geosearch candidate=\(cand.title) dist=\(Int(cand.dist))m")
-            guard let url = await wikipediaPageImageURL(title: cand.title) else { continue }
+            guard let (url, _) = await wikipediaPageImageURL(title: cand.title) else { continue }
             guard let img = await RemoteImageCache.loadImage(from: url) else { continue }
             if isLikelyLogo(img) {
                 print("[JINKDIAG] geosearch REJECT logo-heuristic title=\(cand.title)")

@@ -8,20 +8,40 @@ import PostgREST
 struct LoreEventSheet: View {
     let event: LoreEvent
     @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
 
     @State private var liveURLs: Set<URL> = []
     @State private var probed = false
-    @State private var isSaved = false
     @State private var showFlagConfirm = false
-    @State private var showAddToList = false
     @State private var flagState: FlagUIState = .idle
 
+    // Owner (author) controls
+    @State private var showEditor = false
+    @State private var showDeleteConfirm = false
+    @State private var ownerState: OwnerUIState = .idle
+    /// Locally-applied edit so the sheet reflects a save without a refetch.
+    @State private var localSummary: String? = nil
+
     private enum FlagUIState { case idle, flagging, flagged, pulled }
+    private enum OwnerUIState { case idle, deleting, deleted }
+
+    /// True when the signed-in user is the author of this contributed event.
+    /// Compare as UUIDs: Postgres renders uuid lowercase, `.uuidString` is
+    /// uppercase, so string equality would never hold (see ContributionsView).
+    private var isOwner: Bool {
+        guard let raw = event.contributedBy, let mine = appState.currentUser?.id else { return false }
+        return UUID(uuidString: raw) == mine
+    }
+
+    /// Summary to render — the locally-edited value if the author just saved,
+    /// else the value the event was loaded with.
+    private var displaySummary: String { localSummary ?? event.summary }
 
     private var storedLore: StoredLore {
-        StoredLore(loreEventId: event.id, title: event.title, summary: event.summary,
+        StoredLore(loreEventId: event.id, title: event.title, summary: displaySummary,
                    category: event.category.rawValue, address: event.address,
-                   latitude: event.lat, longitude: event.lng)
+                   latitude: event.lat, longitude: event.lng,
+                   sourceURL: event.pageURL?.absoluteString, imageURL: event.imageUrl)
     }
 
     /// Every external URL the sheet could render: hero image, primary source /
@@ -150,10 +170,10 @@ struct LoreEventSheet: View {
                     // ── Community attribution ────────────────────────
                     if event.isCommunityContributed {
                         HStack(spacing: 5) {
-                            Image(systemName: "person.crop.circle.badge.checkmark")
+                            Image(systemName: isOwner ? "person.fill.checkmark" : "person.crop.circle.badge.checkmark")
                                 .font(.appCaption2)
                                 .foregroundStyle(accentColor)
-                            Text("Contributed by a Jink explorer")
+                            Text(isOwner ? "Your contribution" : "Contributed by a Jink explorer")
                                 .font(.appMonospacedCaption(size: 10, weight: .bold))
                                 .tracking(1)
                                 .foregroundStyle(.secondary)
@@ -166,7 +186,9 @@ struct LoreEventSheet: View {
                         .frame(height: 1)
 
                     // ── Summary ──────────────────────────────────────
-                    Text(event.summary)
+                    // narrativeAttributed: native bold/italic, inline
+                    // [[n]](url) citation tokens stripped, no raw asterisks.
+                    Text(narrativeAttributed(displaySummary))
                         .font(.appBody)
                         .foregroundStyle(.primary.opacity(0.88))
                         .fixedSize(horizontal: false, vertical: true)
@@ -200,78 +222,24 @@ struct LoreEventSheet: View {
                     ))
 
                     // ── Action strip ─────────────────────────────────
-                    HStack(spacing: 0) {
-                        // Directions
-                        Button {
-                            let coords = "\(event.lat),\(event.lng)"
-                            if let url = URL(string: "maps://?daddr=\(coords)&dirflg=w") {
-                                UIApplication.shared.open(url)
-                            }
-                        } label: {
-                            VStack(spacing: 6) {
-                                Image(systemName: "arrow.triangle.turn.up.right.circle")
-                                    .font(.appSubheadline)
-                                Text("DIRECTIONS")
-                                    .font(.appMonospacedCaption(size: 10, weight: .semibold))
-                                    .tracking(1)
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                        }
-                        .buttonStyle(.plain)
+                    DossierActionStrip(
+                        lore: storedLore,
+                        kind: .lore,
+                        accent: accentColor,
+                        sourceURL: event.pageURL.flatMap { isLive($0) ? $0 : nil },
+                        shareSubtitle: categoryLabel,
+                        shareImageURL: event.imageUrl.flatMap { URL(string: $0) }
+                    )
+                    .environment(appState)
 
-                        Rectangle().fill(Color.primary.opacity(0.85)).frame(width: 1)
-
-                        // Save
-                        Button {
-                            toggleSave()
-                        } label: {
-                            VStack(spacing: 6) {
-                                DossierGlyphs.Diamond(filled: isSaved)
-                                    .frame(width: 16, height: 16)
-                                Text(isSaved ? "SAVED" : "SAVE")
-                                    .font(.appMonospacedCaption(size: 10, weight: .semibold))
-                                    .tracking(1)
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(isSaved ? accentColor : .primary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                            .background(isSaved ? accentColor.opacity(0.07) : Color.clear)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button { showAddToList = true } label: {
-                                Label("Add to List…", systemImage: "text.badge.plus")
-                            }
-                        }
-
-                        if let pageURL = event.pageURL, isLive(pageURL) {
-                            Rectangle().fill(Color.primary.opacity(0.85)).frame(width: 1)
-
-                            Link(destination: pageURL) {
-                                VStack(spacing: 6) {
-                                    Image(systemName: "arrow.up.right.square")
-                                        .font(.appSubheadline)
-                                    Text("SOURCE")
-                                        .font(.appMonospacedCaption(size: 10, weight: .semibold))
-                                        .tracking(1)
-                                        .lineLimit(1)
-                                }
-                                .foregroundStyle(.primary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 13)
-                            }
-                        }
-                    }
-                    .background(Color(uiColor: .systemBackground))
-                    .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
-
-                    // ── Flag (contributed lore only) ─────────────────
-                    if event.isCommunityContributed {
+                    // ── Owner controls / Flag ────────────────────────
+                    // The author manages their own entry (edit / delete);
+                    // everyone else gets the flag affordance. Flagging your
+                    // own contribution never made sense — that's what left the
+                    // sheet feeling orphaned from its author.
+                    if isOwner {
+                        ownerControls
+                    } else if event.isCommunityContributed {
                         flagRow
                     }
 
@@ -283,11 +251,6 @@ struct LoreEventSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollContentBackground(.hidden)
-        .sheet(isPresented: $showAddToList) {
-            LoreAddToListSheet(lore: storedLore)
-                .environment(appState)
-        }
-        .onAppear { checkSaveState() }
         .task(id: event.id) {
             let urls = probeURLs
             guard !urls.isEmpty else { probed = true; return }
@@ -340,6 +303,85 @@ struct LoreEventSheet: View {
         }
     }
 
+    // MARK: - Owner controls
+
+    @ViewBuilder
+    private var ownerControls: some View {
+        switch ownerState {
+        case .deleting:
+            ProgressView().frame(maxWidth: .infinity).padding(.top, 12)
+        case .deleted:
+            label("Removed from the map.", icon: "checkmark")
+        case .idle:
+            VStack(spacing: 10) {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(height: 1)
+                    .padding(.top, 4)
+                HStack(spacing: 10) {
+                    Button { showEditor = true } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "pencil")
+                            Text("Edit")
+                        }
+                        .font(.appMonospacedCaption(size: 12, weight: .bold))
+                        .foregroundStyle(accentColor)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 11))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button { showDeleteConfirm = true } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "trash")
+                            Text("Delete")
+                        }
+                        .font(.appMonospacedCaption(size: 12, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 11))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .sheet(isPresented: $showEditor) {
+                LoreOwnerEditSheet(
+                    eventId: event.id,
+                    isPublished: !(event.contributedBy ?? "").isEmpty,
+                    initialSummary: displaySummary
+                ) { saved in
+                    localSummary = saved
+                    appState.passportRefreshTrigger += 1
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+            .confirmationDialog(
+                "Remove this from the map?",
+                isPresented: $showDeleteConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) { Task { await deleteOwn() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This is your contribution and will be removed for everyone.")
+            }
+        }
+    }
+
+    private func deleteOwn() async {
+        ownerState = .deleting
+        let ok = await LoreContributionService.deleteOwnedEvent(eventId: event.id)
+        guard ok else { ownerState = .idle; return }
+        ownerState = .deleted
+        // Repaint the map so the pulled pin disappears, then close the sheet.
+        appState.passportRefreshTrigger += 1
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        dismiss()
+    }
+
     private func label(_ text: String, icon: String) -> some View {
         HStack(spacing: 5) {
             Image(systemName: icon).font(.appCaption2)
@@ -366,19 +408,75 @@ struct LoreEventSheet: View {
         }
     }
 
-    // MARK: - Save / unsave
+}
 
-    private func checkSaveState() {
-        isSaved = ListStorageService.shared.isLoreSavedToDefault(loreEventId: event.id)
+// MARK: - LoreOwnerEditSheet
+//
+// In-place editor for the author of a live lore pin. Edits the public
+// `lore_events` summary (and mirrors onto the linked submission) via
+// LoreContributionService.updateOwnedEvent. Mirrors the editor in
+// ContributionsView so both entry points read the same.
+
+private struct LoreOwnerEditSheet: View {
+    let eventId: String
+    let isPublished: Bool
+    let initialSummary: String
+    let onSaved: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var narrative = ""
+    @State private var isSaving = false
+    @State private var failed = false
+
+    private var trimmed: String { narrative.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(isPublished
+                         ? "Live on the map — edits update it for everyone."
+                         : "Pending review — edits update your submission.")
+                        .font(.appCaption)
+                        .foregroundStyle(.secondary)
+                    TextEditor(text: $narrative)
+                        .font(.appBody)
+                        .frame(minHeight: 260)
+                        .padding(8)
+                        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
+                    if failed {
+                        Text("Couldn't save that. Try again.")
+                            .font(.appCaption)
+                            .foregroundStyle(.red)
+                    }
+                }
+                .padding()
+            }
+            .navigationTitle("Edit lore")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Save") { Task { await save() } }
+                        .disabled(isSaving || trimmed.count < 120)
+                }
+            }
+        }
+        .onAppear { narrative = initialSummary }
     }
 
-    private func toggleSave() {
-        if isSaved {
-            ListStorageService.shared.removeLoreFromDefault(loreEventId: event.id)
-            isSaved = false
+    private func save() async {
+        isSaving = true
+        failed = false
+        let ok = await LoreContributionService.updateOwnedEvent(eventId: eventId, narrative: trimmed)
+        isSaving = false
+        if ok {
+            onSaved(trimmed)
+            dismiss()
         } else {
-            ListStorageService.shared.saveLoreToDefault(storedLore)
-            isSaved = true
+            failed = true
         }
     }
 }

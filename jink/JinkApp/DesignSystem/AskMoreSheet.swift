@@ -348,6 +348,10 @@ private struct ChatMessage: Identifiable {
     let role: Role
     var text: String
     var isComplete: Bool = false  // true once streaming finishes
+    /// Real citation URLs harvested from the inline `[[n]](url)` tokens the
+    /// web_search tool writes into the prose. Rendered via SourcesDisclosure
+    /// under the bubble — same treatment as the building sheets.
+    var sources: [URL] = []
 
     enum Role { case user, assistant }
 }
@@ -362,6 +366,9 @@ struct AskMoreSheet: View {
 
     @State private var messages: [ChatMessage] = []  // only completed messages
     @State private var streamingText: String = ""     // live buffer, not in messages array
+    /// Live web-search status while Kit is in its pre-prose search phase.
+    /// nil = not searching; "" = searching, query unknown; else the query.
+    @State private var searchStatus: String? = nil
     @State private var input: String = ""
     @State private var isStreaming = false
     @State private var isReady = false  // defers heavy content until after sheet animation
@@ -515,7 +522,7 @@ struct AskMoreSheet: View {
                     }
                     // Isolated streaming bubble — only this updates per chunk
                     if isStreaming {
-                        StreamingBubble(text: streamingText)
+                        StreamingBubble(text: streamingText, searchStatus: searchStatus)
                     }
                     Color.clear.frame(height: 8)
                 }
@@ -671,15 +678,27 @@ struct AskMoreSheet: View {
                 personalizationMessage: personalization,
                 injectGeographicGrounding: context.contextType == "building",
                 maxTokens: context.contextType == "aesthetic_profile" ? 600 : 350,
+                onStatus: { query in
+                    searchStatus = query
+                },
                 onChunk: { chunk in
+                    searchStatus = nil  // prose has started — drop the status line
                     streamingText += chunk
                 },
                 onComplete: {
-                    // Promote streamed text into completed messages array
-                    var completed = ChatMessage(role: .assistant, text: streamingText)
+                    // Promote streamed text into completed messages array,
+                    // stripping the inline [[n]](url) citation tokens and
+                    // harvesting their URLs for the sources row.
+                    let (clean, urls) = InlineCitations.extract(from: streamingText)
+                    var completed = ChatMessage(
+                        role: .assistant,
+                        text: clean.trimmingCharacters(in: .whitespacesAndNewlines)
+                    )
                     completed.isComplete = true
+                    completed.sources = urls
                     messages.append(completed)
                     streamingText = ""
+                    searchStatus = nil
                     isStreaming = false
                     // Memory acknowledgement is a one-shot for this sheet —
                     // once Kit has nodded to the prior thread, every later
@@ -691,6 +710,7 @@ struct AskMoreSheet: View {
                     errMsg.isComplete = true
                     messages.append(errMsg)
                     streamingText = ""
+                    searchStatus = nil
                     isStreaming = false
                 }
             )
@@ -774,13 +794,32 @@ private struct WalkingLoader: View {
 
 private struct StreamingBubble: View {
     let text: String
+    var searchStatus: String? = nil
+
     var body: some View {
         HStack(alignment: .top) {
             Group {
                 if text.isEmpty {
-                    WalkingLoader()
+                    // Pre-prose phase: show what Kit is actually doing (the
+                    // web-search loop) instead of a bare bobbing loader.
+                    HStack(spacing: 10) {
+                        WalkingLoader()
+                        if let status = searchStatus {
+                            Text(status.isEmpty
+                                 ? "KIT IS SEARCHING THE WEB…"
+                                 : "SEARCHING — \(status.uppercased())")
+                                .font(.appMonospacedCaption(size: 10, weight: .bold))
+                                .tracking(1)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .transition(.opacity)
+                        }
+                    }
+                    .animation(.easeInOut(duration: 0.2), value: searchStatus)
                 } else {
-                    FormattedResponse(text: text)
+                    // Withhold a trailing half-arrived [[n]](url) token so raw
+                    // citation markup never flashes mid-stream.
+                    FormattedResponse(text: InlineCitations.stripStreaming(text))
                 }
             }
             .padding(.horizontal, 14)
@@ -815,10 +854,25 @@ private struct MessageBubble: View {
                         .padding(.vertical, 10)
                         .background(AppColors.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
                 } else {
-                    FormattedResponse(text: message.text)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
-                        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 13))
+                    VStack(alignment: .leading, spacing: 10) {
+                        FormattedResponse(text: message.text)
+                        // Same sources treatment as the building sheets —
+                        // labeled, verified, tappable rows instead of raw
+                        // URLs inline in the prose.
+                        if !message.sources.isEmpty {
+                            SourcesDisclosure(
+                                sources: message.sources.prefix(3).map { url in
+                                    (label: url.host?.replacingOccurrences(of: "www.", with: "") ?? url.absoluteString,
+                                     url: url)
+                                },
+                                subject: contextTitle,
+                                accent: AppColors.accent
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 13))
                 }
 
                 if message.role == .assistant { Spacer(minLength: 48) }
@@ -858,6 +912,8 @@ private struct MessageActions: View {
 
     private func strippedText(_ raw: String) -> String {
         var result = ""
+        // Copy/share should carry clean prose — no citation tokens.
+        let raw = InlineCitations.extract(from: raw).clean
         for line in raw.components(separatedBy: "\n") {
             var l = line
             while l.hasPrefix("#") { l = String(l.dropFirst()) }
@@ -1020,25 +1076,13 @@ private struct FormattedResponse: View {
         }
     }
 
-    /// Renders inline **bold** markers natively. Single-asterisk italic markers are stripped.
+    /// Inline markdown via the shared `narrativeAttributed` — same renderer as
+    /// the building sheets, so bold/italic parse natively, inline citations are
+    /// stripped, and stray asterisks are scrubbed rather than displayed.
     private func styledText(_ raw: String) -> Text {
-        let cleaned = raw.replacingOccurrences(of: #"(?<!\*)\*(?!\*)"#, with: "", options: .regularExpression)
-        var result = Text("")
-        var remaining = cleaned[cleaned.startIndex...]
-        while !remaining.isEmpty {
-            if let start = remaining.range(of: "**"),
-               let end = remaining[start.upperBound...].range(of: "**") {
-                let before = String(remaining[remaining.startIndex..<start.lowerBound])
-                let bold = String(remaining[start.upperBound..<end.lowerBound])
-                if !before.isEmpty { result = result + Text(before).font(.appBody).foregroundStyle(.primary.opacity(0.85)) }
-                result = result + Text(bold).font(.appBodyBold).foregroundStyle(.primary)
-                remaining = remaining[end.upperBound...]
-            } else {
-                result = result + Text(String(remaining)).font(.appBody).foregroundStyle(.primary.opacity(0.85))
-                break
-            }
-        }
-        return result
+        Text(narrativeAttributed(raw))
+            .font(.appBody)
+            .foregroundStyle(.primary.opacity(0.85))
     }
 }
 

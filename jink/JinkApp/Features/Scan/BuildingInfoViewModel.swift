@@ -16,6 +16,11 @@ final class BuildingInfoViewModel {
     var carouselPage: Int = 0
     var grokNarrative: String? = nil
     var isGeneratingNarrative = false
+    /// Live web-search status while a cold narrative generates. nil = no
+    /// search activity yet; "" = searching, query unknown; else the query
+    /// text. Rendered under the lore skeleton so the long pre-prose search
+    /// phase shows what Kit is doing instead of a silent placeholder.
+    var narrativeSearchStatus: String? = nil
     /// True when the last narrative fetch failed at the network/API layer
     /// (vs. Grok genuinely having nothing). Drives a RETRY affordance so a
     /// transient outage isn't a permanent "nothing yet" dead-end.
@@ -112,7 +117,11 @@ final class BuildingInfoViewModel {
         guard let building else { return }
         isGeneratingNarrative = true
         narrativeFailed = false
-        defer { isGeneratingNarrative = false }
+        narrativeSearchStatus = nil
+        defer {
+            isGeneratingNarrative = false
+            narrativeSearchStatus = nil
+        }
         // `streamBuildingNarrative` already invokes both callbacks via
         // `MainActor.run` internally and in strict arrival order. Mutating
         // state directly here (no re-wrap in a fresh `Task`) keeps that same
@@ -122,12 +131,16 @@ final class BuildingInfoViewModel {
         await BuildingNarrativeService.fetchOutcomeStreaming(
             for: building,
             aesthetic: aesthetic,
+            onStatus: { [weak self] query in
+                self?.narrativeSearchStatus = query
+            },
             onChunk: { [weak self] chunk in
                 guard let self else { return }
                 // Reveal the first chunk immediately — the skeleton
                 // placeholder must drop as soon as real prose starts
                 // arriving, not wait for the whole stream to finish.
                 self.isGeneratingNarrative = false
+                self.narrativeSearchStatus = nil
                 self.grokNarrative = (self.grokNarrative ?? "") + chunk
             },
             onComplete: { [weak self] outcome in

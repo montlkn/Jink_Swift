@@ -41,6 +41,8 @@ final class OverlayAnnotation: NSObject, MKAnnotation {
         case loreCluster(count: Int, category: LoreEvent.Category?)
         case loreStack(events: [LoreEvent])
         case plaque(PlaqueMark)
+        /// Named area (park / cemetery) — renders as a PlacePin tag.
+        case place(Place)
         case community(CommunityPost)
         case raEvent(RAEvent)
         case droppedPin
@@ -116,6 +118,9 @@ struct MapKitView: UIViewRepresentable {
     var lensLorePicks: [LoreEvent]
     var onSelectLensLorePick: (LoreEvent) -> Void
     var plaques: [PlaqueMark]
+    /// Named-area layer (parks + cemeteries). Low count; gated by its toggle
+    /// upstream.
+    var places: [Place]
     var communityPosts: [CommunityPost]
     var raEvents: [RAEvent]
     var droppedPin: CLLocationCoordinate2D?
@@ -124,6 +129,7 @@ struct MapKitView: UIViewRepresentable {
     var onSelectLoreCluster: (CLLocationCoordinate2D) -> Void
     var onSelectLoreStack: ([LoreEvent]) -> Void
     var onSelectPlaque: (PlaqueMark) -> Void
+    var onSelectPlace: (Place) -> Void
     var onSelectCommunityPost: (CommunityPost) -> Void
     var onSelectRAEvent: (RAEvent) -> Void
     var onDroppedPinTap: () -> Void
@@ -377,6 +383,7 @@ struct MapKitView: UIViewRepresentable {
                 }
             }
             for p in parent.plaques { add("plaque_\(p.id)", .plaque(p), p.coordinate) }
+            for pl in parent.places { add("place_\(pl.id)", .place(pl), pl.coordinate) }
             for post in parent.communityPosts {
                 if let lat = post.latitude, let lng = post.longitude {
                     add("comm_\(post.id)", .community(post), CLLocationCoordinate2D(latitude: lat, longitude: lng))
@@ -560,6 +567,7 @@ struct MapKitView: UIViewRepresentable {
                 case .loreCluster: parent.onSelectLoreCluster(o.coordinate)
                 case .loreStack(let events): parent.onSelectLoreStack(events)
                 case .plaque(let p): parent.onSelectPlaque(p)
+                case .place(let pl): parent.onSelectPlace(pl)
                 case .community(let c): parent.onSelectCommunityPost(c)
                 case .raEvent(let e): parent.onSelectRAEvent(e)
                 case .droppedPin: parent.onDroppedPinTap()
@@ -754,6 +762,7 @@ final class OverlayAnnotationView: MKAnnotationView {
         case .loreCluster(let n, let c): content = AnyView(LoreClusterPin(count: n, dominantCategory: c))
         case .loreStack(let events):     content = AnyView(LoreStackPin(events: events))
         case .plaque(let p):            content = AnyView(PlaquePin(plaque: p))
+        case .place(let pl):            content = AnyView(PlacePin(place: pl))
         case .community(let post):      content = AnyView(CommunityPostPin(post: post))
         case .raEvent(let e):           content = AnyView(RAEventPin(event: e))
         case .droppedPin:               content = AnyView(DroppedPinView())
