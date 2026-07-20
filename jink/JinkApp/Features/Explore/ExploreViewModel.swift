@@ -125,6 +125,9 @@ final class ExploreViewModel {
     var showLoreEvents = false
     var showPlaques = false
     var showResidentAdvisor = false
+    /// Named-area layer: parks + cemeteries (the `places` table). Browse layer,
+    /// off by default like the others.
+    var showPlaces = false
     var activeLoreCategories: Set<LoreEvent.Category> = Set(LoreEvent.Category.allCases)
 
     // Forgotten City / ghosts layer. A standalone top-level map layer (not a

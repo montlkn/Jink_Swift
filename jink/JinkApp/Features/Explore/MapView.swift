@@ -735,9 +735,9 @@ struct MapView: View {
             plaques: vm.layerSearchActive
                 ? vm.searchedPlaques
                 : ((vm.showPlaques && vm.searchResults.isEmpty) ? vm.plaques : []),
-            // Named-area layer (parks + cemeteries). Browse-layer: hidden while
-            // a building search owns the map, otherwise always on.
-            places: vm.searchResults.isEmpty ? places : [],
+            // Named-area layer (parks + cemeteries). Gated by its toggle and
+            // hidden while a building search owns the map.
+            places: (vm.showPlaces && vm.searchResults.isEmpty) ? places : [],
             communityPosts: vm.layerSearchActive
                 ? communityPosts.filter { vm.matchedContributionIds.contains($0.id) }
                 // Lens mode still shows the user's OWN posts — same rule as
@@ -824,6 +824,8 @@ struct MapView: View {
     /// fetch covers the viewport; PlacesService caches by tile so pan-backs are
     /// instant. A superseded task is guarded so a stale fetch can't win a race.
     private func loadPlaces(near center: CLLocationCoordinate2D) async {
+        // Gated by its layer toggle, same as the other browse overlays.
+        guard vm.showPlaces else { places = []; return }
         let fetched = await PlacesService.shared.fetchPlaces(
             near: (lat: center.latitude, lng: center.longitude)
         )
@@ -1219,6 +1221,12 @@ struct MapView: View {
                         vm.showResidentAdvisor.toggle()
                         if vm.showResidentAdvisor { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
                         else { vm.raEvents = [] }
+                        bumpLayerPanelIdleTimer()
+                    }
+                    LayerRow(icon: "tree.fill", label: "parks & graves", on: vm.showPlaces) {
+                        vm.showPlaces.toggle()
+                        if vm.showPlaces { Task { await loadPlaces(near: region.center) } }
+                        else { places = [] }
                         bumpLayerPanelIdleTimer()
                     }
                 }

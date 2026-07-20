@@ -59,7 +59,6 @@ struct PlacePin: View {
 
 struct PlaceDetailSheet: View {
     let place: Place
-    @Environment(\.openURL) private var openURL
 
     private var kitRead: String {
         switch place.kind {
@@ -91,6 +90,28 @@ struct PlaceDetailSheet: View {
         )
     }
 
+    @State private var rawNarrative: String? = nil
+    @State private var narrativeLoading = true
+
+    private var parts: NarrativeParser.Parts? {
+        rawNarrative.map { NarrativeParser.split($0) }
+    }
+
+    /// Prose to show: the generated narrative once loaded, else the deterministic
+    /// one-liner as a graceful placeholder / fallback.
+    private var proseText: String { parts?.prose ?? kitRead }
+
+    /// Links / sources at the end of the writeup. The place's own Wikipedia
+    /// article is always guaranteed present (appended when the web-search
+    /// citations didn't already surface it), matching every other lore surface.
+    private var displaySources: [(label: String, url: URL)] {
+        var out = parts?.sources ?? []
+        if let w = place.wikipediaURL, !out.contains(where: { $0.url == w }) {
+            out.append((label: "wikipedia", url: w))
+        }
+        return out
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             TerminalHeader(title: place.kind.label, context: .sheet)
@@ -117,37 +138,35 @@ struct PlaceDetailSheet: View {
                         }
                     }
 
-                    // Kit's read — deterministic, grounded in kind/acreage. No LLM.
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("KIT'S READ —")
-                            .font(.appMonoCaption)
-                            .foregroundStyle(place.kind.pinColor)
-                        Text(kitRead)
+                    // Kit's read — web-grounded narrative (Grok + web_search),
+                    // cached. Shows the deterministic one-liner while loading or
+                    // if generation comes back empty, so it's never blank.
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text("KIT'S READ —")
+                                .font(.appMonoCaption)
+                                .foregroundStyle(place.kind.pinColor)
+                            if narrativeLoading { ProgressView().scaleEffect(0.7) }
+                        }
+                        Text(narrativeAttributed(proseText))
                             .font(.appBody)
                             .foregroundStyle(.primary)
+                            .opacity(narrativeLoading ? 0.6 : 1)
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(place.kind.pinColor.opacity(0.08))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
 
-                    if let url = place.wikipediaURL {
-                        Button {
-                            openURL(url)
-                        } label: {
-                            HStack {
-                                Image(systemName: "book.closed")
-                                Text("Read on Wikipedia")
-                                Spacer()
-                                Image(systemName: "arrow.up.right")
-                            }
-                            .font(.appHeadline)
-                            .foregroundStyle(.white)
-                            .padding(14)
-                            .frame(maxWidth: .infinity)
-                            .background(place.kind.pinColor)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                        }
+                    // Links / sources — end of the writeup, same component the
+                    // building and lore sheets use. Carries the Wikipedia article
+                    // whenever one exists.
+                    if !displaySources.isEmpty {
+                        SourcesDisclosure(
+                            sources: displaySources,
+                            subject: place.name,
+                            accent: place.kind.pinColor
+                        )
                     }
 
                     // Shared utility strip: SAVE to a list, WANT (wishlist +
@@ -166,6 +185,13 @@ struct PlaceDetailSheet: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
                 .padding(.bottom, 40)
+            }
+            .task(id: place.id) {
+                narrativeLoading = true
+                if case .narrative(let s) = await PlaceNarrativeService.fetchOutcome(for: place) {
+                    rawNarrative = s
+                }
+                narrativeLoading = false
             }
         }
     }

@@ -483,6 +483,49 @@ enum GrokService {
         return spliceSourcesBlock(into: result.text, sources: result.sources, architect: building.architect)
     }
 
+    /// Generate a web-grounded narrative for a named place (park / cemetery),
+    /// anchored on its Wikipedia article. Uses the same `/v1/responses` +
+    /// web_search path as buildings, so the SOURCES: block is built from REAL
+    /// citation URLs (Wikipedia included when the tool fetched it). Returns nil
+    /// on failure. Places have no BIN/architect, so the sources block is ordered
+    /// purely by the encyclopedia-demotion pass in `sourcesBlock`.
+    static func generatePlaceNarrative(for place: Place) async -> String? {
+        guard !apiKey.isEmpty else { return nil }
+
+        let kindWord = place.kind == .park ? "public park" : "cemetery"
+        var facts = "Name: \(place.name)\nType: \(kindWord)"
+        if let b = place.borough { facts += "\nBorough: \(b), New York City" }
+        if let a = place.acres, a > 0 { facts += "\nSize: \(Int(a.rounded())) acres" }
+        if let slug = place.wikipedia, !slug.isEmpty { facts += "\nWikipedia article: \(slug)" }
+
+        let system = """
+        You are Kit, a sharp, unsentimental guide to New York City. Write a short \
+        lore piece (4–7 sentences, flowing prose, no lists, no headline) about the \
+        park or cemetery below, grounded in verified web sources. Lead with what \
+        makes THIS place distinct — who is buried or memorialised here, who designed \
+        it, key dates, notable monuments, or events that happened here — not generic \
+        description. Never invent names, dates, or events; if unsure, omit it. Do not \
+        restate the name as a title. Prose only.
+        """ + "\n\n" + GrokContext.geographicGroundingInstruction
+
+        let input: [[String: Any]] = [
+            ["role": "system", "content": system],
+            ["role": "user", "content": facts]
+        ]
+
+        guard let result = await responses(
+            input: input,
+            webSearch: true,
+            maxOutputTokens: 900,
+            temperature: 0.5,
+            timeout: 90,
+            label: "place-narrative"
+        ) else { return nil }
+
+        print("[JINKDIAG] place-narrative id=\(place.id) webSearchSources=\(result.sources.count) proseLen=\(result.text.count)")
+        return spliceSourcesBlock(into: result.text, sources: result.sources, architect: nil)
+    }
+
     /// Streaming variant of `generateBuildingNarrative`. Streams clean prose
     /// chunks to `onChunk` as they arrive — but ONLY prose: anything from the
     /// first `FACTS:` or `SOURCES:` marker onward is withheld from the stream
