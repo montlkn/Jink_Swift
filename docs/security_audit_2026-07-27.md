@@ -150,6 +150,24 @@ in history across at least three commits (`19b9ab6`, `0de51fe`, `d338b9b`).
 lower risk, since anon is meant to be public, but it should be included in the
 rotation sweep.
 
+**Correction, found while remediating:** the original sweep for this finding was
+scoped to `*.swift` / `*.plist` and so missed **three tracked Python scripts with
+keys pasted inline** — `scripts/analyze_dupes.py` and
+`scripts/audit_featured_buildings.py` (buildings anon key),
+`scripts/fetch_3d_tiles.py` (the same live `MAPS_API_KEY`). Fixed in `7d678d2`:
+all three now go through `scripts/config.py`, which already existed for exactly
+this and reads the gitignored xcconfig.
+
+The lesson generalises — grep for secret *patterns* across every tracked file,
+not for key *names* in the languages you expect. The check that should be run
+before any release:
+
+```bash
+git grep -nE "(AIza[A-Za-z0-9_-]{30,}|xai-[A-Za-z0-9]{30,}|eyJhbGciOiJIUzI1NiI[A-Za-z0-9._-]{40,}|phx_[A-Za-z0-9]{30,}|pk\.eyJ[A-Za-z0-9._-]{40,})"
+```
+
+It currently returns nothing outside this document's own redacted references.
+
 Fix: rotate the Google key, redact the doc, and add an iOS bundle-ID + API
 restriction on the Google Cloud key (that restriction is the durable defence —
 a client-side Google key can be locked down, unlike an LLM key).
