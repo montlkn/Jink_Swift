@@ -9,7 +9,7 @@ cultural landmarks — often with Wikipedia links for descriptions.
 Pipeline:
   1. Query Overpass for historic/tourism nodes in NYC bounding box
   2. For nodes with wikipedia tag: fetch Wikipedia extract
-  3. Gemini rewrites into Jink lore voice + assigns category
+  3. Grok rewrites into Jink lore voice + assigns category
   4. Insert via lore_insert
 
 Usage:
@@ -22,18 +22,17 @@ import urllib.parse
 
 import httpx
 
-from config import get_supabase_creds, get_gemini_key
+from config import get_supabase_creds, get_grok_key, grok_complete
 from lore_insert import LoreInserter
 
 SUPABASE_URL, SUPABASE_KEY = get_supabase_creds()
-GEMINI_KEY = get_gemini_key()
+GROK_KEY = get_grok_key()
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise SystemExit("ERROR: Missing Supabase credentials")
-if not GEMINI_KEY:
-    raise SystemExit("ERROR: Missing GEMINI_API_KEY")
+if not GROK_KEY:
+    raise SystemExit("ERROR: Missing GROK_API_KEY in Secrets.xcconfig")
 
-GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
 UA = "JinkLoreSeed/1.0 (contact@jinkapp.co)"
 
 OVERPASS = "https://overpass-api.de/api/interpreter"
@@ -151,7 +150,7 @@ async def fetch_wiki_extract(client: httpx.AsyncClient, title: str) -> str:
     return ""
 
 
-GEMINI_PROMPT = """You are a writer for Jink — a New York City urban lore app.
+LLM_PROMPT = """You are a writer for Jink — a New York City urban lore app.
 Given an OSM historic/tourism place and optional Wikipedia text, write a lore entry.
 
 Output ONLY valid JSON (no markdown fences):
@@ -168,28 +167,26 @@ Wikipedia extract (may be empty): {wiki}
 OSM description: {description}"""
 
 
-async def gemini_enrich(client: httpx.AsyncClient, place: dict, wiki: str) -> dict | None:
-    prompt = GEMINI_PROMPT.format(
+async def llm_enrich(client: httpx.AsyncClient, place: dict, wiki: str) -> dict | None:
+    prompt = LLM_PROMPT.format(
         historic=place["historic"],
         tourism=place["tourism"],
         name=place["name"],
         wiki=wiki[:800],
         description=place["description"][:300],
     )
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 350},
-    }
     try:
-        r = await client.post(GEMINI_URL, json=payload, timeout=20)
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        text = await grok_complete(
+            client, prompt,
+            max_tokens=350, temperature=0.4,
+        )
         text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         data = json.loads(text)
         if data.get("skip"):
             return None
         return data
     except Exception as e:
-        print(f"  Gemini error: {e}")
+        print(f"  LLM error: {e}")
         return None
 
 
@@ -212,13 +209,13 @@ async def main():
 
         print(f"  {len(places)} unique named places\n")
 
-        gemini_calls = 0
+        llm_calls = 0
         events = []
 
         for i, place in enumerate(places):
             try:
                 # Rate limit
-                if gemini_calls > 0 and gemini_calls % 55 == 0:
+                if llm_calls > 0 and llm_calls % 55 == 0:
                     print("  [rate limit] pause 65s")
                     await asyncio.sleep(65)
 
@@ -232,8 +229,8 @@ async def main():
                 if not wiki and not place["description"] and not place["historic"] and not place["tourism"]:
                     continue
 
-                enriched = await gemini_enrich(client, place, wiki)
-                gemini_calls += 1
+                enriched = await llm_enrich(client, place, wiki)
+                llm_calls += 1
 
                 if not enriched:
                     continue
@@ -264,12 +261,12 @@ async def main():
 
         print(f"\n  {len(events)} events ready for insert")
 
-        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GEMINI_KEY,
+        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GROK_KEY,
                                 source="osm_historic") as inserter:
             result = await inserter.insert(events)
 
         print(f"\n✓ Done. {result}")
-        print(f"  Gemini calls: {gemini_calls}")
+        print(f"  LLM calls: {llm_calls}")
 
 
 if __name__ == "__main__":

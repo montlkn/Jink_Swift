@@ -1,38 +1,37 @@
 #!/usr/bin/env python3
 """
-Seed lore_events from Wikipedia categories, enriched via Gemini.
+Seed lore_events from Wikipedia categories, enriched via Grok.
 
 Pipeline:
   1. Pull geolocated NYC articles from Wikipedia categories
-  2. Gemini rewrites summary in Jink lore voice + extracts year + verifies category
+  2. Grok rewrites summary in Jink lore voice + extracts year + verifies category
   3. Bulk insert to Supabase lore_events table
 
 Usage:
   pip install httpx python-dotenv google-generativeai
   python3 seed_lore_events.py
 
-Reads Secrets.xcconfig for SUPABASE_URL, SUPABASE_ANON_KEY, GEMINI_API_KEY.
-Override with env vars: SUPABASE_URL, SUPABASE_SERVICE_KEY, GEMINI_API_KEY.
+Reads Secrets.xcconfig for SUPABASE_URL, SUPABASE_ANON_KEY, GROK_API_KEY.
+Override with env vars: SUPABASE_URL, SUPABASE_SERVICE_KEY, GROK_API_KEY.
 """
 
 import asyncio
 import json
 import httpx
 
-from config import get_supabase_creds, get_gemini_key
+from config import get_supabase_creds, get_grok_key, grok_complete
 
 # ── Config ─────────────────────────────────────────────────────────────────────
 
 SUPABASE_URL, SUPABASE_KEY = get_supabase_creds()
-GEMINI_KEY = get_gemini_key()
+GROK_KEY = get_grok_key()
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise SystemExit("ERROR: Missing SUPABASE_URL or SUPABASE_KEY in Secrets.xcconfig")
-if not GEMINI_KEY:
-    raise SystemExit("ERROR: Missing GEMINI_API_KEY in Secrets.xcconfig")
+if not GROK_KEY:
+    raise SystemExit("ERROR: Missing GROK_API_KEY in Secrets.xcconfig")
 
 WIKI_API  = "https://en.wikipedia.org/w/api.php"
-GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
 UA = "JinkLoreSeed/1.0 (contact@jinkapp.co)"
 
 # ── Wikipedia category → lore category mapping ─────────────────────────────────
@@ -170,7 +169,7 @@ async def get_page_data(client: httpx.AsyncClient, titles: list[str]) -> list[di
                 if coords:
                     lat, lng = coords[0].get("lat"), coords[0].get("lon")
 
-                # For people/untagged articles: attempt address extraction via Gemini+Nominatim
+                # For people/untagged articles: attempt address extraction via Grok+Nominatim
                 if lat is None or lng is None:
                     geocoded = await geocode_from_extract(client, page.get("title", ""), extract)
                     if geocoded:
@@ -208,15 +207,13 @@ Title: {title}
 Text: {extract}"""
 
 async def geocode_from_extract(client: httpx.AsyncClient, title: str, extract: str) -> tuple[float, float] | None:
-    """Ask Gemini to extract an address, then geocode via Nominatim. Returns (lat, lng) or None."""
+    """Ask Grok to extract an address, then geocode via Nominatim. Returns (lat, lng) or None."""
     prompt = ADDRESS_EXTRACT_PROMPT.format(title=title, extract=extract[:1500])
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 80},
-    }
     try:
-        r = await client.post(GEMINI_URL, json=payload, timeout=15)
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        text = await grok_complete(
+            client, prompt,
+            max_tokens=80, temperature=0.1,
+        )
         text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         data = json.loads(text)
         if not data.get("found") or not data.get("address"):
@@ -252,9 +249,9 @@ async def nominatim_geocode(client: httpx.AsyncClient, address: str) -> tuple[fl
     except Exception:
         return None
 
-# ── Gemini enrichment ───────────────────────────────────────────────────────────
+# ── LLM enrichment ───────────────────────────────────────────────────────────
 
-GEMINI_PROMPT = """You are a writer for Jink — a New York City architecture and urban lore app.
+LLM_PROMPT = """You are a writer for Jink — a New York City architecture and urban lore app.
 Given a Wikipedia article title and its intro text, produce a JSON object:
 
 {{
@@ -278,16 +275,14 @@ Rules:
 Title: {title}
 Wikipedia intro: {extract}"""
 
-async def gemini_enrich(client: httpx.AsyncClient, title: str, extract: str, fallback_cat: str) -> dict | None:
-    """Call Gemini to rewrite summary and extract metadata. Returns None if should skip."""
-    prompt = GEMINI_PROMPT.format(title=title, extract=extract[:2000])
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 300},
-    }
+async def llm_enrich(client: httpx.AsyncClient, title: str, extract: str, fallback_cat: str) -> dict | None:
+    """Call Grok to rewrite summary and extract metadata. Returns None if should skip."""
+    prompt = LLM_PROMPT.format(title=title, extract=extract[:2000])
     try:
-        r = await client.post(GEMINI_URL, json=payload, timeout=20)
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        text = await grok_complete(
+            client, prompt,
+            max_tokens=300, temperature=0.4,
+        )
         # Strip markdown fences if present
         text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         data = json.loads(text)
@@ -302,7 +297,7 @@ async def gemini_enrich(client: httpx.AsyncClient, title: str, extract: str, fal
             "category": cat,
         }
     except Exception as e:
-        # Gemini failed — use raw extract truncated
+        # Grok failed — use raw extract truncated
         paras = [p.strip() for p in extract.split("\n") if p.strip()]
         return {
             "summary": " ".join(paras[:2])[:500],
@@ -315,10 +310,10 @@ async def gemini_enrich(client: httpx.AsyncClient, title: str, extract: str, fal
 async def main():
     from lore_insert import LoreInserter
 
-    gemini_calls = 0
+    llm_calls = 0
 
     async with httpx.AsyncClient(headers={"User-Agent": UA}, timeout=60) as client:
-        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GEMINI_KEY, source="wikipedia_seed") as inserter:
+        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GROK_KEY, source="wikipedia_seed") as inserter:
             print(f"Starting Wikipedia category walk ({len(CATEGORY_MAP)} categories)\n")
 
             for category, lore_cat in CATEGORY_MAP.items():
@@ -335,13 +330,13 @@ async def main():
 
                 batch = []
                 for p in pages:
-                    # Gemini rate limit
-                    if gemini_calls > 0 and gemini_calls % 55 == 0:
+                    # LLM rate limit
+                    if llm_calls > 0 and llm_calls % 55 == 0:
                         print("  [rate limit pause 65s]")
                         await asyncio.sleep(65)
 
-                    enriched = await gemini_enrich(client, p["title"], p["raw_extract"], lore_cat)
-                    gemini_calls += 1
+                    enriched = await llm_enrich(client, p["title"], p["raw_extract"], lore_cat)
+                    llm_calls += 1
 
                     if enriched is None:
                         print(f"  skip: {p['title']}")
@@ -363,7 +358,7 @@ async def main():
                 result = await inserter.insert(batch)
                 print(f"  ✓ {result}")
 
-    print(f"\n✓ Done. Gemini calls made: {gemini_calls}")
+    print(f"\n✓ Done. Grok calls made: {llm_calls}")
 
 if __name__ == "__main__":
     asyncio.run(main())

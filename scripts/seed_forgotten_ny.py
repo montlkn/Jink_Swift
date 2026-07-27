@@ -5,7 +5,7 @@ Seed lore_events from Forgotten New York (forgotten-ny.com).
 Pipeline:
   1. Fetch article index pages via sitemap
   2. Scrape article body text
-  3. Gemini extracts: address, category, summary, year
+  3. Grok extracts: address, category, summary, year
   4. Geocode via Nominatim
   5. Insert via lore_insert
 
@@ -21,20 +21,19 @@ import re
 import httpx
 from bs4 import BeautifulSoup
 
-from config import get_supabase_creds, get_gemini_key
+from config import get_supabase_creds, get_grok_key, grok_complete
 from lore_insert import LoreInserter
 
 # ── Config ─────────────────────────────────────────────────────────────────────
 
 SUPABASE_URL, SUPABASE_KEY = get_supabase_creds()
-GEMINI_KEY = get_gemini_key()
+GROK_KEY = get_grok_key()
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise SystemExit("ERROR: Missing Supabase credentials")
-if not GEMINI_KEY:
-    raise SystemExit("ERROR: Missing GEMINI_API_KEY")
+if not GROK_KEY:
+    raise SystemExit("ERROR: Missing GROK_API_KEY in Secrets.xcconfig")
 
-GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
 UA = "JinkLoreSeed/1.0 (contact@jinkapp.co)"
 BASE_URL = "https://forgotten-ny.com"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
@@ -159,9 +158,9 @@ async def scrape_article(client: httpx.AsyncClient, url: str) -> dict | None:
         return None
 
 
-# ── Gemini enrichment ──────────────────────────────────────────────────────────
+# ── LLM enrichment ──────────────────────────────────────────────────────────
 
-GEMINI_PROMPT = """You are extracting structured data for Jink — a New York City urban lore app.
+LLM_PROMPT = """You are extracting structured data for Jink — a New York City urban lore app.
 
 Given an article from Forgotten New York (a NYC street history site), extract:
 
@@ -184,22 +183,20 @@ Title: {title}
 Body (first 1500 chars): {body}"""
 
 
-async def gemini_enrich(client: httpx.AsyncClient, title: str, body: str) -> dict | None:
-    prompt = GEMINI_PROMPT.format(title=title, body=body[:1500])
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 350},
-    }
+async def llm_enrich(client: httpx.AsyncClient, title: str, body: str) -> dict | None:
+    prompt = LLM_PROMPT.format(title=title, body=body[:1500])
     try:
-        r = await client.post(GEMINI_URL, json=payload, timeout=20)
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        text = await grok_complete(
+            client, prompt,
+            max_tokens=350, temperature=0.3,
+        )
         text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         data = json.loads(text)
         if data.get("skip") or not data.get("address"):
             return None
         return data
     except Exception as e:
-        print(f"  Gemini error: {e}")
+        print(f"  LLM error: {e}")
         return None
 
 
@@ -241,7 +238,7 @@ async def main():
         article_urls = await fetch_article_urls(client, max_articles=400)
         print(f"  {len(article_urls)} article URLs\n")
 
-        gemini_calls = 0
+        llm_calls = 0
         events = []
 
         for i, url in enumerate(article_urls):
@@ -251,13 +248,13 @@ async def main():
 
             await asyncio.sleep(0.3)  # polite scraping
 
-            # Gemini rate limit
-            if gemini_calls > 0 and gemini_calls % 55 == 0:
+            # LLM rate limit
+            if llm_calls > 0 and llm_calls % 55 == 0:
                 print("  [rate limit] pause 65s")
                 await asyncio.sleep(65)
 
-            enriched = await gemini_enrich(client, article["title"], article["body"])
-            gemini_calls += 1
+            enriched = await llm_enrich(client, article["title"], article["body"])
+            llm_calls += 1
 
             if not enriched:
                 continue
@@ -286,12 +283,12 @@ async def main():
 
         print(f"\n  {len(events)} geocoded events ready for insert")
 
-        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GEMINI_KEY,
+        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GROK_KEY,
                                 source="forgotten_ny") as inserter:
             result = await inserter.insert(events)
 
         print(f"\n✓ Done. {result}")
-        print(f"  Gemini calls: {gemini_calls}")
+        print(f"  LLM calls: {llm_calls}")
 
 
 if __name__ == "__main__":

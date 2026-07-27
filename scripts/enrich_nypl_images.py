@@ -25,10 +25,10 @@ import urllib.parse
 
 import httpx
 
-from config import get_supabase_creds, get_gemini_key
+from config import get_supabase_creds, get_grok_key
 
 SUPABASE_URL, SUPABASE_KEY = get_supabase_creds()
-GEMINI_KEY = get_gemini_key()
+GROK_KEY = get_grok_key()
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise SystemExit("ERROR: Missing Supabase credentials")

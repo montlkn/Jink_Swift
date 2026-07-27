@@ -28,10 +28,10 @@ from typing import Optional
 import httpx
 
 from lore_insert import LoreInserter
-from config import get_supabase_creds, get_gemini_key
+from config import get_supabase_creds, get_grok_key, grok_complete
 
 SUPABASE_URL, SUPABASE_KEY = get_supabase_creds()
-GEMINI_KEY = get_gemini_key()
+GROK_KEY = get_grok_key()
 
 WIKI_API = "https://en.wikipedia.org/w/api.php"
 UA = "JinkLoreCrawler/1.0 (contact@jinkapp.co)"
@@ -279,20 +279,17 @@ Reply with ONLY valid JSON (no markdown):
 If the article has no specific lore value for NYC (generic biography, out-of-city topic, boring stub), set lore_worthy to false."""
 
 
-async def gemini_extract(
+async def llm_extract(
     client: httpx.AsyncClient,
-    gemini_url: str,
     title: str,
     extract: str,
 ) -> Optional[dict]:
     prompt = EXTRACT_PROMPT.format(title=title, extract=truncate(extract, 600))
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 200},
-    }
     try:
-        r = await client.post(gemini_url, json=payload, timeout=20)
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        text = await grok_complete(
+            client, prompt,
+            max_tokens=200, temperature=0.3,
+        )
         text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         data = json.loads(text)
         if not data.get("lore_worthy", False):
@@ -322,7 +319,6 @@ async def crawl(
     max_articles: int = 1000,
     dry_run: bool = False,
 ):
-    gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
     stats = CrawlStats()
 
     # Visited set — article titles already processed
@@ -364,11 +360,11 @@ async def crawl(
             client=client,
             supabase_url=SUPABASE_URL,
             supabase_key=SUPABASE_KEY,
-            gemini_key=GEMINI_KEY,
+            gemini_key=GROK_KEY,
             source="wiki_recursive",
             skip_quality_gate=False,
         ) as inserter:
-            gemini_calls = 0
+            llm_calls = 0
             i = 0
 
             while queue and stats.articles_fetched < max_articles:
@@ -420,13 +416,13 @@ async def crawl(
 
                 # ── Gemini: extract lore entry ────────────────────────
                 # Rate limit: ~55 calls/65s
-                if gemini_calls > 0 and gemini_calls % 55 == 0:
+                if llm_calls > 0 and llm_calls % 55 == 0:
                     print("  [gemini] rate limit pause 65s…")
                     await asyncio.sleep(65)
 
                 stats.lore_candidates += 1
-                entry_data = await gemini_extract(client, gemini_url, title, extract)
-                gemini_calls += 1
+                entry_data = await llm_extract(client, title, extract)
+                llm_calls += 1
 
                 if not entry_data:
                     stats.rejected += 1
@@ -482,8 +478,8 @@ if __name__ == "__main__":
 
     if not SUPABASE_URL or not SUPABASE_KEY:
         sys.exit("ERROR: Missing SUPABASE_URL or SUPABASE_SERVICE_KEY")
-    if not GEMINI_KEY:
-        sys.exit("ERROR: Missing GEMINI_API_KEY")
+    if not GROK_KEY:
+        sys.exit("ERROR: Missing GROK_API_KEY in Secrets.xcconfig")
 
     asyncio.run(crawl(
         depth=args.depth,

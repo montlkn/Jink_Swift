@@ -4,7 +4,7 @@ Seed lore_events from Chronicling America (Library of Congress digitized newspap
 
 Pipeline:
   1. Search LOC Chronicling America API for NYC-specific crime/disaster/history terms
-  2. Gemini extracts: address, category, summary, year from newspaper page text
+  2. Grok extracts: address, category, summary, year from newspaper page text
   3. Attach digitized newspaper page image URL as media[0]
   4. Geocode via Nominatim
   5. Insert via lore_insert
@@ -22,18 +22,17 @@ import re
 import aiohttp
 import httpx
 
-from config import get_supabase_creds, get_gemini_key
+from config import get_supabase_creds, get_grok_key, grok_complete
 from lore_insert import LoreInserter
 
 SUPABASE_URL, SUPABASE_KEY = get_supabase_creds()
-GEMINI_KEY = get_gemini_key()
+GROK_KEY = get_grok_key()
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise SystemExit("ERROR: Missing Supabase credentials")
-if not GEMINI_KEY:
-    raise SystemExit("ERROR: Missing GEMINI_API_KEY")
+if not GROK_KEY:
+    raise SystemExit("ERROR: Missing GROK_API_KEY in Secrets.xcconfig")
 
-GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
 UA = "JinkLoreSeed/1.0 (contact@jinkapp.co)"
 LOC_BASE  = "https://chroniclingamerica.loc.gov"
 LOC_SEARCH = "https://www.loc.gov/collections/chronicling-america/"
@@ -170,9 +169,9 @@ async def search_chronicling_america(_client: httpx.AsyncClient) -> list[dict]:
     return pages
 
 
-# ── Gemini enrichment ──────────────────────────────────────────────────────────
+# ── LLM enrichment ──────────────────────────────────────────────────────────
 
-GEMINI_PROMPT = """You are extracting structured data for Jink — a NYC urban lore app.
+LLM_PROMPT = """You are extracting structured data for Jink — a NYC urban lore app.
 
 Given an OCR text excerpt from a digitized historical New York newspaper, extract a lore entry IF the text describes a specific event at an identifiable NYC address.
 
@@ -201,26 +200,24 @@ Date: {date}
 OCR text (may have errors): {ocr}"""
 
 
-async def gemini_enrich(client: httpx.AsyncClient, page: dict) -> dict | None:
-    prompt = GEMINI_PROMPT.format(
+async def llm_enrich(client: httpx.AsyncClient, page: dict) -> dict | None:
+    prompt = LLM_PROMPT.format(
         paper=page["paper"],
         date=page["date"],
         ocr=page["ocr"][:2000],
     )
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 400},
-    }
     try:
-        r = await client.post(GEMINI_URL, json=payload, timeout=20)
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        text = await grok_complete(
+            client, prompt,
+            max_tokens=400, temperature=0.2,
+        )
         text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         data = json.loads(text)
         if data.get("skip") or not data.get("address") or not data.get("title"):
             return None
         return data
     except Exception as e:
-        print(f"  Gemini error: {e}")
+        print(f"  LLM error: {e}")
         return None
 
 
@@ -274,18 +271,18 @@ async def main():
     async with httpx.AsyncClient(timeout=60, http2=False) as client:
         print("Searching Chronicling America...")
         newspaper_pages = await search_chronicling_america(client)
-        print(f"\nEnriching {len(newspaper_pages)} pages with Gemini...\n")
+        print(f"\nEnriching {len(newspaper_pages)} pages with Grok...\n")
 
-        gemini_calls = 0
+        llm_calls = 0
         events = []
 
         for i, page in enumerate(newspaper_pages):
-            if gemini_calls > 0 and gemini_calls % 55 == 0:
+            if llm_calls > 0 and llm_calls % 55 == 0:
                 print("  [rate limit] pause 65s")
                 await asyncio.sleep(65)
 
-            enriched = await gemini_enrich(client, page)
-            gemini_calls += 1
+            enriched = await llm_enrich(client, page)
+            llm_calls += 1
 
             if not enriched:
                 continue
@@ -332,12 +329,12 @@ async def main():
 
         print(f"\n  {len(events)} events ready for insert")
 
-        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GEMINI_KEY,
+        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GROK_KEY,
                                 source="chronicling_america") as inserter:
             result = await inserter.insert(events)
 
         print(f"\n✓ Done. {result}")
-        print(f"  Gemini calls: {gemini_calls}")
+        print(f"  LLM calls: {llm_calls}")
 
 
 if __name__ == "__main__":

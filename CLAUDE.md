@@ -2,101 +2,64 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Style and Behaviour
-- Be as concise as possible in responses — save tokens.
-- Never hardcode values, lists, or items in the codebase — let the code derive them dynamically.
-- **Never use a leading edge indicator (left border accent bar) on cards.** This is a coloured `Rectangle` of width 3–4pt pinned to the leading edge of a card. It looks awful in this app's design language — do not add it to any card, list row, or cell.
+## Writing and Style
+- Never use a metaphor, simile, or other figure of speech which you are used to seeing in print.
+- Never use a long word where a short one will do.
+- If it is possible to cut a word out, always cut it out.
+- Never use the passive where you can use the active.
+- Never use a foreign phrase, a scientific word, or a jargon word if you can think of an everyday English equivalent.
+- Break any of these rules sooner than say anything outright barbarous.
+- Never use em dashes.
+- Be as concise as possible in responses — save tokens. Imagine a human trying to get across an idea lazily; the fewer words and sentences, the better.
 
 ## Build & Run
+- **Active Directory:** `/Users/lucienmount/coding/Jink_Swift` (Do NOT edit `/Users/lucienmount/Arch_App_V2`).
+- **Build:** `Cmd+B` or `xcodebuild -project jink.xcodeproj -scheme jink -destination 'platform=iOS Simulator,name=iPhone 17 Pro'`
+- **Run:** `Cmd+R` on **iPhone 17** simulator.
+- **Testing:** No unit tests exist in this project.
+- **Secrets:** Stored in uncommitted `jink/JinkApp/Secrets.xcconfig` (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `BUILDINGS_SUPABASE_URL`, `BUILDINGS_SUPABASE_ANON_KEY`, `SCAN_API_URL`, `GROK_API_KEY`, `SENTRY_DSN`, `POSTHOG_API_KEY`).
+  - **Anon keys only.** A `service_role` key bypasses RLS entirely and must never ship in the client. Both were removed 2026-07-27.
+  - **Never add this file to Copy Bundle Resources.** Doing so ships every secret as plaintext inside the `.app`. Values reach the app through Info.plist `$(VAR)` substitution, which does not need the file bundled. Regression check after a build: `find <built>/jink.app -name "Secrets.xcconfig"` must return nothing.
 
-This is a standard Xcode project — no Makefile or build scripts.
+## Architecture & Data Flow
+- **Stack:** SwiftUI + `@Observable` (iOS 17+), MVVM pattern, pure async/await (no Combine/callbacks).
+- **Navigation:** `RootView` (tab bar) + `NavigationStack` with state-driven sheets/covers.
+- **State:** `AppState` (@Environment) handles auth, global state, `passportRefreshTrigger`, and daily featured building cache (check `isDateInToday` before fetch).
+- **Services (Singletons):** `SupabaseService`, `ProgressService`, `LocationService`, `ScanAPIService` (FastAPI on Railway), `GrokService`.
+- **No Google Maps / Gemini / 3D Tiles.** All removed 2026-07-27. Grok (`GrokService`) is the only LLM; MapKit is the map. Google Sign-In is the sole remaining Google dependency and carries no secret (public OAuth client ID).
+- **BIN/BBL Formatting:** DB stores numeric types; always strip `.0` suffixes and pass clean strings.
+- **Supabase Split & Access Rules:**
+  - **BUILDINGS (`cglsuoymdcchrxyzofjb`):** Contains `buildings_full_merge_scanning` and **`scans`**. Claude HAS direct SQL MCP access.
+  - **MAIN (`gzzvhmmywaaxljpmoacm`):** Contains `profiles`, `user_stamps`, `walks`, `grok_narratives`, etc. Claude HAS NO SQL access (provide SQL commands to the user to run).
+  - *Critical:* The primary `scans` table lives on BUILDINGS, not Main. Never read or write Main's stub `scans` table.
 
-- **Build:** `Cmd+B` in Xcode, or `xcodebuild -project jink.xcodeproj -scheme jink -destination 'platform=iOS Simulator,name=iPhone 17'`
-- **Run:** `Cmd+R` in Xcode. Target simulator is **iPhone 17** (user's test device).
-- **No unit tests exist** in this project.
+## Design System & UI Rules
+- **Custom UI Only:** NEVER use default iOS UI components. Remain consistent with the rest of the app's design language.
+- **No Leading Edge Indicators:** Do not add vertical accent bars or colored rectangles to the left border of cards, list rows, or cells. 
+- **Dynamic Data:** Never hardcode values, lists, or items in the codebase — let the code derive them dynamically.
+- **Cutouts:** Use even-odd fill (`ctx.fill(combined, with: .color(...), style: FillStyle(eoFill: true))`) on combined paths for canvas hole-punching.
+- **Reference:** Use `https://claude.ai/code/artifact/98d2c604-ccd0-4644-8201-9d476fde0485?via=auto_preview` for further style guides.
+- **Key Components (`JinkApp/DesignSystem/`):**
+  - `Terminal Header`: Use for sheets, pages, and views (no default iOS headers).
+  - `MetalStampCard`: GPU-raymarched shield. Render for **unlocked** achievements only.
+  - `VintageStampCard`: Victorian postage stamp. Rarity (`StampRarity`) determines complexity.
+  - `ArchetypeOrb`: Animated radial gradient orb.
+  - `AppColors`: Use `AppColors.archetypeColor(for: string)` for dynamic styling.
 
-Secrets live in `jink/Secrets.xcconfig` (not committed). Required keys: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `BUILDINGS_SUPABASE_URL`, `BUILDINGS_SUPABASE_ANON_KEY`, `SCAN_API_URL`, `GEMINI_API_KEY`.
+## Map Tiers
+Rendered in 4 tiers via `kit_canon_near` RPC centered on `region.center` (NOT user GPS), clamped 800–4000m:
+1. **`.pick`:** Full archetype pill + name. Max 1 per ~500m cell. Always tappable.
+2. **`.demotedPick`:** 11pt archetype dot, white ring. Tappable.
+3. **`.ghost`:** 8pt grey dot. Famous but not editorially endorsed. Tappable at block zoom only.
+4. **`.defaultLandmark`:** 6pt faint archetype dot. Tappable at block zoom only.
 
-## Architecture
-
-**Pattern:** SwiftUI + `@Observable` (iOS 17+). MVVM with each feature owning a ViewModel. No Combine, no callbacks — everything is async/await.
-
-**Global state** flows through `AppState` (injected via `@Environment`), which owns auth state, the current user, aesthetic profile, and the featured building cache. It listens to Supabase auth changes and exposes a `passportRefreshTrigger` counter that views observe to reload data.
-
-**Navigation:** Tab-based via `RootView` (scan / walk / passport tabs). Within features, `NavigationStack` + state-driven sheet/fullScreenCover presentation. No routing library.
-
-**Services** are singletons accessed directly (not injected):
-- `SupabaseService.shared` — two clients: `client` (users/progress) and `buildingsClient` (separate Supabase project for NYC buildings data)
-- `ProgressService.shared` — processes scan events, awards XP/stamps/achievements, updates streaks
-- `LocationService` — `@Observable`, holds live GPS + compass heading. Injected via environment.
-- `ScanAPIService` — posts camera frames to a Railway-hosted FastAPI ML endpoint (`SCAN_API_URL` in Secrets.xcconfig; migrated off Render 2026-07-19 to kill cold-start latency)
-- `GeminiService` — Google Gemini for AI building descriptions
-
-## Key Data Flow Patterns
-
-**Building identification number (BIN):** The buildings DB stores BINs as numeric types (int/float). `Building.init(from:)` handles all three cases and always produces a clean string (no `.0` suffix). Always use `building.bin` directly — it's clean.
-
-**BBL** follows the same pattern. Strip `.0` when constructing URLs or Supabase queries against string columns.
-
-**Two Supabase projects:**
-- Main (`client`): `profiles`, `user_stamps`, `user_achievements`, `walk_summaries`, `community_posts`, `user_aesthetic_profiles`, `walks`
-- Buildings (`buildingsClient`): `buildings_full_merge_scanning`, **`scans`** — primary table for all building lookups AND scan history
-
-**`scans` lives on the BUILDINGS project, not the main one.** The intuitive "main = user data, buildings = building data" split does NOT hold for `scans`. The backend (Railway-hosted FastAPI) writes scan rows to the buildings project alongside `buildings_full_merge_scanning`. Schema: `confirmed_bin character varying`, `user_contributed_address text`, plus all the GPS/CLIP/timing columns. The main project has an empty stub `scans` table with a different schema (`confirmed_bbl bigint`) — do NOT read or write to it. Commit `56b846d` made this mistake and blanked out every user's passport.
-
-**DB ACCESS (verified 2026-06-17 — this is the OPPOSITE of what an older note claimed):** Claude's Supabase MCP can reach the **BUILDINGS** project (`cglsuoymdcchrxyzofjb`) and run SQL there directly. Claude has **NO access to the MAIN** project (`gzzvhmmywaaxljpmoacm`) — `execute_sql` returns "permission denied". So: hand the user any MAIN-DB SQL to run; Claude runs BUILDINGS-DB SQL itself. Note `grok_narratives` lives on **MAIN** (app reads/writes it via `SupabaseService.shared.client`); there is no `grok_narratives` table on buildings. Always confirm which project a table is on before assuming.
-
-**Aesthetic profile:** A 9-archetype normalized score vector (Classicist, Romantic, Stylist, Modernist, Industrialist, Visionary, Pop Culturalist, Vernacularist, Austerist). Stored as JSON in `user_aesthetic_profiles.normalized_scores`. `AestheticProfile.dominant` returns the highest-scoring archetype.
-
-**AppState cache for daily featured building:** `appState.featuredBuilding` + `appState.featuredBuildingDate` cache today's featured building so it doesn't re-randomise on tab switches. `PassportViewModel.fetchFeaturedBuilding` checks `isDateInToday` before fetching.
-
-## Map render model — four tiers
-
-The map renders buildings in four tiers, decided by the `kit_canon_near` RPC + a per-cell dominance pass in `Features/Explore/ExploreHelpers.swift::computeMapItems`. See the header comment in `Features/Explore/MapView.swift` for the full doc. Quick reference:
-
-- **`.pick`** — full archetype pill with building name. At most one per ~500m cell at city zoom. Always tappable.
-- **`.demotedPick`** — 11pt archetype dot, white ring. A Kit pick that lost the cell contest to a higher-jink-score neighbor. Tappable.
-- **`.ghost`** — 8pt grey dot. Famous but not editorially endorsed. Tappable at block zoom only.
-- **`.defaultLandmark`** — 6pt faint archetype dot. Background texture. Tappable at block zoom only.
-
-Canon is fetched centered on `region.center` (NOT user GPS) with radius from viewport half-diagonal, clamped 800–4000m. Refetches debounce at 800m of center drift. Component scores (merit/surprise/fame) flow through to `BuildingDetailSheet` and render a deterministic "Kit's read —" one-liner above the Grok narrative. No LLM call, no hallucination — provable from data the user can see.
-
-## Design System
-
-All custom UI components live in `JinkApp/DesignSystem/`:
-
-- `AppColors` — accent color, archetype colors (use `AppColors.archetypeColor(for: string)` to get color from style/aesthetic name)
-- `MetalStampCard` — GPU-raymarched 3D heraldic shield. Takes `rarity: Int` (0–3), `crestType: Int` (0–7), `size: CGSize`. Uses `CMMotionManager` for gyro tilt. Only render for **unlocked** achievements — don't instantiate for locked ones.
-- `VintageStampCard` — Victorian postage stamp with perforated border and `KamonSymbol`. Takes `rarity: StampRarity`. Symbols are architecturally-inspired, complexity scales with rarity (legendary always draws cathedral facade).
-- `PerforatedStampShape` — custom Shape for stamp scallop border
-- `ArchetypeOrb` — animated radial gradient orb, tappable to open ProfileDetailView
-- `Terminal Header` — headers for sheets and pages and views to be used and its variants do not use default ios headers etc.
-**Canvas hole-punching:** SwiftUI `GraphicsContext.fill()` has no `blendMode` parameter. For cutouts always use even-odd fill: add both outer and inner paths to one `Path`, then `ctx.fill(combined, with: .color(...), style: FillStyle(eoFill: true))`.
-
-## File Organisation
-
-```
+## File Structure
+```text
 JinkApp/
-  App/          — AppState, JinkApp entry point, ErrorHelpers
-  DesignSystem/ — Reusable UI components and theme
-  Features/     — One folder per feature (View + ViewModel co-located)
-  Models/       — Building, AestheticProfile, Profile, CommunityPost, etc.
+  App/          — AppState, entry point, ErrorHelpers
+  DesignSystem/ — Custom UI components & theme
+  Features/     — Views & ViewModels co-located
+  Models/       — Data models
   Navigation/   — RootView (tab bar)
-  Services/     — All singletons
-  Data/         — Static content (PassportContent, ArchetypeDefinitions)
-```
-
-## Working Directory
-
-**The active repo is `/Users/lucienmount/coding/Jink_Swift`** — all code edits must go here.
-Do NOT edit `/Users/lucienmount/Arch_App_V2` — that is an old archived codebase.
-The correct xcodebuild command: `xcodebuild -project jink.xcodeproj -scheme jink -destination 'platform=iOS Simulator,name=iPhone 17 Pro'`
-
-## Common Gotchas
-
-- **pbxproj edits:** When adding new `.swift` files manually (outside Xcode), add them in three places in `project.pbxproj`: PBXBuildFile, PBXFileReference, the feature's PBXGroup, and the Sources build phase. UUID collisions cause project corruption — generate unique UUIDs.
-- **`StampRarity`** is an enum with cases `.common`, `.rare`, `.epic`, `.legendary`. Used in both `VintageStampCard` and `KamonSymbol`.
-- **`Building.displayName`** returns `name` if non-empty/non-"0", else falls back to `address`.
-- **R2 aerial images:** `https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/{bin}/0deg_40pitch.jpg` — bin must be clean (no `.0`).
-- **Archival photos** (NYC Archives) are fetched via a Cloudflare Worker proxy at `nyc-archive-proxy.archivalimages.workers.dev` using BBL.
-- **`@Observable` ViewModels** declared as `@State private var vm = MyViewModel()` in views — not `@StateObject`.
+  Services/     — Singleton services
+  Data/         — Static content

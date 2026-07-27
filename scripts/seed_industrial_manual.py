@@ -7,11 +7,12 @@ import asyncio
 import os
 import sys
 import httpx
+from config import get_grok_key
 from lore_insert import LoreInserter
 
 SUPABASE_URL = os.environ["SUPABASE_URL"]
 SUPABASE_KEY = os.environ["SUPABASE_KEY"]
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GROK_API_KEY = get_grok_key()
 
 ENTRIES = [
     {
@@ -237,7 +238,7 @@ async def main():
             client=client,
             supabase_url=SUPABASE_URL,
             supabase_key=SUPABASE_KEY,
-            gemini_key=GEMINI_API_KEY,
+            gemini_key=GROK_API_KEY,
             source="manual_industrial",
             skip_quality_gate=True,
         ) as inserter:

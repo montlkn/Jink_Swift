@@ -19,18 +19,17 @@ import json
 
 import httpx
 
-from config import get_supabase_creds, get_gemini_key
+from config import get_supabase_creds, get_grok_key, grok_complete
 from lore_insert import LoreInserter
 
 SUPABASE_URL, SUPABASE_KEY = get_supabase_creds()
-GEMINI_KEY = get_gemini_key()
+GROK_KEY = get_grok_key()
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise SystemExit("ERROR: Missing Supabase credentials")
-if not GEMINI_KEY:
-    raise SystemExit("ERROR: Missing GEMINI_API_KEY")
+if not GROK_KEY:
+    raise SystemExit("ERROR: Missing GROK_API_KEY in Secrets.xcconfig")
 
-GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
 UA = "JinkApp/1.0 script by /u/jinkapp"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 
@@ -121,9 +120,9 @@ async def fetch_reddit_posts(client: httpx.AsyncClient) -> list[dict]:
     return posts
 
 
-# ── Gemini enrichment ──────────────────────────────────────────────────────────
+# ── LLM enrichment ──────────────────────────────────────────────────────────
 
-GEMINI_PROMPT = """You are evaluating a Reddit post for Jink — a NYC urban lore app.
+LLM_PROMPT = """You are evaluating a Reddit post for Jink — a NYC urban lore app.
 
 Determine if this post contains a specific, location-anchored NYC lore fact worth adding to the app.
 
@@ -149,19 +148,17 @@ Title: {title}
 Post body: {body}"""
 
 
-async def gemini_enrich(client: httpx.AsyncClient, post: dict) -> dict | None:
-    prompt = GEMINI_PROMPT.format(
+async def llm_enrich(client: httpx.AsyncClient, post: dict) -> dict | None:
+    prompt = LLM_PROMPT.format(
         subreddit=post["subreddit"],
         title=post["title"],
         body=post["body"][:1500],
     )
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 350},
-    }
     try:
-        r = await client.post(GEMINI_URL, json=payload, timeout=20)
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        text = await grok_complete(
+            client, prompt,
+            max_tokens=350, temperature=0.2,
+        )
         text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         data = json.loads(text)
         if data.get("skip") or not data.get("address"):
@@ -170,7 +167,7 @@ async def gemini_enrich(client: httpx.AsyncClient, post: dict) -> dict | None:
             return None
         return data
     except Exception as e:
-        print(f"  Gemini error: {e}")
+        print(f"  LLM error: {e}")
         return None
 
 
@@ -209,18 +206,18 @@ async def main():
     async with httpx.AsyncClient(timeout=60) as client:
         print("Fetching Reddit posts...")
         posts = await fetch_reddit_posts(client)
-        print(f"\nEnriching {len(posts)} posts with Gemini...\n")
+        print(f"\nEnriching {len(posts)} posts with Grok...\n")
 
-        gemini_calls = 0
+        llm_calls = 0
         events = []
 
         for i, post in enumerate(posts):
-            if gemini_calls > 0 and gemini_calls % 55 == 0:
+            if llm_calls > 0 and llm_calls % 55 == 0:
                 print("  [rate limit] pause 65s")
                 await asyncio.sleep(65)
 
-            enriched = await gemini_enrich(client, post)
-            gemini_calls += 1
+            enriched = await llm_enrich(client, post)
+            llm_calls += 1
 
             if not enriched:
                 continue
@@ -246,12 +243,12 @@ async def main():
 
         print(f"\n  {len(events)} events ready for insert")
 
-        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GEMINI_KEY,
+        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GROK_KEY,
                                 source="reddit") as inserter:
             result = await inserter.insert(events)
 
         print(f"\n✓ Done. {result}")
-        print(f"  Gemini calls: {gemini_calls}")
+        print(f"  LLM calls: {llm_calls}")
 
 
 if __name__ == "__main__":

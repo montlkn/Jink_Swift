@@ -16,18 +16,17 @@ import re
 
 import httpx
 
-from config import get_supabase_creds, get_gemini_key
+from config import get_supabase_creds, get_grok_key, grok_complete
 from lore_insert import LoreInserter
 
 SUPABASE_URL, SUPABASE_KEY = get_supabase_creds()
-GEMINI_KEY = get_gemini_key()
+GROK_KEY = get_grok_key()
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise SystemExit("ERROR: Missing Supabase credentials")
-if not GEMINI_KEY:
-    raise SystemExit("ERROR: Missing GEMINI_API_KEY")
+if not GROK_KEY:
+    raise SystemExit("ERROR: Missing GROK_API_KEY in Secrets.xcconfig")
 
-GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
 UA = "JinkLoreSeed/1.0 (contact@jinkapp.co)"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 
@@ -196,26 +195,24 @@ Rules:
 - Output ONLY the JSON array"""
 
 
-async def generate_batch(client: httpx.AsyncClient, batch: dict, gemini_calls: list) -> list[dict]:
+async def generate_batch(client: httpx.AsyncClient, batch: dict, llm_calls: list) -> list[dict]:
     prompt = SYSTEM_PROMPT.format(category=batch["category"])
     full_prompt = f"{prompt}\n\nTheme: {batch['theme']}\n\nTask: {batch['prompt']}"
 
-    payload = {
-        "contents": [{"parts": [{"text": full_prompt}]}],
-        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 2048},
-    }
     try:
-        r = await client.post(GEMINI_URL, json=payload, timeout=30)
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        text = await grok_complete(
+            client, full_prompt,
+            max_tokens=2048, temperature=0.3,
+        )
         text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         data = json.loads(text)
-        gemini_calls[0] += 1
+        llm_calls[0] += 1
         if not isinstance(data, list):
             return []
         return [e for e in data if e.get("address") and e.get("title") and e.get("summary")]
     except Exception as e:
         print(f"  Gemini error [{batch['theme'][:40]}]: {e}")
-        gemini_calls[0] += 1
+        llm_calls[0] += 1
         return []
 
 
@@ -296,20 +293,20 @@ async def find_verified_image(client: httpx.AsyncClient, title: str) -> str | No
 # ── Main ───────────────────────────────────────────────────────────────────────
 
 async def main():
-    gemini_calls = [0]
+    llm_calls = [0]
     events = []
 
     async with httpx.AsyncClient(timeout=60) as client:
         print(f"Running {len(BATCHES)} batches...\n")
 
         for i, batch in enumerate(BATCHES):
-            # Gemini rate limit: 55 calls / minute
-            if gemini_calls[0] > 0 and gemini_calls[0] % 50 == 0:
+            # LLM rate limit: 55 calls / minute
+            if llm_calls[0] > 0 and llm_calls[0] % 50 == 0:
                 print("  [rate limit] pause 65s")
                 await asyncio.sleep(65)
 
             print(f"  [{i+1}/{len(BATCHES)}] {batch['theme'][:55]}")
-            entries = await generate_batch(client, batch, gemini_calls)
+            entries = await generate_batch(client, batch, llm_calls)
             print(f"    → {len(entries)} entries generated")
 
             for entry in entries:
@@ -339,9 +336,9 @@ async def main():
             await asyncio.sleep(0.5)
 
         print(f"\n  {len(events)} geocoded events ready for insert")
-        print(f"  Gemini calls: {gemini_calls[0]}\n")
+        print(f"  LLM calls: {llm_calls[0]}\n")
 
-        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GEMINI_KEY,
+        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GROK_KEY,
                                 source="llm_batch") as inserter:
             result = await inserter.insert(events)
 

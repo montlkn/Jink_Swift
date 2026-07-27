@@ -5,14 +5,14 @@ Seed lore_events from EPA Superfund sites in NYC.
 Pipeline:
   1. Fetch NY state Superfund sites from EPA ECHO API
   2. Filter to NYC bounding box
-  3. Gemini rewrites site data into Jink lore voice
+  3. Grok rewrites site data into Jink lore voice
   4. Insert via lore_insert (dedup + quality gate)
 
 Usage:
   pip install httpx python-dotenv
   python3 seed_epa_superfund.py
 
-Reads Secrets.xcconfig for SUPABASE_URL, SUPABASE_ANON_KEY, GEMINI_API_KEY.
+Reads Secrets.xcconfig for SUPABASE_URL, SUPABASE_ANON_KEY, GROK_API_KEY.
 """
 
 import asyncio
@@ -20,24 +20,23 @@ import json
 
 import httpx
 
-from config import get_supabase_creds, get_gemini_key
+from config import get_supabase_creds, get_grok_key, grok_complete
 from lore_insert import LoreInserter
 
 # ── Config ─────────────────────────────────────────────────────────────────────
 
 SUPABASE_URL, SUPABASE_KEY = get_supabase_creds()
-GEMINI_KEY = get_gemini_key()
+GROK_KEY = get_grok_key()
 
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise SystemExit("ERROR: Missing SUPABASE_URL / SUPABASE_KEY")
-if not GEMINI_KEY:
-    raise SystemExit("ERROR: Missing GEMINI_API_KEY")
+if not GROK_KEY:
+    raise SystemExit("ERROR: Missing GROK_API_KEY in Secrets.xcconfig")
 
 # NYC bounding box
 NYC_LAT_MIN, NYC_LAT_MAX =  40.40,  40.95
 NYC_LNG_MIN, NYC_LNG_MAX = -74.30, -73.60
 
-GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_KEY}"
 UA = "JinkLoreSeed/1.0 (contact@jinkapp.co)"
 
 # ── EPA ECHO API ───────────────────────────────────────────────────────────────
@@ -205,9 +204,9 @@ KNOWN_NYC_SUPERFUND = [
 ]
 
 
-# ── Gemini enrichment ──────────────────────────────────────────────────────────
+# ── LLM enrichment ──────────────────────────────────────────────────────────
 
-GEMINI_PROMPT = """You are a writer for Jink — a New York City urban lore app.
+LLM_PROMPT = """You are a writer for Jink — a New York City urban lore app.
 Given a Superfund contamination site, write a lore entry that makes someone say "no way."
 
 Output ONLY valid JSON (no markdown):
@@ -229,21 +228,19 @@ Status: {status}
 Extra context: {extra}"""
 
 
-async def gemini_enrich(client: httpx.AsyncClient, site: dict) -> dict | None:
-    prompt = GEMINI_PROMPT.format(
+async def llm_enrich(client: httpx.AsyncClient, site: dict) -> dict | None:
+    prompt = LLM_PROMPT.format(
         name=site["name"],
         address=site["address"],
         city=site["city"],
         status=site["status"],
         extra=site.get("extra", "No additional context."),
     )
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.5, "maxOutputTokens": 320},
-    }
     try:
-        r = await client.post(GEMINI_URL, json=payload, timeout=20)
-        text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        text = await grok_complete(
+            client, prompt,
+            max_tokens=320, temperature=0.5,
+        )
         text = text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         data = json.loads(text)
         if data.get("skip"):
@@ -291,7 +288,7 @@ async def main():
                 print("  [rate limit] pause 65s")
                 await asyncio.sleep(65)
 
-            enriched = await gemini_enrich(client, site)
+            enriched = await llm_enrich(client, site)
             if not enriched:
                 print(f"  skip: {site['name']}")
                 continue
@@ -313,7 +310,7 @@ async def main():
         print(f"  {len(events)} events ready for insert")
 
         # 5. Insert via shared utility
-        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GEMINI_KEY, source="epa") as inserter:
+        async with LoreInserter(client, SUPABASE_URL, SUPABASE_KEY, GROK_KEY, source="epa") as inserter:
             result = await inserter.insert(events)
 
         print(f"\n✓ Done. {result}")
