@@ -1,6 +1,38 @@
 import Foundation
 import Supabase
 
+// MARK: - Deck models
+
+enum SwipeDirection: String {
+    case right, left, skip
+}
+
+/// One image card in the swipe deck. Wraps a single question_option — scoring
+/// and deck-building key off the option, not its parent question.
+struct SwipeCard: Identifiable {
+    let optionId: String
+    let questionId: String
+    let imageUrl: String
+    let caption: String?
+    let vector: [String: Double]
+    let primaryArchetype: String
+    let isJoke: Bool
+    var id: String { optionId }
+}
+
+/// The deck is mostly swipe cards with the two forced-choice cards spliced in.
+enum DeckItem: Identifiable {
+    case swipe(SwipeCard)
+    case choice(QuizQuestion)
+
+    var id: String {
+        switch self {
+        case .swipe(let c): return "s-\(c.optionId)"
+        case .choice(let q): return "c-\(q.id)"
+        }
+    }
+}
+
 // MARK: - QuizResponse record
 
 private struct QuizResponseRow: Encodable {
@@ -9,6 +41,7 @@ private struct QuizResponseRow: Encodable {
     let selectedOptionId: String
     let responseTimeMs: Int
     let responseTimestamp: String
+    let swipe: String
 
     enum CodingKeys: String, CodingKey {
         case userId = "user_id"
@@ -16,6 +49,7 @@ private struct QuizResponseRow: Encodable {
         case selectedOptionId = "selected_option_id"
         case responseTimeMs = "response_time_ms"
         case responseTimestamp = "response_timestamp"
+        case swipe
     }
 }
 
@@ -23,10 +57,16 @@ private struct QuizResponseRow: Encodable {
 
 @Observable
 final class QuizViewModel {
-    var questions: [QuizQuestion] = []
+    struct Response {
+        let questionId: String
+        let optionId: String
+        let timeMs: Int
+        let swipe: SwipeDirection
+    }
+
+    var deck: [DeckItem] = []
     var currentIndex: Int = 0
-    var selectedOptionId: String? = nil
-    var responses: [(questionId: String, optionId: String, timeMs: Int)] = []
+    var responses: [Response] = []
     var isLoading = false
     var isSubmitting = false
     var isDone = false
@@ -34,41 +74,50 @@ final class QuizViewModel {
     var isFirstTimeUser = false
     var errorMessage: String? = nil
     var isFirstQuizSubmission = false
-    /// Set after a batch submits on a retake, so the view can offer Done / Keep going
+    /// Set after a deck finishes on a retake, so the view can offer Done / Keep going
     /// instead of jumping straight to the profile reveal.
     var showKeepGoing = false
 
-    private var questionStartTime: Date = Date()
-    /// True when this run re-answers questions the user has already seen.
+    private var cardStartTime: Date = Date()
     private var isRetake = false
-    /// Question IDs served in earlier batches of this session, so Keep going draws fresh ones.
-    private var servedQuestionIds: Set<String> = []
-    private var allQuestions: [QuizQuestion] = []
-    /// Guards against a double `submit()` double-awarding XP.
+    /// Cards served in earlier decks this session, so Keep going draws fresh ones.
+    private var servedCardIds: Set<String> = []
+    private var allImageCards: [SwipeCard] = []
+    private var choiceQuestions: [QuizQuestion] = []
     private var hasAwardedXP = false
 
-    /// Questions per batch. The first run and each retake batch both use this.
-    private static let batchSize = 6
+    /// Image cards per deck. Round-robin over 9 archetypes lands ~2–3 each.
+    private static let deckSize = 24
+    /// The user may bail out once they've given us a usable seed.
+    private static let minBeforeStop = 12
+    /// Where the two forced-choice cards splice into a fresh deck.
+    private static let choiceSlots = [8, 16]
 
-    var currentQuestion: QuizQuestion? { questions[safe: currentIndex] }
-    /// Answered-based so the bar can actually reach 1.0 on the last question.
+    var currentItem: DeckItem? { deck[safe: currentIndex] }
+
     var progress: Double {
-        guard !questions.isEmpty else { return 0 }
-        return Double(answeredCount) / Double(questions.count)
+        guard !deck.isEmpty else { return 0 }
+        return Double(min(currentIndex, deck.count)) / Double(deck.count)
     }
-    /// Number of questions answered in the current batch (skips don't count).
+    /// Cards the user has actually responded to (right/left/pick). Skips don't count.
     var answeredCount: Int {
-        questions.reduce(into: 0) { count, q in
-            if responses.contains(where: { $0.questionId == q.id }) { count += 1 }
-        }
+        responses.filter { $0.swipe != .skip }.count
     }
-    /// XP the pill should promise — always equal to what `submit()` actually awards.
+    var canStopEarly: Bool { answeredCount >= Self.minBeforeStop }
+    var isLastCard: Bool { currentIndex >= deck.count - 1 }
+
+    /// XP the pill should promise — proportional to answered / deck, matching submit().
     var earnedXP: Int {
-        guard !questions.isEmpty else { return 0 }
-        return Int(Double(ProgressService.quizCompletionXP) * Double(answeredCount) / Double(questions.count))
+        guard !deck.isEmpty else { return 0 }
+        return Int(Double(ProgressService.quizCompletionXP) * Double(min(answeredCount, deck.count)) / Double(deck.count))
     }
-    var isLastQuestion: Bool { currentIndex == questions.count - 1 }
-    var canGoBack: Bool { currentIndex > 0 }
+
+    /// Every image URL in the bank, for cache warming across decks.
+    var allOptionImageURLs: [URL] {
+        allImageCards.compactMap { URL(string: $0.imageUrl) }
+    }
+
+    // MARK: Fetch + deck build
 
     func fetchQuestions(userId: String, retake: Bool = false) async {
         isLoading = true
@@ -77,7 +126,7 @@ final class QuizViewModel {
         do {
             let fetched: [QuizQuestion] = try await SupabaseService.shared.client
                 .from("quiz_questions")
-                .select("id, question_text, image_url, question_order, question_options(id, option_text, image_url, aesthetic_scores)")
+                .select("id, question_text, image_url, question_order, question_options(id, option_text, image_url, aesthetic_scores, is_joke)")
                 .order("question_order", ascending: true)
                 .execute()
                 .value
@@ -101,139 +150,165 @@ final class QuizViewModel {
                 .execute()
                 .value
 
-            let answeredIds = Set(pastResponses.map(\.questionId))
-            isFirstTimeUser = answeredIds.isEmpty
+            isFirstTimeUser = pastResponses.isEmpty
             isRetake = retake
-            allQuestions = fetched
-            servedQuestionIds = []
+            servedCardIds = []
 
-            // A retake re-answers questions the user has already seen, so it draws
-            // from the whole bank; a first run only offers unanswered ones.
-            let pool = retake ? fetched : fetched.filter { !answeredIds.contains($0.id) }
-            let batch = Self.sampleBatch(from: pool)
+            // Flatten every image-bearing option into a standalone card.
+            allImageCards = fetched.flatMap { q in
+                q.options.compactMap { opt -> SwipeCard? in
+                    guard let img = opt.imageUrl, !img.isEmpty,
+                          let primary = opt.primaryArchetype else { return nil }
+                    return SwipeCard(
+                        optionId: opt.id,
+                        questionId: q.id,
+                        imageUrl: img,
+                        caption: opt.optionText,
+                        vector: opt.aestheticScores,
+                        primaryArchetype: primary,
+                        isJoke: opt.isJoke
+                    )
+                }
+            }
 
-            if batch.isEmpty {
+            // The two forced-choice cards: the reworded text questions (order 17/18).
+            // Q16 is cut; the hidden container (999) holds only image cards.
+            choiceQuestions = fetched
+                .filter { [17, 18].contains($0.questionOrder) }
+                .filter { $0.options.contains { ($0.imageUrl ?? "").isEmpty } }
+
+            let deck = Self.buildDeck(
+                imageCards: allImageCards,
+                choices: choiceQuestions,
+                servedIds: servedCardIds
+            )
+            if deck.isEmpty {
                 isAllDone = true
-                questions = []
+                self.deck = []
             } else {
                 isAllDone = false
-                loadBatch(batch)
+                loadDeck(deck)
             }
-            questionStartTime = Date()
         } catch {
             errorMessage = error.userMessage
             print("[QuizViewModel] Fetch error: \(error)")
         }
     }
 
-    /// Picks a batch weighted toward image questions, with one text question up
-    /// front so a run never opens on a wall of photos. Shared by the first run
-    /// and every retake batch.
-    private static func sampleBatch(from pool: [QuizQuestion]) -> [QuizQuestion] {
+    /// Builds a balanced deck: round-robin over archetypes for evenness, a joke
+    /// card guaranteed in the first five, choice cards spliced at fixed slots.
+    private static func buildDeck(imageCards: [SwipeCard], choices: [QuizQuestion], servedIds: Set<String>) -> [DeckItem] {
+        let pool = imageCards.filter { !servedIds.contains($0.optionId) }
         guard !pool.isEmpty else { return [] }
-        var textQuestions = pool.filter { q in !q.options.contains(where: { $0.imageUrl != nil }) }.shuffled()
-        var imageQuestions = pool.filter { q in q.options.contains(where: { $0.imageUrl != nil }) }.shuffled()
 
-        var selected: [QuizQuestion] = []
-        if let textQ = textQuestions.popLast() { selected.append(textQ) }
-        while selected.count < batchSize, let imgQ = imageQuestions.popLast() { selected.append(imgQ) }
-        while selected.count < batchSize, let textQ = textQuestions.popLast() { selected.append(textQ) }
-        return selected.shuffled()
+        // Group by primary archetype, cards shuffled within each bucket.
+        var byArch: [String: [SwipeCard]] = [:]
+        for card in pool.shuffled() { byArch[card.primaryArchetype, default: []].append(card) }
+
+        // Round-robin: take one card per archetype per pass (archetype order
+        // reshuffled each pass) until we hit the target or run dry. This yields
+        // 2–3 per archetype without clustering same-archetype cards together.
+        var picked: [SwipeCard] = []
+        while picked.count < deckSize {
+            let archs = byArch.keys.filter { !(byArch[$0]?.isEmpty ?? true) }.shuffled()
+            if archs.isEmpty { break }
+            for arch in archs where picked.count < deckSize {
+                if let card = byArch[arch]?.popLast() { picked.append(card) }
+            }
+        }
+
+        // Guarantee a joke card in the first five.
+        if let jokeIdx = picked.firstIndex(where: { $0.isJoke }), jokeIdx >= 5 {
+            let target = Int.random(in: 0..<5)
+            picked.swapAt(jokeIdx, target)
+        }
+
+        var items: [DeckItem] = picked.map { .swipe($0) }
+
+        // Splice the choice cards in at their slots (first deck only — there are
+        // just two, and they're consumed once served).
+        let freshChoices = choices.filter { !servedIds.contains("c-\($0.id)") }
+        for (choice, slot) in zip(freshChoices, choiceSlots) {
+            let idx = min(slot, items.count)
+            items.insert(.choice(choice), at: idx)
+        }
+        return items
     }
 
-    private func loadBatch(_ batch: [QuizQuestion]) {
-        questions = batch
-        servedQuestionIds.formUnion(batch.map(\.id))
+    private func loadDeck(_ items: [DeckItem]) {
+        deck = items
+        for item in items {
+            switch item {
+            case .swipe(let c): servedCardIds.insert(c.optionId)
+            case .choice(let q): servedCardIds.insert("c-\(q.id)")
+            }
+        }
         currentIndex = 0
         responses = []
-        selectedOptionId = nil
         showKeepGoing = false
-        questionStartTime = Date()
+        cardStartTime = Date()
     }
 
-    /// Retake only: serve another batch drawn from questions not yet seen this session.
+    /// Retake only: serve another deck from cards not yet seen this session.
     func keepGoing() {
-        let pool = allQuestions.filter { !servedQuestionIds.contains($0.id) }
-        let batch = Self.sampleBatch(from: pool)
-        if batch.isEmpty {
+        let items = Self.buildDeck(imageCards: allImageCards, choices: choiceQuestions, servedIds: servedCardIds)
+        if items.isEmpty {
             isAllDone = true
             showKeepGoing = false
         } else {
-            loadBatch(batch)
+            loadDeck(items)
         }
     }
 
-    /// True when more unseen questions remain to offer.
-    var hasMoreQuestions: Bool {
-        allQuestions.contains { !servedQuestionIds.contains($0.id) }
+    var hasMoreCards: Bool {
+        allImageCards.contains { !servedCardIds.contains($0.optionId) }
     }
+    var servedCount: Int { servedCardIds.filter { !$0.hasPrefix("c-") }.count }
 
-    /// Questions served across all batches this session — what the Keep going screen reports.
-    var servedCount: Int { servedQuestionIds.count }
+    // MARK: Recording
 
-    /// Every option image in the bank, for cache warming across batches.
-    var allOptionImageURLs: [URL] {
-        allQuestions.flatMap(\.options).compactMap(\.imageUrl).compactMap(URL.init(string:))
-    }
-
-    func selectOption(_ optionId: String) {
-        selectedOptionId = optionId
-    }
-
-    /// Records an answer, keeping the original response time if the user came back
-    /// and changed their mind — revisit time isn't decision time.
-    private func recordAnswer(question: QuizQuestion, optionId: String) {
-        let timeMs = Int(Date().timeIntervalSince(questionStartTime) * 1000)
-        if let idx = responses.firstIndex(where: { $0.questionId == question.id }) {
-            responses[idx] = (questionId: question.id, optionId: optionId, timeMs: responses[idx].timeMs)
+    private func record(questionId: String, optionId: String, swipe: SwipeDirection) {
+        let timeMs = Int(Date().timeIntervalSince(cardStartTime) * 1000)
+        if let idx = responses.firstIndex(where: { $0.optionId == optionId }) {
+            responses[idx] = Response(questionId: questionId, optionId: optionId, timeMs: responses[idx].timeMs, swipe: swipe)
         } else {
-            responses.append((questionId: question.id, optionId: optionId, timeMs: timeMs))
+            responses.append(Response(questionId: questionId, optionId: optionId, timeMs: timeMs, swipe: swipe))
         }
     }
 
-    func advance() {
-        guard let question = currentQuestion, let optionId = selectedOptionId else { return }
-        recordAnswer(question: question, optionId: optionId)
-        if currentIndex < questions.count - 1 {
-            currentIndex += 1
-            selectedOptionId = nil
-            questionStartTime = Date()
+    /// Swipe a card. Records direction (skip stores nothing) and advances.
+    func swipeCard(_ direction: SwipeDirection) {
+        guard case .swipe(let card)? = currentItem else { return }
+        if direction != .skip {
+            record(questionId: card.questionId, optionId: card.optionId, swipe: direction)
         }
+        advance()
     }
 
-    func skip() {
-        if currentIndex < questions.count - 1 {
-            currentIndex += 1
-            selectedOptionId = nil
-            questionStartTime = Date()
-        }
+    /// Pick an option on a forced-choice card. Always a positive (right) signal.
+    func chooseOption(_ optionId: String) {
+        guard case .choice(let q)? = currentItem else { return }
+        record(questionId: q.id, optionId: optionId, swipe: .right)
+        advance()
     }
 
-    func goBack() {
-        guard canGoBack else { return }
-        currentIndex -= 1
-        // Restore previous selection if any
-        let prevQuestion = questions[currentIndex]
-        selectedOptionId = responses.first(where: { $0.questionId == prevQuestion.id })?.optionId
-        questionStartTime = Date()
+    /// Skip whatever the current item is.
+    func skipCurrent() { advance() }
+
+    private func advance() {
+        if currentIndex < deck.count { currentIndex += 1 }
+        cardStartTime = Date()
     }
+
+    // MARK: Submit
 
     func submit(userId: String) async {
-        // A queued auto-advance can race the SUBMIT button; without this the
-        // second call re-runs the award path.
         guard !isSubmitting else { return }
-
-        // Record the last answer
-        if let question = currentQuestion, let optionId = selectedOptionId {
-            recordAnswer(question: question, optionId: optionId)
-        }
-
         isSubmitting = true
         errorMessage = nil
         defer { isSubmitting = false }
 
         do {
-            // Detect first-time submission before upserting
             let existingCount = (try? await SupabaseService.shared.client
                 .from("quiz_responses")
                 .select("user_id", head: true, count: .exact)
@@ -249,15 +324,18 @@ final class QuizViewModel {
                     questionId: r.questionId,
                     selectedOptionId: r.optionId,
                     responseTimeMs: r.timeMs,
-                    responseTimestamp: now
+                    responseTimestamp: now,
+                    swipe: r.swipe.rawValue
                 )
             }
-            try await SupabaseService.shared.client
-                .from("quiz_responses")
-                .upsert(rows, onConflict: "user_id,question_id")
-                .execute()
+            if !rows.isEmpty {
+                try await SupabaseService.shared.client
+                    .from("quiz_responses")
+                    .upsert(rows, onConflict: "user_id,question_id")
+                    .execute()
+            }
 
-            // Call RPC to calculate aesthetic profile — retry up to 2 times on failure
+            // Recalculate the aesthetic profile — retry up to 2 times on failure.
             var rpcError: Error?
             for attempt in 1...3 {
                 do {
@@ -275,13 +353,9 @@ final class QuizViewModel {
                 }
             }
             if let rpcError {
-                // Responses saved — profile will recalculate on next scan/load. Don't block completion.
                 print("[QuizViewModel] Profile RPC failed after 3 attempts: \(rpcError). Proceeding.")
             }
 
-            // First completion only — retakes and Keep going batches award nothing.
-            // `hasAwardedXP` covers re-entry within this session; ProgressService
-            // re-checks `xp_transactions` so a reinstall can't re-award either.
             if isFirstQuizSubmission && !hasAwardedXP {
                 hasAwardedXP = true
                 await ProgressService.shared.awardQuizCompletionXP(userId: userId)
@@ -289,9 +363,7 @@ final class QuizViewModel {
 
             PostHogService.shared.capture("quiz_completed", properties: ["first_time": isFirstQuizSubmission])
 
-            // On a retake, offer another batch instead of going straight to the
-            // reveal. The first run finishes as it always has.
-            if isRetake && hasMoreQuestions {
+            if isRetake && hasMoreCards {
                 showKeepGoing = true
             } else {
                 isDone = true
@@ -301,7 +373,6 @@ final class QuizViewModel {
             print("[QuizViewModel] Submit error: \(error)")
         }
     }
-
 }
 
 // MARK: - Safe subscript

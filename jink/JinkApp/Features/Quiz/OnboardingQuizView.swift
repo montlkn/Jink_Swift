@@ -10,34 +10,14 @@ struct OnboardingQuizView: View {
     var retake: Bool = false
     @State private var vm = QuizViewModel()
     @State private var showResults = false
-    @State private var showPreScreen = false
 
     @ViewBuilder private var quizContent: some View {
         if vm.isLoading {
-            ProgressView("Loading quiz…")
+            ProgressView("Loading deck…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if vm.isAllDone {
-            VStack(spacing: 24) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 64))
-                    .foregroundStyle(AppColors.accent)
-                Text("All Done!")
-                    .font(.appDisplaySM)
-                Text("You've answered all available questions for now. Check back later for more.")
-                    .font(.appBody)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 32)
-                Button("Done") { isPresented = false }
-                    .font(.appHeadline)
-                    .padding(.vertical, 14)
-                    .frame(maxWidth: .infinity)
-                    .background(AppColors.accent, in: Capsule())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 40)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if vm.questions.isEmpty && !vm.isLoading {
+            QuizAllDoneView { isPresented = false }
+        } else if vm.deck.isEmpty && !vm.isLoading {
             VStack(spacing: 16) {
                 Text("Could not load quiz.")
                     .foregroundStyle(.secondary)
@@ -53,36 +33,18 @@ struct OnboardingQuizView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if showPreScreen {
-            QuizPreScreenView(onStart: {
-                withAnimation { showPreScreen = false }
-            })
         } else if vm.showKeepGoing {
             QuizKeepGoingView(
                 answered: vm.servedCount,
                 onKeepGoing: { withAnimation { vm.keepGoing() } },
                 onDone: { showResults = true }
             )
-        } else if let question = vm.currentQuestion {
-            QuizQuestionView(
+        } else {
+            SwipeDeckContainer(
                 vm: vm,
-                question: question,
-                // Show XP only where XP is actually awarded: a first-ever run.
-                // `retake` alone is the wrong signal — the Kit nudge in MapView
-                // launches with retake=false for users who already completed.
+                // XP only shows on a first-ever run, where it's actually awarded.
                 showsXP: vm.isFirstTimeUser,
-                onNext: {
-                    if vm.isLastQuestion {
-                        Task {
-                            if let userId = appState.currentUser?.id.uuidString {
-                                await vm.submit(userId: userId)
-                                if vm.isDone { showResults = true }
-                            }
-                        }
-                    } else {
-                        vm.advance()
-                    }
-                }
+                onFinish: finishDeck
             )
         }
     }
@@ -109,14 +71,22 @@ struct OnboardingQuizView: View {
         .task {
             if let userId = appState.currentUser?.id.uuidString {
                 await vm.fetchQuestions(userId: userId, retake: retake)
-                if vm.isFirstTimeUser { showPreScreen = true }
                 prefetchImages(for: vm.allOptionImageURLs)
             }
         }
     }
 
-    /// Warms the cache for every option image in the bank, so later batches
-    /// (Keep going) render from cache too.
+    /// Submits the current deck, then either reveals the profile or offers another deck.
+    private func finishDeck() {
+        Task {
+            guard let userId = appState.currentUser?.id.uuidString else { return }
+            await vm.submit(userId: userId)
+            if vm.isDone { showResults = true }
+            // If vm.showKeepGoing flipped, the body switches to the keep-going view.
+        }
+    }
+
+    /// Warms the cache for every card image so later decks render from cache too.
     private func prefetchImages(for urls: [URL]) {
         Task {
             await withTaskGroup(of: Void.self) { group in
@@ -128,165 +98,101 @@ struct OnboardingQuizView: View {
     }
 }
 
-// MARK: - QuizPreScreenView
+// MARK: - SwipeDeckContainer
 
-private struct QuizPreScreenView: View {
-    let onStart: () -> Void
-
-    var body: some View {
-        VStack(spacing: 32) {
-            Spacer()
-            
-            Image(systemName: "sparkles")
-                .font(.system(size: 60))
-                .foregroundStyle(AppColors.accent)
-            
-            VStack(spacing: 16) {
-                Text("Finding Your Vibe")
-                    .font(.appDisplaySM)
-                
-                Text("Don't worry about whether you \"like\" the specific example shown—just focus on whether the aesthetic or vibe feels like you.")
-                    .font(.appBody)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(6)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 32)
-            }
-            
-            Spacer()
-            
-            Button(action: onStart) {
-                Text("GOT IT")
-                    .font(.appHeadline.bold())
-                    .kerning(1)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .foregroundStyle(.white)
-                    .background(AppColors.accent, in: Capsule())
-            }
-            .padding(.horizontal, 40)
-            .padding(.bottom, 40)
-        }
-    }
-}
-
-// MARK: - QuizKeepGoingView
-
-/// Shown between retake batches. Answers are already saved at this point, so
-/// Done just moves to the reveal — nothing is lost by stopping here.
-private struct QuizKeepGoingView: View {
-    let answered: Int
-    let onKeepGoing: () -> Void
-    let onDone: () -> Void
-
-    var body: some View {
-        VStack(spacing: 28) {
-            Spacer()
-
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 56))
-                .foregroundStyle(AppColors.accent)
-
-            VStack(spacing: 12) {
-                Text("\(answered) answered")
-                    .font(.appDisplaySM)
-
-                Text("Your profile is saved and updating. Keep going for a sharper read, or stop here.")
-                    .font(.appBody)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(5)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 36)
-            }
-
-            Spacer()
-
-            VStack(spacing: 12) {
-                Button(action: onKeepGoing) {
-                    Text("KEEP GOING")
-                        .font(.appHeadline.bold())
-                        .kerning(1)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 16)
-                        .foregroundStyle(.white)
-                        .background(AppColors.accent, in: Capsule())
-                }
-
-                Button(action: onDone) {
-                    Text("SEE MY PROFILE")
-                        .font(.appSubheadlineBold)
-                        .kerning(1)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                }
-            }
-            .padding(.horizontal, 32)
-            .padding(.bottom, 32)
-        }
-    }
-}
-
-// MARK: - QuizQuestionView
-
-private struct QuizQuestionView: View {
+private struct SwipeDeckContainer: View {
     @Bindable var vm: QuizViewModel
-    let question: QuizQuestion
-    /// XP is only shown when it will actually be awarded — see `OnboardingQuizView`.
     let showsXP: Bool
-    let onNext: () -> Void
+    let onFinish: () -> Void
 
+    /// Offset of the top card — driven by both the drag gesture and the buttons.
+    @State private var offset: CGSize = .zero
     @State private var xpBumpScale: CGFloat = 1.0
 
-    // Image questions: 2-col grid. Text-only: single column.
-    private var hasImages: Bool { question.options.contains { $0.imageUrl != nil } }
-    private var columns: [GridItem] {
-        hasImages
-            ? [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-            : [GridItem(.flexible())]
-    }
-
-    /// Long questions step down so the options still clear the fold.
-    private var questionFont: Font {
-        question.questionText.count > 48 ? .appTitle3 : .appTitle2
-    }
+    private let flingThreshold: CGFloat = 110
 
     var body: some View {
         VStack(spacing: 0) {
             progressZone
 
-            // ── Question ──────────────────────────────────────────
-            Text(question.questionText)
-                .font(questionFont)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.horizontal, 24)
-                .padding(.top, 20)
-                .padding(.bottom, 22)
-                .id(question.id)
-                .transition(.opacity)
-
-            // ── Options ───────────────────────────────────────────
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(Array(question.options.enumerated()), id: \.element.id) { index, option in
-                        OptionCard(
-                            option: option,
-                            label: Self.optionLabel(for: index),
-                            isSelected: vm.selectedOptionId == option.id,
-                            hasImages: hasImages,
-                            onTap: { select(option.id) }
-                        )
+            ZStack {
+                if let item = vm.currentItem {
+                    switch item {
+                    case .swipe(let card):
+                        swipeStack(card: card)
+                    case .choice(let question):
+                        ChoiceCardView(question: question) { optionId in
+                            vm.chooseOption(optionId)
+                            checkFinished()
+                        }
+                        .padding(.horizontal, 20)
+                        .transition(.opacity)
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 16)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.top, 8)
 
             bottomBar
         }
+    }
+
+    // MARK: Card stack
+
+    @ViewBuilder
+    private func swipeStack(card: SwipeCard) -> some View {
+        GeometryReader { geo in
+            ZStack {
+                // Peek at the next card if it's also a swipe card.
+                if case .swipe(let next)? = vm.deck[safe: vm.currentIndex + 1] {
+                    SwipeCardFace(card: next)
+                        .scaleEffect(0.94 + 0.06 * min(1, abs(offset.width) / flingThreshold))
+                        .opacity(0.9)
+                }
+
+                SwipeCardFace(card: card, dragWidth: offset.width, threshold: flingThreshold)
+                    .offset(offset)
+                    .rotationEffect(.degrees(Double(offset.width / 16)))
+                    .gesture(
+                        DragGesture()
+                            .onChanged { offset = $0.translation }
+                            .onEnded { value in
+                                if value.translation.width > flingThreshold {
+                                    fling(.right, width: geo.size.width)
+                                } else if value.translation.width < -flingThreshold {
+                                    fling(.left, width: geo.size.width)
+                                } else {
+                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { offset = .zero }
+                                }
+                            }
+                    )
+                    .id(card.id)
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    /// Animates the top card off-screen, then records the swipe and re-centers.
+    private func fling(_ direction: SwipeDirection, width: CGFloat) {
+        let travel = direction == .right ? width * 1.6 : -width * 1.6
+        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7)
+        withAnimation(.easeIn(duration: 0.26)) {
+            offset = CGSize(width: travel, height: offset.height * 0.4)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            offset = .zero              // re-center for the incoming card
+            vm.swipeCard(direction)
+            checkFinished()
+        }
+    }
+
+    private func buttonFling(_ direction: SwipeDirection) {
+        // A synthetic width so the button-triggered throw travels off-screen too.
+        fling(direction, width: UIScreen.main.bounds.width)
+    }
+
+    private func checkFinished() {
+        if vm.currentItem == nil { onFinish() }
     }
 
     // MARK: Progress zone
@@ -294,7 +200,7 @@ private struct QuizQuestionView: View {
     private var progressZone: some View {
         VStack(spacing: 14) {
             HStack(spacing: 0) {
-                Text("\(min(vm.currentIndex + 1, vm.questions.count)) OF \(vm.questions.count)")
+                Text("\(min(vm.currentIndex + 1, vm.deck.count)) OF \(vm.deck.count)")
                     .font(.appMonospacedCaption(size: 11, weight: .bold))
                     .foregroundStyle(.secondary)
                     .kerning(1)
@@ -303,8 +209,7 @@ private struct QuizQuestionView: View {
 
                 if showsXP {
                     HStack(spacing: 5) {
-                        Image(systemName: "star.fill")
-                            .font(.appCaption2Bold)
+                        Image(systemName: "star.fill").font(.appCaption2Bold)
                         Text("+\(vm.earnedXP) XP")
                             .font(.appCaptionBold)
                             .contentTransition(.numericText())
@@ -322,15 +227,16 @@ private struct QuizQuestionView: View {
 
                 Spacer()
 
-                Button("Skip") {
-                    if vm.isLastQuestion { onNext() } else { vm.skip() }
+                // Early exit once the seed is usable.
+                if vm.canStopEarly {
+                    Button("Done") { onFinish() }
+                        .font(.appCaptionBold)
+                        .foregroundStyle(AppColors.accent)
                 }
-                .font(.appCaptionBold)
-                .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
 
-            WalkerProgressBar(progress: vm.progress, steps: vm.questions.count)
+            WalkerProgressBar(progress: vm.progress, steps: vm.deck.count)
         }
         .padding(.horizontal, 20)
         .padding(.top, 18)
@@ -338,64 +244,232 @@ private struct QuizQuestionView: View {
 
     // MARK: Bottom bar
 
+    @ViewBuilder
     private var bottomBar: some View {
-        // Fixed height so the screen doesn't jump when SUBMIT appears.
-        HStack(spacing: 12) {
-            if vm.canGoBack {
-                Button { vm.goBack() } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left")
-                        Text("Back")
-                    }
-                    .font(.appSubheadlineBold)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 16)
-                    .padding(.horizontal, 4)
+        if case .swipe? = vm.currentItem {
+            HStack(spacing: 28) {
+                CircleButton(system: "xmark", tint: .red) { buttonFling(.left) }
+                CircleButton(system: "arrow.uturn.forward", tint: .secondary, small: true) {
+                    vm.skipCurrent(); checkFinished()
                 }
+                CircleButton(system: "heart.fill", tint: AppColors.accent) { buttonFling(.right) }
             }
+            .frame(height: 92)
+        } else {
+            Color.clear.frame(height: 92)
+        }
+    }
+}
 
-            if vm.isLastQuestion {
-                Button(action: onNext) {
-                    Group {
-                        if vm.isSubmitting {
-                            ProgressView().tint(.white)
-                        } else {
-                            Text("SUBMIT")
-                                .font(.appHeadline.bold())
-                                .kerning(1)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .foregroundStyle(.white)
-                    .background(
-                        vm.selectedOptionId != nil ? AppColors.accent : Color(.systemGray4),
-                        in: Capsule()
-                    )
-                }
-                .disabled(vm.selectedOptionId == nil || vm.isSubmitting)
+// MARK: - SwipeCardFace
+
+/// The visual card: full-bleed image with like/nope overlays. No archetype label —
+/// the read is meant to be a gut yes/no on the image itself.
+private struct SwipeCardFace: View {
+    let card: SwipeCard
+    var dragWidth: CGFloat = 0
+    var threshold: CGFloat = 110
+
+    private let corner: CGFloat = 20
+
+    var body: some View {
+        ZStack {
+            if let url = URL(string: card.imageUrl) {
+                Color.clear.overlay { CachedAsyncImage(url: url) }.clipped()
             } else {
-                Spacer()
+                Color(.secondarySystemGroupedBackground)
             }
+
+            // Optional caption for context, kept quiet at the base of the card.
+            if let text = card.caption, !text.isEmpty {
+                VStack {
+                    Spacer()
+                    Text(text)
+                        .font(.appCalloutSemi)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .background(
+                            LinearGradient(colors: [.clear, .black.opacity(0.55)],
+                                           startPoint: .top, endPoint: .bottom)
+                        )
+                }
+            }
+
+            // LIKE / NOPE stamps track the drag.
+            stamp(text: "LIKE", color: AppColors.accent, show: dragWidth > 0, angle: -18, align: .topLeading)
+            stamp(text: "NOPE", color: .red, show: dragWidth < 0, angle: 18, align: .topTrailing)
         }
-        .animation(.easeOut(duration: 0.2), value: vm.isLastQuestion)
-        .frame(height: 76)
-        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: corner))
+        .overlay(RoundedRectangle(cornerRadius: corner).stroke(Color(.systemGray5), lineWidth: 1))
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 6)
     }
 
-    // MARK: Actions
+    private func stamp(text: String, color: Color, show: Bool, angle: Double, align: Alignment) -> some View {
+        Text(text)
+            .font(.appHeadline.bold())
+            .kerning(2)
+            .foregroundStyle(color)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(color, lineWidth: 3))
+            .rotationEffect(.degrees(angle))
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: align)
+            .opacity(show ? Double(min(1, abs(dragWidth) / threshold)) : 0)
+    }
+}
 
-    private func select(_ optionId: String) {
-        vm.selectOption(optionId)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7)
-        // Brief pause so the selected state registers before moving on.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
-            withAnimation(.easeInOut(duration: 0.22)) { onNext() }
+// MARK: - ChoiceCardView
+
+/// The two forced-choice cards (Q17/Q18) spliced into the deck. Tap to pick.
+private struct ChoiceCardView: View {
+    let question: QuizQuestion
+    let onChoose: (String) -> Void
+    @State private var chosen: String? = nil
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Text(question.questionText)
+                .font(.appTitle3)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 8)
+                .padding(.top, 8)
+
+            VStack(spacing: 12) {
+                ForEach(Array(question.options.enumerated()), id: \.element.id) { index, option in
+                    Button {
+                        chosen = option.id
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { onChoose(option.id) }
+                    } label: {
+                        HStack(alignment: .center, spacing: 14) {
+                            Text(String(Character(UnicodeScalar(UInt8(65 + min(index, 25))))))
+                                .font(.appMonospacedCaption(size: 12, weight: .bold))
+                                .foregroundStyle(chosen == option.id ? .white : .secondary)
+                                .frame(width: 26, height: 26)
+                                .background(Circle().fill(chosen == option.id ? AppColors.accent : Color(.systemGray6)))
+                            Text(option.optionText ?? "")
+                                .font(.appBodySemibold)
+                                .multilineTextAlignment(.leading)
+                                .foregroundStyle(chosen == option.id ? AppColors.accent : .primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 18)
+                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14)
+                                .stroke(chosen == option.id ? AppColors.accent : Color(.systemGray5),
+                                        lineWidth: chosen == option.id ? 2 : 1)
+                        )
+                    }
+                    .buttonStyle(OptionPressStyle())
+                }
+            }
+            Spacer(minLength: 0)
         }
     }
+}
 
-    private static func optionLabel(for index: Int) -> String {
-        String(Character(UnicodeScalar(UInt8(65 + min(index, 25)))))
+// MARK: - CircleButton
+
+private struct CircleButton: View {
+    let system: String
+    let tint: Color
+    var small: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: system)
+                .font(.system(size: small ? 20 : 26, weight: .bold))
+                .foregroundStyle(tint)
+                .frame(width: small ? 52 : 64, height: small ? 52 : 64)
+                .background(Circle().fill(Color(.secondarySystemGroupedBackground)))
+                .overlay(Circle().stroke(Color(.systemGray5), lineWidth: 1))
+                .shadow(color: .black.opacity(0.06), radius: 4, y: 2)
+        }
+        .buttonStyle(OptionPressStyle())
+    }
+}
+
+// MARK: - QuizAllDoneView
+
+private struct QuizAllDoneView: View {
+    let onDone: () -> Void
+    var body: some View {
+        VStack(spacing: 24) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 64))
+                .foregroundStyle(AppColors.accent)
+            Text("All Done!").font(.appDisplaySM)
+            Text("You've swiped through everything for now. Check back later for more.")
+                .font(.appBody)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 32)
+            Button("Done") { onDone() }
+                .font(.appHeadline)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity)
+                .background(AppColors.accent, in: Capsule())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 40)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - QuizKeepGoingView
+
+/// Shown between decks on a retake. Answers are already saved, so Done just
+/// moves to the reveal — nothing is lost by stopping here.
+private struct QuizKeepGoingView: View {
+    let answered: Int
+    let onKeepGoing: () -> Void
+    let onDone: () -> Void
+
+    var body: some View {
+        VStack(spacing: 28) {
+            Spacer()
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 56))
+                .foregroundStyle(AppColors.accent)
+            VStack(spacing: 12) {
+                Text("\(answered) swiped").font(.appDisplaySM)
+                Text("Your profile is saved and updating. Keep going for a sharper read, or stop here.")
+                    .font(.appBody)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(5)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 36)
+            }
+            Spacer()
+            VStack(spacing: 12) {
+                Button(action: onKeepGoing) {
+                    Text("KEEP GOING")
+                        .font(.appHeadline.bold())
+                        .kerning(1)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .foregroundStyle(.white)
+                        .background(AppColors.accent, in: Capsule())
+                }
+                Button(action: onDone) {
+                    Text("SEE MY PROFILE")
+                        .font(.appSubheadlineBold)
+                        .kerning(1)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                }
+            }
+            .padding(.horizontal, 32)
+            .padding(.bottom, 32)
+        }
     }
 }
 
@@ -415,11 +489,8 @@ private struct WalkerProgressBar: View {
             let travel = max(0, geo.size.width - walkerSize)
 
             ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color(.systemGray5))
-                    .frame(height: trackHeight)
+                Capsule().fill(Color(.systemGray5)).frame(height: trackHeight)
 
-                // Step ticks so position reads without decoding the walker.
                 if steps > 1 {
                     HStack(spacing: 0) {
                         ForEach(1..<steps, id: \.self) { _ in
@@ -452,109 +523,6 @@ private struct WalkerProgressBar: View {
     }
 }
 
-// MARK: - OptionCard
-
-private struct OptionCard: View {
-    let option: QuestionOption
-    let label: String
-    let isSelected: Bool
-    let hasImages: Bool
-    let onTap: () -> Void
-
-    private let corner: CGFloat = 14
-
-    var body: some View {
-        Button(action: onTap) {
-            Group {
-                if let imageUrl = option.imageUrl, let url = URL(string: imageUrl) {
-                    imageCard(url: url)
-                } else {
-                    textCard
-                }
-            }
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: corner))
-            .overlay(
-                RoundedRectangle(cornerRadius: corner)
-                    .stroke(isSelected ? AppColors.accent : Color(.systemGray5), lineWidth: isSelected ? 2 : 1)
-            )
-            .shadow(color: .black.opacity(isSelected ? 0.10 : 0.04), radius: isSelected ? 8 : 3, y: 2)
-            .animation(.easeOut(duration: 0.18), value: isSelected)
-        }
-        .buttonStyle(OptionPressStyle())
-    }
-
-    // Image option: photo fills the card, letter badge overlays the corner.
-    private func imageCard(url: URL) -> some View {
-        VStack(spacing: 0) {
-            // A `.fill` image reports its natural (oversized) width to the layout
-            // system, so a wide photo widens the grid column no matter what frame
-            // is proposed — .clipped() only masks the draw, it doesn't undo that.
-            // Sizing off a Color.clear placeholder instead makes the cell own the
-            // geometry; the image rides along in an overlay and is clipped to it.
-            Color.clear
-                .frame(maxWidth: .infinity)
-                .frame(height: 150)
-                .overlay {
-                    CachedAsyncImage(url: url)
-                }
-                .clipped()
-                .overlay(alignment: .topLeading) {
-                    LetterBadge(label: label, isSelected: isSelected)
-                        .padding(8)
-                }
-
-            if let text = option.optionText, !text.isEmpty {
-                Text(text)
-                    .font(.appCalloutSemi)
-                    .multilineTextAlignment(.leading)
-                    .foregroundStyle(isSelected ? AppColors.accent : .primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: corner))
-    }
-
-    // Text option: badge in a fixed leading column, copy beside it.
-    private var textCard: some View {
-        HStack(alignment: .center, spacing: 14) {
-            LetterBadge(label: label, isSelected: isSelected)
-
-            Text(option.optionText ?? "")
-                .font(.appBodySemibold)
-                .multilineTextAlignment(.leading)
-                .foregroundStyle(isSelected ? AppColors.accent : .primary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 18)
-        .clipShape(RoundedRectangle(cornerRadius: corner))
-    }
-}
-
-// MARK: - LetterBadge
-
-private struct LetterBadge: View {
-    let label: String
-    let isSelected: Bool
-
-    var body: some View {
-        Text(label)
-            .font(.appMonospacedCaption(size: 12, weight: .bold))
-            .foregroundStyle(isSelected ? .white : .secondary)
-            .frame(width: 26, height: 26)
-            .background(
-                Circle().fill(isSelected ? AppColors.accent : Color(.systemGray6))
-            )
-            .overlay(
-                Circle().stroke(isSelected ? Color.clear : Color(.systemGray4), lineWidth: 1)
-            )
-    }
-}
-
 // MARK: - OptionPressStyle
 
 private struct OptionPressStyle: ButtonStyle {
@@ -562,5 +530,13 @@ private struct OptionPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Safe subscript
+
+private extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
     }
 }
