@@ -34,9 +34,10 @@ extension Error {
         if raw.contains("409") || raw.contains("duplicate") || raw.contains("conflict") {
             return "This action was already completed."
         }
-        if raw.count > 100 {
-            return "Something went wrong. Please try again."
-        }
-        return raw
+        // Default deny. Anything not matched above is backend text we did not
+        // write — Postgres surfaces RLS failures as "new row violates row-level
+        // security policy for table \"user_stamps\"", which is under 100 chars
+        // and leaks the schema. Only strings we control reach the user.
+        return "Something went wrong. Please try again."
     }
 }

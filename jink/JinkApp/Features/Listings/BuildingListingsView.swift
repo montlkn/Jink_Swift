@@ -13,7 +13,7 @@ final class BuildingListingsViewModel {
         do {
             listings = try await ListingsService.shared.fetchListings(for: bin)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.userMessage
             print("[BuildingListingsViewModel] Error: \(error)")
         }
     }

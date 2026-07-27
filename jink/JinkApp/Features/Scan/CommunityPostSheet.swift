@@ -279,7 +279,7 @@ struct CommunityPostSheet: View {
                 PostHogService.shared.capture("community_post_submitted")
                 dismiss()
             } catch {
-                errorMessage = "Failed to post: \(error.localizedDescription)"
+                errorMessage = "Failed to post. \(error.userMessage)"
                 isSubmitting = false
             }
         }

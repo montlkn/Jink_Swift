@@ -139,7 +139,7 @@ final class StampsViewModel {
             await loadProgress(userId: userId)
             isLoaded = true
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.userMessage
             print("[StampsViewModel] Error: \(error)")
         }
     }

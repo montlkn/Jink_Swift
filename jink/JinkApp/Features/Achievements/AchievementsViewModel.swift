@@ -106,7 +106,7 @@ final class AchievementsViewModel {
             isLoaded = true
         } catch {
             isLoaded = false
-            errorMessage = error.localizedDescription
+            errorMessage = error.userMessage
             print("[AchievementsViewModel] Error: \(error)")
         }
     }

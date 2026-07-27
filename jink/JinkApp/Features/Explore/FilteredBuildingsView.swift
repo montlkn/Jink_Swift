@@ -74,7 +74,7 @@ final class FilteredBuildingsViewModel {
             rows = try JSONDecoder().decode([Building].self, from: data.data)
                 .map { FilteredRow(building: $0, fit: nil, distanceM: nil) }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.userMessage
             print("[FilteredBuildingsViewModel] Error: \(error)")
         }
     }

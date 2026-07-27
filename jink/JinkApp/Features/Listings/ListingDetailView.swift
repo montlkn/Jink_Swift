@@ -296,7 +296,7 @@ struct TourRequestFormView: View {
             try await ListingsService.shared.submitTourRequest(payload)
             didSubmit = true
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = error.userMessage
         }
         isSubmitting = false
     }

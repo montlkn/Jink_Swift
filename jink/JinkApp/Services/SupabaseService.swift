@@ -22,7 +22,8 @@ final class SupabaseService {
             let supabaseKey = resolved("SUPABASE_ANON_KEY"),
             let supabaseURL = URL(string: supabaseURLString),
             let buildingsURLString = resolved("BUILDINGS_SUPABASE_URL"),
-            let buildingsURL = URL(string: buildingsURLString)
+            let buildingsURL = URL(string: buildingsURLString),
+            let buildingsKey = resolved("BUILDINGS_SUPABASE_ANON_KEY")
         else {
             configurationError = "App configuration is missing. Please reinstall the app."
             print("[SupabaseService] Missing Supabase config in Info.plist.")
@@ -39,7 +40,10 @@ final class SupabaseService {
                 )
             )
         )
-        let buildingsKey = resolved("BUILDINGS_SUPABASE_SERVICE_KEY") ?? resolved("BUILDINGS_SUPABASE_ANON_KEY")!
+        // Anon key only. A service_role key bypasses RLS entirely, so shipping one
+        // in the app would make every policy on the buildings project decorative.
+        // Both writes this client performs (scans, footprint_tile_misses) have
+        // anon INSERT policies, so anon is sufficient.
         buildingsClient = SupabaseClient(
             supabaseURL: buildingsURL,
             supabaseKey: buildingsKey,

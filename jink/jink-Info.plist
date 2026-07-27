@@ -4,8 +4,6 @@
 <dict>
 	<key>BUILDINGS_SUPABASE_ANON_KEY</key>
 	<string>$(BUILDINGS_SUPABASE_ANON_KEY)</string>
-	<key>BUILDINGS_SUPABASE_SERVICE_KEY</key>
-	<string>$(BUILDINGS_SUPABASE_SERVICE_KEY)</string>
 	<key>BUILDINGS_SUPABASE_URL</key>
 	<string>$(BUILDINGS_SUPABASE_URL)</string>
 	<key>CFBundleURLTypes</key>
@@ -22,14 +20,8 @@
 		</dict>
 		<dict/>
 	</array>
-	<key>GEMINI_API_KEY</key>
-	<string>$(GEMINI_API_KEY)</string>
 	<key>GROK_API_KEY</key>
 	<string>$(GROK_API_KEY)</string>
-	<key>MAPS_API_KEY</key>
-	<string>$(MAPS_API_KEY)</string>
-	<key>MBXAccessToken</key>
-	<string>$(MAPBOX_TOKEN)</string>
 	<key>POSTHOG_API_KEY</key>
 	<string>$(POSTHOG_API_KEY)</string>
 	<key>SCAN_API_URL</key>
