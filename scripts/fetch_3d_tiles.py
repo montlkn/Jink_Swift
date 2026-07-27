@@ -18,7 +18,14 @@ import math
 from urllib.parse import urljoin, urlparse, parse_qs, urlencode, urlunparse
 
 # ── Config ────────────────────────────────────────────────────────────────────
-API_KEY    = "AIzaSyCCri80SeKCHJOL2ERRgF_GrcvXJLx5zHc"
+from config import get_google_maps_key
+
+API_KEY = get_google_maps_key()
+if not API_KEY:
+    raise SystemExit(
+        "MAPS_API_KEY is not set. Run as:\n"
+        "    MAPS_API_KEY=... python3 scripts/fetch_3d_tiles.py"
+    )
 ROOT_URL   = "https://tile.googleapis.com/v1/3dtiles/root.json"
 
 # Target: 82-92 Beaver Street — The Cocoa Exchange Building, FiDi NYC

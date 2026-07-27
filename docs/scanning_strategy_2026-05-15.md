@@ -119,9 +119,15 @@ does the last 2% with 100% accuracy.**
 
    e. **Remove the stale Google API key reference.** The old key
       `AIzaSyAyEsjqoa…U7wQ` is dead (403 — billing on the old Cloud
-      project). New key is `AIzaSyCCri80SeKCHJOL2ERRgF_GrcvXJLx5zHc`
-      (already in `.env`). Audit any committed code/scripts that
-      reference the old key string and drop them.
+      project). The replacement key lives in the gitignored secrets
+      file — never write a key value into a tracked doc. Audit any
+      committed code/scripts that reference the old key string and
+      drop them.
+
+      > Redacted 2026-07-27: the full key was committed here and is
+      > still live. It must be rotated — see H2 in
+      > `docs/security_audit_2026-07-27.md`. Redacting the file does
+      > not remove it from git history.
 
 1. **Tighten margin threshold for 171 E 62-style cases.** With a 0.18
    margin on a 0.30 top-1, picker still trips. Lower

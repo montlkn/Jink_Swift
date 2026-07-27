@@ -66,6 +66,18 @@ def get_grok_key() -> str:
     )
 
 
+def get_google_maps_key() -> str:
+    """Google Maps / 3D Tiles key.
+
+    Env var only. MAPS_API_KEY was deliberately removed from Secrets.xcconfig
+    on 2026-07-27 (it was dead code in the app and its value had been committed
+    to a tracked doc), so scripts that still need it must supply it explicitly:
+
+        MAPS_API_KEY=... python3 scripts/fetch_3d_tiles.py
+    """
+    return os.environ.get("MAPS_API_KEY") or os.environ.get("GOOGLE_MAPS_API_KEY", "")
+
+
 # Back-compat shim: the lore pipeline migrated from Gemini to Grok.
 # Existing seed scripts call get_gemini_key() and pass it as `gemini_key=` —
 # both surfaces now resolve to the Grok key without touching every script.
