@@ -232,15 +232,23 @@ struct PassportHeaderView: View {
             Text("Passport")
                 .font(.appLargeTitle)
 
-            if let profile = vm.profile, profile.streakCount > 0 {
-                HStack(spacing: 3) {
-                    Image(systemName: "flame.fill")
-                        .font(.appMicro)
-                        .foregroundStyle(.orange.opacity(0.8))
-                    Text("\(profile.streakCount) day streak")
-                        .font(.appMonospacedCaption(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+            if let profile = vm.profile {
+                let progress = getProgressToNextLevel(profile.totalXp)
+                HStack(spacing: 5) {
+                    if profile.streakCount > 0 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "flame.fill")
+                                .font(.appMicro)
+                                .foregroundStyle(.orange.opacity(0.8))
+                            Text("\(profile.streakCount) day streak")
+                        }
+                        Text("|")
+                            .foregroundStyle(.secondary.opacity(0.5))
+                    }
+                    Text("\(progress.xpInLevel)/\(progress.xpNeeded) XP (LVL \(progress.currentLevel))")
                 }
+                .font(.appMonospacedCaption(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -836,72 +844,31 @@ private struct WalkStatCell: View {
 struct ContributionCard: View {
     let post: CommunityPost
 
-    // Title is always the place/address when we have it; the caption becomes a
-    // separate descriptor line rather than being swallowed by the title.
-    private var title: String {
-        if let place = post.placeName, !place.isEmpty { return place }
-        if !post.caption.isEmpty { return post.caption }
-        return "Untitled contribution"
-    }
-
-    // Only show a caption subtitle when it adds information beyond the title.
-    private var subtitle: String? {
-        let trimmed = post.caption.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != title else { return nil }
-        return trimmed
-    }
-
-    private var dateStr: String {
-        guard let date = post.createdAt else { return "" }
-        return date.formatted(date: .abbreviated, time: .omitted)
+    private var encodedUrl: URL? {
+        URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            let encodedUrl = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
-            CachedAsyncImage(url: encodedUrl, contentMode: .fill)
-                .frame(width: 60, height: 60)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.appSubheadlineBold)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.appCaption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-
-                HStack(spacing: 8) {
-                    if !dateStr.isEmpty {
-                        Text(dateStr)
-                            .font(.appCaption2)
-                            .foregroundStyle(.tertiary)
+        // Instagram-style tile: photo only, square, sharp corners. Caption,
+        // place, date, and likes live in the detail sheet on tap.
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay(CachedAsyncImage(url: encodedUrl, contentMode: .fill))
+            .clipped()
+            .overlay(alignment: .bottomTrailing) {
+                if post.likeCount > 0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 10))
+                        Text("\(post.likeCount)")
+                            .font(.appCaption2Bold)
                     }
-                    if post.likeCount > 0 {
-                        HStack(spacing: 3) {
-                            Image(systemName: "heart.fill")
-                                .font(.appCaption2)
-                                .foregroundStyle(.red.opacity(0.7))
-                            Text("\(post.likeCount)")
-                                .font(.appCaption2)
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(.black.opacity(0.45), in: Capsule())
+                    .padding(6)
                 }
             }
-
-            Spacer(minLength: 4)
-
-            Image(systemName: "chevron.right")
-                .font(.appCaption)
-                .foregroundStyle(.tertiary)
-        }
-        .padding(10)
-        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
     }
 }

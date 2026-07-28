@@ -260,9 +260,9 @@ final class PassportViewModel {
     }
 
     @MainActor
-    func updateContribution(id: String, caption: String, placeName: String?) async {
+    func updateContribution(id: String, caption: String, placeName: String?, linkUrl: String? = nil) async {
         do {
-            try await CommunityPostService.shared.updatePost(id: id, caption: caption, placeName: placeName)
+            try await CommunityPostService.shared.updatePost(id: id, caption: caption, placeName: placeName, linkUrl: linkUrl)
             // Refetch the user's posts so the edited row reflects DB truth.
             if let userId = userId {
                 contributions = try await CommunityPostService.shared.fetchUserPosts(userId: userId)

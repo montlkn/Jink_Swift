@@ -74,26 +74,49 @@ final class AestheticService {
         let type: String
         let weight: Double
 
-        // Explicit intentional actions (like, save) outweigh the passive
-        // default (scan) — a scan just means "looked at," a like/save means
-        // "actually preferred." Keep these values in sync with the
-        // retroactive backfill in 20260716_aesthetic_algorithm_rebalance_MAIN_DB.sql.
+        // A scan (physically visiting + identifying a building) is the
+        // dominant signal and stays at weight 1.0. Lightweight taps
+        // (like/save/share/dwell) are much smaller nudges — they used to be
+        // 1.5x-2.5x a scan, which let ~5 likes + a few saves swing a whole
+        // profile ~5% in an afternoon.
+        //
+        // Tuned against the EWMA processor's stated per-event budget of
+        // ~0.5-0.7% profile shift at weight=1.0 (see the header comment in
+        // 20260718_aesthetic_ewma_MAIN_DB.sql, lines ~38-40). Target: ~60
+        // mixed like/save/share/dwell actions ≈ 5% cumulative shift.
+        //   avg weight across {like 0.15, save 0.2, share 0.1, dwell 0.1}
+        //     = 0.55 / 4 = 0.1375
+        //   60 events × 0.1375 avg weight × 0.6% (mid-budget) ≈ 4.95% ≈ 5% ✓
+        //   (range ~4.1%-5.8% across the migration's 0.5%-0.7% budget band)
+        // Relative ordering preserved: save ≥ like > share ≈ dwell.
+        // dislike stays a small corrective negative (was -1.5, now -0.25 —
+        // proportionally scaled down like everything else, but a bit larger
+        // in magnitude than the passive taps since an explicit dislike is a
+        // stronger anti-signal than a share/dwell is a positive one).
+        //
+        // Keep these values in sync with the backfill in
+        // 20260720_aesthetic_fractional_weights_MAIN_DB.sql, which corrects
+        // already-inserted events that were stamped with the old (2.0/2.5/
+        // 1.5/0.5/-1.5) weights at insert time — changing the Swift constants
+        // alone does NOT retroactively fix rows already written to
+        // user_aesthetic_events. The older 20260716 migration's STEP 5
+        // backfill (2.0/2.5/1.5/0.5/-1.5) is now stale/superseded by this one.
         switch subtype {
         case "like":
             type = "building_like"
-            weight = 2.0
+            weight = 0.15
         case "save":
             type = "building_save"
-            weight = 2.5
+            weight = 0.2
         case "dislike":
             type = "building_unlike"
-            weight = -1.5
+            weight = -0.25
         case "dwell":
             type = "dwell_time_15s"
-            weight = 0.5
+            weight = 0.1
         case "share":
             type = "building_share"
-            weight = 1.5
+            weight = 0.1
         default:
             type = "building_scan"
             weight = 1.0

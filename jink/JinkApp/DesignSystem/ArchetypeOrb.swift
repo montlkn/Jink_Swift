@@ -12,10 +12,11 @@ struct ArchetypeOrb: View {
     /// by the docked map orb, which is always on screen and otherwise burns GPU
     /// competing with map compositing. Passport keeps the full animated glow.
     var animatedGlow: Bool = true
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var isOnScreen = false
     @State private var pulse = false
     @State private var orbScale: Double = 1.0
     @State private var isSquishing = false
-    @State private var breathe: Bool = false
     @State private var orbRotation: SIMD2<Float> = .zero
     @State private var isRotating = false
     @State private var rotationBase: SIMD2<Float> = .zero
@@ -94,53 +95,30 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
         VStack(spacing: 12) {
             ZStack {
                 if animatedGlow {
-                    // === MULTI-LAYER EBBING GLOW ===
-                    // Kept tight to the sphere: the halo should suggest the orb
-                    // is lit from within, not wash the page around it.
+                    // === EBBING GLOW ===
+                    // Two blurred layers instead of five. Each animated `.blur()`
+                    // is its own offscreen GPU pass per frame, so the old stack
+                    // cost as much as the orb itself. An outer secondary-tinted
+                    // halo plus a tighter dominant mid keeps the lit-from-within
+                    // depth with a fraction of the compositing work.
                     // Layer 1: Outermost — large, slow, dominant color
                     Circle()
                         .fill(dominantColor.opacity(0.10))
                         .frame(width: size + 40, height: size + 40)
                         .blur(radius: 30)
                         .scaleEffect(pulse ? 1.06 : 0.95)
-                        .opacity(pulse ? 0.18 : 0.08)
+                        .opacity(pulse ? 0.20 : 0.10)
                         .animation(.easeInOut(duration: 5.0).repeatForever(autoreverses: true), value: pulse)
 
-                    // Layer 2: Secondary tint, offset phase
+                    // Layer 2: Mid glow, secondary tint for the two-tone read,
+                    // faster rhythm so the halo still breathes.
                     Circle()
-                        .fill(secondaryColor.opacity(0.08))
-                        .frame(width: size + 26, height: size + 26)
-                        .blur(radius: 22)
-                        .scaleEffect(pulse ? 0.97 : 1.04)
-                        .opacity(pulse ? 0.20 : 0.30)
-                        .animation(.easeInOut(duration: 3.5).repeatForever(autoreverses: true), value: pulse)
-
-                    // Layer 3: Mid glow, dominant color, faster rhythm
-                    Circle()
-                        .fill(dominantColor.opacity(0.12))
-                        .frame(width: size + 16, height: size + 16)
-                        .blur(radius: 15)
+                        .fill(secondaryColor.opacity(0.12))
+                        .frame(width: size + 18, height: size + 18)
+                        .blur(radius: 18)
                         .scaleEffect(pulse ? 1.03 : 0.98)
-                        .opacity(pulse ? 0.24 : 0.12)
-                        .animation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true), value: pulse)
-
-                    // Layer 4: Tight inner halo
-                    Circle()
-                        .fill(dominantColor.opacity(0.06))
-                        .frame(width: size + 6, height: size + 6)
-                        .blur(radius: 8)
-                        .scaleEffect(pulse ? 1.02 : 0.99)
-                        .animation(.easeInOut(duration: 2.0).repeatForever(autoreverses: true), value: pulse)
-
-                    // Slow breath glow — passport only, ebbs between dim and bright
-                    if tapAction != nil {
-                        Circle()
-                            .fill(dominantColor.opacity(breathe ? 0.10 : 0.04))
-                            .frame(width: size + 32, height: size + 32)
-                            .blur(radius: 28)
-                            .scaleEffect(breathe ? 1.05 : 0.97)
-                            .animation(.easeInOut(duration: 4.0).repeatForever(autoreverses: true), value: breathe)
-                    }
+                        .opacity(pulse ? 0.26 : 0.14)
+                        .animation(.easeInOut(duration: 3.2).repeatForever(autoreverses: true), value: pulse)
                 } else {
                     // Static halo — docked map orb. Single soft blur, no
                     // animation, no layer stacking. Keeps the tinted aura
@@ -153,7 +131,8 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
 
                 // Metal orb
                 MetalOrbView(colors: orbColors, weights: orbWeights, dominantColor: dominantColor, size: size,
-                             rotation: orbRotation, isDragging: isRotating)
+                             rotation: orbRotation, isDragging: isRotating,
+                             paused: !isOnScreen || scenePhase != .active)
                     .frame(width: size, height: size)
                     .clipShape(Circle())
                     .shadow(color: dominantColor.opacity(0.15), radius: 20, x: 0, y: 4)
@@ -168,13 +147,14 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
             ))
             .contentShape(Circle().inset(by: 40))
             .onAppear {
+                isOnScreen = true
                 if animatedGlow {
                     pulse = true
-                    breathe = true
                 }
                 heavyHaptic.prepare()
                 lightHaptic.prepare()
             }
+            .onDisappear { isOnScreen = false }
             .simultaneousGesture(
                 // Spin the sphere like a globe: drag → yaw/pitch. Minimum
                 // distance keeps taps (squish) working untouched.

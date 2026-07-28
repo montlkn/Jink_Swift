@@ -18,6 +18,15 @@ struct FeaturedLandmarkView: View {
         AppColors.archetypeColor(for: building.primaryAesthetic ?? building.style ?? "")
     }
 
+    /// Disambiguated subject for /resolve-source: address + borough over the
+    /// parcel-label displayName. See BuildingInfoView.repairSubject.
+    static func repairSubject(for building: Building) -> String {
+        let addr = (building.address ?? "").trimmingCharacters(in: .whitespaces)
+        let boro = (building.borough ?? "").trimmingCharacters(in: .whitespaces)
+        let composed = [addr, boro].filter { !$0.isEmpty }.joined(separator: " ")
+        return composed.isEmpty ? building.displayName : composed
+    }
+
     private func facadeHint(fallbackArchitect: String? = nil) -> (architect: String, subject: String)? {
         var architect = (building.architect ?? "").trimmingCharacters(in: .whitespaces)
         let lower = architect.lowercased()
@@ -113,6 +122,9 @@ struct FeaturedLandmarkView: View {
         return parts.joined(separator: " ")
     }
     
+    private let edgeSwipeBackThreshold: CGFloat = 60
+    private let edgeSwipeBackZone: CGFloat = 32
+
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
@@ -172,6 +184,20 @@ struct FeaturedLandmarkView: View {
                             }
                         }
 
+                        // ── Synthesised context ──────────────────────────
+                        let context = architecturalContext
+                        if !context.isEmpty {
+                            sectionRule
+                            VStack(alignment: .leading, spacing: 10) {
+                                eyebrow("Context")
+                                Text(context)
+                                    .font(.appBody)
+                                    .lineSpacing(4)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+
                         // ── Lore ─────────────────────────────────────────
                         sectionRule
                         VStack(alignment: .leading, spacing: 10) {
@@ -199,24 +225,12 @@ struct FeaturedLandmarkView: View {
                                 }
                                 SourcesDisclosure(
                                     sources: parts.sources,
-                                    facadeHint: facadeHint(fallbackArchitect: parts.facts["architect"]),
-                                    subject: building.displayName,
+                                    // DB architect only (never hallucinated Grok FACTS).
+                                    facadeHint: facadeHint(),
+                                    // Repair against address+borough, not parcel-label name.
+                                    subject: Self.repairSubject(for: building),
                                     accent: accentColor
                                 )
-                            }
-                        }
-
-                        // ── Synthesised context ──────────────────────────
-                        let context = architecturalContext
-                        if !context.isEmpty {
-                            sectionRule
-                            VStack(alignment: .leading, spacing: 10) {
-                                eyebrow("Context")
-                                Text(context)
-                                    .font(.appBody)
-                                    .lineSpacing(4)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
 
@@ -282,6 +296,16 @@ struct FeaturedLandmarkView: View {
             }
             .terminalHeaderScreenChrome()
         }
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 20)
+                .onEnded { value in
+                    guard value.startLocation.x <= edgeSwipeBackZone,
+                          value.translation.width >= edgeSwipeBackThreshold,
+                          abs(value.translation.height) < value.translation.width else { return }
+                    dismiss()
+                }
+        )
         .task {
             await loadArchivalData()
         }
@@ -294,7 +318,7 @@ struct FeaturedLandmarkView: View {
             loadingNarrative = false
         }
         .sheet(isPresented: $showScanVerify) {
-            ARScanOverlayView(showDismissButton: true)
+            ARScanOverlayView(showDismissButton: true, allowContribute: false)
                 .environment(appState)
                 .environment(locationService)
                 .onDisappear {
