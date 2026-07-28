@@ -110,6 +110,7 @@ struct CommunityPostSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var caption: String = ""
     @State private var placeName: String = ""
+    @State private var linkUrl: String = ""
     @State private var isSubmitting = false
     @State private var errorMessage: String? = nil
     @State private var imageExpanded = false
@@ -196,6 +197,23 @@ struct CommunityPostSheet: View {
                     }
                     .padding(.horizontal)
 
+                    // Optional link field
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Link (optional)")
+                            .font(.appHeadline)
+                        TextField("https://…", text: $linkUrl)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .textFieldStyle(.roundedBorder)
+                        if !linkUrl.isEmpty && !Self.isPlausibleURL(linkUrl) {
+                            Text("Needs a full link, starting with http:// or https://")
+                                .font(.appCaption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal)
+
                     // Location indicator
                     HStack(spacing: 6) {
                         Image(systemName: "location.fill")
@@ -255,6 +273,11 @@ struct CommunityPostSheet: View {
         }
     }
 
+    private static func isPlausibleURL(_ s: String) -> Bool {
+        guard let url = URL(string: s), let scheme = url.scheme?.lowercased() else { return false }
+        return (scheme == "http" || scheme == "https") && url.host?.contains(".") == true
+    }
+
     private func submitPost() {
         guard appState.currentUser?.id.uuidString != nil else {
             errorMessage = "Not signed in"
@@ -263,6 +286,11 @@ struct CommunityPostSheet: View {
         let resized = image.resizedToFit(maxDimension: 1920)
         guard let imageData = resized.jpegData(compressionQuality: 0.75) else {
             errorMessage = "Image error"
+            return
+        }
+        let trimmedLink = linkUrl.trimmingCharacters(in: .whitespaces)
+        if !trimmedLink.isEmpty && !Self.isPlausibleURL(trimmedLink) {
+            errorMessage = "That link doesn't look valid."
             return
         }
         isSubmitting = true
@@ -274,7 +302,8 @@ struct CommunityPostSheet: View {
                     caption: caption.trimmingCharacters(in: .whitespaces),
                     latitude: latitude,
                     longitude: longitude,
-                    placeName: placeName.trimmingCharacters(in: .whitespaces)
+                    placeName: placeName.trimmingCharacters(in: .whitespaces),
+                    linkUrl: trimmedLink.isEmpty ? nil : trimmedLink
                 )
                 PostHogService.shared.capture("community_post_submitted")
                 dismiss()

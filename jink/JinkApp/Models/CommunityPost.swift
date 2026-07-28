@@ -15,6 +15,7 @@ struct CommunityPost: Identifiable, Decodable {
     let isFlagged: Bool
     let placeName: String?
     let likeCount: Int
+    let linkUrl: String?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -27,6 +28,7 @@ struct CommunityPost: Identifiable, Decodable {
         case isFlagged = "is_flagged"
         case placeName = "place_name"
         case likeCount = "like_count"
+        case linkUrl = "link_url"
     }
 
     init(from decoder: Decoder) throws {
@@ -42,6 +44,7 @@ struct CommunityPost: Identifiable, Decodable {
         isFlagged = try c.decodeIfPresent(Bool.self, forKey: .isFlagged) ?? false
         placeName = try c.decodeIfPresent(String.self, forKey: .placeName)
         likeCount = (try? c.decode(Int.self, forKey: .likeCount)) ?? 0
+        linkUrl = try c.decodeIfPresent(String.self, forKey: .linkUrl)
     }
 }
 
@@ -53,7 +56,7 @@ class CommunityPostService {
     func fetchPosts(minLat: Double, maxLat: Double, minLng: Double, maxLng: Double) async throws -> [CommunityPost] {
         let posts: [CommunityPost] = try await SupabaseService.shared.client
             .from("community_posts")
-            .select("id, user_id, image_url, caption, latitude, longitude, building_bbl, created_at, is_flagged, place_name, like_count")
+            .select("id, user_id, image_url, caption, latitude, longitude, building_bbl, created_at, is_flagged, place_name, like_count, link_url")
             .gte("latitude", value: minLat)
             .lte("latitude", value: maxLat)
             .gte("longitude", value: minLng)
@@ -68,7 +71,7 @@ class CommunityPostService {
     func fetchUserPosts(userId: String) async throws -> [CommunityPost] {
         let posts: [CommunityPost] = try await SupabaseService.shared.client
             .from("community_posts")
-            .select("id, user_id, image_url, caption, latitude, longitude, building_bbl, created_at, is_flagged, place_name, like_count")
+            .select("id, user_id, image_url, caption, latitude, longitude, building_bbl, created_at, is_flagged, place_name, like_count, link_url")
             .eq("user_id", value: userId)
             .order("created_at", ascending: false)
             .limit(20)
@@ -87,9 +90,10 @@ class CommunityPostService {
 
     /// Edit an existing post's caption / place name. Only the owner's rows are
     /// writable (enforced by RLS). Returns nothing — caller updates local state.
-    func updatePost(id: String, caption: String, placeName: String?) async throws {
+    func updatePost(id: String, caption: String, placeName: String?, linkUrl: String? = nil) async throws {
         var payload: [String: AnyJSON] = ["caption": .string(caption)]
         payload["place_name"] = (placeName?.isEmpty == false) ? .string(placeName!) : .null
+        payload["link_url"] = (linkUrl?.isEmpty == false) ? .string(linkUrl!) : .null
         try await SupabaseService.shared.client
             .from("community_posts")
             .update(payload)
@@ -111,7 +115,8 @@ class CommunityPostService {
         caption: String,
         latitude: Double,
         longitude: Double,
-        placeName: String? = nil
+        placeName: String? = nil,
+        linkUrl: String? = nil
     ) async throws {
         let fileName = "\(UUID().uuidString).jpg"
         let storagePath = "community-posts/\(fileName)"
@@ -133,6 +138,9 @@ class CommunityPostService {
         ]
         if let name = placeName, !name.isEmpty {
             payload["place_name"] = .string(name)
+        }
+        if let link = linkUrl, !link.isEmpty {
+            payload["link_url"] = .string(link)
         }
 
         try await SupabaseService.shared.client

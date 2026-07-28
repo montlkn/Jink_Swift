@@ -46,7 +46,7 @@ struct WalkBuildingCard: View {
                     .background(Color(white: 0.2), in: Capsule())
             }
 
-            // Gemini Insight Block (One sentence)
+            // Kit insight block (one sentence)
             if vm.isFetchingInsight {
                 Text("Reading…")
                     .font(.appCaption)
