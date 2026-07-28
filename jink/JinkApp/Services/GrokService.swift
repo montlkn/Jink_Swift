@@ -1,9 +1,29 @@
 import Foundation
 import CoreLocation
+import Supabase
+import Auth
 
 enum GrokService {
-    private static var apiKey: String {
-        Bundle.main.object(forInfoDictionaryKey: "GROK_API_KEY") as? String ?? ""
+    /// Base URL of `jink-grok-proxy`, which holds the xAI key as a Worker secret
+    /// and forwards to api.x.ai after verifying the caller.
+    ///
+    /// The key used to ship inside the app bundle, which meant anyone with the
+    /// IPA had our unmetered, billable xAI key. It now never touches the client.
+    private static var proxyBase: String {
+        (Bundle.main.object(forInfoDictionaryKey: "GROK_PROXY_URL") as? String)
+            .flatMap { $0.hasPrefix("$(") || $0.isEmpty ? nil : $0 }
+            ?? "https://jink-grok-proxy.archivalimages.workers.dev"
+    }
+
+    private static func proxyURL(_ path: String) -> URL {
+        URL(string: proxyBase + path)!
+    }
+
+    /// The caller's Supabase access token. The proxy requires a real user token —
+    /// the anon key is rejected — so an unauthenticated call fails fast here
+    /// rather than burning a round trip.
+    private static func accessToken() async -> String? {
+        try? await SupabaseService.shared.client.auth.session.accessToken
     }
 
     /// Single model for every call. grok-4.3 (NON-reasoning behaviour for our
@@ -21,7 +41,7 @@ enum GrokService {
     /// returns REAL citations (as `annotations` + `web_search_call.sources`) for
     /// the right building instead of a model-written SOURCES block it can get
     /// wrong.
-    private static let responsesURL = URL(string: "https://api.x.ai/v1/responses")!
+    private static var responsesURL: URL { proxyURL("/v1/responses") }
 
     /// The built-in web-search tool descriptor for `/v1/responses`.
     private static let webSearchTool: [[String: Any]] = [["type": "web_search"]]
@@ -49,7 +69,7 @@ enum GrokService {
         timeout: TimeInterval = 90,
         label: String
     ) async -> ResponsesResult? {
-        guard !apiKey.isEmpty else { return nil }
+        guard let token = await accessToken() else { return nil }
         var body: [String: Any] = ["model": model, "input": input]
         if webSearch { body["tools"] = webSearchTool }
         if let m = maxOutputTokens { body["max_output_tokens"] = m }
@@ -66,7 +86,7 @@ enum GrokService {
         var req = URLRequest(url: responsesURL)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.timeoutInterval = timeout
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         req.httpBody = data
@@ -326,12 +346,11 @@ enum GrokService {
     }
 
     static func generate(prompt: String, maxTokens: Int = 300, temperature: Double = 0.1, timeout: TimeInterval = 20) async -> String? {
-        guard !apiKey.isEmpty else { return nil }
-        guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return nil }
-        var req = URLRequest(url: url)
+        guard let token = await accessToken() else { return nil }
+        var req = URLRequest(url: proxyURL("/v1/chat/completions"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.timeoutInterval = timeout
         let body: [String: Any] = [
             "model": "grok-3-mini",
@@ -520,7 +539,7 @@ enum GrokService {
         perception: GrokContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil
     ) async -> String? {
-        guard !apiKey.isEmpty else { return nil }
+        // Auth is enforced in `responses` (proxy requires a user token).
         let messages = await narrativeMessages(for: building, perception: perception, aesthetic: aesthetic)
 
         // 1200 output tokens: enough for 5–8 sentence prose + the FACTS: tail
@@ -556,7 +575,6 @@ enum GrokService {
     /// on failure. Places have no BIN/architect, so the sources block is ordered
     /// purely by the encyclopedia-demotion pass in `sourcesBlock`.
     static func generatePlaceNarrative(for place: Place) async -> String? {
-        guard !apiKey.isEmpty else { return nil }
 
         let kindWord: String
         switch place.kind {
@@ -653,7 +671,7 @@ enum GrokService {
         onComplete: @escaping @Sendable (String) -> Void,
         onError: @escaping @Sendable () -> Void
     ) async {
-        guard !apiKey.isEmpty else { onError(); return }
+        guard let token = await accessToken() else { onError(); return }
         let messages = await narrativeMessages(for: building, perception: perception, aesthetic: aesthetic)
 
         var body: [String: Any] = [
@@ -670,7 +688,7 @@ enum GrokService {
         var req = URLRequest(url: responsesURL)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         // Same 90s budget as the non-streaming call — the web_search phase
         // runs before any text is emitted either way.
         req.timeoutInterval = 90
@@ -853,7 +871,6 @@ enum GrokService {
         anchor: Building?,
         coordinate: CLLocationCoordinate2D
     ) async -> String? {
-        guard !apiKey.isEmpty else { return nil }
 
         // Build the location anchor block. We always give the raw coordinate;
         // the building (when resolved) sharpens identity but is explicitly framed
@@ -953,7 +970,7 @@ enum GrokService {
     /// The verifier uses web search to RETRIEVE the cited pages itself rather
     /// than us shipping HTML on-device (brittle: bot-blocks, JS pages, size).
     static func verifyLoreContribution(prose: String, sources: [URL]) async -> String? {
-        guard !apiKey.isEmpty, !sources.isEmpty else { return nil }
+        guard !sources.isEmpty else { return nil }
 
         let sourceList = sources.map { "- \($0.absoluteString)" }.joined(separator: "\n")
         let system = """
@@ -1043,8 +1060,8 @@ enum GrokService {
         onComplete: @escaping @Sendable () -> Void,
         onError: @escaping @Sendable (String) -> Void
     ) async {
-        guard !apiKey.isEmpty else {
-            await MainActor.run { onError("Grok API key not configured.") }
+        guard let token = await accessToken() else {
+            await MainActor.run { onError("Please sign in to ask Kit.") }
             return
         }
 
@@ -1090,7 +1107,7 @@ enum GrokService {
         var req = URLRequest(url: responsesURL)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.timeoutInterval = 60
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
         req.httpBody = data
