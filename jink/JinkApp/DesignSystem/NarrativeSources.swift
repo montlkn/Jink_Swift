@@ -20,11 +20,39 @@ import SwiftUI
 /// - Unpaired or cross-line `**`/`*` markers that the markdown parser leaves
 ///   as literal text — scrubbed so an asterisk can never reach the screen.
 func narrativeAttributed(_ string: String) -> AttributedString {
-    let clean = InlineCitations.extract(from: string).clean
+    let clean = scrubEmDashes(InlineCitations.extract(from: string).clean)
     var attr = (try? AttributedString(markdown: clean, options: .init(interpretedSyntax: .inlineOnly)))
         ?? AttributedString(clean)
     while let r = attr.range(of: "*") { attr.removeSubrange(r) }
     return attr
+}
+
+/// Replace em-dashes (U+2014) with commas, product decision, an em-dash is
+/// a strong "AI-generated" tell and the app must read as human-authored
+/// prose. Handles the common spaced form (" — ") as well as bare/adjacent
+/// dashes, then cleans up any doubled punctuation or spacing left behind
+/// by the substitution (e.g. a dash sitting right next to an existing
+/// comma or period). Runs on every narrative rendered through
+/// `narrativeAttributed` — building prose, place prose, and all Grok
+/// output — so this single scrub covers every surface at once.
+func scrubEmDashes(_ text: String) -> String {
+    guard text.contains("\u{2014}") else { return text }
+    var result = text
+    // Spaced form first: " — " -> ", " (the common case, reads cleanest).
+    result = result.replacingOccurrences(of: " \u{2014} ", with: ", ")
+    // Any remaining em-dashes (unspaced, or only spaced on one side) -> ",".
+    result = result.replacingOccurrences(of: "\u{2014}", with: ",")
+    // Collapse doubled punctuation left behind when the dash sat directly
+    // next to an existing comma or period.
+    result = result.replacingOccurrences(of: ", ,", with: ",")
+    result = result.replacingOccurrences(of: ",,", with: ",")
+    result = result.replacingOccurrences(of: ".,", with: ".")
+    result = result.replacingOccurrences(of: ",.", with: ".")
+    // Collapse any doubled spaces introduced by the substitutions.
+    while result.contains("  ") {
+        result = result.replacingOccurrences(of: "  ", with: " ")
+    }
+    return result
 }
 
 // MARK: - Inline citations
@@ -270,6 +298,10 @@ actor SourceLivenessCache {
         // bot protection would be incorrectly killed.
         let browserUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 
+        // Did the citation point at a specific article (a real path), as opposed
+        // to already being a bare homepage? Only deep links can "collapse to root".
+        let requestedDeepPath = !url.path.isEmpty && url.path != "/"
+
         func httpStatus(method: String) async -> Int? {
             var req = URLRequest(url: url)
             req.httpMethod = method
@@ -278,6 +310,18 @@ actor SourceLivenessCache {
             if method == "GET" { req.setValue("bytes=0-0", forHTTPHeaderField: "Range") }
             guard let (_, resp) = try? await URLSession.shared.data(for: req),
                   let http = resp as? HTTPURLResponse else { return nil }
+            // Redirect-to-landing-page detection. URLSession follows redirects, so
+            // `http.url` is the FINAL destination. A citation that pointed at a
+            // real article path but resolved to the site root (path "/" or empty)
+            // is a removed/moved page that now dumps the user on the homepage —
+            // treat it as dead so the resolver re-searches for the real article.
+            if (200..<400).contains(http.statusCode),
+               requestedDeepPath,
+               let finalPath = http.url?.path,
+               (finalPath.isEmpty || finalPath == "/") {
+                print("[SourceLiveness] redirect-to-root url=\(url.absoluteString) final=\(http.url?.absoluteString ?? "?")")
+                return 404 // treat as dead
+            }
             return http.statusCode
         }
 
@@ -376,21 +420,61 @@ struct SourcesDisclosure: View {
         if let f = facadeSource, !out.contains(where: { $0.url == f.url }) {
             out.append(f)
         }
-        return out
+        // Final guard: never render a bare homepage / section landing page as a
+        // citation, even if it passed liveness (a live homepage is still a
+        // dead-end link). Wikipedia articles (one /wiki/<X> segment) are exempt.
+        return out.filter { Self.isRenderableCitation($0.url) }
     }
 
-    // Sources to show: if probing is done use live results, otherwise show
-    // the raw parsed sources immediately so the section is never invisible.
-    private var displaySources: [(label: String, url: URL)] {
-        if probed { return liveSources }
-        var out = sources
-        if let f = facadeSource, !out.contains(where: { $0.url == f.url }) { out.append(f) }
-        return out
+    /// A citation is renderable only if it points at real content, not a site
+    /// front page. Mirrors GrokService.sourcesBlock's homepage rejection so both
+    /// ends agree.
+    static func isRenderableCitation(_ url: URL) -> Bool {
+        let host = (url.host ?? "").replacingOccurrences(of: "www.", with: "").lowercased()
+        if host.contains("wikipedia.org") { return url.path.count > "/wiki/".count }
+        return FacadeSourceService.isDeepProjectPage(url)
+    }
+
+    /// Readable label from the URL: de-slugged last path segment, host as a
+    /// suffix badge — so a deep article and a bare domain don't both read as
+    /// "nytimes.com". Falls back to the host when the path yields nothing.
+    static func displayLabel(for url: URL) -> String {
+        let host = (url.host ?? "").replacingOccurrences(of: "www.", with: "")
+        let segs = url.path.split(separator: "/", omittingEmptySubsequences: true)
+        guard let last = segs.last else { return host }
+        var slug = String(last)
+        // Drop a file extension (.pdf/.html) and de-slug.
+        if let dot = slug.lastIndex(of: "."), slug.distance(from: dot, to: slug.endIndex) <= 6 {
+            slug = String(slug[..<dot])
+        }
+        slug = slug
+            .replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "%20", with: " ")
+            .trimmingCharacters(in: .whitespaces)
+        guard !slug.isEmpty, slug.count > 1 else { return host }
+        // Wikipedia: the /wiki/<Title> segment IS the title.
+        let title = slug.count > 48 ? String(slug.prefix(48)) + "…" : slug
+        return "\(title) — \(host)"
     }
 
     var body: some View {
         Group {
-            if !displaySources.isEmpty {
+            if !probed {
+                // Never present an unverified link as confirmed. Until the
+                // resolve/liveness pass finishes, show a quiet placeholder rather
+                // than the raw Grok URLs (which may be dead/wrong/homepage).
+                if !sources.isEmpty || facadeHint != nil {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Rectangle().fill(Color.primary.opacity(0.85)).frame(height: 1)
+                        Text("VERIFYING SOURCES…")
+                            .font(.appMonospacedCaption(size: 10, weight: .bold))
+                            .tracking(2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 4)
+                }
+            } else if !liveSources.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Rectangle().fill(Color.primary.opacity(0.85)).frame(height: 1)
                     Text("SOURCES")
@@ -398,13 +482,13 @@ struct SourcesDisclosure: View {
                         .tracking(2)
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 5) {
-                        ForEach(displaySources, id: \.url) { src in
+                        ForEach(liveSources, id: \.url) { src in
                             Link(destination: src.url) {
                                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                                     Text("↗")
                                         .font(.appMonospacedCaption(size: 10, weight: .semibold))
                                         .foregroundStyle(accent)
-                                    Text(src.label)
+                                    Text(Self.displayLabel(for: src.url))
                                         .font(.appCaption)
                                         .foregroundStyle(accent)
                                         .underline()

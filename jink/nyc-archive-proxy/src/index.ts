@@ -153,6 +153,14 @@ const FACADE_HOST_DENYLIST = [
   "wikimapia.org", "amazonaws.com", "cloudfront.net"
 ];
 
+/** Terminal path segments that mark a generic index/listing page rather than a
+ *  specific project — a 2-segment path ending in one of these is a landing page,
+ *  not a citation. */
+const INDEX_PAGE_TAILS = new Set([
+  "all", "index", "list", "projects", "project", "work", "works", "portfolio",
+  "news", "press", "archive", "gallery", "home", "about"
+]);
+
 function hostMatchesArchitect(host: string, architect: string): boolean {
   // Build a set of significant tokens from the architect name and require the
   // result host to contain at least one of them — so "davidchipperfield.com"
@@ -188,6 +196,40 @@ function parseDuckDuckGoResults(html: string): string[] {
     if (out.length >= 15) break;
   }
   return out;
+}
+
+/** Parse Bing HTML result links (fallback when DDG serves a captcha/anomaly). */
+function parseBingResults(html: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const re = /<li class="b_algo"[\s\S]*?<a[^>]+href="(https?:\/\/[^"]+)"/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    const href = m[1];
+    if (!seen.has(href)) { seen.add(href); out.push(href); }
+    if (out.length >= 15) break;
+  }
+  return out;
+}
+
+/** Web search with a fallback provider. DuckDuckGo's unauthenticated HTML
+ *  endpoint frequently rate-limits and returns a captcha page with zero result
+ *  anchors; when that happens a dead citation would be silently unrepairable.
+ *  So: try DDG, and if it yields nothing, retry on Bing HTML. Returns [] only
+ *  when BOTH are empty (a genuine no-result). */
+async function webSearchResults(query: string): Promise<string[]> {
+  const ddgHtml = await fetchText(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, 7000);
+  if (ddgHtml) {
+    const ddg = parseDuckDuckGoResults(ddgHtml);
+    if (ddg.length > 0) return ddg;
+  }
+  // DDG anomaly (captcha / empty) — fall back to Bing.
+  const bingHtml = await fetchText(`https://www.bing.com/search?q=${encodeURIComponent(query)}`, 7000);
+  if (bingHtml) {
+    const bing = parseBingResults(bingHtml);
+    if (bing.length > 0) return bing;
+  }
+  return [];
 }
 
 /**
@@ -272,14 +314,12 @@ async function handleFacade(url: URL, _request: Request): Promise<Response> {
   try {
     // 1. Search the architect + building. site-agnostic; we filter by host next.
     const query = `${architect} ${subject}`;
-    const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-    const searchHtml = await fetchText(searchUrl, 7000);
-    if (!searchHtml) {
+    const results = await webSearchResults(query);
+    if (results.length === 0) {
       return json(404, { error: "search failed", bin }, 1800);
     }
 
     // 2. Find the first result hosted on the architect's own domain.
-    const results = parseDuckDuckGoResults(searchHtml);
     let pageUrl: string | null = null;
     for (const r of results) {
       let parsed: URL;
@@ -293,6 +333,16 @@ async function handleFacade(url: URL, _request: Request): Promise<Response> {
       // path (/projects/via-57, /work/foo) is the actual project page.
       const segs = parsed.pathname.split("/").filter(Boolean);
       if (segs.length < 2) continue;
+      // Reject generic index/listing pages ("/projects/all", "/work/2021",
+      // "/news/press") — a 2-segment path is not necessarily a specific project.
+      const tail = decodeURIComponent(segs[segs.length - 1]).toLowerCase();
+      if (INDEX_PAGE_TAILS.has(tail)) continue;
+      // Verify the chosen page is actually about THIS building, not just any
+      // same-firm project (BIG's site returning VIA 57 for an 85-Leonard query).
+      // Require the street number and/or a subject token in the path.
+      const stoks = subjectTokens(subject);
+      const snum = streetNumber(subject);
+      if ((stoks.length > 0 || snum) && !repairIsRelevant(r, stoks, snum)) continue;
       pageUrl = r;
       break;
     }
@@ -346,16 +396,39 @@ async function handleFacade(url: URL, _request: Request): Promise<Response> {
 /** Definitive "page is gone" — mirrors the iOS SourceLivenessCache. */
 const DEAD_CODES = new Set([404, 410]);
 
-/** HEAD then ranged-GET. Returns true unless we get a definitive 404/410. */
+/** Did the citation point at a specific article (real path), not a bare host? */
+function isDeepPath(target: string): boolean {
+  try {
+    const p = new URL(target).pathname;
+    return p.length > 0 && p !== "/";
+  } catch {
+    return false;
+  }
+}
+
+/** HEAD then ranged-GET. Returns true unless we get a definitive 404/410 OR the
+ *  URL redirects a deep article path down to the site root (a moved/removed page
+ *  that now dumps the user on the homepage — a landing-page link, treated dead so
+ *  the caller re-searches for the real article). */
 async function urlIsLive(target: string): Promise<boolean> {
-  const probe = async (method: string): Promise<number | null> => {
+  const wasDeep = isDeepPath(target);
+  const probe = async (method: string): Promise<{ status: number; collapsed: boolean } | null> => {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 6000);
     try {
       const headers: Record<string, string> = { "User-Agent": FACADE_UA };
       if (method === "GET") headers["Range"] = "bytes=0-0";
+      // Follow redirects (default) so resp.url is the FINAL destination, then
+      // check whether a deep path collapsed to root.
       const resp = await fetch(target, { method, headers, signal: ctrl.signal } as RequestInit);
-      return resp.status;
+      let collapsed = false;
+      if (wasDeep && resp.status >= 200 && resp.status < 400) {
+        try {
+          const finalPath = new URL(resp.url).pathname;
+          collapsed = finalPath === "" || finalPath === "/";
+        } catch { /* ignore */ }
+      }
+      return { status: resp.status, collapsed };
     } catch {
       return null;
     } finally {
@@ -364,14 +437,19 @@ async function urlIsLive(target: string): Promise<boolean> {
   };
   const head = await probe("HEAD");
   if (head !== null) {
-    if (DEAD_CODES.has(head)) return false;
-    if (head >= 200 && head < 400) return true;
+    if (DEAD_CODES.has(head.status)) return false;
+    if (head.collapsed) return false; // redirected to homepage — dead as a citation
+    if (head.status >= 200 && head.status < 400) return true;
     // 403/405/429 etc: hostile to bots, not gone. Confirm with GET.
     const get = await probe("GET");
-    return get === null ? true : !DEAD_CODES.has(get);
+    if (get === null) return true;
+    if (get.collapsed) return false;
+    return !DEAD_CODES.has(get.status);
   }
   const get = await probe("GET");
-  return get === null ? false : !DEAD_CODES.has(get);
+  if (get === null) return false;
+  if (get.collapsed) return false;
+  return !DEAD_CODES.has(get.status);
 }
 
 function hostOf(u: string): string | null {
@@ -415,13 +493,34 @@ function repairIsRelevant(candidate: string, tokens: string[], number: string | 
   let path: string;
   try { path = new URL(candidate).pathname.toLowerCase(); } catch { return false; }
   const decoded = decodeURIComponent(path);
-  // Numbered address: require the street number in the path, full stop.
+  // Numbered address ("85 Leonard St"): require the street number AND at least
+  // one street-name token in the path. The number alone matched unrelated pages
+  // (an "85th Street Historic District" report, a "/2019/..." date). Requiring a
+  // name token too pins it to THIS street.
   if (number) {
-    // Word-boundary match so "85" doesn't match "385" or "0085123".
-    return new RegExp(`(^|[^0-9])${number}([^0-9]|$)`).test(decoded);
+    const numRe = new RegExp(`(^|[^0-9])${number}([^0-9]|$)`);
+    // Reject when the ONLY numeric hit is a 4-digit year — that's a date, not
+    // the street number.
+    const numberMatches = numRe.test(decoded);
+    if (!numberMatches) return false;
+    // If we have name tokens, at least one must also appear. (A pure-number
+    // address with no usable name token falls back to number-only.)
+    if (tokens.length > 0) return tokens.some((t) => decoded.includes(t));
+    return true;
   }
-  // Named subject: require a real token match (no path-shape escape hatch).
-  return tokens.some((t) => decoded.includes(t));
+  // Named subject: require at least TWO distinct significant tokens so a single
+  // incidental word (e.g. "bryant" landing on a Kobe Bryant article) can't
+  // pass. Fall back to one token only when the subject itself has just one.
+  const hits = tokens.filter((t) => decoded.includes(t));
+  return tokens.length >= 2 ? hits.length >= 2 : hits.length >= 1;
+}
+
+/** Do two hosts belong to the same registrable domain? Accepts subdomains
+ *  (www1.nyc.gov ~ nyc.gov) so a valid same-outlet repair isn't rejected on a
+ *  strict host mismatch. */
+function sameRegistrableHost(a: string, b: string): boolean {
+  if (a === b) return true;
+  return a.endsWith("." + b) || b.endsWith("." + a);
 }
 
 /** Find the first live, relevant result on `host` for `subject`. */
@@ -432,13 +531,11 @@ async function repairOnHost(host: string, subject: string): Promise<string | nul
   // host search would substitute an arbitrary same-host page (the wrong-report bug).
   if (tokens.length === 0 && !number) return null;
   const query = `site:${host} ${subject}`;
-  const searchUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-  const html = await fetchText(searchUrl, 7000);
-  if (!html) return null;
-  const results = parseDuckDuckGoResults(html);
+  const results = await webSearchResults(query);
+  if (results.length === 0) return null;
   for (const r of results) {
     const h = hostOf(r);
-    if (!h || h !== host) continue;
+    if (!h || !sameRegistrableHost(h, host)) continue;
     if (!repairIsRelevant(r, tokens, number)) continue;
     if (await urlIsLive(r)) return r;
   }
@@ -474,12 +571,17 @@ async function handleResolveSource(url: URL): Promise<Response> {
       })
     );
 
-    // De-dupe by host (keep first) so we never list two URLs from one outlet.
-    const seenHost = new Set<string>();
+    // De-dupe by full normalized URL (not host) — two distinct, both-live
+    // articles from the same outlet (a 1901 construction piece and a 1998
+    // landmark piece on nytimes.com) are both legitimate; only collapse exact
+    // duplicates.
+    const seenUrl = new Set<string>();
+    const norm = (u: string) => u.replace(/[#?].*$/, "").replace(/\/$/, "").toLowerCase();
     const sources = resolved.filter((s): s is { url: string; host: string; repaired: boolean } => {
       if (!s) return false;
-      if (seenHost.has(s.host)) return false;
-      seenHost.add(s.host);
+      const key = norm(s.url);
+      if (seenUrl.has(key)) return false;
+      seenUrl.add(key);
       return true;
     });
 

@@ -39,6 +39,9 @@ struct Building: Identifiable, Codable, Sendable {
         return (n.isEmpty || n == "0") ? (address ?? "Unknown Address") : n
     }
 
+    /// Short form of `displayName` for map pills. See `shortMapLabel`.
+    var mapLabel: String { shortMapLabel(displayName) }
+
     /// True when `name` is a real building name, not empty/"0" and not just a restatement of the address.
     var hasRealName: Bool {
         let n = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -278,6 +281,23 @@ struct Building: Identifiable, Codable, Sendable {
     /// digits from the middle of an id.
     nonisolated static func cleanIdString(_ s: String) -> String {
         s.replacingOccurrences(of: #"\.0+$"#, with: "", options: .regularExpression)
+    }
+
+    /// Is this BIN a real, usable cache/identity key? A BIN is the ONLY key the
+    /// narrative cache uses, so a degenerate value (empty when the DB row had no
+    /// bin, or the "0" junk sentinel the dataset carries) collapses every such
+    /// building onto ONE key and serves one building's writeup for another (the
+    /// Soho-shows-Brooklyn bug). A real NYC BIN is 7 digits, borough-prefixed
+    /// (1–5), non-zero; require all-numeric and non-degenerate.
+    var hasValidBin: Bool { Building.isValidBin(bin) }
+
+    /// Static form for callers holding a raw bin string (RPC rows, cache keys).
+    nonisolated static func isValidBin(_ raw: String) -> Bool {
+        let b = cleanIdString(raw).trimmingCharacters(in: .whitespaces)
+        guard !b.isEmpty else { return false }
+        guard b.allSatisfy({ $0.isNumber }) else { return false }
+        // "0", "00", … are the dataset's missing-bin sentinel — never a key.
+        return Int(b) ?? 0 != 0
     }
 
     /// Factory method for placeholder/fallback instances

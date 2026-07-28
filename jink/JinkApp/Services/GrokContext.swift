@@ -38,7 +38,8 @@ struct GrokContext {
     static func buildingContext(
         _ building: Building,
         perception: PerceptionAttributes? = nil,
-        neighborhood: String? = nil
+        neighborhood: String? = nil,
+        boroughOverride: String? = nil
     ) -> String {
         var parts: [String] = []
 
@@ -49,7 +50,9 @@ struct GrokContext {
         // wrong identity and produced generic lore. So label it as a hint, not
         // ground truth, and let the search-for-the-famous-name nudge below win.
         parts.append("Database name (may be incomplete, a legal/parcel label, or not the building's famous name): \(building.displayName)")
-        if let addr = building.address { parts.append("Address: \(addr)") }
+        let streetAddress = (building.address ?? "").trimmingCharacters(in: .whitespaces)
+        let hasAddress = !streetAddress.isEmpty
+        if hasAddress { parts.append("Address: \(streetAddress)") }
 
         // Curated alias / colloquial names when present — free signal that was
         // previously dropped before Grok. Additive: the fix below does not
@@ -61,8 +64,15 @@ struct GrokContext {
             parts.append("Also known as: \(aliases.joined(separator: ", "))")
         }
 
-        // Explicit geography — the missing piece that caused borough hallucinations
-        if let borough = building.borough, !borough.isEmpty {
+        // Explicit geography — the missing piece that caused borough hallucinations.
+        // Prefer the DB borough; fall back to a reverse-geocoded borough (passed
+        // by the caller) so the geographic anchor is never empty when we have
+        // coordinates. Without a borough the model free-searches and latches onto
+        // a famous same-street-name building in another borough (Soho->Brooklyn).
+        let dbBorough = (building.borough ?? "").trimmingCharacters(in: .whitespaces)
+        let resolvedBorough = !dbBorough.isEmpty ? dbBorough
+            : (boroughOverride?.trimmingCharacters(in: .whitespaces).nilIfEmpty)
+        if let borough = resolvedBorough, !borough.isEmpty {
             parts.append("Borough: \(borough)")
         }
         if let n = neighborhood, !n.isEmpty {
@@ -91,24 +101,39 @@ struct GrokContext {
             }
         }
 
-        // Find-the-famous-name nudge. The database name above is often NOT the
-        // identity a building is famous under (legal/parcel labels, garment-era
-        // names, generic "X Building"). Many NYC buildings are far more findable
-        // and far more interesting under a colloquial or historic name (Jenga,
-        // Lipstick, Vessel; the Decker Building vs. its "Union Building" parcel
-        // name). Tell Grok to go find that name from the address + coordinates
-        // and lead with it — this is what surfaces the real lore.
-        parts.append(
-            "Identify the name this building is MOST FAMOUS under. EVERY search query you " +
-            "run must include the supplied street address AND borough above — search " +
-            "\"<address> <borough> nickname\", \"<address> <borough> history\", etc. — so the " +
-            "results stay pinned to THIS exact building. The database name may be a thin legal " +
-            "or parcel label; if a more famous, historic, or colloquial name for the building " +
-            "AT THIS ADDRESS surfaces, lead the narrative with it. Do NOT adopt a name, source, " +
-            "or story that belongs to a building at a DIFFERENT address — a famous name that " +
-            "resolves to another parcel is the wrong building, not this one. Geography (borough, " +
-            "neighborhood, street) always comes only from the supplied context."
-        )
+        // Find-the-famous-name nudge — but ONLY when we have a real street
+        // address to pin every query to. The nudge tells Grok to distrust the DB
+        // name and go find the "most famous" identity; without an address the
+        // only anchor is gone and that instruction becomes an invitation to grab
+        // a well-indexed famous building somewhere else entirely (the reported
+        // Soho->Brooklyn latch). So the nudge is gated on `hasAddress`; when the
+        // address is missing we do the OPPOSITE — forbid adopting any non-DB
+        // identity — because there is nothing to verify a rename against.
+        let boroughForQuery = resolvedBorough ?? ""
+        if hasAddress {
+            parts.append(
+                "Identify the name this building is MOST FAMOUS under. EVERY search query you " +
+                "run must include the supplied street address\(boroughForQuery.isEmpty ? "" : " AND borough") above — search " +
+                "\"\(streetAddress)\(boroughForQuery.isEmpty ? "" : " " + boroughForQuery) nickname\", \"\(streetAddress)\(boroughForQuery.isEmpty ? "" : " " + boroughForQuery) history\", etc. — so the " +
+                "results stay pinned to THIS exact building. The database name may be a thin legal " +
+                "or parcel label; adopt a more famous name ONLY if a source explicitly restates " +
+                "THIS exact street address. Do NOT adopt a name, source, " +
+                "or story that belongs to a building at a DIFFERENT address — a famous name that " +
+                "resolves to another parcel is the wrong building, not this one. Geography (borough, " +
+                "neighborhood, street) always comes only from the supplied context."
+            )
+        } else {
+            // No street address to verify against: stay on the DB identity, never
+            // rename, and do not manufacture a famous-building story.
+            parts.append(
+                "No verified street address is available for this building. Use the database name " +
+                "as the subject and do NOT adopt any other, more famous name or story — with no " +
+                "address there is no way to confirm a rename points at THIS building, and a famous " +
+                "name would almost certainly be a different building. Write only what the supplied " +
+                "context and sources that clearly concern THIS exact building support; if that is " +
+                "thin, write a shorter narrative rather than reaching for an unrelated famous one."
+            )
+        }
 
         return parts.joined(separator: "\n")
     }
@@ -119,15 +144,27 @@ struct GrokContext {
     /// or connectivity loss, which would otherwise sit silently in front of
     /// the narrative's own (up to 90s) budget.
     static func reverseGeocodeNeighborhood(lat: Double, lng: Double) async -> String? {
+        await reverseGeocodePlace(lat: lat, lng: lng)?.neighborhood
+    }
+
+    /// Reverse-geocode lat/lng to (neighborhood, borough). Borough is derived
+    /// from the placemark's county (Apple returns "New York County" etc. in
+    /// `subAdministrativeArea`) and mapped to the NYC borough name, so it can
+    /// backfill the geographic anchor when the DB row has no borough. Returns
+    /// nil at (0,0) — a nil coordinate defaulted to null island must NOT geocode
+    /// to some Gulf-of-Guinea neighborhood and get injected as this building's.
+    static func reverseGeocodePlace(lat: Double, lng: Double) async -> (neighborhood: String?, borough: String?)? {
+        if lat == 0 && lng == 0 { return nil }
         let location = CLLocation(latitude: lat, longitude: lng)
-        let geocode: () async -> String? = {
+        let geocode: () async -> (String?, String?)? = {
             await withCheckedContinuation { continuation in
                 CLGeocoder().reverseGeocodeLocation(location) { placemarks, _ in
-                    continuation.resume(returning: placemarks?.first?.subLocality)
+                    guard let p = placemarks?.first else { continuation.resume(returning: nil); return }
+                    continuation.resume(returning: (p.subLocality, boroughFromPlacemark(p)))
                 }
             }
         }
-        return await withTaskGroup(of: String??.self) { group in
+        return await withTaskGroup(of: (String?, String?)??.self) { group in
             group.addTask { await geocode() }
             group.addTask {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -135,8 +172,22 @@ struct GrokContext {
             }
             let first = await group.next() ?? nil
             group.cancelAll()
-            return first ?? nil
+            guard let tuple = first ?? nil else { return nil }
+            return (neighborhood: tuple.0, borough: tuple.1)
         }
+    }
+
+    /// Map a placemark to an NYC borough name via its county. Apple returns the
+    /// county in `subAdministrativeArea`; only the five NYC counties map, so a
+    /// building outside the city yields nil rather than a wrong borough.
+    private static func boroughFromPlacemark(_ p: CLPlacemark) -> String? {
+        let county = (p.subAdministrativeArea ?? "").lowercased()
+        if county.contains("new york") { return "Manhattan" }
+        if county.contains("kings") { return "Brooklyn" }
+        if county.contains("queens") { return "Queens" }
+        if county.contains("bronx") { return "Bronx" }
+        if county.contains("richmond") { return "Staten Island" }
+        return nil
     }
 
     /// Hardening suffix added to every narrative system prompt.

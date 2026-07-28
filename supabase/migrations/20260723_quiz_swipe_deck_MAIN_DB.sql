@@ -244,29 +244,37 @@ UPDATE question_options SET option_text = 'Landmark it — it remembers the neig
 --
 --    >>> FILL IN <image_url> after uploading each file to the bucket. <<<
 -- ------------------------------------------------------------
-INSERT INTO quiz_questions (question_text, question_order)
-VALUES ('__deck_extras__ (hidden swipe cards)', 999)
+-- image_url is NOT NULL on quiz_questions; the container itself never shows an
+-- image so '' is fine. Its question_text IS shown — it's the round prompt for
+-- the four standalone cards, which share no natural theme, so use a universal one.
+INSERT INTO quiz_questions (question_text, image_url, question_order)
+VALUES ('Does this catch your eye?', '', 999)
 ON CONFLICT DO NOTHING;
+-- If you already ran the old INSERT with the placeholder text, fix it:
+UPDATE quiz_questions SET question_text = 'Does this catch your eye?' WHERE question_order = 999;
 
 WITH q AS (SELECT id FROM quiz_questions WHERE question_order = 999 LIMIT 1)
 INSERT INTO question_options (question_id, option_text, image_url, aesthetic_scores, is_joke)
 SELECT q.id, v.option_text, v.image_url, v.aesthetic_scores::jsonb, v.is_joke
+-- NOTE: IMG_0771 vs IMG_4144 → TWA vs elevator is a best guess (both stylist);
+-- confirm once the extras/ files are reachable.
 FROM q, (VALUES
-  ('TWA Flight Center interior',        '<image_url_twa>',       '{"stylist":5,"pop_culturalist":2}',      false),
-  ('Art Deco elevator bank',            '<image_url_elevator>',  '{"stylist":5,"classicist":2}',           false),
-  ('Chrome diner at night',             '<image_url_diner>',     '{"pop_culturalist":5,"stylist":2}',      false),
-  ('Fluorescent chain-drugstore aisle', '<image_url_drugstore>', '{"austerist":5,"pop_culturalist":2}',    true)
+  ('TWA Flight Center interior',        'https://gzzvhmmywaaxljpmoacm.supabase.co/storage/v1/object/public/quiz_images/extras/IMG_0771.jpeg',                                     '{"stylist":5,"pop_culturalist":2}',   false),
+  ('Art Deco elevator bank',            'https://gzzvhmmywaaxljpmoacm.supabase.co/storage/v1/object/public/quiz_images/extras/IMG_4144.jpeg',                                     '{"stylist":5,"classicist":2}',        false),
+  ('Chrome diner at night',             'https://gzzvhmmywaaxljpmoacm.supabase.co/storage/v1/object/public/quiz_images/extras/Ellens-Stardust-Diner-in-NYC.jpg',                  '{"pop_culturalist":5,"stylist":2}',   false),
+  ('Fluorescent chain-drugstore aisle', 'https://gzzvhmmywaaxljpmoacm.supabase.co/storage/v1/object/public/quiz_images/extras/590632048_25577248795299574_1989822874398448427_n.jpg', '{"austerist":5,"pop_culturalist":2}', true)
 ) AS v(option_text, image_url, aesthetic_scores, is_joke);
 
 -- ------------------------------------------------------------
 -- 6. Image replacements (vectors unchanged — swap the photo only)
---    #2  purple parametric render → Dubai Marina aerial (visionary)
---    #55 white-bg museum stool     → worn stool in workshop (industrialist)
 -- ------------------------------------------------------------
-UPDATE question_options SET image_url = '<image_url_dubai>' WHERE id = 2;
-UPDATE question_options SET image_url = '<image_url_stool>' WHERE id = 55;
+-- #2  purple parametric render → Dubai Marina aerial
+UPDATE question_options SET image_url = 'https://gzzvhmmywaaxljpmoacm.supabase.co/storage/v1/object/public/quiz_images/q1/q1_b.jpg' WHERE id = 2;
+-- #18 Glass House bare November → Glass House (Philip Johnson)
+UPDATE question_options SET image_url = 'https://gzzvhmmywaaxljpmoacm.supabase.co/storage/v1/object/public/quiz_images/q5/q1_b.jpg' WHERE id = 18;
+-- #55 white-bg museum stool → worn stool in workshop  (PENDING url — upload then fill)
+-- UPDATE question_options SET image_url = '<image_url_stool>' WHERE id = 55;
 
--- Still TODO (not yet sourced): #14 Groninger → Heydar Aliyev Center,
--- #18 Glass House bare November → same glass box in summer light.
+-- Still TODO (not yet sourced): #14 Groninger → Heydar Aliyev Center.
 
 COMMIT;

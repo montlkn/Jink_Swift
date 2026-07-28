@@ -94,7 +94,9 @@ actor KitCanonService {
             let era = KitReadFormat.era(b.yearBuilt)
             let isLandmark = (b.landmark?.uppercased().contains("LANDMARK") == true)
             let use = KitReadFormat.use(b.use)
+            let borough = KitReadFormat.borough(b.borough)
             let lowFame = fame < 25
+            let highFame = fame >= 70
             let highSurprise = surprise >= 70
             let highMerit = merit >= 70
 
@@ -109,70 +111,167 @@ actor KitCanonService {
             if let a = architect {
                 var lines: [String] = []
                 if let s = style, let e = era { lines.append("\(a)'s \(s), \(e).") }
-                if let s = style { lines.append("\(s) by \(a).") }
+                if let s = style { lines.append("\(s), by \(a).") }
                 if let e = era { lines.append("\(a), \(e).") }
-                if isLandmark { lines.append("\(a) — and the LPC agrees.") }
+                if isLandmark { lines.append("\(a), and the LPC agrees.") }
+                if isLandmark, let bo = borough { lines.append("An \(a) landmark, right in \(bo).") }
                 if highMerit && lowFame { lines.append("\(a). Under-photographed.") }
+                if highSurprise { lines.append("\(a), and it doesn't match the block around it.") }
+                if let bo = borough, let e = era { lines.append("\(a), \(bo), \(e).") }
+                if let bo = borough { lines.append("\(a) built this one, tucked into \(bo).") }
                 lines.append("\(a). Worth the look-up.")
+                lines.append("\(a) is the name behind this, easy to miss.")
                 if let line = pick(lines) { return line }
             }
 
             // 2. Landmark + style/era — a documented, specific anchor.
             if isLandmark {
                 if let s = style, let e = era {
-                    return pick([
+                    var lines = [
                         "LPC-designated \(s), \(e).",
-                        "\(s), \(e) — and on the landmark list.",
-                        "A protected \(s) from \(e)."
-                    ])
+                        "\(s), \(e), and on the landmark list.",
+                        "A protected \(s) from \(e).",
+                        "\(e) \(s), the city made it official.",
+                        "Landmarked: \(s), \(e)."
+                    ]
+                    if let bo = borough { lines.append("\(s) from \(e), a protected piece of \(bo).") }
+                    return pick(lines)
                 }
-                if let s = style { return pick(["Designated \(s). Protected for a reason.", "\(s), and the city agrees."]) }
-                if let e = era   { return pick(["A landmarked \(e) build.", "\(e), and on the LPC list."]) }
-                return pick(["On the landmark list — earned.", "Protected. Not for nothing."])
+                if let s = style {
+                    var lines = [
+                        "Designated \(s). Protected for a reason.",
+                        "\(s), and the city agrees.",
+                        "A landmarked \(s), no less."
+                    ]
+                    if let bo = borough { lines.append("\(s), landmarked, one of \(bo)'s official few.") }
+                    return pick(lines)
+                }
+                if let e = era {
+                    var lines = [
+                        "A landmarked \(e) build.",
+                        "\(e), and on the LPC list.",
+                        "Landmarked since it mattered enough to protect, \(e)."
+                    ]
+                    if let bo = borough { lines.append("\(e), landmarked, standing in \(bo).") }
+                    return pick(lines)
+                }
+                var lines = [
+                    "On the landmark list, earned.",
+                    "Protected. Not for nothing.",
+                    "The LPC signed off on this one."
+                ]
+                if let bo = borough { lines.append("Landmarked, and \(bo) is better for it.") }
+                return pick(lines)
             }
 
             // 3. Style + era (no architect, no landmark).
             if let s = style, let e = era {
                 if highSurprise {
-                    return pick([
-                        "\(s) from \(e) — out of place here, in a good way.",
+                    var lines = [
+                        "\(s) from \(e), out of place here, in a good way.",
                         "A \(s) outlier from \(e).",
-                        "\(e). \(s). Doesn't belong on this block."
-                    ])
+                        "\(e). \(s). Doesn't belong on this block.",
+                        "\(s), \(e), and nothing nearby explains it."
+                    ]
+                    if let bo = borough { lines.append("\(s), \(e), an outlier even for \(bo).") }
+                    return pick(lines)
                 }
-                return pick([
+                var lines = [
                     "\(s), \(e).",
-                    "\(e) \(s) — easy to walk past.",
-                    "\(s) from \(e)."
-                ])
+                    "\(e) \(s), easy to walk past.",
+                    "\(s) from \(e).",
+                    "\(e). Reads as \(s), if you look."
+                ]
+                if let bo = borough { lines.append("\(s), \(e), one of \(bo)'s quieter examples.") }
+                if highMerit { lines.append("\(s), \(e), and it holds up.") }
+                return pick(lines)
             }
 
             // 4. Style alone or era alone.
             if let s = style {
-                return pick([
+                var lines = [
                     "\(s). Look up.",
                     "A \(s) one. Worth a beat.",
-                    highMerit ? "\(s), and they meant it." : "\(s). Quietly."
-                ])
+                    highMerit ? "\(s), and they meant it." : "\(s). Quietly.",
+                    "\(s), no other frills needed.",
+                    "Reads \(s) at a glance."
+                ]
+                if let bo = borough { lines.append("\(s), a fixture of \(bo).") }
+                if highSurprise { lines.append("\(s), and it stands out here.") }
+                return pick(lines)
             }
             if let e = era {
-                return pick([
+                var lines = [
                     "\(e). Quietly worth a look.",
-                    "\(e) — and it shows.",
-                    highSurprise ? "\(e), and out of step with the block." : "\(e). Easy to miss."
-                ])
+                    "\(e), and it shows.",
+                    highSurprise ? "\(e), and out of step with the block." : "\(e). Easy to miss.",
+                    "Built \(e), still standing its ground."
+                ]
+                if let bo = borough { lines.append("\(e), holding its ground in \(bo).") }
+                if highMerit { lines.append("\(e), and it's aged well.") }
+                return pick(lines)
             }
 
             // 5. Use as a last anchor (e.g. "free-standing house" is real
             // information even when style/era/architect are blank).
             if let u = use {
-                return pick([
+                var lines = [
                     "A \(u). Look closer.",
-                    "\(u.capitalized). More than the address suggests."
+                    "\(u.capitalized). More than the address suggests.",
+                    "A \(u), plain as that, and still worth the glance.",
+                    "\(u.capitalized), doing its job without fanfare."
+                ]
+                if let bo = borough { lines.append("A \(u) in \(bo), part of the everyday grain.") }
+                if highSurprise { lines.append("A \(u), and it reads oddly against its block.") }
+                if highMerit { lines.append("A \(u), better built than most.") }
+                return pick(lines)
+            }
+
+            // 6. No structured facts at all, but borough + score signal still
+            // says something concrete and non-hollow — keeps the sparse-field
+            // fallback from collapsing purely to "nothing to say" so often.
+            if let bo = borough {
+                if highMerit && highSurprise {
+                    return pick([
+                        "Thin file, but the numbers flag it, worth a look in \(bo).",
+                        "Nothing documented yet, but it scores high on both merit and surprise for \(bo).",
+                        "Sparse record. \(bo) still marks this one as worth a beat."
+                    ])
+                }
+                if highSurprise {
+                    return pick([
+                        "Little on paper, but it doesn't match its \(bo) surroundings.",
+                        "Thin file, out of step with the rest of \(bo)."
+                    ])
+                }
+                if highMerit {
+                    return pick([
+                        "Not much documented, but the merit score says otherwise.",
+                        "Sparse record, solid bones, by \(bo)'s numbers."
+                    ])
+                }
+                if highFame {
+                    return pick([
+                        "Well-known enough to matter in \(bo), even without a documented style.",
+                        "\(bo) locals would recognize this one, even undocumented."
+                    ])
+                }
+                return pick([
+                    "Not much on file for this one, still part of \(bo)'s everyday texture.",
+                    "Thin record, but it's here, in \(bo), same as everything else worth noticing."
                 ])
             }
 
-            // 6. Nothing concrete to say — return nil so the row hides.
+            // 7. Absolute last resort with no borough either, but the scores
+            // alone still say something non-hollow.
+            if highMerit || highSurprise {
+                return pick([
+                    "Sparse record, but the numbers say take a second look.",
+                    "Little documented here, yet it scores well against its neighbors."
+                ])
+            }
+
+            // 8. Nothing concrete to say — return nil so the row hides.
             return nil
         }
     }
@@ -290,6 +389,18 @@ actor KitCanonService {
             let boring: Set<String> = ["unknown", "0", "n/a", "residential", "commercial", "mixed-use", "mixed use"]
             if boring.contains(lower) { return nil }
             return trimmed
+        }
+
+        /// Human-readable borough name, or nil for noise/missing values.
+        /// Expands borough codes (MN/BK/BX/QN/SI) via the same
+        /// `titleCasedFact` normalizer the ledger uses, so "MN" and
+        /// "manhattan" both read as "Manhattan" in Kit's read.
+        static func borough(_ raw: String?) -> String? {
+            guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !trimmed.isEmpty else { return nil }
+            let lower = trimmed.lowercased()
+            if lower == "unknown" || lower == "n/a" || trimmed == "0" { return nil }
+            return trimmed.titleCasedFact()
         }
     }
 

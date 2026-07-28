@@ -54,6 +54,11 @@ enum GrokService {
         if webSearch { body["tools"] = webSearchTool }
         if let m = maxOutputTokens { body["max_output_tokens"] = m }
         if let t = temperature { body["temperature"] = t }
+        // We chose grok-4.3 for non-reasoning behaviour (see `model` doc
+        // comment above), but reasoning defaults to "high" unless set — that
+        // silently billed a full reasoning pass on every call. "none" matches
+        // the model choice we already made.
+        body["reasoning"] = ["effort": "none"]
         // Stable cache key so xAI auto-caches our (large, static) system-prompt
         // prefix at the discounted cached-input rate.
         body["prompt_cache_key"] = "jink-\(label)"
@@ -93,14 +98,24 @@ enum GrokService {
     }
 
     /// Extract assistant text and real source URLs from a `/v1/responses` body.
-    /// Text comes from `output[].content[].text` on the `message` item; sources
-    /// come from BOTH `content[].annotations[].url` (inline url_citations — this
-    /// is where grok puts the architect firm page) AND
-    /// `web_search_call.action.sources[].url` (every page the tool fetched).
+    /// Text comes from `output[].content[].text` on the `message` item.
+    ///
+    /// Sources come from TWO places with very different trust:
+    ///  - `content[].annotations[].url` — the inline url_citations the model
+    ///    ACTUALLY attached to the prose. These support what was written.
+    ///  - `web_search_call.action.sources[].url` — EVERY page the search tool
+    ///    fetched, including outlet homepages, aggregators, and wrong-building
+    ///    pages the model looked at and discarded.
+    /// Merging them (the old behaviour) surfaced fetched-but-uncited landing/
+    /// wrong-building pages as citations — worse, the search-call items precede
+    /// the message in `output`, so they sorted FIRST and buried the real
+    /// citations. So: prefer the cited annotations, and fall back to the fetched
+    /// list ONLY when the model attached no annotations at all.
     private static func parseResponses(_ json: [String: Any]) -> ResponsesResult? {
         guard let output = json["output"] as? [[String: Any]] else { return nil }
         var text = ""
-        var sources: [String] = []
+        var cited: [String] = []      // annotations — actually cited in prose
+        var fetched: [String] = []    // web_search_call — merely retrieved
         for item in output {
             switch item["type"] as? String {
             case "message":
@@ -109,7 +124,7 @@ enum GrokService {
                         if let t = c["text"] as? String { text += t }
                         if let anns = c["annotations"] as? [[String: Any]] {
                             for a in anns {
-                                if let u = a["url"] as? String { sources.append(u) }
+                                if let u = a["url"] as? String { cited.append(u) }
                             }
                         }
                     }
@@ -118,7 +133,7 @@ enum GrokService {
                 if let action = item["action"] as? [String: Any],
                    let srcs = action["sources"] as? [[String: Any]] {
                     for s in srcs {
-                        if let u = s["url"] as? String { sources.append(u) }
+                        if let u = s["url"] as? String { fetched.append(u) }
                     }
                 }
             default:
@@ -126,10 +141,15 @@ enum GrokService {
             }
         }
         let trimmed = sanitize(text).trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty && sources.isEmpty { return nil }
+        // Cited annotations win outright; fetched pages are a fallback only when
+        // the model cited nothing (some runs attach no annotations even though
+        // the prose is grounded).
+        let chosen = cited.isEmpty ? fetched : cited
+        if trimmed.isEmpty && chosen.isEmpty { return nil }
         // De-dupe, preserving first-seen order.
         var seen = Set<String>()
-        let unique = sources.filter { seen.insert($0).inserted }
+        let unique = chosen.filter { seen.insert($0).inserted }
+        print("[JINKDIAG] parseResponses cited=\(cited.count) fetched=\(fetched.count) used=\(cited.isEmpty ? "fetched-fallback" : "cited")")
         return ResponsesResult(text: trimmed, sources: unique)
     }
 
@@ -144,6 +164,17 @@ enum GrokService {
     /// the `SOURCES:` block from REAL URLs the search tool fetched. `architect`
     /// (when known) lets us bubble a likely firm-domain match to the top.
     static func sourcesBlock(from urls: [String], architect: String?) -> String {
+        // Drop bare homepages / section landing pages — a citation that opens a
+        // site's front page instead of the article is useless and reads as a
+        // dead-end link. `isDeepProjectPage` requires ≥2 path segments. Wikipedia
+        // is exempt: en.wikipedia.org/wiki/<X> is one segment but a real article.
+        let deep = urls.filter { s in
+            guard let u = URL(string: s) else { return false }
+            let h = (u.host ?? "").replacingOccurrences(of: "www.", with: "").lowercased()
+            if h.contains("wikipedia.org") { return (u.path.count > "/wiki/".count) }
+            return FacadeSourceService.isDeepProjectPage(u)
+        }
+        let urls = deep
         guard !urls.isEmpty else { return "" }
         func host(_ s: String) -> String {
             URL(string: s)?.host?.replacingOccurrences(of: "www.", with: "").lowercased() ?? ""
@@ -331,10 +362,22 @@ enum GrokService {
         perception: GrokContext.PerceptionAttributes?,
         aesthetic: AestheticProfile?
     ) async -> [[String: Any]] {
-        let neighborhood = await GrokContext.reverseGeocodeNeighborhood(
-            lat: building.latitude ?? 0, lng: building.longitude ?? 0
+        // Only geocode when we have real coordinates — a nil lat/lng defaulting
+        // to (0,0) would geocode to null island and inject a bogus neighborhood.
+        // Resolve a borough fallback too, so a bin-less/borough-less row still
+        // carries a geographic anchor (the anti-wrong-building guard).
+        let place: (neighborhood: String?, borough: String?)?
+        if let lat = building.latitude, let lng = building.longitude {
+            place = await GrokContext.reverseGeocodePlace(lat: lat, lng: lng)
+        } else {
+            place = nil
+        }
+        let context = GrokContext.buildingContext(
+            building,
+            perception: perception,
+            neighborhood: place?.neighborhood,
+            boroughOverride: place?.borough
         )
-        let context = GrokContext.buildingContext(building, perception: perception, neighborhood: neighborhood)
 
         // Aesthetic prefix gives the narrative a subtle lean toward what the
         // reader's eye is drawn to, without disrupting the grounding rules
@@ -346,23 +389,39 @@ enum GrokService {
         // sentences" directives and read as a shorter, blander, on-theme
         // writeup (the reported nerf). Now it's a single tail clause that
         // explicitly yields to those rules.
-        let aestheticPrefix: String = aesthetic?.dominant.map { dom in
-            "Reader's eye leans \(dom.name): among equally-documented facts, "
+        // Appended AFTER the static instructions (not prepended) so the large
+        // invariant block above is a stable byte-identical prefix across every
+        // call — that's what lets xAI's prompt caching actually hit. Prepending
+        // this per-user, per-archetype clause used to shift the whole prompt
+        // and silently defeat the cache on every call.
+        let aestheticSuffix: String = aesthetic?.dominant.map { dom in
+            "\n\nReader's eye leans \(dom.name): among equally-documented facts, "
                 + "give marginally more room to the ones such a reader would savour. "
                 + "This is an ORDERING nudge only — it must never shorten the piece, "
                 + "displace the single most surprising documented fact from the lead, "
                 + "or stop you naming every specific person, date, and event you find. "
-                + "Write the full, rich 5–8 sentences regardless.\n\n"
+                + "Write the full, rich 5–8 sentences regardless."
         } ?? ""
 
-        return [
-            ["role": "system", "content": aestheticPrefix + narrativeSystemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction],
-            ["role": "system", "content": "Building context:\n\(context)"],
-            ["role": "user", "content": """
-            Write a 5 to 8 sentence lore narrative for this building. Web search is REQUIRED, not optional — \
-            even when the supplied context is rich, search to surface niche facts the context doesn't carry. \
-            If context is sparse (no architect, no style, no description), web search is your primary source: \
-            do not fall back to a thin description from context alone.
+        // Buildings with architect + style + materials already on file don't
+        // need the full ten-query fishing expedition — a couple of targeted
+        // niche-lore searches is enough. Sparse rows (the common case for
+        // un-curated map buildings) still get the exhaustive list, since web
+        // search is genuinely their only source of anything beyond a form
+        // description. This is the main lever on web_search call volume,
+        // which billed $2.34 of $4.32 total xAI spend over the last 7 days —
+        // far more than output tokens ($0.07).
+        let hasRichContext = building.architect != nil && building.style != nil && building.materials != nil
+        let searchInstruction = hasRichContext ? """
+            Web search is REQUIRED, not optional. The supplied context already covers the basics \
+            (architect, style, materials) — spend your searches on NICHE lore only, not re-confirming \
+            what's already given. Run 2 to 3 targeted searches: "<building name or address> nickname", \
+            "<address> scandal OR murder OR famous tenant OR film shot", and "<address> renovation OR \
+            addition OR expansion" (LPC-style records often miss later work by a different architect).
+            """ : """
+            Web search is REQUIRED, not optional — this building's context is sparse (no architect, \
+            style, or description), so web search is your primary source: do not fall back to a thin \
+            description from context alone.
 
             Run multiple targeted searches. Try queries like:
             - "<building name or address> nickname" — many famous NYC buildings are known colloquially (Jenga, Lipstick, Vessel)
@@ -375,6 +434,13 @@ enum GrokService {
             - "<building name> ground lease OR ownership OR sold OR auction"
             - "<address> architect" and "<architect name> <building name>" when an architect is known
             - the legal name if the popular nickname is more famous, and vice versa
+            """
+
+        return [
+            ["role": "system", "content": narrativeSystemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction + aestheticSuffix],
+            ["role": "system", "content": "Building context:\n\(context)"],
+            ["role": "user", "content": """
+            Write a 5 to 8 sentence lore narrative for this building. \(searchInstruction)
 
             NAME EVERYONE. If your searches surface a named individual associated with the
             address (musician, criminal, artist, victim, owner, infamous resident), use that
@@ -464,7 +530,7 @@ enum GrokService {
             input: messages,
             webSearch: true,
             maxOutputTokens: 1200,
-            temperature: 0.5,
+            temperature: 0.2, // grounding-critical: low entropy so the model stays on the supplied building, not the more "interesting" famous one
             timeout: 90,
             label: "narrative"
         ) else { return nil }
@@ -492,7 +558,12 @@ enum GrokService {
     static func generatePlaceNarrative(for place: Place) async -> String? {
         guard !apiKey.isEmpty else { return nil }
 
-        let kindWord = place.kind == .park ? "public park" : "cemetery"
+        let kindWord: String
+        switch place.kind {
+        case .park:     kindWord = "public park"
+        case .cemetery: kindWord = "cemetery"
+        case .landmark: kindWord = "standalone landmark structure"
+        }
         var facts = "Name: \(place.name)\nType: \(kindWord)"
         if let b = place.borough { facts += "\nBorough: \(b), New York City" }
         if let a = place.acres, a > 0 { facts += "\nSize: \(Int(a.rounded())) acres" }
@@ -501,15 +572,47 @@ enum GrokService {
         let system = """
         You are Kit, a sharp, unsentimental guide to New York City. Write a short \
         lore piece (4–7 sentences, flowing prose, no lists, no headline) about the \
-        park or cemetery below, grounded in verified web sources. Lead with what \
-        makes THIS place distinct — who is buried or memorialised here, who designed \
-        it, key dates, notable monuments, or events that happened here — not generic \
-        description. Never invent names, dates, or events; if unsure, omit it. Do not \
-        restate the name as a title. Prose only.
+        place below, grounded in verified web sources. Lead with what makes THIS \
+        place distinct — who is buried or memorialised here, who designed it or \
+        built it, key dates, notable features, or events that happened here — not \
+        generic description. Never invent names, dates, or events; if unsure, omit \
+        it. Do not restate the name as a title. Prose only.
         """ + "\n\n" + GrokContext.geographicGroundingInstruction
 
+        // Nudge web_search toward primary, non-encyclopedia sources — the same
+        // idea as the building prompt's firm-site directives above. Wikipedia
+        // is a fine fallback but should not be the only citation available.
+        let sourceHint: String
+        switch place.kind {
+        case .park:
+            sourceHint = """
+
+            Run targeted web searches. Prioritise \("nycgovparks.org")'s own page for this \
+            park as a primary source when one exists (try "<name> site:nycgovparks.org" or \
+            "<name> NYC Parks history"), alongside any other authoritative history \
+            (historical society, preservation group, news coverage). Wikipedia is a fine \
+            fallback but should not be your only source.
+            """
+        case .cemetery:
+            sourceHint = """
+
+            Run targeted web searches. Prioritise the cemetery's own website, a cemetery \
+            preservation/historical society page, or Find a Grave ("<name> findagrave.com") \
+            as primary sources when they exist, alongside any other authoritative history. \
+            Wikipedia is a fine fallback but should not be your only source.
+            """
+        case .landmark:
+            sourceHint = """
+
+            Run targeted web searches. Prioritise NYC-history and preservation writing \
+            (Forgotten New York, Untapped New York, 6sqft, Daytonian in Manhattan, the \
+            Landmarks Preservation Commission's own designation reports) alongside news \
+            coverage. Wikipedia is a fine fallback but should not be your only source.
+            """
+        }
+
         let input: [[String: Any]] = [
-            ["role": "system", "content": system],
+            ["role": "system", "content": system + sourceHint],
             ["role": "user", "content": facts]
         ]
 
@@ -517,7 +620,7 @@ enum GrokService {
             input: input,
             webSearch: true,
             maxOutputTokens: 900,
-            temperature: 0.5,
+            temperature: 0.2, // grounding-critical: low entropy so the model stays on the supplied building, not the more "interesting" famous one
             timeout: 90,
             label: "place-narrative"
         ) else { return nil }
@@ -558,7 +661,8 @@ enum GrokService {
             "input": messages,
             "tools": webSearchTool,
             "max_output_tokens": 1200,
-            "temperature": 0.5,
+            "temperature": 0.2, // grounding-critical: keep the stream anchored to the supplied building
+            "reasoning": ["effort": "none"],
             "stream": true
         ]
         body["prompt_cache_key"] = "jink-narrative"
@@ -979,6 +1083,7 @@ enum GrokService {
             "tools": webSearchTool,
             "max_output_tokens": maxTokens,
             "temperature": temperature,
+            "reasoning": ["effort": "none"],
             "stream": true
         ]
 
