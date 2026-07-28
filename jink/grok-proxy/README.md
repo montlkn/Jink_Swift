@@ -42,6 +42,27 @@ if it differs from the default in `GrokService.proxyBase`.
 **Rotate `GROK_API_KEY` after deploying.** The old value shipped in prior builds
 and must be considered compromised.
 
+## Verified against the live deployment (2026-07-28)
+
+Deployed at `https://jink-grok-proxy.archivalimages.workers.dev`, version
+`3def493a`, with the `RATE_LIMITER` Durable Object bound.
+
+| Check | Result |
+|---|---|
+| `GET /health` | 200 `jink-grok-proxy OK` |
+| POST, no `Authorization` | 401 `Missing bearer token` |
+| POST with **MAIN anon key** | 401 — the check that matters; this key is public |
+| POST with **BUILDINGS anon key** | 401 |
+| POST with malformed token | 401 |
+| POST to an unknown path | 404 (JSON, from the Worker) |
+| 200 KB body, bad token | 401 — auth is evaluated before the size cap, so an
+  unauthenticated caller cannot make us buffer a large upload |
+
+Not yet exercised: a valid user token returning real Grok output. Email
+confirmation is enabled, so a token cannot be minted headlessly. Confirm it in
+the app — sign in and open any building's Kit narrative; streaming prose proves
+the full path (user token → proxy → xAI).
+
 ## Routes
 
 | Route | Method | Notes |
