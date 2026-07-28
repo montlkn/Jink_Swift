@@ -14,7 +14,7 @@ import Auth
 // WANT  → unified WishlistService toggle — the exact same store + proximity
 //         push notifications buildings use, via SavedRef.
 // SHARE → renders a LoreShareCard and hands it to the same ShareSheet buildings
-//         use ("Discover more on jink.app").
+//         use ("Discover more on jink.quest").
 // CONTRIBUTE → placeholder for now (wired up later); optional handler.
 struct DossierActionStrip: View {
     /// Drives SAVE (list picker) + DIRECTIONS coordinate.
@@ -35,6 +35,7 @@ struct DossierActionStrip: View {
     @State private var showAddToList = false
     @State private var shareImage: UIImage? = nil
     @State private var showShare = false
+    @State private var showContribute = false
 
     private var savedRef: SavedRef {
         SavedRef(
@@ -54,6 +55,19 @@ struct DossierActionStrip: View {
 
     var body: some View {
         let isWanted = WishlistService.shared.contains(savedRef)
+
+        VStack(alignment: .leading, spacing: 16) {
+        // Community layer sits above the action register. Add entry point is the
+        // strip's own CONTRIBUTE button, so this display carries no add button.
+        CommunityContributionSection(
+            kind: kind,
+            entityId: lore.loreEventId,
+            entityTitle: lore.title,
+            entitySubtitle: lore.address,
+            accent: accent,
+            showAddButton: false
+        )
+        .environment(appState)
 
         VStack(spacing: 0) {
             // ── Row 1 : DIRECTIONS · SAVE · SOURCE ───────────────────
@@ -91,6 +105,7 @@ struct DossierActionStrip: View {
                         .font(.appSubheadline)),
                      label: "CONTRIBUTE", active: false) {
                     onContribute?()
+                    showContribute = true
                 }
 
                 divider
@@ -120,8 +135,19 @@ struct DossierActionStrip: View {
         }
         .sheet(isPresented: $showShare) {
             if let img = shareImage {
-                ShareSheet(items: [img, "Discover more on jink.app"])
+                ShareSheet(items: [img, "Discover more on jink.quest"])
             }
+        }
+        .sheet(isPresented: $showContribute) {
+            ContributeSheet(
+                kind: kind,
+                entityId: lore.loreEventId,
+                entityTitle: lore.title,
+                entitySubtitle: lore.address,
+                accent: accent
+            )
+            .environment(appState)
+        }
         }
     }
 

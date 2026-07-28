@@ -6,85 +6,104 @@ struct ContributionsView: View {
     @Environment(AppState.self) private var appState
     private var vm: PassportViewModel { appState.passportVM }
 
-    @State private var selectedContribution: CommunityPost? = nil
+    @State private var feedStartIndex: Int? = nil
     @State private var contributionToDelete: CommunityPost? = nil
     @State private var selectedLore: LoreContributionService.MyContribution? = nil
     @State private var loreToDelete: LoreContributionService.MyContribution? = nil
 
     private var totalCount: Int { vm.contributions.count + vm.loreContributions.count }
 
+    private let photoColumns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
+    ]
+
     var body: some View {
-        VStack(spacing: 0) {
-            TerminalHeader(
-                title: "Contributions",
-                count: totalCount,
-                backAction: { dismiss() }
-            )
+        ZStack {
+            AppColors.paper.background.ignoresSafeArea()
 
-            if totalCount == 0 {
-                VStack(spacing: 12) {
-                    Image(systemName: "camera.badge.plus")
-                        .font(.appLargeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("No contributions yet.")
-                        .font(.appBody)
-                        .foregroundStyle(.secondary)
-                    Text("Scan a building and submit photos or data, or add lore to the map to contribute.")
-                        .font(.appCaption)
-                        .foregroundStyle(.tertiary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List {
-                    if !vm.loreContributions.isEmpty {
-                        Section("Lore on the map") {
-                            ForEach(vm.loreContributions) { item in
-                                Button { selectedLore = item } label: {
-                                    LoreContributionRow(item: item)
-                                }
-                                .buttonStyle(.plain)
-                                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                                .listRowSeparator(.hidden)
-                                .listRowBackground(Color.clear)
-                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    Button(role: .destructive) {
-                                        loreToDelete = item
-                                    } label: {
-                                        Label("Delete", systemImage: "trash")
+            VStack(spacing: 0) {
+                TerminalHeader(
+                    title: "Contributions",
+                    count: totalCount,
+                    backAction: { dismiss() }
+                )
+
+                if totalCount == 0 {
+                    VStack(spacing: 12) {
+                        Image(systemName: "camera.badge.plus")
+                            .font(.appLargeTitle)
+                            .foregroundStyle(.secondary)
+                        Text("No contributions yet.")
+                            .font(.appBody)
+                            .foregroundStyle(.secondary)
+                        Text("Scan a building and submit photos or data, or add lore to the map to contribute.")
+                            .font(.appCaption)
+                            .foregroundStyle(.tertiary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 32)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    // ScrollView (not List) so the photo grid sizes correctly —
+                    // a LazyVGrid nested in a List row can't get a height and its
+                    // cells overlap. Delete is a long-press context menu on each
+                    // item (swipe-to-delete needs a List, which we've dropped).
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            // Lore submissions (map contributions)
+                            if !vm.loreContributions.isEmpty {
+                                VStack(spacing: 10) {
+                                    ForEach(vm.loreContributions) { item in
+                                        Button { selectedLore = item } label: {
+                                            LoreContributionRow(item: item)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .contextMenu {
+                                            Button(role: .destructive) {
+                                                loreToDelete = item
+                                            } label: {
+                                                Label("Delete", systemImage: "trash")
+                                            }
+                                        }
                                     }
                                 }
+                                .padding(.horizontal, 16)
                             }
-                        }
-                    }
 
-                    if !vm.contributions.isEmpty {
-                        Section("Photos") {
-                            ForEach(vm.contributions) { post in
-                                Button { selectedContribution = post } label: {
-                                    ContributionCard(post: post)
-                                }
-                                .buttonStyle(.plain)
-                                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                                .listRowSeparator(.hidden)
-                                .listRowBackground(Color.clear)
-                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    Button(role: .destructive) {
-                                        contributionToDelete = post
-                                    } label: {
-                                        Label("Delete", systemImage: "trash")
+                            // Photo contributions — Instagram-style square grid
+                            if !vm.contributions.isEmpty {
+                                LazyVGrid(columns: photoColumns, spacing: 10) {
+                                    ForEach(Array(vm.contributions.enumerated()), id: \.element.id) { index, post in
+                                        Button { feedStartIndex = index } label: {
+                                            ContributionCard(post: post)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .contextMenu {
+                                            Button(role: .destructive) {
+                                                contributionToDelete = post
+                                            } label: {
+                                                Label("Delete", systemImage: "trash")
+                                            }
+                                        }
                                     }
                                 }
+                                .padding(.horizontal, 16)
                             }
                         }
+                        .padding(.top, 12)
+                        .padding(.bottom, 40)
                     }
                 }
-                .listStyle(.plain)
             }
         }
-        .sheet(item: $selectedContribution) { post in
-            ContributionDetailSheet(post: post)
+        .fullScreenCover(item: Binding(
+            get: { feedStartIndex.map { FeedIndex(value: $0) } },
+            set: { feedStartIndex = $0?.value }
+        )) { start in
+            CommunityPostFeed(posts: vm.contributions, startIndex: start.value, onDismiss: { feedStartIndex = nil })
+                .environment(appState)
         }
         .sheet(item: $selectedLore) { item in
             LoreContributionEditSheet(item: item)
@@ -164,7 +183,12 @@ private struct LoreContributionRow: View {
             }
         }
         .padding(14)
-        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 14))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1)
+        )
     }
 }
 
@@ -224,19 +248,87 @@ private struct LoreContributionEditSheet: View {
     }
 }
 
-// MARK: - Contribution Detail Sheet
+// MARK: - Instagram-style vertical feed over the user's contributions
 
-private struct ContributionDetailSheet: View {
-    let post: CommunityPost
-    @Environment(\.dismiss) private var dismiss
+private struct FeedIndex: Identifiable { let value: Int; var id: Int { value } }
+
+struct CommunityPostFeed: View {
+    let posts: [CommunityPost]
+    let startIndex: Int
+    let onDismiss: () -> Void
+
     @Environment(AppState.self) private var appState
-    @State private var imageExpanded = false
+    @State private var postToDelete: CommunityPost? = nil
+    private var vm: PassportViewModel { appState.passportVM }
+
+    var body: some View {
+        ZStack {
+            AppColors.paper.background.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                TerminalHeader(
+                    title: "Contributions",
+                    count: posts.count,
+                    backAction: onDismiss
+                )
+
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 12) {
+                            ForEach(posts) { post in
+                                CommunityPostPage(post: post, onDeleteRequest: { postToDelete = post })
+                                    .id(post.id)
+                                Divider()
+                                    .background(AppColors.ink.hairline.opacity(0.3))
+                                    .padding(.horizontal, 16)
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    }
+                    .onAppear {
+                        if posts.indices.contains(startIndex) {
+                            DispatchQueue.main.async {
+                                proxy.scrollTo(posts[startIndex].id, anchor: .top)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .confirmationDialog(
+            "Delete this contribution?",
+            isPresented: Binding(
+                get: { postToDelete != nil },
+                set: { if !$0 { postToDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                if let p = postToDelete {
+                    Task {
+                        await vm.deleteContribution(id: p.id)
+                        onDismiss()
+                    }
+                }
+                postToDelete = nil
+            }
+            Button("Cancel", role: .cancel) { postToDelete = nil }
+        }
+        .terminalHeaderScreenChrome()
+    }
+}
+
+private struct CommunityPostPage: View {
+    let post: CommunityPost
+    var onDeleteRequest: () -> Void
+    @Environment(AppState.self) private var appState
     @State private var isLiked = false
     @State private var likeCount = 0
     @State private var isTogglingLike = false
     @State private var isEditing = false
     @State private var editCaption = ""
     @State private var editPlaceName = ""
+    @State private var editLinkUrl = ""
     @State private var isSaving = false
 
     private var vm: PassportViewModel { appState.passportVM }
@@ -245,130 +337,131 @@ private struct ContributionDetailSheet: View {
     private var isOwner: Bool { appState.currentUser?.id == UUID(uuidString: post.userId) }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    let encodedUrl: URL? = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
-                    CachedAsyncImage(url: encodedUrl, contentMode: .fill)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 260)
-                        .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
-                        .padding(.horizontal)
-                        .onTapGesture { imageExpanded = true }
-                        .overlay(alignment: .bottomTrailing) {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.appCaption)
-                                .foregroundStyle(.white)
-                                .padding(6)
-                                .background(.black.opacity(0.5), in: Circle())
-                                .padding(.trailing, 24)
-                                .padding(.bottom, 8)
-                                .allowsHitTesting(false)
-                        }
+        VStack(alignment: .leading, spacing: 10) {
+            // Header — place name, like an IG post's location line.
+            if let place = post.placeName, !place.isEmpty {
+                Text(place)
+                    .font(.appFootnoteBold)
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 16)
+            }
 
-                    if isEditing {
-                        VStack(alignment: .leading, spacing: 10) {
-                            TextField("Place name", text: $editPlaceName)
-                                .font(.appFootnoteBold)
-                                .textFieldStyle(.roundedBorder)
-                            TextField("Caption", text: $editCaption, axis: .vertical)
-                                .font(.appBody)
-                                .lineLimit(2...6)
-                                .textFieldStyle(.roundedBorder)
-                            HStack {
-                                Button("Cancel") { isEditing = false }
-                                    .buttonStyle(.bordered)
-                                Spacer()
-                                Button("Save") {
-                                    isSaving = true
-                                    Task {
-                                        await vm.updateContribution(
-                                            id: post.id,
-                                            caption: editCaption.trimmingCharacters(in: .whitespacesAndNewlines),
-                                            placeName: editPlaceName.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        )
-                                        isSaving = false
-                                        isEditing = false
-                                        dismiss()
-                                    }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(isSaving)
-                            }
-                        }
-                        .padding(.horizontal)
-                    } else {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if let place = post.placeName, !place.isEmpty {
-                                Text(place)
-                                    .font(.appFootnoteBold)
-                                    .foregroundStyle(AppColors.accent)
-                            }
-                            Text(post.caption.isEmpty ? "Untitled contribution" : post.caption)
-                                .font(.appTitle5)
-                            if let date = post.createdAt {
-                                Text(date.formatted(date: .long, time: .omitted))
-                                    .font(.appCaption)
-                                    .foregroundStyle(.tertiary)
-                            }
-                        }
-                        .padding(.horizontal)
-                    }
+            let encodedUrl: URL? = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
+            CachedAsyncImage(url: encodedUrl, contentMode: .fill)
+                .frame(maxWidth: .infinity)
+                .frame(height: 280)
+                .clipped()
+                .background(Color(uiColor: .secondarySystemBackground))
 
-                    // Like button
-                    HStack(spacing: 10) {
-                        Button {
-                            guard !isTogglingLike, let userId = appState.currentUser?.id.uuidString else { return }
-                            isTogglingLike = true
+            if isEditing {
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Place name", text: $editPlaceName)
+                        .font(.appFootnoteBold)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("Caption", text: $editCaption, axis: .vertical)
+                        .font(.appBody)
+                        .lineLimit(2...6)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("Link (optional)", text: $editLinkUrl)
+                        .font(.appBody)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        Button("Cancel") { isEditing = false }
+                            .buttonStyle(.bordered)
+                        Spacer()
+                        Button("Save") {
+                            isSaving = true
                             Task {
-                                if let newLiked = try? await CommunityPostService.shared.toggleLike(postId: post.id, userId: userId) {
-                                    isLiked = newLiked
-                                    likeCount = max(0, likeCount + (newLiked ? 1 : -1))
-                                }
-                                isTogglingLike = false
+                                await vm.updateContribution(
+                                    id: post.id,
+                                    caption: editCaption.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    placeName: editPlaceName.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    linkUrl: editLinkUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                                )
+                                isSaving = false
+                                isEditing = false
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(isSaving)
+                    }
+                }
+                .padding(.horizontal, 16)
+            } else {
+                // Like row, then caption/link below — IG's action-row-then-caption order.
+                HStack(spacing: 14) {
+                    Button {
+                        guard !isTogglingLike, let userId = appState.currentUser?.id.uuidString else { return }
+                        isTogglingLike = true
+                        Task {
+                            if let newLiked = try? await CommunityPostService.shared.toggleLike(postId: post.id, userId: userId) {
+                                isLiked = newLiked
+                                likeCount = max(0, likeCount + (newLiked ? 1 : -1))
+                            }
+                            isTogglingLike = false
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: isLiked ? "heart.fill" : "heart")
+                                .foregroundStyle(isLiked ? .red : .secondary)
+                            if likeCount > 0 {
+                                Text("\(likeCount)")
+                                    .font(.appCaption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .disabled(isTogglingLike)
+                    Spacer()
+                    if isOwner {
+                        Menu {
+                            Button {
+                                editCaption = post.caption
+                                editPlaceName = post.placeName ?? ""
+                                editLinkUrl = post.linkUrl ?? ""
+                                isEditing = true
+                            } label: {
+                                Label("Edit", systemImage: "pencil")
+                            }
+                            Button(role: .destructive, action: onDeleteRequest) {
+                                Label("Delete", systemImage: "trash")
                             }
                         } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: isLiked ? "heart.fill" : "heart")
-                                    .foregroundStyle(isLiked ? .red : .secondary)
-                                Text(likeCount > 0 ? "\(likeCount)" : "Like")
-                                    .font(.appSubheadlineSemi)
-                                    .foregroundStyle(isLiked ? .red : .secondary)
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .background(Color(.systemGray6), in: Capsule())
-                        }
-                        .disabled(isTogglingLike)
-                        Spacer()
-                    }
-                    .padding(.horizontal)
-                }
-                .padding(.vertical)
-            }
-            .navigationTitle("Contribution")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if isOwner && !isEditing {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Button("Edit") {
-                            editCaption = post.caption
-                            editPlaceName = post.placeName ?? ""
-                            isEditing = true
+                            Image(systemName: "ellipsis")
+                                .font(.appHeadline.bold())
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") { dismiss() }
+                .padding(.horizontal, 16)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    if !post.caption.isEmpty {
+                        Text(post.caption)
+                            .font(.appBody)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let linkStr = post.linkUrl, !linkStr.isEmpty, let url = URL(string: linkStr) {
+                        Link(destination: url) {
+                            Text(linkStr)
+                                .font(.appCaption)
+                                .foregroundStyle(AppColors.accent)
+                                .underline()
+                                .lineLimit(1)
+                        }
+                    }
+                    if let date = post.createdAt {
+                        Text(date.formatted(date: .abbreviated, time: .omitted))
+                            .font(.appCaption2)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
+                .padding(.horizontal, 16)
             }
-        }
-        .sheet(isPresented: $imageExpanded) {
-            let encodedUrl: URL? = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
-            FullScreenCachedImageViewer(url: encodedUrl, onDismiss: { imageExpanded = false })
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
         }
         .task {
             likeCount = post.likeCount
@@ -377,25 +470,6 @@ private struct ContributionDetailSheet: View {
             async let count = CommunityPostService.shared.fetchLikeCount(postId: post.id)
             isLiked = (try? await liked) ?? false
             if let fresh = try? await count { likeCount = fresh }
-        }
-    }
-}
-
-private struct FullScreenCachedImageViewer: View {
-    let url: URL?
-    let onDismiss: () -> Void
-
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            CachedAsyncImage(url: url, contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Button(action: onDismiss) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 28))
-                    .foregroundStyle(.white.opacity(0.8))
-                    .padding(20)
-            }
         }
     }
 }
