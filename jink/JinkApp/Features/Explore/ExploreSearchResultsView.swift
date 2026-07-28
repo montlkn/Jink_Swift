@@ -26,12 +26,39 @@ struct GrokLivePanel: View {
     }
 }
 
-// MARK: - Results List (unified, interleaved — used by KitResultsSheet)
+// MARK: - Results List (unified, interleaved — used by KitSearchSurface)
 //
 // ONE list driven by `vm.unifiedHits` order — no more mutually-exclusive
 // building/venue/POI buckets. Each hit renders as the row matching its `type`.
 // Falls back to the legacy `searchResults` (ILIKE path) when unifiedHits is
 // empty but the backend was unreachable.
+
+/// Tap dispatch for a unified hit — shared by the full-list `KitResultsList`
+/// and the carousel-detent strip in `KitSearchSurface` so tapping a hit does
+/// the same thing (recenter + open detail / venue sheet) no matter which
+/// surface it was tapped from.
+func handleUnifiedHitTap(
+    _ hit: UnifiedHit,
+    vm: ExploreViewModel,
+    onSelect: (Building) -> Void,
+    onRecenter: (CLLocationCoordinate2D) -> Void
+) {
+    switch hit.type {
+    case "building":
+        if let bin = hit.cleanBin, let building = vm.buildingsByBin[bin] {
+            if let c = hit.coordinate { onRecenter(c) }
+            onSelect(building)
+        } else if let c = hit.coordinate {
+            onRecenter(c)
+        }
+    case "venue":
+        vm.selectedVenue = VenueHit(hit: hit)
+    default:
+        // lore / plaque / contribution — recenter only (no dedicated
+        // detail-sheet wiring keyed by unified-hit id yet).
+        if let c = hit.coordinate { onRecenter(c) }
+    }
+}
 
 struct KitResultsList: View {
     let vm: ExploreViewModel
@@ -44,19 +71,28 @@ struct KitResultsList: View {
             if !vm.unifiedHits.isEmpty {
                 ForEach(vm.unifiedHits) { hit in
                     UnifiedHitRow(hit: hit, vm: vm, photosByBin: photosByBin) {
-                        handleTap(hit)
+                        handleUnifiedHitTap(hit, vm: vm, onSelect: onSelect, onRecenter: onRecenter)
                     }
                 }
             } else {
                 // Backend-down ILIKE fallback — plain building rows only.
                 ForEach(vm.searchResults) { building in
                     let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
-                    BuildingResultRow(building: building, vm: vm, userPhotoUrl: photosByBin[cleanBin]) {
+                    Button {
                         if let lat = building.latitude, let lng = building.longitude {
                             onRecenter(CLLocationCoordinate2D(latitude: lat, longitude: lng))
                         }
                         onSelect(building)
+                    } label: {
+                        DossierBuildingRow(
+                            building: building,
+                            distanceM: distanceMeters(to: building, from: vm.loadCenter),
+                            userPhotoUrl: photosByBin[cleanBin]
+                        )
+                        .padding(8)
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
                     }
+                    .buttonStyle(.plain)
                 }
             }
 
@@ -69,24 +105,6 @@ struct KitResultsList: View {
                     }
                 }
             }
-        }
-    }
-
-    private func handleTap(_ hit: UnifiedHit) {
-        switch hit.type {
-        case "building":
-            if let bin = hit.cleanBin, let building = vm.buildingsByBin[bin] {
-                if let c = hit.coordinate { onRecenter(c) }
-                onSelect(building)
-            } else if let c = hit.coordinate {
-                onRecenter(c)
-            }
-        case "venue":
-            vm.selectedVenue = VenueHit(hit: hit)
-        default:
-            // lore / plaque / contribution — recenter only (no dedicated
-            // detail-sheet wiring keyed by unified-hit id yet).
-            if let c = hit.coordinate { onRecenter(c) }
         }
     }
 }
@@ -102,7 +120,19 @@ struct UnifiedHitRow: View {
         switch hit.type {
         case "building":
             if let bin = hit.cleanBin, let building = vm.buildingsByBin[bin] {
-                BuildingResultRow(building: building, vm: vm, why: hit.why, userPhotoUrl: photosByBin[bin], action: action)
+                Button(action: action) {
+                    DossierBuildingRow(
+                        building: building,
+                        whyLine: hit.why,
+                        distanceM: hit.distM,
+                        badgePct: hit.matchPct,
+                        badgeLabel: "MATCH",
+                        userPhotoUrl: photosByBin[bin]
+                    )
+                    .padding(8)
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
             } else {
                 UnifiedFallbackRow(hit: hit, action: action)
             }
@@ -144,25 +174,17 @@ struct SearchFacetChips: View {
     }
 
     var body: some View {
-        if !vm.searchFacets.isEmpty || !userFilterChips.isEmpty {
+        // The auto-parsed backend facets (one chip per style found among the
+        // results — "Contemporary / Deconstructivism / Modern / Post...")
+        // were pure noise for a semantic query: they just restate what's
+        // already on each row's meta line, aren't a real filter (removing one
+        // just re-runs the same query per `removeFacet`'s doc comment), and
+        // multiply into an unreadable row for a broad query. Dropped — only
+        // the user's OWN applied filters (from the "add filter" sheet, which
+        // genuinely narrow the query) still show as removable chips.
+        if !userFilterChips.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    ForEach(vm.searchFacets) { facet in
-                        HStack(spacing: 4) {
-                            Text(facet.label)
-                                .font(.appMonospacedCaption(size: 10, weight: .bold))
-                                .lineLimit(1)
-                            Image(systemName: "xmark")
-                                .font(.system(size: 8, weight: .bold))
-                        }
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(.thinMaterial, in: Capsule())
-                        .contentShape(Capsule())
-                        .onTapGesture { vm.removeFacet(facet, center: center) }
-                    }
-
                     ForEach(userFilterChips, id: \.param) { chip in
                         HStack(spacing: 4) {
                             Image(systemName: "slider.horizontal.3")
@@ -188,79 +210,85 @@ struct SearchFacetChips: View {
 }
 
 // MARK: - List rows (full-width)
+//
+// Building hits render via the shared `DossierBuildingRow` (BuildingDossierShared.swift)
+// so search results match SimilarBuildings/FilteredBuildings visually.
 
-struct BuildingResultRow: View {
-    let building: Building
-    let vm: ExploreViewModel
-    var why: String? = nil
-    let userPhotoUrl: String?
+/// Straight-line metres from `center` to `building`, for the DossierBuildingRow
+/// metadata line — used by the ILIKE-fallback path, which has no `dist_m` from
+/// the backend the way unified hits do.
+func distanceMeters(to building: Building, from center: CLLocationCoordinate2D?) -> Double? {
+    guard let center, let lat = building.latitude, let lng = building.longitude else { return nil }
+    return CLLocation(latitude: lat, longitude: lng)
+        .distance(from: CLLocation(latitude: center.latitude, longitude: center.longitude))
+}
+
+/// Shared skeleton for every non-building hit row — same 64×64 thumb, title,
+/// dot+mono meta line, optional why-line, and trailing chevron that
+/// `DossierBuildingRow` uses, so the whole results list reads as one family
+/// regardless of hit type.
+struct CompactHitRow<Thumb: View>: View {
+    let title: String
+    var metaDotColor: Color? = nil
+    var metaText: String? = nil
+    var accentLine: String? = nil
+    var whyLine: String? = nil
+    @ViewBuilder let thumb: () -> Thumb
     let action: () -> Void
-
-    private var color: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
-    private var caption: String? {
-        why ?? building.style ?? building.primaryAesthetic
-    }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                let userUrl = userPhotoUrl.flatMap { URL(string: $0) }
-                Group {
-                    if let userUrl {
-                        CachedFirstAvailableImage(urls: [userUrl], contentMode: .fill) {
-                            LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude, architect: building.architect)
-                        }
-                    } else {
-                        LookAroundThumb(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: building.latitude, lng: building.longitude, architect: building.architect)
-                    }
-                }
-                .frame(width: 64, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+            HStack(alignment: .top, spacing: 12) {
+                thumb()
+                    .frame(width: 64, height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
 
-                VStack(alignment: .leading, spacing: 3) {
-                    if let poi = building.poiName {
-                        Text(poi).font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(1)
-                        Text(building.displayName).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
-                    } else {
-                        HStack(spacing: 4) {
-                            Text(building.displayName).font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(1)
-                            if let yearStr = building.yearBuilt, let year = Int(yearStr.prefix(while: { $0.isNumber })), year > 0 {
-                                Text("· \(year)").font(.appCaption2).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.appFootnoteBold)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    if metaDotColor != nil || metaText != nil {
+                        HStack(spacing: 5) {
+                            if let metaDotColor {
+                                Circle().fill(metaDotColor).frame(width: 6, height: 6)
+                            }
+                            if let metaText {
+                                Text(metaText)
+                                    .font(.appMonospacedCaption(size: 9, weight: .bold))
+                                    .tracking(0.5)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
                         }
                     }
-                    HStack(spacing: 4) {
-                        Circle().fill(color).frame(width: 5, height: 5)
-                        if let caption, !caption.isEmpty {
-                            Text(caption)
-                                .font(.appCaption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        if let center = vm.loadCenter {
-                            let dist = CLLocation(latitude: building.latitude ?? 0, longitude: building.longitude ?? 0)
-                                .distance(from: CLLocation(latitude: center.latitude, longitude: center.longitude))
-                            Text("·").foregroundStyle(.tertiary)
-                            Text(dist < 1000 ? String(format: "%.0fm", dist) : String(format: "%.1fkm", dist / 1000))
-                                .font(.appMonospacedCaption(size: 9))
-                                .foregroundStyle(.tertiary)
-                        }
+                    if let accentLine {
+                        Text(accentLine)
+                            .font(.appMonospacedCaption(size: 9, weight: .bold))
+                            .tracking(0.5)
+                            .foregroundStyle(AppColors.accent)
+                            .lineLimit(1)
+                    }
+                    if let whyLine, !whyLine.isEmpty {
+                        Text(whyLine)
+                            .font(.appCaption2)
+                            .foregroundStyle(.primary.opacity(0.72))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.tertiary)
+                    .padding(.top, 24)
             }
             .padding(8)
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
-        .onAppear {
-            if let lat = building.latitude, let lng = building.longitude {
-                BuildingImageProvider.shared.prime(bin: building.bin, name: building.name, address: building.address, borough: building.borough, lat: lat, lng: lng, architect: building.architect)
-            }
-        }
     }
 }
 
@@ -271,25 +299,14 @@ struct UnifiedFallbackRow: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10).fill(Color(.systemGray5))
-                    Image(systemName: "building.columns").font(.system(size: 22)).foregroundStyle(AppColors.accent.opacity(0.6))
-                }
-                .frame(width: 64, height: 64)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(hit.name).font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(1)
-                    if let why = hit.why, !why.isEmpty {
-                        Text(why).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
+        CompactHitRow(title: hit.name, whyLine: hit.why) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10).fill(Color(.systemGray5))
+                Image(systemName: "building.columns").font(.system(size: 22)).foregroundStyle(AppColors.accent.opacity(0.6))
             }
-            .padding(8)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        } action: {
+            action()
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -297,32 +314,24 @@ struct VenueResultRow: View {
     let hit: UnifiedHit
     let action: () -> Void
 
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                venueThumb
-                .frame(width: 64, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+    private var metaText: String? {
+        var parts: [String] = []
+        if let cat = hit.category, !cat.isEmpty { parts.append(cat.uppercased()) }
+        if let year = hit.year { parts.append("\(year)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(hit.name).font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(1)
-                    if let cat = hit.category, !cat.isEmpty {
-                        Text(cat).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    if let year = hit.year {
-                        Label("\(String(year)) building", systemImage: "building.columns")
-                            .font(.appMonospacedCaption(size: 9, weight: .bold))
-                            .foregroundStyle(AppColors.accent).lineLimit(1)
-                    } else if let why = hit.why, !why.isEmpty {
-                        Text(why).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(8)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    var body: some View {
+        CompactHitRow(
+            title: hit.name,
+            metaDotColor: VenueCategory.color(for: hit.category),
+            metaText: metaText,
+            whyLine: hit.year == nil ? hit.why : nil
+        ) {
+            venueThumb
+        } action: {
+            action()
         }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -341,9 +350,10 @@ struct VenueResultRow: View {
     }
 }
 
-/// Compact row for lore / plaque / contribution hits. Shows a status badge
-/// (DEMOLISHED/UNBUILT/TRANSFORMED) when the lore status isn't extant. No
-/// leading accent bar — status reads as a small mono caption tag.
+/// Row for lore / plaque / contribution hits. Shows a status badge
+/// (DEMOLISHED/UNBUILT/TRANSFORMED) when the lore status isn't extant, and the
+/// lore's own photo when the backend supplies one, before falling back to a
+/// category glyph tile.
 struct LoreHitRow: View {
     let hit: UnifiedHit
     let action: () -> Void
@@ -361,38 +371,35 @@ struct LoreHitRow: View {
         }
     }
 
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10).fill(Color(.systemGray5))
-                    Image(systemName: glyph).font(.system(size: 20)).foregroundStyle(AppColors.accent.opacity(0.7))
-                }
-                .frame(width: 64, height: 64)
+    private var metaText: String? {
+        var parts: [String] = []
+        if let badge = statusBadge { parts.append(badge) }
+        if let year = hit.year { parts.append("\(year)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(hit.name).font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(1)
-                    HStack(spacing: 6) {
-                        if let badge = statusBadge {
-                            Text(badge)
-                                .font(.appMonospacedCaption(size: 9, weight: .bold))
-                                .foregroundStyle(.secondary)
-                        }
-                        if let year = hit.year {
-                            if statusBadge != nil { Text("·").foregroundStyle(.tertiary) }
-                            Text(String(year)).font(.appMonospacedCaption(size: 9)).foregroundStyle(.tertiary)
-                        }
-                    }
-                    if let why = hit.why, !why.isEmpty {
-                        Text(why).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(8)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    var body: some View {
+        CompactHitRow(title: hit.name, metaText: metaText, whyLine: hit.why) {
+            glyphThumb
+        } action: {
+            action()
         }
-        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private var glyphThumb: some View {
+        if let photo = hit.photoUrl, let url = URL(string: photo) {
+            CachedFirstAvailableImage(urls: [url], contentMode: .fill) { glyphTile }
+        } else {
+            glyphTile
+        }
+    }
+
+    private var glyphTile: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10).fill(Color(.systemGray5))
+            Image(systemName: glyph).font(.system(size: 20)).foregroundStyle(AppColors.accent.opacity(0.7))
+        }
     }
 }
 
@@ -403,24 +410,18 @@ struct RAEventResultRow: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10).fill(Color.black)
-                    Image(systemName: "headphones").font(.system(size: 20)).foregroundStyle(.white)
-                }
-                .frame(width: 64, height: 64)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(event.title).font(.appFootnoteBold).foregroundStyle(.primary).lineLimit(2)
-                    Text(event.venue.name).font(.appCaption2).foregroundStyle(.secondary).lineLimit(1)
-                    Text("RESIDENT ADVISOR").font(.appMonospacedCaption(size: 9, weight: .bold)).foregroundStyle(AppColors.accent)
-                }
-                Spacer(minLength: 0)
+        CompactHitRow(
+            title: event.title,
+            metaText: event.venue.name.uppercased(),
+            accentLine: "RESIDENT ADVISOR"
+        ) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10).fill(Color.black)
+                Image(systemName: "headphones").font(.system(size: 20)).foregroundStyle(.white)
             }
-            .padding(8)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        } action: {
+            action()
         }
-        .buttonStyle(.plain)
     }
 }
 

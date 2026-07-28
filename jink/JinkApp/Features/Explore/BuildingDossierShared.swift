@@ -225,7 +225,8 @@ extension String {
             "IS":                                "Individual & Interior Landmark",
             "INDIVIDUAL AND INTERIOR LANDMARK":  "Individual & Interior Landmark",
             "S":                                 "Scenic Landmark",
-            "P":                                 "Designation Pending"
+            "P":                                 "Designation Pending",
+            "NHL":                               "National Historic Landmark"
         ]
         if let label = map[key] { return label }
         // Multi-word values without an exact mapping are already human-readable
@@ -289,5 +290,155 @@ struct PriorFragmentCard: View {
             .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Shared dossier row
+
+/// Building row in the dossier register: façade thumb, name, address call-sign,
+/// archetype dot + mono metadata, and an optional grounded "why" line. Shared
+/// by SimilarBuildingsView, FilteredBuildingsView, and unified search results.
+struct DossierBuildingRow: View {
+    let building: Building
+    var whyLine: String? = nil
+    /// Straight-line metres from the user; rendered on the metadata line.
+    var distanceM: Double? = nil
+    /// Right-aligned mono badge: the score that put this row on the list —
+    /// kinship % on the similar sheet, archetype-fit % on archetype lists,
+    /// match % on search results.
+    var badgePct: Int? = nil
+    var badgeLabel: String = "KIN"
+    /// The user's own scanned/saved photo for this BIN, when one exists —
+    /// takes priority over the Look Around fallback thumb.
+    var userPhotoUrl: String? = nil
+
+    private var metaLine: String? {
+        var parts: [String] = []
+        if let year = building.yearBuilt, !year.isEmpty, year != "0" {
+            parts.append(year)
+        }
+        if let style = building.style, !style.isEmpty, style != "0" {
+            parts.append(style.uppercased())
+        } else if let archetype = building.primaryAesthetic, !archetype.isEmpty {
+            parts.append(archetype.styleDisplayLabel().uppercased())
+        }
+        if let d = distanceM {
+            parts.append(d < 1000 ? String(format: "%.0fM AWAY", d)
+                                  : String(format: "%.1fKM AWAY", d / 1000))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            let userUrl = userPhotoUrl.flatMap { URL(string: $0) }
+            Group {
+                if let userUrl {
+                    CachedFirstAvailableImage(urls: [userUrl], contentMode: .fill) {
+                        LookAroundThumb(
+                            bin: building.bin, name: building.name, address: building.address,
+                            borough: building.borough, lat: building.latitude, lng: building.longitude,
+                            architect: building.architect
+                        )
+                    }
+                } else {
+                    LookAroundThumb(
+                        bin: building.bin, name: building.name, address: building.address,
+                        borough: building.borough, lat: building.latitude, lng: building.longitude,
+                        architect: building.architect
+                    )
+                }
+            }
+            .frame(width: 64, height: 64)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(building.displayName)
+                    .font(.appFootnoteBold)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                if let addr = building.address, !addr.isEmpty, addr != building.displayName {
+                    Text(addr.uppercased())
+                        .font(.appMonospacedCaption(size: 9, weight: .regular))
+                        .tracking(0.5)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(AppColors.archetypeColor(for: building.primaryAesthetic ?? building.style ?? ""))
+                        .frame(width: 6, height: 6)
+                    if let metaLine {
+                        Text(metaLine)
+                            .font(.appMonospacedCaption(size: 9, weight: .bold))
+                            .tracking(0.5)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                if let whyLine, !whyLine.isEmpty {
+                    Text(whyLine)
+                        .font(.appCaption2)
+                        .foregroundStyle(.primary.opacity(0.72))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            VStack(alignment: .trailing, spacing: 6) {
+                if let pct = badgePct {
+                    Text("\(pct)%")
+                        .font(.appMonospacedCaption(size: 12, weight: .bold))
+                        .foregroundStyle(AppColors.accent)
+                    Text(badgeLabel)
+                        .font(.appMonospacedCaption(size: 7, weight: .bold))
+                        .tracking(1.5)
+                        .foregroundStyle(.tertiary)
+                } else {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.top, badgePct == nil ? 24 : 14)
+        }
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .onAppear {
+            if let lat = building.latitude, let lng = building.longitude {
+                BuildingImageProvider.shared.prime(
+                    bin: building.bin, name: building.name, address: building.address,
+                    borough: building.borough, lat: lat, lng: lng, architect: building.architect
+                )
+            }
+        }
+    }
+}
+
+/// Skeleton stand-in for a DossierBuildingRow while the record is being read.
+struct DossierSkeletonRow: View {
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color(.systemGray5))
+                .frame(width: 64, height: 64)
+            VStack(alignment: .leading, spacing: 7) {
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(Color(.systemGray5))
+                    .frame(width: 150, height: 11)
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(Color(.systemGray6))
+                    .frame(width: 90, height: 8)
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(Color(.systemGray6))
+                    .frame(width: 180, height: 8)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 12)
     }
 }

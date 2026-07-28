@@ -28,11 +28,16 @@ struct Place: Identifiable, Decodable, Sendable, Hashable {
     enum Kind: String, Decodable, Sendable {
         case park
         case cemetery
+        /// A single notable structure (skybridge, folly, monument, …) rather
+        /// than a park/cemetery area — the catch-all for map-worthy places
+        /// that aren't a taxlot building and don't fit either area kind.
+        case landmark
 
         var label: String {
             switch self {
             case .park:     return "PARK"
             case .cemetery: return "CEMETERY"
+            case .landmark: return "LANDMARK"
             }
         }
     }

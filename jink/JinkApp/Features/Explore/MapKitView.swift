@@ -163,6 +163,11 @@ struct MapKitView: UIViewRepresentable {
         map.showsUserLocation = true
         map.showsCompass = false
         map.showsScale = false
+        // MapKit positions the Apple logo and Legal link against the map's
+        // layout margins. Left at the default they sat underneath the LAYERS /
+        // recenter row and the tab bar — attribution has to stay visible, so
+        // lift it above our own bottom chrome rather than moving the controls.
+        map.layoutMargins = UIEdgeInsets(top: 0, left: 8, bottom: 96, right: 8)
         map.pointOfInterestFilter = .excludingAll
         map.isRotateEnabled = false
         map.isPitchEnabled = false
@@ -260,6 +265,7 @@ struct MapKitView: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             let region = mapView.region
+            nudgeEdgePills(on: mapView)
             if isProgrammaticMove {
                 // The programmatic move settled — sync region out once so the
                 // SwiftUI mirror matches, but skip the heavy end handler.
@@ -271,6 +277,16 @@ struct MapKitView: UIViewRepresentable {
             // User-driven settle: both callbacks fire.
             parent.onCameraChangeLive(region)
             parent.onCameraChangeEnd(region)
+        }
+
+        /// Keep every on-screen pill inside the viewport. Cheap: the pill family
+        /// is a low-count tier, and each view early-outs when its offset is
+        /// already correct.
+        private func nudgeEdgePills(on map: MKMapView) {
+            for ann in map.annotations {
+                guard let v = map.view(for: ann) as? BuildingPillAnnotationView else { continue }
+                v.applyEdgeNudge(on: map)
+            }
         }
 
         func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
@@ -356,6 +372,12 @@ struct MapKitView: UIViewRepresentable {
                     }
                 }
             }
+
+            // Pills added by this sync have no edge offset yet (their view isn't
+            // in the hierarchy at configure time, and no camera settle follows a
+            // data-driven update). Nudge on the next runloop turn, once MapKit
+            // has laid the new views out.
+            DispatchQueue.main.async { [weak self] in self?.nudgeEdgePills(on: map) }
         }
 
         // MARK: Overlay annotation sync
@@ -477,7 +499,7 @@ struct MapKitView: UIViewRepresentable {
             // quote glyph, which made passage marks invisible on dot tiers.
             if meta.hasMemory { return .pill }
             switch meta.role {
-            case .pick, .wantToVisit: return .pill
+            case .pick, .wantToVisit, .searchResult: return .pill
             case .demotedPick, .ghost, .defaultLandmark: return .dot
             }
         }
@@ -661,6 +683,11 @@ final class BuildingDotAnnotationView: MKAnnotationView {
 final class BuildingPillAnnotationView: MKAnnotationView {
     static let reuseID = "BuildingPill"
     private var host: UIHostingController<BuildingCallout>?
+    /// Fitted pill width from the last `configure`. `applyEdgeNudge` measures
+    /// against this rather than `bounds.width`, which can still be zero the
+    /// first time the nudge runs (before MapKit lays the view out) — that made
+    /// the clamp treat the pill as zero-width and leave edge pills clipped.
+    private var pillWidth: CGFloat = 0
 
     func configure(annotation: BuildingAnnotation, isSelected: Bool, isScanned: Bool, registerStrength: Double, labelAllowed: Bool, onMemoryTap: (() -> Void)?) {
         self.annotation = annotation
@@ -696,15 +723,70 @@ final class BuildingPillAnnotationView: MKAnnotationView {
         let hgt = max(fitted.height, 24)
         h.view.frame = CGRect(x: 0, y: 0, width: w, height: hgt)
         frame = CGRect(x: 0, y: 0, width: w, height: hgt)
+        pillWidth = w
         // The callout's point (its bottom triangle) should sit on the
-        // coordinate, so shift the whole view up by half its height.
+        // coordinate, so shift the whole view up by half its height. The
+        // horizontal offset is owned by `applyEdgeNudge`, which needs the map to
+        // measure against and so runs once the camera settles.
         centerOffset = CGPoint(x: 0, y: -hgt / 2)
+    }
+
+    /// Self-apply the edge nudge as soon as MapKit lays this view out. The
+    /// coordinator's post-sync sweep can run before the view exists (MapKit
+    /// creates annotation views lazily), which left freshly-added edge pills
+    /// clipped until the next camera settle.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let map = mapViewAncestor() { applyEdgeNudge(on: map) }
+    }
+
+    private func mapViewAncestor() -> MKMapView? {
+        var v: UIView? = superview
+        while let current = v {
+            if let map = current as? MKMapView { return map }
+            v = current.superview
+        }
+        return nil
+    }
+
+    /// Shift the pill inward when its anchor sits close enough to a viewport
+    /// edge that part of the pill would hang off screen. Half-pills clipped by
+    /// the screen edge ("Fred F. French Build" running off the right) read as a
+    /// layout bug. The nub stays put inside the hosted view, so a nudged pill
+    /// sits slightly off its own point — the cheaper of the two costs.
+    ///
+    /// Converges in one pass: the offset moves the view, not the anchor it is
+    /// measured from, so re-running this is idempotent.
+    func applyEdgeNudge(on map: MKMapView) {
+        guard let coord = (annotation as? BuildingAnnotation)?.coordinate, pillWidth > 0 else { return }
+        let point = map.convert(coord, toPointTo: map)
+        // MapKit keeps annotation views alive slightly outside the viewport, so
+        // a building just off the left or right edge renders as a half-pill
+        // sliced by the screen. Hide those instead of nudging them in: the pill
+        // would then float with its nub pointing off-screen, claiming a location
+        // that isn't visible. Unhides on its own when the user pans it back.
+        isHidden = !map.bounds.insetBy(dx: -2, dy: 0).contains(CGPoint(x: point.x, y: map.bounds.midY))
+        guard !isHidden else { return }
+        let margin: CGFloat = 4
+        let half = pillWidth / 2
+        let nudge: CGFloat
+        let overflowLeft = (map.bounds.minX + margin) - (point.x - half)
+        let overflowRight = (point.x + half) - (map.bounds.maxX - margin)
+        if overflowLeft > 0 { nudge = overflowLeft }
+        else if overflowRight > 0 { nudge = -overflowRight }
+        else { nudge = 0 }
+        guard abs(nudge - centerOffset.x) > 0.5 else { return }
+        centerOffset = CGPoint(x: nudge, y: centerOffset.y)
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         clusteringIdentifier = nil
         host?.view.frame = .zero
+        // Both are per-position state — a recycled view must not inherit the
+        // previous annotation's edge handling.
+        isHidden = false
+        centerOffset = .zero
     }
 }
 

@@ -125,9 +125,14 @@ final class ExploreViewModel {
     var showLoreEvents = false
     var showPlaques = false
     var showResidentAdvisor = false
-    /// Named-area layer: parks + cemeteries (the `places` table). Browse layer,
-    /// off by default like the others.
+    /// Named-area layer: parks + cemeteries only (the `places` table, kind in
+    /// park/cemetery). Browse layer, off by default like the others. Landmarks
+    /// (skybridges, follies, …) are a separate toggle — see `showLandmarks`.
     var showPlaces = false
+    /// Single-structure places (`places` table, kind == landmark) — e.g. the
+    /// Gimbels Skybridge. Split out from `showPlaces` so landmarks don't read
+    /// as buried inside a "parks & graves" layer they aren't part of.
+    var showLandmarks = false
     var activeLoreCategories: Set<LoreEvent.Category> = Set(LoreEvent.Category.allCases)
 
     // Forgotten City / ghosts layer. A standalone top-level map layer (not a
@@ -439,14 +444,31 @@ final class ExploreViewModel {
         return dx * dx + dy * dy
     }
 
-    func load(near coordinate: CLLocationCoordinate2D, userId: String? = nil) async {
+    /// Radius of the base-layer fetch. Also bounds the cache prefill and, in
+    /// MapView, decides when a zoom-out has outrun the loaded data.
+    static let loadRadiusKm: Double = 2.5
+
+    /// Load the base building layer around a coordinate.
+    ///
+    /// Returns true only when fresh rows were actually assigned. A false return
+    /// means the caller's viewport is NOT covered — either the RPC failed or a
+    /// newer pan cancelled this load — so callers must not record the coordinate
+    /// as loaded, otherwise the area stays permanently empty until the user pans
+    /// past the drift threshold again.
+    @discardableResult
+    func load(near coordinate: CLLocationCoordinate2D, userId: String? = nil) async -> Bool {
         isLoading = true
         defer { isLoading = false }
         loadCenter = coordinate
         searchResults = []
 
-        // Pre-populate from in-memory cache for instant map render
-        let cached = GPSGridCacheService.shared.allBuildings
+        // Pre-populate from the cache for instant map render. Scoped to the same
+        // radius as the RPC below — the cache holds every building fetched
+        // anywhere across sessions, and painting all of it citywide was the
+        // pin-count churn (see GPSGridCacheService.buildings(near:radiusKm:)).
+        let cached = GPSGridCacheService.shared.buildings(
+            near: coordinate, radiusKm: Self.loadRadiusKm
+        )
         if !cached.isEmpty {
             buildings = cached
         }
@@ -460,10 +482,10 @@ final class ExploreViewModel {
             let params: [String: AnyJSON] = [
                 "lat": .double(coordinate.latitude),
                 "lng": .double(coordinate.longitude),
-                "radius_km": .double(2.5),
+                "radius_km": .double(Self.loadRadiusKm),
                 "max_results": .integer(400)
             ]
-            
+
             struct BuildingRow: Decodable {
                 let bin: String?
                 let bbl: String?
@@ -516,14 +538,26 @@ final class ExploreViewModel {
             for line in dedup.merges { print(line) }
 
             print("[ExploreViewModel]  fetched \(uniqueBuildings.count) unique buildings via RPC (from \(nearby.count) raw, \(dedup.merges.count) merges)")
-            buildings = uniqueBuildings
+            // Caching a superseded fetch's rows is harmless and useful, so merge
+            // before the cancellation check.
             GPSGridCacheService.shared.mergeBuildings(uniqueBuildings)
             for b in uniqueBuildings { BuildingCacheService.shared.prime(b) }
+            // A newer pan already cancelled this load — assigning here would let
+            // a stale viewport's buildings overwrite the current one, leaving
+            // `buildings` and what's rendered permanently out of step.
+            if Task.isCancelled {
+                await profileFetch
+                return false
+            }
+            buildings = uniqueBuildings
         } catch {
             print("[ExploreViewModel]  nearby_buildings RPC failed: \(error)")
+            await profileFetch
+            return false
         }
 
         await profileFetch
+        return true
     }
 
     /// One-shot nearest-building lookup for a coordinate, used when a dropped pin
@@ -882,6 +916,53 @@ final class ExploreViewModel {
         return keys.map { v[$0] ?? 0.0 }
     }
 
+    /// Client-side re-rank for house-number address queries. The unified backend
+    /// scores "matched: name" fuzzily and lets fame dominate, so "469 broome"
+    /// puts 570 Broome at rank 1 and the exact 469-475 Broome at rank 21. When
+    /// the query carries a street number, float building hits whose address range
+    /// contains that number to the top (tier 0), keeping the backend's relative
+    /// order within each tier and leaving non-building hits in place. Stable and
+    /// order-preserving; a no-op when the query has no number.
+    static func rerankByHouseNumber(_ hits: [UnifiedHit], query: String) -> [UnifiedHit] {
+        guard let qn = leadingNumber(in: query) else { return hits }
+        func tier(_ hit: UnifiedHit) -> Int {
+            guard hit.type == "building", let (lo, hi) = addressNumberRange(hit.name) else { return 1 }
+            return (qn >= lo && qn <= hi) ? 0 : 1
+        }
+        return hits.enumerated()
+            .sorted { a, b in
+                let ta = tier(a.element), tb = tier(b.element)
+                return ta != tb ? ta < tb : a.offset < b.offset   // stable within tier
+            }
+            .map(\.element)
+    }
+
+    /// First run of digits anywhere in `s`, e.g. "469 broome" / "broome 469" -> 469.
+    private static func leadingNumber(in s: String) -> Int? {
+        let digits = s.drop(while: { !$0.isNumber }).prefix(while: { $0.isNumber })
+        return digits.isEmpty ? nil : Int(digits)
+    }
+
+    /// Leading house-number range of a building display name.
+    /// "469-475 Broome Street (Aka 55 Greene Street)" -> (469, 475);
+    /// "570 Broome Street" -> (570, 570); "Gunther Building" -> nil.
+    private static func addressNumberRange(_ name: String) -> (Int, Int)? {
+        let chars = Array(name)
+        var i = 0
+        func readInt() -> Int? {
+            var d = ""
+            while i < chars.count, chars[i].isNumber { d.append(chars[i]); i += 1 }
+            return d.isEmpty ? nil : Int(d)
+        }
+        while i < chars.count, !chars[i].isNumber { i += 1 }   // guard: skip any leading non-digits
+        guard let lo = readInt() else { return nil }
+        if i < chars.count, chars[i] == "-" {                  // optional hyphenated range
+            i += 1
+            if let hi = readInt() { return (min(lo, hi), max(lo, hi)) }
+        }
+        return (lo, lo)
+    }
+
     func search(query: String, center: CLLocationCoordinate2D? = nil) async {
         guard !query.isEmpty else { return }
 
@@ -901,6 +982,11 @@ final class ExploreViewModel {
         searchFacets = []
         searchHeader = nil
         searchIntent = nil
+        // Clear the PREVIOUS query's hits now, not just on the new query's
+        // arrival — otherwise a second search shows the old building set
+        // (with the old query's KitSearchSurface still mounted) throughout
+        // the whole refine window, silently stale.
+        unifiedHits = []
 
         let searchCenter = center ?? loadCenter ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
         let cleanQuery = query.trimmingCharacters(in: .whitespaces)
@@ -911,9 +997,15 @@ final class ExploreViewModel {
         // never looks stalled while the network call is in flight.
         isRefining = true
         let provisional = provisionalMatches(for: cleanQuery)
-        if !provisional.isEmpty, currentToken == token {
+        // Unconditional, even when empty: a semantic query ("futuristic
+        // buildings") has no name-prefix provisional match, and without this
+        // the PREVIOUS query's building set (and its now-stale KitSearchSurface)
+        // would keep showing through the whole refine window.
+        if currentToken == token {
             searchResults = provisional
             buildings = provisional
+        }
+        if !provisional.isEmpty, currentToken == token {
             for b in provisional { BuildingCacheService.shared.prime(b) }
         }
 
@@ -923,7 +1015,14 @@ final class ExploreViewModel {
         let scannedBins = BuildingCacheService.shared.scannedBuildings
             .map { $0.bin.replacingOccurrences(of: ".0", with: "") }
         let vector = orderedVector(userAestheticVector)
-        let hasVector = vector.contains { $0 != 0 }
+        // HOTFIX: the backend applies this as an unbounded multiplier, not a
+        // bounded tiebreaker — any non-zero vector buries exact name matches
+        // under semantic noise (verified: "oculus" ranked Odyssey House #1,
+        // The Oculus #5). Disabled client-side until the backend caps its
+        // contribution and skips it for name-intent queries. Plumbing is kept
+        // so this is a one-line flip once that ships.
+        let sendUserVector = false
+        let hasVector = sendUserVector && vector.contains { $0 != 0 }
 
         let response = await SearchService.shared.unifiedSearch(
             query: cleanQuery,
@@ -939,7 +1038,14 @@ final class ExploreViewModel {
 
         if let response {
             // (c) Unified hits landed — replace provisional with the real thing.
-            unifiedHits = response.hits
+            // Client-side house-number re-rank first: the backend scores
+            // "matched: name" fuzzily and lets fame dominate, so "469 broome"
+            // returns 570 Broome (a famous tower) at rank 1 and the exact
+            // 469-475 Broome at rank 21. When the query carries a street number
+            // we float the buildings whose address range contains it to the top,
+            // preserving backend order otherwise. No-op for non-numeric queries.
+            let rankedHits = Self.rerankByHouseNumber(response.hits, query: cleanQuery)
+            unifiedHits = rankedHits
             searchHeader = response.header
             searchIntent = response.intent
             searchFacets = response.facets
@@ -952,14 +1058,14 @@ final class ExploreViewModel {
                 ? RAService.shared.fetchEvents(near: searchCenter)
                 : []
 
-            let buildingBins = response.hits.compactMap { $0.type == "building" ? $0.cleanBin : nil }
+            let buildingBins = rankedHits.compactMap { $0.type == "building" ? $0.cleanBin : nil }
             let hydrated = await SearchService.shared.hydrateBuildings(bins: buildingBins)
             guard currentToken == token else { return }
             buildingsByBin = hydrated
 
             // Ordered building hits, for any legacy consumer (map pins etc.)
             // that still reads `searchResults`.
-            let orderedBuildings = response.hits.compactMap { hit -> Building? in
+            let orderedBuildings = rankedHits.compactMap { hit -> Building? in
                 guard hit.type == "building", let bin = hit.cleanBin else { return nil }
                 return hydrated[bin]
             }
@@ -968,7 +1074,7 @@ final class ExploreViewModel {
             for b in orderedBuildings { BuildingCacheService.shared.prime(b) }
 
             // Venue hits, for VenueDetailSheet / venue rows.
-            venueHits = response.hits.filter { $0.type == "venue" }.map(VenueHit.init)
+            venueHits = rankedHits.filter { $0.type == "venue" }.map(VenueHit.init)
 
             // Lore/plaque/contribution hits light up + narrow the matching map
             // layers (same mechanism as before, driven by the unified response

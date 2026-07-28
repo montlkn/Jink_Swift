@@ -158,7 +158,11 @@ struct KitBubble: View {
     /// the bubble reads as "tap me", not passing commentary.
     var emphasized: Bool = false
 
-    private let cardW: CGFloat = 196
+    // Wide and short, not tall and narrow. At 196pt a single sentence became a
+    // five-line column that read as a paragraph parked on the map; a bubble is
+    // a caption. The full text, when there is more of it, lives in
+    // `KitBriefCard`.
+    private let cardW: CGFloat = 260
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -172,10 +176,12 @@ struct KitBubble: View {
 
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(text)
-                        .font(.appCallout)
+                        .font(.appFootnote)
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
-                        .lineSpacing(2)
+                        .lineSpacing(1)
+                        .lineLimit(3)
+                        .truncationMode(.tail)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if tappable {
@@ -329,12 +335,12 @@ enum JinkMood: String, CaseIterable, Identifiable {
 
 // MARK: - MoodInterpreter
 // Single source of truth for translating a JinkMood into algorithmic signal.
-// Both the LLM call path (Grok/Gemini prompt prefix) and the local ranking
+// Both the LLM call path (Grok prompt prefix) and the local ranking
 // path (deterministic weights) read from here so the meaning of each mood
 // is defined exactly once. Iterate on weights/copy here, not at call sites.
 
 struct MoodBias {
-    /// Sentence injected as a system-prompt prefix when calling Grok/Gemini.
+    /// Sentence injected as a system-prompt prefix when calling Grok.
     /// Phrased as Kit's internal reasoning, not user-facing copy.
     let narrativePrompt: String
 

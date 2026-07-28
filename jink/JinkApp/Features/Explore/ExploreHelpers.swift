@@ -151,6 +151,63 @@ struct MapItemsResult: Sendable {
     let labeledBins: Set<String>
 }
 
+// MARK: - Map label shortening
+
+/// Shorten a name for a map pill, where a label has ~130pt to live in.
+///
+/// Strips the words that carry no information at a glance ("Building", "of New
+/// York") so a name fits whole instead of shipping an ellipsis. A truncated
+/// label costs the full pixel budget and delivers half the information, so the
+/// map's rule is: shorten, and if it still doesn't fit, don't render it (see
+/// `BuildingCallout.labelFits`). Shared by building pills and place pins.
+///
+/// Never returns empty — if every rule fires, the original comes back.
+nonisolated func shortMapLabel(_ name: String) -> String {
+    var s = name.trimmingCharacters(in: .whitespaces)
+    guard !s.isEmpty else { return name }
+
+    // Trailing parenthetical disambiguator — "Metropolitan Opera House (39th
+    // Street)". Wikipedia-sourced titles carry these to separate same-named
+    // articles; on a pin the pin's own location already does that job.
+    if s.hasSuffix(")"), let open = s.lastIndex(of: "(") {
+        let trimmed = String(s[s.startIndex..<open]).trimmingCharacters(in: .whitespaces)
+        if trimmed.count >= 3 { s = trimmed }
+    }
+
+    // Long-form avenue names eat a pill on their own. ORDER MATTERS and this
+    // must stay an array — as a dictionary the iteration order was undefined,
+    // so " Avenue" → " Ave" could run first and leave "1271 Ave of the
+    // Americas" un-shortened. Most specific first.
+    let substitutions = [
+        ("Avenue of the Americas", "Sixth Ave"),
+        (" Boulevard", " Blvd"),
+        (" Avenue", " Ave"),
+        (" Street", " St"),
+        (" Company", " Co.")
+    ]
+    for (long, short) in substitutions {
+        s = s.replacingOccurrences(of: long, with: short)
+    }
+
+    // Trailing qualifiers, dropped only while something substantial remains —
+    // so a bare "Tower" or "The Building" keeps its name.
+    let trailing = [
+        " of the City of New York", " of New York City", " of New York",
+        " Buildings", " Building", " Tower"
+    ]
+    for suffix in trailing where s.hasSuffix(suffix) {
+        let trimmed = String(s.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
+        if trimmed.count >= 3 { s = trimmed }
+    }
+
+    if s.hasPrefix("The ") {
+        let trimmed = String(s.dropFirst(4))
+        if trimmed.count >= 3 { s = trimmed }
+    }
+
+    return s.isEmpty ? name : s
+}
+
 /// Per-cell dominant-pick clustering.
 ///
 /// At city zoom (`registerStrength > 0.2`), the editorial framing is: at most
@@ -265,13 +322,15 @@ nonisolated func computeMapItems(
         // clustering so dense blocks collapse into a count bubble instead of a
         // churning pile.
         if !picksInCell.isEmpty {
-            // Up to TWO labeled headliner pills per ~350m cell — the highest
-            // jink-score picks win, the rest demote to dots. (Was 1; with the
-            // lens-by-default map the pills ARE the map, so one per cell read
-            // as sparse.) Demoted picks return as full pills at block zoom.
-            let headliners = picksInCell.prefix(2)
-            for h in headliners { items.append(.single(h)) }
-            for p in picksInCell.dropFirst(2) {
+            // Headliner pills per ~350m cell — the highest jink-score picks
+            // win, the rest demote to dots (and return as full pills at block
+            // zoom). Two per cell is right in the mid range, but at wide city
+            // zoom the cells are small on screen and two-per-cell filled the
+            // viewport with a dozen overlapping pills. Scale the budget with the
+            // span so the map thins out as you pull back.
+            let headlinerBudget = span.latitudeDelta > 0.010 ? 1 : 2
+            for h in picksInCell.prefix(headlinerBudget) { items.append(.single(h)) }
+            for p in picksInCell.dropFirst(headlinerBudget) {
                 items.append(.single(p))
                 demoted.insert(p.bin)
             }

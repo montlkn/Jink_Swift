@@ -38,11 +38,17 @@ struct UnifiedHit: Decodable, Identifiable {
     let bbl: String?
     let loreStatus: String?
     let snippet: String?
+    /// True similarity/match percentage (0–100), when the backend computes one.
+    /// Absent from today's contract — decoded defensively (Optional decodes as
+    /// nil when the key is missing) so the client picks it up for free the
+    /// moment the backend adds it, without a schema bump.
+    let matchPct: Int?
 
     enum CodingKeys: String, CodingKey {
         case type, id, score, name, why, year, style, category, lat, lng
         case distM = "dist_m", photoUrl = "photo_url", bin, bbl
         case loreStatus = "lore_status", snippet
+        case matchPct = "match_pct"
     }
 
     var coordinate: CLLocationCoordinate2D? {

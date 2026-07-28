@@ -11,6 +11,7 @@ extension Place.Kind {
         switch self {
         case .park:     return Color(hex: "#2F6B3D")   // park green
         case .cemetery: return Color(hex: "#5B5563")   // headstone stone-grey
+        case .landmark: return Color(hex: "#8A6D3B")   // aged copper/verdigris
         }
     }
 
@@ -18,6 +19,7 @@ extension Place.Kind {
         switch self {
         case .park:     return "🌳"
         case .cemetery: return "🪦"
+        case .landmark: return "🌉"
         }
     }
 }
@@ -34,13 +36,16 @@ struct PlacePin: View {
             HStack(spacing: 4) {
                 Text(place.kind.glyph)
                     .font(.system(size: 11))
-                Text(place.name)
+                // Same shortening the building pills use, and a little more room
+                // than they get — a place pin also carries a glyph, and a place
+                // has no dot form to fall back to, so the label has to fit here.
+                Text(shortMapLabel(place.name))
                     .font(.appNanoBold)
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.35), radius: 0.5, x: 0, y: 0.5)
                     .lineLimit(1)
             }
-            .frame(maxWidth: 130)
+            .frame(maxWidth: 150)
             .padding(.horizontal, 7)
             .padding(.vertical, 3.5)
             .background(color)
@@ -60,16 +65,78 @@ struct PlacePin: View {
 struct PlaceDetailSheet: View {
     let place: Place
 
+    /// Deterministic one-liner, no LLM. Seeded off the place's own id so the
+    /// same place always lands on the same variant. Keyed off kind + borough
+    /// + an acres band so parks and cemeteries across the city don't all
+    /// read near-identically.
     private var kitRead: String {
+        let seed: Int = place.id.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+        func pick(_ options: [String]) -> String {
+            let filtered = options.filter { !$0.isEmpty }
+            guard !filtered.isEmpty else { return "" }
+            return filtered[abs(seed) % filtered.count]
+        }
+        let trimmedBorough = place.borough?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bo = (trimmedBorough?.isEmpty == false) ? trimmedBorough! : nil
+
         switch place.kind {
         case .park:
             if let a = place.acres, a > 0 {
                 let acres = Int(a.rounded())
-                return "\(acres) acres of designed landscape — one of the city's green anchors."
+                switch acres {
+                case ..<5:
+                    var lines = [
+                        "A pocket park, \(acres) acres, easy to miss and worth the detour.",
+                        "\(acres) acres, small enough to know by heart.",
+                        "A tight \(acres)-acre green, tucked into the block."
+                    ]
+                    if let bo { lines.append("\(acres) acres of green, one of \(bo)'s smaller anchors.") }
+                    return pick(lines)
+                case 5..<50:
+                    var lines = [
+                        "\(acres) acres of designed landscape, a solid neighborhood anchor.",
+                        "A \(acres)-acre green, big enough to lose an afternoon in.",
+                        "\(acres) acres, planned rather than leftover."
+                    ]
+                    if let bo { lines.append("\(acres) acres, one of \(bo)'s everyday green anchors.") }
+                    return pick(lines)
+                default:
+                    var lines = [
+                        "\(acres) acres of designed landscape, one of the city's green anchors.",
+                        "A \(acres)-acre park, big enough to be its own destination.",
+                        "\(acres) acres, one of the city's larger deliberate greens."
+                    ]
+                    if let bo { lines.append("\(acres) acres, \(bo)'s flagship green space.") }
+                    return pick(lines)
+                }
             }
-            return "A designed landscape — one of the city's green anchors."
+            var lines = [
+                "A designed landscape, one of the city's green anchors.",
+                "Planned green space, not leftover land.",
+                "A deliberate park, worth the walk-through."
+            ]
+            if let bo { lines.append("A designed green space, part of \(bo)'s everyday texture.") }
+            return pick(lines)
         case .cemetery:
-            return "A necropolis in the living city — read it as a museum you can walk through."
+            var lines = [
+                "A necropolis in the living city, read it as a museum you can walk through.",
+                "A cemetery worth walking slowly, the stones carry the history.",
+                "Consecrated ground, older than most of what surrounds it.",
+                "A quiet archive of the dead, still legible if you look closely."
+            ]
+            if let bo { lines.append("One of \(bo)'s cemeteries, a quiet counterpoint to the block around it.") }
+            if let a = place.acres, a > 20 {
+                lines.append("A sprawling \(Int(a.rounded()))-acre cemetery, more landscape than graveyard.")
+            }
+            return pick(lines)
+        case .landmark:
+            var lines = [
+                "A standalone landmark, not a park or a cemetery, worth a detour on its own.",
+                "One structure, on its own terms, easy to walk past and worth stopping for.",
+                "A fixed point in the block, older than most of what surrounds it."
+            ]
+            if let bo { lines.append("A landmark tucked into \(bo)'s everyday street grid.") }
+            return pick(lines)
         }
     }
 
@@ -85,13 +152,14 @@ struct PlaceDetailSheet: View {
             address: place.borough,
             latitude: place.latitude,
             longitude: place.longitude,
-            sourceURL: place.wikipediaURL?.absoluteString,
-            imageURL: nil
+            sourceURL: primarySourceURL?.absoluteString,
+            imageURL: heroURL?.absoluteString
         )
     }
 
     @State private var rawNarrative: String? = nil
     @State private var narrativeLoading = true
+    @State private var heroURL: URL? = nil
 
     private var parts: NarrativeParser.Parts? {
         rawNarrative.map { NarrativeParser.split($0) }
@@ -101,31 +169,62 @@ struct PlaceDetailSheet: View {
     /// one-liner as a graceful placeholder / fallback.
     private var proseText: String { parts?.prose ?? kitRead }
 
-    /// Links / sources at the end of the writeup. The place's own Wikipedia
-    /// article is always guaranteed present (appended when the web-search
-    /// citations didn't already surface it), matching every other lore surface.
+    /// Links / sources at the end of the writeup — driven by the web-search
+    /// citations Grok actually surfaced (NYC Parks, Find-a-Grave, historical
+    /// societies, …), encyclopedia hosts ranked last by `sourcesBlock`.
+    /// Wikipedia is only present if it was genuinely cited — no longer forced.
     private var displaySources: [(label: String, url: URL)] {
-        var out = parts?.sources ?? []
-        if let w = place.wikipediaURL, !out.contains(where: { $0.url == w }) {
-            out.append((label: "wikipedia", url: w))
-        }
-        return out
+        parts?.sources ?? []
+    }
+
+    /// The leading real source, used for the SOURCE action + share; falls back
+    /// to the place's Wikipedia article only when nothing else was cited.
+    private var primarySourceURL: URL? {
+        displaySources.first?.url ?? place.wikipediaURL
+    }
+
+    /// Source badge label — the leading source's second-level domain once the
+    /// narrative loads, else the place kind. Derived from the host, not a list.
+    private var sourceBadgeLabel: String {
+        guard let host = displaySources.first?.label else { return place.kind.label }
+        var h = host.lowercased()
+        for p in ["www.", "en.", "m."] where h.hasPrefix(p) { h = String(h.dropFirst(p.count)) }
+        if let dot = h.firstIndex(of: ".") { h = String(h[..<dot]) }
+        return h.isEmpty ? place.kind.label : h.uppercased()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            TerminalHeader(title: place.kind.label, context: .sheet)
-                .padding(.horizontal, 20)
-                .padding(.top, 16)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                // ── Hero image (resolved from the place's Wikipedia article) ──
+                if let heroURL {
+                    CachedAsyncImage(url: heroURL, contentMode: .fill)
+                        .frame(height: 200)
+                        .containerRelativeFrame(.horizontal) { w, _ in w - 40 }
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .padding(.top, 20)
+                        .padding(.horizontal, 20)
+                }
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 14) {
+                    // ── Source badge ─────────────────────────────────
+                    HStack(spacing: 6) {
+                        Text(place.kind.glyph)
+                            .font(.system(size: 12))
+                        Text(sourceBadgeLabel)
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    // ── Title ────────────────────────────────────────
                     Text(place.name)
                         .font(.appTitle2)
                         .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
 
+                    // ── Meta row (borough · acres) ───────────────────
                     HStack(spacing: 8) {
-                        Text(place.kind.glyph)
                         if let b = place.borough {
                             Text(b.uppercased())
                                 .font(.appMonoCaption)
@@ -138,29 +237,32 @@ struct PlaceDetailSheet: View {
                         }
                     }
 
-                    // Kit's read — web-grounded narrative (Grok + web_search),
-                    // cached. Shows the deterministic one-liner while loading or
-                    // if generation comes back empty, so it's never blank.
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
-                            Text("KIT'S READ —")
-                                .font(.appMonoCaption)
-                                .foregroundStyle(place.kind.pinColor)
+                    // ── Writeup ──────────────────────────────────────
+                    // Kit's web-grounded narrative, rendered as flowing editorial
+                    // paragraphs like the building/lore sheets. Falls back to the
+                    // deterministic one-liner while loading or if generation is
+                    // empty, so it's never blank.
+                    if parts == nil {
+                        HStack(alignment: .top, spacing: 8) {
                             if narrativeLoading { ProgressView().scaleEffect(0.7) }
+                            Text(narrativeAttributed(kitRead))
+                                .font(.appBody)
+                                .foregroundStyle(.primary.opacity(0.7))
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        Text(narrativeAttributed(proseText))
-                            .font(.appBody)
-                            .foregroundStyle(.primary)
-                            .opacity(narrativeLoading ? 0.6 : 1)
+                    } else {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(Array(narrativeParagraphs(proseText).enumerated()), id: \.offset) { _, para in
+                                Text(narrativeAttributed(para))
+                                    .font(.appBody)
+                                    .foregroundStyle(.primary.opacity(0.85))
+                                    .lineSpacing(6)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(place.kind.pinColor.opacity(0.08))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
 
-                    // Links / sources — end of the writeup, same component the
-                    // building and lore sheets use. Carries the Wikipedia article
-                    // whenever one exists.
+                    // ── Sources ──────────────────────────────────────
                     if !displaySources.isEmpty {
                         SourcesDisclosure(
                             sources: displaySources,
@@ -169,30 +271,34 @@ struct PlaceDetailSheet: View {
                         )
                     }
 
-                    // Shared utility strip: SAVE to a list, WANT (wishlist +
-                    // proximity), SHARE — the same register lore/plaque/wiki
-                    // sheets use, via SavedRef/StoredLore.
+                    // ── Action strip: SAVE / WANT / SHARE ────────────
                     DossierActionStrip(
                         lore: storedLore,
                         kind: .place,
                         accent: place.kind.pinColor,
-                        sourceURL: place.wikipediaURL,
+                        sourceURL: primarySourceURL,
                         shareSubtitle: place.kind.label,
-                        shareImageURL: nil
+                        shareImageURL: heroURL
                     )
                     .padding(.top, 4)
+
+                    Spacer(minLength: 32)
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 12)
-                .padding(.bottom, 40)
+                .padding(.top, 16)
             }
-            .task(id: place.id) {
-                narrativeLoading = true
-                if case .narrative(let s) = await PlaceNarrativeService.fetchOutcome(for: place) {
-                    rawNarrative = s
-                }
-                narrativeLoading = false
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollContentBackground(.hidden)
+        .task(id: place.id) {
+            narrativeLoading = true
+            if let slug = place.wikipedia, !slug.isEmpty {
+                heroURL = await BuildingImageProvider.placeHeroImageURL(wikipediaTitle: slug)
             }
+            if case .narrative(let s) = await PlaceNarrativeService.fetchOutcome(for: place) {
+                rawNarrative = s
+            }
+            narrativeLoading = false
         }
     }
 }

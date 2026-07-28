@@ -115,6 +115,23 @@ final class GPSGridCacheService {
 
     var allBuildings: [Building] { Array(cache.values) }
 
+    /// Cached buildings within `radiusKm` of a coordinate.
+    ///
+    /// The cache accumulates every building fetched anywhere, across sessions
+    /// (up to `maxPersistedBuildings`), so `allBuildings` is a citywide set with
+    /// no relation to where the user is looking. Handing that straight to the
+    /// map painted every previously-visited neighborhood over the current
+    /// viewport for the moment before the RPC landed — the "100 pins appear,
+    /// then settle to 20" churn. Callers rendering a viewport must use this.
+    func buildings(near coordinate: CLLocationCoordinate2D, radiusKm: Double) -> [Building] {
+        let center = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        let radiusM = radiusKm * 1000
+        return cache.values.filter { b in
+            guard let lat = b.latitude, let lng = b.longitude else { return false }
+            return center.distance(from: CLLocation(latitude: lat, longitude: lng)) <= radiusM
+        }
+    }
+
     func findByBIN(_ bin: String?) -> Building? {
         guard let bin = bin, !bin.isEmpty, bin != "unknown" else { return nil }
         let binStr = bin.replacingOccurrences(of: ".0", with: "")

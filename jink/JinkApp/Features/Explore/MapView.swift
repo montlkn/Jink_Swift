@@ -41,8 +41,9 @@ import ImageIO
 // Viewport-bound canon:
 //   `loadKitCanon` fetches around `region.center`, NOT the user's GPS, with
 //   radius derived from the viewport half-diagonal (clamped 800m–4000m).
-//   Debounced via `kitCanonRefreshMeters` (800m). Pans inside a neighborhood
-//   reuse the current canon; pans across neighborhoods refetch.
+//   Debounced via `mapRefreshMeters` (600m), shared with the base archive so
+//   both layers refresh on the same pan. Pans inside a neighborhood reuse the
+//   current canon; pans across neighborhoods, and any zoom change, refetch.
 //
 // "Kit's read" line:
 //   For each pick, the canon returns three component norms (merit, surprise,
@@ -220,9 +221,14 @@ struct MapView: View {
     /// sheet so Kit's "why this" line can render without re-querying.
     @State private var kitScoreComponents: [String: KitCanonService.ScoreComponents] = [:]
     @State private var kitCanonCenter: CLLocationCoordinate2D? = nil  // last fetch center
-    // 800m (was 500m): casual pans inside a neighborhood don't yank the
-    // entire pick set. The user's pans easily crossed 500m, causing jitter.
-    private let kitCanonRefreshMeters: Double = 800
+    /// Span the canon was last fetched at. The fetch radius is span-derived, so
+    /// a zoom-out must refetch even when the center hasn't moved at all.
+    @State private var kitCanonSpan: Double? = nil
+    /// ONE drift threshold for both map data layers. The canon used to refresh
+    /// at 800m and the base archive at 600m, so a pan of 700m swapped Kit's
+    /// picks while leaving the archive beneath them stale — the map changed, but
+    /// not completely. Both now refresh together from `handleCameraChangeEnd`.
+    private let mapRefreshMeters: Double = 600
 
     // Kit bubble state — ephemeral editorial line floating above the orb.
     // Cleared after a short window. Triggered by first-launch + random
@@ -264,17 +270,39 @@ struct MapView: View {
     @State private var lastBubbleTime: Date = .distantPast
 
     /// Building's role under Kit's editorial register. Drives the three-tier
-    /// visual treatment at city zoom.
-    enum KitRole { case wantToVisit, pick, demotedPick, ghost, defaultLandmark }
+    /// visual treatment at city zoom. `.searchResult` is a search-only
+    /// override so every hit is a visible, always-tappable pill instead of
+    /// falling to a faint dot that's only tappable at block zoom.
+    enum KitRole { case wantToVisit, pick, demotedPick, ghost, defaultLandmark, searchResult }
+
+    /// Clean BINs of the TOP search hits — capped to match
+    /// `fitCameraToTopSearchHits`'s own top-10 framing, not the full ~40-hit
+    /// set. Elevating every single result to an always-visible name pill
+    /// produced an unreadable wall of overlapping pills at city zoom (user
+    /// feedback: "the pins dont really work"); only the results the camera
+    /// actually frames earn the loud treatment, the rest keep their normal
+    /// tier so the map stays legible.
+    private var searchResultBins: Set<String> {
+        guard hasSearchResults else { return [] }
+        if !vm.unifiedHits.isEmpty {
+            let building = vm.unifiedHits.filter { $0.type == "building" }
+            return Set(building.prefix(10).compactMap { $0.cleanBin })
+        }
+        return Set(vm.searchResults.prefix(10).map { $0.bin.replacingOccurrences(of: ".0", with: "") })
+    }
 
     private func kitRole(for bin: String) -> KitRole {
         let clean = bin.replacingOccurrences(of: ".0", with: "")
         if showWishlist && WishlistService.shared.wishlistedBins.contains(clean) { return .wantToVisit }
         if kitPicks.contains(bin) || kitPicks.contains(clean) {
-            return (demotedPickBins.contains(bin) || demotedPickBins.contains(clean)) ? .demotedPick : .pick
+            let isDemoted = demotedPickBins.contains(bin) || demotedPickBins.contains(clean)
+            if isDemoted { return searchResultBins.contains(clean) ? .searchResult : .demotedPick }
+            return .pick
         }
-        if kitGhosts.contains(bin) || kitGhosts.contains(clean) { return .ghost }
-        return .defaultLandmark
+        if kitGhosts.contains(bin) || kitGhosts.contains(clean) {
+            return searchResultBins.contains(clean) ? .searchResult : .ghost
+        }
+        return searchResultBins.contains(clean) ? .searchResult : .defaultLandmark
     }
 
     /// Interpolation factor across the strategic/tactical zoom threshold.
@@ -393,7 +421,7 @@ struct MapView: View {
                 // than as a five-deep await chain — first real paint lands as
                 // soon as the slowest of these settles, not their sum.
                 loadCommunityPosts()
-                async let baseLoad: Void = vm.load(near: coord, userId: userId)
+                async let baseLoad: Bool = vm.load(near: coord, userId: userId)
                 async let canonLoad: Void = loadKitCanon()
                 async let savedLoad: Void = refreshSavedBins()
                 async let wishlistLoad: Void = refreshWishlist()
@@ -456,25 +484,10 @@ struct MapView: View {
             // Legend is now co-located with layerControlsToolbar in bottomAreaView.
 
         }
-        #if DEBUG
-        // Debug HUD — tier counts + span at a glance. Makes regressions a
-        // 5-second visual check instead of a console crawl. Tap to dismiss.
-        .overlay(alignment: .topTrailing) {
-            DebugCanonHUD(
-                picks: kitPicks.count,
-                ghosts: kitGhosts.count,
-                items: mapItems.count,
-                demoted: demotedPickBins.count,
-                span: region.span.latitudeDelta
-            )
-            .padding(.top, 60)
-            .padding(.trailing, 8)
-        }
-        #endif
         // Kit orb — the bottom-right control. Collapsed it's JUST the orb; tap
         // it and it grows in place into a card with a search bar at the top
         // (search entry + mood ONLY — no inline results). Results always
-        // present via the separate KitResultsSheet, below.
+        // present via the separate KitSearchSurface, below.
         .overlay(alignment: .bottomTrailing) {
             if routePreviewActive { EmptyView() } else {
             KitOrbPanel(
@@ -509,16 +522,23 @@ struct MapView: View {
                 },
                 onClearMood: { appState.clearMood() },
                 onNeedsProfile: { showKitNudgeSheet = true },
+                onCloseResults: { closeSearch() },
                 bubbleText: kitBubbleText,
                 onBubbleTap: kitBubbleIsRoute
                     ? { enterRoutePreview() }
                     : kitBubbleBin.map { bin in { openBuilding(forBin: bin) } },
                 bubbleEmphasized: kitBubbleIsRoute,
-                onBubbleDismiss: kitBubbleIsRoute ? {
+                onBubbleDismiss: {
+                    // Cancel the auto-clear too, otherwise a queued timer from
+                    // this bubble fires later and wipes whatever Kit says next.
+                    kitBubbleClearTask?.cancel()
+                    kitBubbleClearTask = nil
+                    if kitBubbleIsRoute { DiscoveryRouteService.shared.markOfferConsumed() }
                     kitBubbleText = nil
+                    kitBubbleBin = nil
+                    kitBubbleIsBrief = false
                     kitBubbleIsRoute = false
-                    DiscoveryRouteService.shared.markOfferConsumed()
-                } : nil,
+                },
                 areaBrief: kitBubbleIsBrief ? kitAreaBrief : nil,
                 onBriefExpanded: { MapFunnel.log("brief_expanded") },
                 onBriefLookFor: { bin in
@@ -601,23 +621,32 @@ struct MapView: View {
                 .environment(locationService)
             }
         }
-        // Maps-style results sheet — appears once a search actually returns
-        // something (unified hits, or the legacy ILIKE fallback list).
+        // Maps-style results surface — appears once a search actually returns
+        // something (unified hits, or the legacy ILIKE fallback list). Carries
+        // its own pinned search bar so this is the ONLY surface on screen
+        // while results are up — KitOrbPanel's compact entry card collapses
+        // automatically the moment results land.
         .overlay(alignment: .bottom) {
             if hasSearchResults {
-                KitResultsSheet(
+                KitSearchSurface(
                     vm: vm,
                     photosByBin: photosByBin,
+                    searchText: $searchText,
                     onSelect: { building in vm.selectedBuilding = building },
                     onRecenter: { coord in
                         recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
                     },
-                    onClose: {
-                        searchText = ""
-                        liveSearchText = ""
-                        vm.clearSearchState()
-                        photosByBin = [:]
-                    }
+                    onSearch: { runSearch() },
+                    onTextChange: { newValue in
+                        liveSearchText = newValue
+                        if newValue.isEmpty {
+                            vm.clearSearchState()
+                            photosByBin = [:]
+                            return
+                        }
+                        vm.quickSearch(query: newValue)
+                    },
+                    onClose: { closeSearch() }
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -735,9 +764,12 @@ struct MapView: View {
             plaques: vm.layerSearchActive
                 ? vm.searchedPlaques
                 : ((vm.showPlaques && vm.searchResults.isEmpty) ? vm.plaques : []),
-            // Named-area layer (parks + cemeteries). Gated by its toggle and
+            // Named-area layer. Parks/cemeteries and landmarks are gated by
+            // separate toggles even though they share one fetch, and both are
             // hidden while a building search owns the map.
-            places: (vm.showPlaces && vm.searchResults.isEmpty) ? places : [],
+            places: vm.searchResults.isEmpty
+                ? places.filter { $0.kind == .landmark ? vm.showLandmarks : vm.showPlaces }
+                : [],
             communityPosts: vm.layerSearchActive
                 ? communityPosts.filter { vm.matchedContributionIds.contains($0.id) }
                 // Lens mode still shows the user's OWN posts — same rule as
@@ -819,13 +851,15 @@ struct MapView: View {
         maybeShowIdleBubble()
     }
 
-    /// Fetch the named-area layer (parks + cemeteries) near a coordinate and
-    /// swap it in. The seed set is tiny and citywide, so a single wide-radius
-    /// fetch covers the viewport; PlacesService caches by tile so pan-backs are
-    /// instant. A superseded task is guarded so a stale fetch can't win a race.
+    /// Fetch the named-area layer (parks + cemeteries + landmarks) near a
+    /// coordinate and swap it in. The seed set is tiny and citywide, so a
+    /// single wide-radius fetch covers the viewport; PlacesService caches by
+    /// tile so pan-backs are instant. A superseded task is guarded so a stale
+    /// fetch can't win a race. Kind-level filtering (parks/cemeteries vs.
+    /// landmarks) happens at render time in `mapLayerView`, not here — either
+    /// toggle being on is enough to justify the fetch.
     private func loadPlaces(near center: CLLocationCoordinate2D) async {
-        // Gated by its layer toggle, same as the other browse overlays.
-        guard vm.showPlaces else { places = []; return }
+        guard vm.showPlaces || vm.showLandmarks else { places = []; return }
         let fetched = await PlacesService.shared.fetchPlaces(
             near: (lat: center.latitude, lng: center.longitude)
         )
@@ -886,6 +920,13 @@ struct MapView: View {
         )
     }
 
+    /// Buildings/places farther than this from a dropped pin are too far away
+    /// to be "the thing at this pin" — treating them as the anchor misleads
+    /// Kit into answering about the wrong structure (e.g. a pin on a skybridge
+    /// or a street feature anchoring to whatever named building happens to be
+    /// nearest in a sparse dataset, several buildings away).
+    private static let pinAnchorMaxDistanceMeters: CLLocationDistance = 70
+
     /// Drop a pin at a map coordinate (fed from MapKitView's long-press, which
     /// converts the touch point precisely — no more manual screen math).
     private func handleDropPin(at coord: CLLocationCoordinate2D) {
@@ -900,15 +941,19 @@ struct MapView: View {
         let nearby = nearbyBuildings
             .prefix(12)
             .map { "\($0.displayName) (\($0.address ?? ""))" }
-        // Nearest building anchors the pin chat + contribution. From the
-        // already-loaded set pick the single closest by true geographic distance.
+        // Nearest building anchors the pin chat + contribution — but only when
+        // it's genuinely close. From the already-loaded set pick the single
+        // closest by true geographic distance, then gate it by distance so a
+        // building several blocks away can't hijack the chat (see
+        // pinAnchorMaxDistanceMeters).
         let pinLoc = CLLocation(latitude: lat, longitude: lng)
         let nearestLoaded = nearbyBuildings
             .compactMap { b -> (Building, CLLocationDistance)? in
                 guard let bLat = b.latitude, let bLng = b.longitude else { return nil }
                 return (b, CLLocation(latitude: bLat, longitude: bLng).distance(from: pinLoc))
             }
-            .min { $0.1 < $1.1 }?.0
+            .min { $0.1 < $1.1 }
+            .flatMap { $0.1 <= Self.pinAnchorMaxDistanceMeters ? $0.0 : nil }
         droppedPin = coord
         droppedPinNearby = Array(nearby)
         droppedPinAddress = nil
@@ -917,11 +962,24 @@ struct MapView: View {
         Task {
             // If the pin landed outside the loaded viewport, the in-memory set is
             // empty — fall back to a one-shot nearest-building RPC so the chat is
-            // still anchored. Best-effort; nil leaves the pin building-less.
+            // still anchored. Best-effort; nil leaves the pin building-less. The
+            // RPC already applies its own 150m radius, but re-check against our
+            // tighter anchor threshold so the same "too far to be the subject"
+            // rule applies on both paths.
             if droppedPinBuilding == nil {
-                if let nearest = await vm.nearestBuilding(lat: lat, lng: lng) {
+                if let nearest = await vm.nearestBuilding(lat: lat, lng: lng),
+                   let nLat = nearest.latitude, let nLng = nearest.longitude,
+                   CLLocation(latitude: nLat, longitude: nLng).distance(from: pinLoc) <= Self.pinAnchorMaxDistanceMeters {
                     droppedPinBuilding = nearest
                 }
+            }
+            // Parks/cemeteries/landmarks (skybridges, follies, …) from the
+            // `places` layer never show up in `vm.buildings` — pull them in
+            // separately so Kit knows they exist near this pin at all.
+            let nearbyPlaces = await PlacesService.shared.fetchPlaces(near: (lat: lat, lng: lng), radiusMeters: 400)
+            if !nearbyPlaces.isEmpty {
+                let placeNames = nearbyPlaces.prefix(8).map { "\($0.name) (\($0.kind.label.capitalized))" }
+                droppedPinNearby = placeNames + droppedPinNearby
             }
             let location = CLLocation(latitude: lat, longitude: lng)
             async let geocodeTask = CLGeocoder().reverseGeocodeLocation(location)
@@ -1049,12 +1107,18 @@ struct MapView: View {
                     // the LAYERS control's left edge and never sits flush against
                     // the screen — in both collapsed and expanded states.
                     VStack(alignment: .leading, spacing: 8) {
-                        if isTierKeyZoom && showArchive && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
+                        if showArchive && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
                             // Intrinsic width, leading-aligned in the shared
                             // column. The column's single .padding(.horizontal,16)
                             // keeps both the collapsed "Key" pill and the
                             // expanded card flush with the LAYERS left edge.
-                            MapLegend(entries: legendEntries)
+                            //
+                            // Available at EVERY zoom: archetype color is the
+                            // map's whole language, and it was previously keyed
+                            // only at block zoom, leaving the city-zoom map a
+                            // set of colors with no way to decode them. The
+                            // TIERS half still waits for the tiers it describes.
+                            MapLegend(entries: legendEntries, showsTiers: isTierKeyZoom)
                                 .frame(maxWidth: 240, alignment: .leading)
                                 .transition(.opacity)
                         }
@@ -1071,7 +1135,7 @@ struct MapView: View {
     }
 
     private var activeLayerCount: Int {
-        [showArchive, showCommunityPosts, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor]
+        [showArchive, showCommunityPosts, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor, vm.showPlaces, vm.showLandmarks]
             .filter { $0 }.count
     }
 
@@ -1226,7 +1290,13 @@ struct MapView: View {
                     LayerRow(icon: "tree.fill", label: "parks & graves", on: vm.showPlaces) {
                         vm.showPlaces.toggle()
                         if vm.showPlaces { Task { await loadPlaces(near: region.center) } }
-                        else { places = [] }
+                        else if !vm.showLandmarks { places = [] }
+                        bumpLayerPanelIdleTimer()
+                    }
+                    LayerRow(icon: "building.columns.fill", label: "landmarks", on: vm.showLandmarks) {
+                        vm.showLandmarks.toggle()
+                        if vm.showLandmarks { Task { await loadPlaces(near: region.center) } }
+                        else if !vm.showPlaces { places = [] }
                         bumpLayerPanelIdleTimer()
                     }
                 }
@@ -1288,7 +1358,9 @@ struct MapView: View {
 
                 // Location button — kept on the LEFT side so it doesn't
                 // collide with the bottom-right Kit orb anchor. Sits next to
-                // the layers button.
+                // the layers button, and shares its shape: two map controls in
+                // one row reading as a circle and a rounded rect looked like
+                // two unrelated widgets that happened to land together.
                 Button {
                     let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
                     recenter(to: coord)
@@ -1297,8 +1369,8 @@ struct MapView: View {
                         .font(.appSubheadlineSemi)
                         .foregroundStyle(.primary)
                         .frame(width: 44, height: 44)
-                        .background(.regularMaterial, in: Circle())
-                        .overlay(Circle().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12), lineWidth: 1))
                         .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
                 }
 
@@ -1413,8 +1485,9 @@ struct MapView: View {
             // set contributes nothing — the map is picks + the user's own
             // marks (wishlist, passages), injected below. Search results
             // always render regardless (an explicit query overrides the lens).
+            let isSearching = !vm.searchResults.isEmpty
             let baseSource: [Building] = {
-                if !vm.searchResults.isEmpty { return vm.searchResults }
+                if isSearching { return vm.searchResults }
                 return showArchive ? vm.buildings : []
             }()
             let source = vm.filteredByEra(baseSource)
@@ -1428,22 +1501,27 @@ struct MapView: View {
             // would render a second pin overlapping the source default-dot.
             func cleanBin(_ s: String) -> String { s.replacingOccurrences(of: ".0", with: "") }
             let sourceBins = Set(source.map { cleanBin($0.bin) })
-            let extraPicks = vm.filteredByEra(kitPickBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) })
+            // While an explicit search is active, the map shows ONLY the
+            // search results — like Google Maps — so the whole city's canon
+            // picks/ghosts/wishlist/saved-passage layers don't pile on top and
+            // bury the actual hits (user feedback: "the pins dont really
+            // work" — this was the root cause, not the pin styling).
+            let extraPicks = isSearching ? [] :
+                vm.filteredByEra(kitPickBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) })
             // Ghosts are archive-tier ("famous, not endorsed") — lens hides them.
-            let extraGhosts = showArchive
-                ? vm.filteredByEra(kitGhostBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) })
-                : []
+            let extraGhosts = (isSearching || !showArchive) ? [] :
+                vm.filteredByEra(kitGhostBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) })
             // Wishlist injection — wishlisted buildings must render at every
             // zoom, even if outside the current 2km fetch. Dedup against the
             // source AND injected picks/ghosts so we don't double-insert.
             let injectedBins = sourceBins
                 .union(extraPicks.map { cleanBin($0.bin) })
                 .union(extraGhosts.map { cleanBin($0.bin) })
-            let extraWishlist = showWishlist
-                ? wishlistBuildings.filter { !injectedBins.contains(cleanBin($0.bin)) }
-                : []
+            let extraWishlist = (isSearching || !showWishlist) ? [] :
+                wishlistBuildings.filter { !injectedBins.contains(cleanBin($0.bin)) }
             // Saved-conversation injection — always included so dog-ear pins
             // never flicker when the viewport shifts or the canon reloads.
+            // Suppressed during search for the same reason as the layers above.
             // dedupComplexes (with savedBins in protectedBins) handles duplicates.
             // BBL-aware dedup BEFORE the name+grid dedupComplexes pass. The
             // injected canon picks/ghosts were never run through dedupTwoPass
@@ -1454,7 +1532,8 @@ struct MapView: View {
             // grid-boundary straddling or a slightly-different name left them
             // doubled. dedupedByLot collapses same-BBL rows the way the search
             // list already does, so map and list now agree.
-            let prefiltered = (source + extraPicks + extraGhosts + extraWishlist + savedConversationBuildings)
+            let extraSaved = isSearching ? [] : savedConversationBuildings
+            let prefiltered = (source + extraPicks + extraGhosts + extraWishlist + extraSaved)
                 .filter { $0.latitude != nil && $0.longitude != nil }
                 .dedupedByLot()
             let span = region.span
@@ -1572,23 +1651,53 @@ struct MapView: View {
     private func reloadBaseLayerIfDrifted() {
         // Base data keeps loading even in lens mode — it feeds search,
         // dropped-pin anchoring, and detail sheets. Only rendering is gated.
-        guard vm.searchResults.isEmpty, !vm.isLoading else { return }
+        //
+        // Deliberately NOT gated on `vm.isLoading`: bailing out mid-flight meant
+        // a pan during a load was simply dropped, and if the user then stopped
+        // panning nothing ever re-fetched, leaving the new viewport empty.
+        // Supersession is handled properly now — `baseLoadTask.cancel()` plus
+        // the cancellation check in `load` — so starting a newer load is safe.
+        guard vm.searchResults.isEmpty else { return }
         let center = region.center
         if let last = lastLoadCenter {
             let dx = (center.latitude - last.latitude) * 111_000
             let dy = (center.longitude - last.longitude) * 85_000
             let distance = (dx * dx + dy * dy).squareRoot()
-            if distance < 600 { return }
+            // Center drift is not the only way to outrun the loaded data: zoom
+            // out without panning and the center never moves, leaving a 2.5km
+            // fetch inside a viewport many kilometres wide with empty edges that
+            // read as missing archive. Refetch when the viewport has grown past
+            // what the last load covers.
+            let covered = Self.viewportHalfDiagonalMeters(region.span) <= ExploreViewModel.loadRadiusKm * 1000
+            if distance < mapRefreshMeters && covered { return }
         }
+        // Committed only once a load actually assigns rows — see below.
+        let previousLoadCenter = lastLoadCenter
         lastLoadCenter = center
         withAnimation { showSearchHere = false }
         let userId = appState.currentUser?.id.uuidString
         baseLoadTask?.cancel()
         baseLoadTask = Task {
-            await vm.load(near: center, userId: userId)
+            let loaded = await vm.load(near: center, userId: userId)
             guard !Task.isCancelled else { return }
+            guard loaded else {
+                // The fetch failed. Restoring the previous center means the next
+                // camera-end retries this area; leaving it set would mark the
+                // viewport as loaded and strand it empty until the user panned
+                // a further 600m.
+                lastLoadCenter = previousLoadCenter
+                return
+            }
             recomputeMapItems()
         }
+    }
+
+    /// Half the viewport's diagonal, in metres. Both data layers size their
+    /// fetch radius (canon) or test their coverage (base archive) against this.
+    private static func viewportHalfDiagonalMeters(_ span: MKCoordinateSpan) -> Double {
+        let latM = span.latitudeDelta * 111_000
+        let lngM = span.longitudeDelta * 85_000   // ~m per deg lng at NYC lat
+        return (latM * latM + lngM * lngM).squareRoot() / 2.0
     }
 
     /// Programmatically move the map. Updates both the camera (what the Map
@@ -1605,9 +1714,18 @@ struct MapView: View {
         ))
     }
 
+    /// Clear search entirely — same effect whether triggered from
+    /// KitSearchSurface's own X or by tapping the orb while results are up.
+    private func closeSearch() {
+        searchText = ""
+        liveSearchText = ""
+        vm.clearSearchState()
+        photosByBin = [:]
+    }
+
     /// Run a unified search for the current `searchText`. Owns the Task so a
     /// fresh search cancels the prior one (see `searchTask`). On results, the
-    /// `hasSearchResults` change handler shows KitResultsSheet and fits the
+    /// `hasSearchResults` change handler shows KitSearchSurface and fits the
     /// camera to the top hits (see `fitCameraToTopSearchHits`).
     private func runSearch() {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1904,8 +2022,8 @@ struct MapView: View {
     /// picks from another neighborhood leaking onto a viewport where the user
     /// has panned far from their GPS — e.g. user in Sunnyside seeing Manhattan
     /// picks across the river because of a fixed 4 km GPS-centered radius.
-    /// Debounced via `kitCanonCenter` + `kitCanonRefreshMeters` so small pans
-    /// don't thrash the RPC.
+    /// Debounced via `kitCanonCenter` + `mapRefreshMeters` so small pans don't
+    /// thrash the RPC, and by `kitCanonSpan` so a zoom always refetches.
     private func loadKitCanon() async {
         // Cancel any in-flight canon fetch. Without this, a slow fetch from a
         // prior viewport can land AFTER a fresh one and overwrite the picks
@@ -1918,21 +2036,23 @@ struct MapView: View {
 
     private func loadKitCanonInner() async {
         let center = region.center
+        let span = region.span
         if let last = kitCanonCenter {
             let dx = (center.latitude - last.latitude) * 111_000  // m per deg lat
             let dy = (center.longitude - last.longitude) * 85_000 // ~m per deg lng at NYC lat
             let distance = (dx * dx + dy * dy).squareRoot()
-            if distance < kitCanonRefreshMeters { return }
+            // Same threshold as the base archive (`mapRefreshMeters`) so both
+            // layers refresh on the same pan — two different thresholds meant a
+            // mid-length pan swapped the picks but not the archive under them.
+            // A zoom change refetches regardless of drift: the radius below is
+            // span-derived, so the loaded canon no longer covers the viewport.
+            let sameZoom = kitCanonSpan.map { abs($0 - span.latitudeDelta) < 0.0005 } ?? false
+            if distance < mapRefreshMeters && sameZoom { return }
         }
 
         // Radius = viewport half-diagonal, clamped to [800m, 4000m]. At a
         // typical default zoom (~5km wide viewport) this lands around 2.5 km.
-        let halfDiagMeters: Double = {
-            let latM = region.span.latitudeDelta * 111_000
-            let lngM = region.span.longitudeDelta * 85_000
-            return (latM * latM + lngM * lngM).squareRoot() / 2.0
-        }()
-        let radiusMeters = max(800, min(4000, Int(halfDiagMeters)))
+        let radiusMeters = max(800, min(4000, Int(Self.viewportHalfDiagonalMeters(span))))
 
         // Picks are AESTHETIC-FIRST: the RPC ranks by the user's durable
         // archetype vector via cosine distance. An active mood is an OPTIONAL,
@@ -2018,6 +2138,7 @@ struct MapView: View {
         kitScoreComponents = result.components
 
         kitCanonCenter = center
+        kitCanonSpan = span.latitudeDelta
         recomputeMapItems()
 
         // Warm the grok_narratives cache for the strongest picks in this
@@ -2254,7 +2375,26 @@ struct BuildingCallout: View {
     var onMemoryTap: (() -> Void)? = nil
 
     private var color: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
-    private var label: String { building.name ?? building.address ?? "Building" }
+    private var label: String { building.mapLabel }
+
+    /// Widest a pill label may be. Names that still overflow after
+    /// `Building.mapLabel` shortens them are NOT truncated — the pill drops to
+    /// its dot form instead (see `tierBody`). A truncated label costs the full
+    /// pixel budget and delivers half the information; an ellipsis on the map
+    /// reads as a layout bug.
+    private static let maxLabelWidth: CGFloat = 130
+
+    /// Measured against the pill's own font (Atkinson Hyperlegible Bold 9pt,
+    /// `.appNanoBold`). `.frame(maxWidth:)` alone can't tell us this — SwiftUI
+    /// truncates silently.
+    private func labelFits(_ maxWidth: CGFloat) -> Bool {
+        let font = UIFont(name: "AtkinsonHyperlegible-Bold", size: 9) ?? .boldSystemFont(ofSize: 9)
+        return (label as NSString).size(withAttributes: [.font: font]).width <= maxWidth
+    }
+
+    /// Caption width under the block-zoom dot form. Narrower than the pill, so
+    /// a name can fit the pill and still be dropped from the caption.
+    private static let maxCaptionWidth: CGFloat = 96
 
     // Pick label nearly always full strength — only a tiny fade as we zoom
     // into block range where the archive's labels take over.
@@ -2292,9 +2432,12 @@ struct BuildingCallout: View {
             // noisy on top of the archive. registerStrength does the linear
             // interpolation; below 0.4 we hand off to the dot form so the
             // pill doesn't visually fight with the surrounding density.
-            if registerStrength > 0.4 {
+            if registerStrength > 0.4 && labelFits(Self.maxLabelWidth) {
                 pickCallout.opacity(pickOpacity)
             } else {
+                // Either we're at block zoom, or the name is too long to render
+                // whole. Both hand off to the dot form; the dot keeps the
+                // archetype color and the tap target, it just ships no text.
                 pickDotWithCaption.opacity(pickOpacity)
             }
         case .demotedPick:
@@ -2303,6 +2446,14 @@ struct BuildingCallout: View {
             ghostDot.opacity(ghostOpacity)
         case .defaultLandmark:
             defaultDot.opacity(defaultOpacity)
+        case .searchResult:
+            // Search hits stay a legible name+archetype pill at EVERY zoom —
+            // unlike `.pick`, never flattening to a dot — so a result is
+            // always visible and tappable regardless of how far out the
+            // camera is, instead of vanishing into a faint dot. This is also
+            // why they keep their label even when it doesn't fit: an unlabeled
+            // dot is a worse answer to an explicit query than a clipped name.
+            pickCallout.opacity(pickOpacity)
         }
     }
 
@@ -2314,12 +2465,13 @@ struct BuildingCallout: View {
             DogEar(tint: color, onTap: onMemoryTap)
                 .scaleEffect(isSelected ? 1.15 : 1.0)
                 .animation(.easeOut(duration: 0.15), value: isSelected)
-            if registerStrength < 0.4, labelAllowed, let n = building.name, !n.isEmpty, n != "0" {
-                Text(n)
+            if registerStrength < 0.4, labelAllowed, labelFits(Self.maxCaptionWidth),
+               let n = building.name, !n.isEmpty, n != "0" {
+                Text(building.mapLabel)
                     .font(.appNanoBold)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .frame(maxWidth: 96)
+                    .frame(maxWidth: Self.maxCaptionWidth)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
@@ -2330,25 +2482,25 @@ struct BuildingCallout: View {
     }
 
     private var wishlistStar: some View {
+        // 14pt, no white outer stroke. At 22pt with a white ring the star was
+        // the heaviest mark on the map, so a building the user saved outranked
+        // everything Kit actually picked. Save state is personal bookkeeping; it
+        // should be findable, not dominant.
         VStack(spacing: 2) {
-            ZStack {
-                Image(systemName: "star.fill")
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(AppColors.accent)
-                    .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 1)
-                Image(systemName: "star")
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(.white)
-            }
-            .overlay(alignment: .topTrailing) {
-                if hasMemory {
-                    DogEar(tint: AppColors.accent, onTap: onMemoryTap)
-                        .offset(x: 10, y: -10)
+            Image(systemName: "star.fill")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(AppColors.accent)
+                .shadow(color: .black.opacity(0.35), radius: 1.5, x: 0, y: 1)
+                .overlay(alignment: .topTrailing) {
+                    if hasMemory {
+                        DogEar(tint: AppColors.accent, onTap: onMemoryTap)
+                            .offset(x: 7, y: -7)
+                    }
                 }
-            }
-            .scaleEffect(isSelected ? 1.15 : 1.0)
-            if registerStrength < 0.4, let n = building.name, !n.isEmpty, n != "0" {
-                Text(n)
+                .scaleEffect(isSelected ? 1.15 : 1.0)
+            if registerStrength < 0.4, labelFits(Self.maxCaptionWidth),
+               let n = building.name, !n.isEmpty, n != "0" {
+                Text(building.mapLabel)
                     .font(.appNanoBold)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -2374,7 +2526,7 @@ struct BuildingCallout: View {
                 // fills (olive/gold) where it otherwise washed out.
                 .shadow(color: .black.opacity(0.35), radius: 0.5, x: 0, y: 0.5)
                 .lineLimit(1)
-                .frame(maxWidth: 110)
+                .frame(maxWidth: Self.maxLabelWidth)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .background(
@@ -2425,12 +2577,12 @@ struct BuildingCallout: View {
                 }
                 .scaleEffect(isSelected ? 1.15 : 1.0)
                 .animation(.easeOut(duration: 0.15), value: isSelected)
-            if labelAllowed {
+            if labelAllowed, labelFits(Self.maxCaptionWidth) {
                 Text(label)
                     .font(.appNanoBold)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .frame(maxWidth: 96)
+                    .frame(maxWidth: Self.maxCaptionWidth)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
@@ -2534,15 +2686,18 @@ private struct DogEar: View {
 
 private struct MapLegend: View {
     let entries: [(name: String, color: Color)]
+    /// The ghost / landmark dot tiers only render at block zoom, so their rows
+    /// only earn their place there. The archetype key is always relevant.
+    var showsTiers: Bool = true
     @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if expanded {
                 VStack(alignment: .leading, spacing: 12) {
-                    tierSection
+                    if showsTiers { tierSection }
                     if !entries.isEmpty {
-                        Divider()
+                        if showsTiers { Divider() }
                         archetypeSection
                     }
                 }
@@ -3137,31 +3292,3 @@ enum KitBubbleCopy {
     }
 }
 
-#if DEBUG
-// MARK: - Debug HUD
-
-private struct DebugCanonHUD: View {
-    let picks: Int
-    let ghosts: Int
-    let items: Int
-    let demoted: Int
-    let span: Double
-    @State private var hidden = false
-    var body: some View {
-        if hidden { EmptyView() } else {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("picks \(picks) · ghosts \(ghosts)")
-                Text("demoted \(demoted) · items \(items)")
-                Text(String(format: "span %.4f", span))
-            }
-            .font(.system(size: 9, weight: .medium, design: .monospaced))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
-            .onTapGesture { hidden = true }
-        }
-    }
-}
-
-#endif
