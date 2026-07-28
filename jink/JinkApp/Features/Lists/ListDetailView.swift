@@ -40,7 +40,9 @@ struct ListDetailView: View {
 
     var body: some View {
         if let list {
-        VStack(spacing: 0) {
+        ZStack {
+            AppColors.paper.background.ignoresSafeArea()
+            VStack(spacing: 0) {
             TerminalHeader(
                 title: list.name,
                 count: list.entryCount,
@@ -116,8 +118,8 @@ struct ListDetailView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(Color.white.ignoresSafeArea())
             .environment(\.editMode, .constant(.inactive)) // Keep interactive links
+            }
         }
         .terminalHeaderScreenChrome()
         .fullScreenCover(isPresented: $showAddBuilding) {
@@ -278,7 +280,7 @@ struct ListDetailView: View {
     }
 
     /// Rebuild a Place from a saved list entry. `category` holds the kind
-    /// ("park"/"cemetery"); the Wikipedia slug is recovered from the source URL.
+    /// ("park"/"cemetery"/"landmark"); the Wikipedia slug is recovered from the source URL.
     private static func reconstructPlace(_ lore: DisplayLore) -> Place {
         let kind = Place.Kind(rawValue: lore.category.lowercased()) ?? .park
         var slug: String? = nil
@@ -634,7 +636,7 @@ struct AddBuildingSheet: View {
                     }
                 }
             }
-            .background(Color.white.ignoresSafeArea())
+            .background(AppColors.paper.background.ignoresSafeArea())
             .navigationTitle("Add Building")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -11,7 +11,7 @@ struct StampsView: View {
 
     var body: some View {
         ZStack {
-            Color.white.ignoresSafeArea()
+            AppColors.paper.background.ignoresSafeArea()
             Group {
             if vm.isLoading && vm.stamps.isEmpty {
                 ProgressView("Collecting stamps…")
@@ -411,7 +411,7 @@ struct StampDetailSheet: View {
                 }
             }
         }
-        .background(Color.white.ignoresSafeArea())
+        .background(AppColors.paper.background.ignoresSafeArea())
         .terminalHeaderScreenChrome()
         .sheet(isPresented: $showShare) {
             if let img = shareItem {

@@ -380,6 +380,14 @@ actor BuildingImageProvider {
     /// caller falls through to a real photo (Look Around / aerial) instead of
     /// pinning a monogram as the hero. `piprop=...|name` carries the source
     /// filename needed for that check.
+    /// Public entry: resolve a hero image URL for a place (park / cemetery)
+    /// from its Wikipedia article title. Reuses the non-photo-gated page-image
+    /// lookup so it inherits the logo/crest/SVG rejection. Returns nil on miss;
+    /// the caller renders without a hero, exactly like the lore sheet does.
+    static func placeHeroImageURL(wikipediaTitle: String) async -> URL? {
+        await wikipediaPageImageURL(title: wikipediaTitle)?.url
+    }
+
     private static func wikipediaPageImageURL(title: String) async -> (url: URL, coord: CLLocationCoordinate2D?)? {
         guard let enc = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let api = URL(string: "https://en.wikipedia.org/w/api.php?action=query&format=json&prop=pageimages%7Ccoordinates&piprop=thumbnail%7Cname&pithumbsize=800&redirects=1&titles=\(enc)")
@@ -423,7 +431,16 @@ actor BuildingImageProvider {
     /// neighbour/portrait false-matches that got the ungated geosearch removed.
     /// Returns nil on any miss; the caller falls through to Look Around.
     private static func geosearchImage(lat: Double, lng: Double) async -> UIImage? {
-        let maxDistance = 60.0   // metres — candidate must be ~on the footprint
+        // On-footprint only. A NYC lot is ~7.5m wide × ~30m deep, so a building's
+        // OWN Wikipedia article geotags within ~15m of its centroid (geocode
+        // error). At 60m this gate spanned ~8 lots and every neighbour inherited
+        // the block's one famous article's photo — proven in SoHo, where the
+        // Gunther Building (the only WP-articled building on the Broome/Greene/
+        // Wooster block) became the hero for 477-479, 464-468, 476-478 etc.,
+        // all 36-52m away. 25m keeps the true subject (≤15m) and rejects the
+        // nearest wrong neighbour (≥36m); non-landmark rows fall through to a
+        // real Look Around pano of the actual building instead.
+        let maxDistance = 25.0   // metres — candidate must be ~on the footprint
         let searchRadius = 120   // metres — geosearch lookup radius
         let coord = "\(lat)%7C\(lng)"
         guard let listURL = URL(string: "https://en.wikipedia.org/w/api.php?action=query&format=json&list=geosearch&gscoord=\(coord)&gsradius=\(searchRadius)&gslimit=10") else { return nil }

@@ -172,6 +172,7 @@
 		LL001001AA001001AA001001 /* LoreItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001001BB001001BB001001 /* LoreItem.swift */; };
 		SREF0001SREF0001SREF0001 /* SavedRef.swift in Sources */ = {isa = PBXBuildFile; fileRef = SREF0002SREF0002SREF0002 /* SavedRef.swift */; };
 		CCMD0001CCMD0001CCMD0001 /* CommunityContribution.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCMD0002CCMD0002CCMD0002 /* CommunityContribution.swift */; };
+		CCPH0001CCPH0001CCPH0001 /* CommunityContributionPhoto.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCPH0002CCPH0002CCPH0002 /* CommunityContributionPhoto.swift */; };
 		CFLD0001CFLD0001CFLD0001 /* ContributableFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFLD0002CFLD0002CFLD0002 /* ContributableFields.swift */; };
 		CCSV0001CCSV0001CCSV0001 /* CommunityContributionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCSV0002CCSV0002CCSV0002 /* CommunityContributionService.swift */; };
 		CCSE0001CCSE0001CCSE0001 /* CommunityContributionSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCSE0002CCSE0002CCSE0002 /* CommunityContributionSection.swift */; };
@@ -408,6 +409,7 @@
 		LL001001BB001001BB001001 /* LoreItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreItem.swift; sourceTree = "<group>"; };
 		SREF0002SREF0002SREF0002 /* SavedRef.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRef.swift; sourceTree = "<group>"; };
 		CCMD0002CCMD0002CCMD0002 /* CommunityContribution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityContribution.swift; sourceTree = "<group>"; };
+		CCPH0002CCPH0002CCPH0002 /* CommunityContributionPhoto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityContributionPhoto.swift; sourceTree = "<group>"; };
 		CFLD0002CFLD0002CFLD0002 /* ContributableFields.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContributableFields.swift; sourceTree = "<group>"; };
 		CCSV0002CCSV0002CCSV0002 /* CommunityContributionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityContributionService.swift; sourceTree = "<group>"; };
 		CCSE0002CCSE0002CCSE0002 /* CommunityContributionSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityContributionSection.swift; sourceTree = "<group>"; };
@@ -657,6 +659,7 @@
 				LL001001BB001001BB001001 /* LoreItem.swift */,
 				SREF0002SREF0002SREF0002 /* SavedRef.swift */,
 				CCMD0002CCMD0002CCMD0002 /* CommunityContribution.swift */,
+				CCPH0002CCPH0002CCPH0002 /* CommunityContributionPhoto.swift */,
 				LL001002BB001002BB001002 /* RedditPost.swift */,
 				LL001006BB001006BB001006 /* LoreEvent.swift */,
 				DRRS0001BB01DRRS0001BB01 /* RouteStop.swift */,
@@ -1148,6 +1151,7 @@
 				LL001001AA001001AA001001 /* LoreItem.swift in Sources */,
 				SREF0001SREF0001SREF0001 /* SavedRef.swift in Sources */,
 				CCMD0001CCMD0001CCMD0001 /* CommunityContribution.swift in Sources */,
+				CCPH0001CCPH0001CCPH0001 /* CommunityContributionPhoto.swift in Sources */,
 				CFLD0001CFLD0001CFLD0001 /* ContributableFields.swift in Sources */,
 				CCSV0001CCSV0001CCSV0001 /* CommunityContributionService.swift in Sources */,
 				CCSE0001CCSE0001CCSE0001 /* CommunityContributionSection.swift in Sources */,

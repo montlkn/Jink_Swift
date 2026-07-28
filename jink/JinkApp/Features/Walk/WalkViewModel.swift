@@ -87,6 +87,11 @@ final class WalkViewModel {
     var completionStats: WalkCompletionStats? = nil
     var errorMessage: String? = nil
 
+    /// Staged progress text shown while `startWalk()` is preparing a jink.
+    /// Set at natural boundaries inside `startWalk()`, cleared on every exit path
+    /// (success, early-return, or error) so stale text never lingers on retry.
+    var startProgress: String? = nil
+
     /// The mood the user picked from the Kit orb prompt, if any.
     /// Read by the constellation ranker and Grok prompt builders downstream
     /// via MoodInterpreter.bias(for:). Nil when the jink was started without
@@ -154,7 +159,7 @@ final class WalkViewModel {
         return "\(clock) — \(distText)"
     }
     
-    // Gemini AI insight state
+    // Kit insight state (Grok)
     var currentStopInsight: String? = nil
     var isFetchingInsight = false
     var userDominantArchetype: String = "Classicist"
@@ -350,7 +355,7 @@ final class WalkViewModel {
         }
     }
 
-    // MARK: - Gemini Insights
+    // MARK: - Kit Insights
 
     func fetchInsightForCurrentStop() async {
         guard let stop = currentStop else { return }
@@ -536,6 +541,7 @@ final class WalkViewModel {
 
     func startWalk(routeType: WalkRouteType, userId: String, durationMinutes: Int = 30, includeVisited: Bool = false) async {
         errorMessage = nil
+        startProgress = "Logging your jink…"
         do {
             struct WalkRow: Decodable { let id: String }
             let loc = locationService.location
@@ -605,6 +611,7 @@ final class WalkViewModel {
             let maxRadius = min(2.0, Double(durationMinutes) * 80.0 * 1.5 / 1000.0)
             var expansionRadii = [baseRadius, min(baseRadius * 2, maxRadius)]
             expansionRadii = expansionRadii.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+            startProgress = "Finding buildings near you…"
             if let coord = locationService.location?.coordinate {
                 let userProfile = await fetchUserAestheticProfile(userId: userId) ?? [:]
                 for radius in expansionRadii {
@@ -645,15 +652,18 @@ final class WalkViewModel {
                     errorMessage = "No buildings found near you."
                 }
                 isWalkActive = false
+                startProgress = nil
                 return
             }
 
             startTrackingLocation()
 
             // Request Apple Maps walking route to first stop
+            startProgress = "Plotting your route…"
             await requestRouteToCurrentStop()
-            
-            // Generate Gemini insight for first stop
+
+            // Generate Kit insight for first stop
+            startProgress = "Kit is writing your first stop…"
             await fetchInsightForCurrentStop()
 
             // Dynamic Island Live Activity
@@ -671,8 +681,10 @@ final class WalkViewModel {
                 totalBuildings: buildings.count,
                 initialState: initialState
             )
+            startProgress = nil
         } catch {
             errorMessage = error.userMessage
+            startProgress = nil
         }
     }
 

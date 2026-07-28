@@ -126,6 +126,23 @@ struct BuildingInfoView: View {
                 )
                 .zIndex(20)
             }
+
+            // Close button — this screen can be reached from a fullScreenCover
+            // (AR verify, map VERIFY) with no system back chrome, so it always
+            // needs its own explicit way out.
+            HStack {
+                Button(action: { dismiss() }) {
+                    Image(systemName: "xmark")
+                        .font(.appCaption)
+                        .foregroundStyle(.white)
+                        .padding(10)
+                        .background(.black.opacity(0.5), in: Circle())
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .zIndex(30)
         }
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
@@ -307,7 +324,7 @@ struct BuildingInfoView: View {
             // label (or picks it from the map), which runs the normal XP /
             // stamp path. The old ScanView path hung forever on the backend
             // ML endpoint and never resolved.
-            ARScanOverlayView(showDismissButton: true)
+            ARScanOverlayView(showDismissButton: true, allowContribute: false)
                 .environment(appState)
                 .environment(locationService)
         }
@@ -406,6 +423,15 @@ struct BuildingInfoView: View {
             .frame(height: 220)
             .clipped()
         ))
+        // Card 3+: community-contributed photos (from ContributeSheet's photo field)
+        let contributedPhotos = CommunityContributionService.shared.photos(entityType: "building", entityId: currentBin)
+        for photo in contributedPhotos {
+            cards.append(AnyView(
+                CachedAsyncImage(url: URL(string: photo.imageUrl), contentMode: .fill)
+                    .frame(height: 220)
+                    .clipped()
+            ))
+        }
         return cards
     }
 
@@ -690,7 +716,7 @@ struct BuildingInfoView: View {
             // ScoreComponents.kitReadLine. Hidden when there isn't enough
             // grounding to say anything non-hollow.
             if fromMap, let line = kitScore?.kitReadLine(for: building) {
-                Text("Kit's read — \(line)")
+                Text("Kit's read: \(line)")
                     .font(.appMonospacedCaption(size: 12, weight: .regular))
                     .foregroundStyle(.primary.opacity(0.78))
                     .fixedSize(horizontal: false, vertical: true)
@@ -711,6 +737,17 @@ struct BuildingInfoView: View {
                     }
                 }
             }
+
+            // ── From the community (field-level contributions) ───────
+            sectionRule
+            CommunityContributionSection(
+                kind: .building,
+                entityId: building.bin,
+                entityTitle: building.displayName,
+                entitySubtitle: building.address,
+                accent: accentColor
+            )
+            .environment(appState)
 
             // ── Your passage (prior conversation memory) ─────────────
             if let convo = vm.priorConversation {
@@ -879,8 +916,14 @@ struct BuildingInfoView: View {
                 }
                 SourcesDisclosure(
                     sources: parts.sources,
-                    facadeHint: facadeHint(building: building, fallbackArchitect: parts.facts["architect"]),
-                    subject: building.displayName
+                    // DB architect only — never the Grok FACTS architect, which can
+                    // be hallucinated and would attach the wrong firm's project page
+                    // as a "guaranteed-live" citation.
+                    facadeHint: facadeHint(building: building),
+                    // Repair/verify against the address+borough, NOT displayName —
+                    // displayName is often a parcel label ("Union Building") that
+                    // re-searches to a different building.
+                    subject: Self.repairSubject(for: building)
                 )
             } else if vm.narrativeFailed {
                 VStack(alignment: .leading, spacing: 10) {
@@ -903,6 +946,17 @@ struct BuildingInfoView: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// Disambiguated subject for the /resolve-source Worker: prefer street
+    /// address + borough (the geographic anchor) over the parcel-label
+    /// displayName, so dead citation slugs get repaired to an article about THIS
+    /// building, not another one sharing the legal name.
+    static func repairSubject(for building: Building) -> String {
+        let addr = (building.address ?? "").trimmingCharacters(in: .whitespaces)
+        let boro = (building.borough ?? "").trimmingCharacters(in: .whitespaces)
+        let composed = [addr, boro].filter { !$0.isEmpty }.joined(separator: " ")
+        return composed.isEmpty ? building.displayName : composed
     }
 
     private func facadeHint(building: Building, fallbackArchitect: String? = nil) -> (architect: String, subject: String)? {
@@ -967,28 +1021,29 @@ struct BuildingInfoView: View {
     private func shareBuilding() async {
         guard let building = vm.building else { return }
 
-        var heroImage: UIImage? = nil
-        if let urlStr = building.heroImageUrl, let url = URL(string: urlStr),
+        // Same priority order as the on-screen carousel (carouselCards above):
+        // in-memory scan photo, then the user's uploaded photo, then the DB
+        // hero image. `heroImageUrl` alone is sparsely populated, which is why
+        // the share card was falling back to the placeholder icon so often.
+        var heroImage: UIImage? = scanPhoto
+        if heroImage == nil, !fromScan, let urlStr = vm.userPhotoUrl, let url = URL(string: urlStr),
+           let (data, _) = try? await URLSession.shared.data(from: url) {
+            heroImage = UIImage(data: data)
+        }
+        if heroImage == nil, let urlStr = building.heroImageUrl, let url = URL(string: urlStr),
            let (data, _) = try? await URLSession.shared.data(from: url) {
             heroImage = UIImage(data: data)
         }
 
-        // Native link-preview share: the building's real photo + name as a
-        // tappable jink.quest link card, rather than an alien rendered image.
-        let shareURL = URL(string: "https://jink.quest")!
-        let linkItem = BuildingLinkShareItem(url: shareURL,
-                                             title: building.displayName,
-                                             image: heroImage)
+        // Render an image share card — name, metadata, one-line bio, CTA —
+        // matching the Lore/Stamp share pattern instead of a bare link preview.
+        let narrativeProse = vm.grokNarrative.map { NarrativeParser.split($0).prose }
+        let card = BuildingShareCard(building: building, heroImage: heroImage, narrative: narrativeProse)
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = UIScreen.main.scale
+        guard let cardImage = renderer.uiImage else { return }
 
-        var items: [Any] = [linkItem]
-        // One-line bio caption (first sentence of Kit's narrative) so recipients
-        // get a hook alongside the link card.
-        if let prose = vm.grokNarrative.map({ NarrativeParser.split($0).prose }),
-           let bio = firstSentence(of: prose) {
-            items.insert(bio, at: 0)
-        }
-
-        shareItems = items
+        shareItems = [cardImage, "Discover more on jink.quest"]
         showShare = true
 
         if let userId = appState.currentUser?.id.uuidString {
@@ -1004,16 +1059,6 @@ struct BuildingInfoView: View {
             _ = await AestheticService.shared.processProfile(userId: userId)
             await appState.refreshAestheticProfile()
         }
-    }
-
-    /// First sentence of a narrative, for a compact share caption.
-    private func firstSentence(of text: String) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if let end = trimmed.firstIndex(where: { $0 == "." || $0 == "!" || $0 == "?" }) {
-            return String(trimmed[...end]).trimmingCharacters(in: .whitespaces)
-        }
-        return trimmed.count <= 160 ? trimmed : String(trimmed.prefix(160)) + "…"
     }
 }
 

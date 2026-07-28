@@ -145,7 +145,7 @@ struct WalkNavView: View {
             ARScanOverlayView(showDismissButton: true, onVerified: { match in
                 let userId = appState.currentUser?.id.uuidString ?? ""
                 Task { await vm.handleWalkVerification(match: match, userId: userId) }
-            })
+            }, allowContribute: false)
             .environment(appState)
             .environment(locationService)
         }

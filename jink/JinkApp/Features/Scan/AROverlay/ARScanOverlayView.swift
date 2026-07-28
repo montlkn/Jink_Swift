@@ -15,6 +15,10 @@ struct ARScanOverlayView: View {
     /// caller as a ScanMatch instead of pushing the dossier. The scan row is
     /// still written first so the XP pipeline's dedup sees it.
     var onVerified: ((ScanMatch) -> Void)? = nil
+    /// Verify surfaces (walk/featured/map-origin) suppress the contribute
+    /// affordance — the user is here to confirm an identification, not to
+    /// post a community find. Plain scan-tab / ad-hoc walk-scan usage keeps it.
+    var allowContribute: Bool = true
 
     @Environment(LocationService.self) private var locationService
     @Environment(\.dismiss) private var dismiss
@@ -30,10 +34,6 @@ struct ARScanOverlayView: View {
     @State private var capturedPhoto: UIImage? = nil
     @State private var currentScanId: String? = nil
     @State private var showPicker = false
-    /// Community mode — OFF by default keeps the surface clean (pure labeling).
-    /// ON turns a capture into a community "find" pinned to the map, exactly as
-    /// the shutter flow's lightbulb did before the AR merge.
-    @State private var communityMode = false
     @State private var communityPhoto: UIImage? = nil
     @State private var showCommunityPost = false
     @State private var showCoach = false
@@ -59,7 +59,7 @@ struct ARScanOverlayView: View {
                         .padding(.bottom, 16)
                     } else {
                         trustBanner
-                        if communityMode { communityAffordance }
+                        if allowContribute { communityAffordance }
                         pickerAffordance
                     }
                 }
@@ -72,9 +72,7 @@ struct ARScanOverlayView: View {
                             CoachStep(icon: "viewfinder", title: "Point and read",
                                       body: "Aim at a building. Jink labels what it sees in real time — no shutter needed. Tap a label to confirm and log it to your passport."),
                             CoachStep(icon: "hand.tap.fill", title: "Not sure? Tap to pick",
-                                      body: "If the label's on the wrong building, use the picker to choose the right one from what's nearby."),
-                            CoachStep(icon: "lightbulb", title: "Community finds",
-                                      body: "Flip on community mode to pin a photo of something worth sharing to the map for everyone.")
+                                      body: "If the label's on the wrong building, use the picker to choose the right one from what's nearby.")
                         ],
                         isPresented: $showCoach
                     )
@@ -145,6 +143,13 @@ struct ARScanOverlayView: View {
         }
         .onDisappear {
             controller.stop()
+            // Scan runs full-power GPS + heading + accelerometer. Step back to
+            // coarse browse power on the way out so we don't leave the most
+            // drain-heavy location mode running on the map. An active walk owns
+            // its own power tier, so leave that alone.
+            if UserDefaults.standard.string(forKey: "active_walk_id") == nil {
+                locationService.startLowPowerUpdating()
+            }
         }
     }
 
@@ -250,20 +255,6 @@ struct ARScanOverlayView: View {
                 }
             }
             Spacer()
-            Button(action: {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                    communityMode.toggle()
-                }
-            }) {
-                Image(systemName: communityMode ? "lightbulb.fill" : "lightbulb")
-                    .font(.appCaption)
-                    .foregroundStyle(communityMode ? AppColors.accent : .white.opacity(0.6))
-                    .padding(10)
-                    .background(communityMode ? AppColors.accent.opacity(0.2) : .black.opacity(0.5), in: Circle())
-                    .overlay(Circle().stroke(communityMode ? AppColors.accent.opacity(0.6) : .white.opacity(0.0), lineWidth: 1))
-            }
-            .accessibilityLabel(communityMode ? "Exit community mode" : "Community mode")
-            .accessibilityHint("Toggle between labeling buildings and posting community finds")
             Button(action: { showDebugHUD.toggle() }) {
                 Text("DBG")
                     .font(.appCaption)
@@ -364,7 +355,8 @@ struct ARScanOverlayView: View {
         }
     }
 
-    /// Shown only in community mode. Captures the current frame and opens the
+    /// Always-on contribution affordance (suppressed on verify surfaces via
+    /// `allowContribute`). Captures the current frame and opens the
     /// post-compose sheet, pinning the find to the user's current location.
     private var communityAffordance: some View {
         Button(action: {
@@ -374,12 +366,13 @@ struct ARScanOverlayView: View {
                 if communityPhoto != nil { showCommunityPost = true }
             }
         }) {
-            Label("POST A FIND TO THE MAP", systemImage: "lightbulb.fill")
+            Text("CONTRIBUTE A PHOTO")
                 .font(.appSubheadlineSemi)
                 .foregroundStyle(.white)
                 .padding(.horizontal, 22)
                 .padding(.vertical, 12)
-                .background(AppColors.accent, in: Capsule())
+                .background(.black.opacity(0.5), in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.25), lineWidth: 1))
         }
         .padding(.bottom, 12)
     }

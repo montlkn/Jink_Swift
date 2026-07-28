@@ -149,8 +149,10 @@ struct WalkStartView: View {
                         .frame(width: 310, height: 310)
 
                         // ── Shimmer text under the orb ──
+                        // While startWalk() is preparing a jink, surface its staged
+                        // progress text here instead of the static idle/resume copy.
                         ShimmerInstructionText(
-                            text: vm.isWalkActive ? (instructionToggle ? "New jink — tap twice" : "Resume") : "Press orb to start"
+                            text: vm.startProgress ?? (vm.isWalkActive ? (instructionToggle ? "New jink — tap twice" : "Resume") : "Press orb to start")
                         )
                         .contentTransition(.opacity)
                         .padding(.top, 22)

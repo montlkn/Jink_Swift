@@ -61,6 +61,11 @@ struct JinkApp: App {
             }
             .environment(appState)
             .environment(buildingCache)
+            // The design system is a fixed light "paper" palette (AppColors.paper
+            // is hardcoded light hex). Under dark mode the semantic colors
+            // (.primary/.secondary/systemGray6) flip white and text vanishes on
+            // paper. Pin the app to light so both ramps agree.
+            .preferredColorScheme(.light)
             .onOpenURL { url in
                 if GIDSignIn.sharedInstance.handle(url) {
                     return

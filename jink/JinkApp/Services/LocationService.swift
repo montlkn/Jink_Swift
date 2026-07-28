@@ -193,7 +193,12 @@ final class LocationService: NSObject {
             // Pause high-drain sensors in background
             locationManager.stopUpdatingHeading()
             motionManager.stopAccelerometerUpdates()
-            locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation // Keep high accuracy for walking track
+            // Don't *raise* accuracy going to background — BestForNavigation is
+            // the single most drain-heavy GPS mode and there's no map to feed.
+            // An active walk keeps Best for the track; browse drops to coarse.
+            if !isHighPower {
+                locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+            }
         } else {
             // Resume sensors at the appropriate power level
             if isHighPower {

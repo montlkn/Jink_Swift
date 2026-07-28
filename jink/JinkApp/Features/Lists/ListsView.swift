@@ -10,8 +10,8 @@ struct ListsView: View {
 
     var body: some View {
         ZStack {
-            Color.white.ignoresSafeArea()
-            
+            AppColors.paper.background.ignoresSafeArea()
+
             VStack(spacing: 0) {
                 TerminalHeader(
                     title: "SAVED_LISTS",
@@ -229,7 +229,7 @@ struct CreateListSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.white.ignoresSafeArea()
+                AppColors.paper.background.ignoresSafeArea()
 
                 VStack(spacing: 24) {
                     VStack(alignment: .leading, spacing: 8) {
