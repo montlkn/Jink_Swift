@@ -5,10 +5,27 @@ struct BuildingShareCard: View {
     let heroImage: UIImage?
     let narrative: String?
 
+    // A genuine one-line blurb: the narrative's first sentence, capped so it
+    // stays on a single line in the card.
     private var bioExcerpt: String? {
-        guard let n = narrative, !n.isEmpty else { return nil }
-        if n.count <= 120 { return n }
-        return String(n.prefix(120)) + "…"
+        guard let raw = narrative?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return nil }
+        // Strip the SOURCES/FACTS/QUALITY trailers, citation tokens, and stray
+        // `*`/`**` markdown markers before slicing a sentence out — otherwise a
+        // bold span can get cut mid-token and leave unpaired asterisks on screen.
+        let prose = NarrativeParser.split(raw).prose
+        let n = scrubEmDashes(InlineCitations.extract(from: prose).clean)
+            .replacingOccurrences(of: "*", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty else { return nil }
+        let firstSentence: String
+        if let end = n.firstIndex(where: { ".!?".contains($0) }) {
+            firstSentence = String(n[...end])
+        } else {
+            firstSentence = n
+        }
+        if firstSentence.count <= 90 { return firstSentence }
+        return String(firstSentence.prefix(88)).trimmingCharacters(in: .whitespaces) + "…"
     }
 
     var body: some View {
@@ -54,12 +71,13 @@ struct BuildingShareCard: View {
                         .lineLimit(1)
                 }
 
-                // Bio excerpt
+                // One-line blurb
                 if let bio = bioExcerpt {
                     Text(bio)
                         .font(.appBodyItalic)
                         .foregroundStyle(Color(red: 0.40, green: 0.35, blue: 0.30))
-                        .lineLimit(3)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .padding(.top, 2)
                 }
 
@@ -98,7 +116,7 @@ struct BuildingShareCard: View {
                 Text("Discover more on ")
                     .font(.appMonospacedCaption(size: 11))
                     .foregroundStyle(Color(red: 0.45, green: 0.40, blue: 0.35))
-                + Text("jink.app")
+                + Text("jink.quest")
                     .font(.appMonospacedCaption(size: 11, weight: .bold))
                     .foregroundStyle(Color(red: 0.25, green: 0.20, blue: 0.15))
                 Spacer()

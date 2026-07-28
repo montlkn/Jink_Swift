@@ -36,6 +36,23 @@ enum AskMoreContext {
         }
     }
 
+    /// The coordinate this chat is anchored at, when known. Drives the
+    /// reverse-geocoded neighborhood label on saved conversations, so ANY
+    /// located chat (building, lore, dropped pin) groups by neighborhood in
+    /// Passages instead of falling into "Other".
+    var coordinate: CLLocationCoordinate2D? {
+        switch self {
+        case .fullBuilding(let b, _):
+            if let lat = b.latitude, let lng = b.longitude {
+                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+            }
+            return nil
+        case .lore(_, _, _, let coord): return coord
+        case .mapPin(let coord, _, _, _): return coord
+        default: return nil
+        }
+    }
+
     /// BIN of the building this chat is about, when we have one. Used by
     /// Phase 4.3 orb memory: the save path writes this so a future open of
     /// the same building can recall prior chats; the system-prompt builder
@@ -735,9 +752,8 @@ struct AskMoreSheet: View {
         Task {
             async let quoteTask = PullQuoteService.extract(from: assistantAnswer)
             async let neighborhoodTask: String? = {
-                if case .fullBuilding(let building, _) = capturedContext,
-                   let lat = building.latitude, let lng = building.longitude {
-                    return await GrokContext.reverseGeocodeNeighborhood(lat: lat, lng: lng)
+                if let coord = capturedContext.coordinate {
+                    return await GrokContext.reverseGeocodeNeighborhood(lat: coord.latitude, lng: coord.longitude)
                 }
                 return nil
             }()

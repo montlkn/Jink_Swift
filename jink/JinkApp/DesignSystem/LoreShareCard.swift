@@ -70,7 +70,7 @@ struct LoreShareCard: View {
                 Text("Discover more on ")
                     .font(.appMonospacedCaption(size: 11))
                     .foregroundStyle(Color(red: 0.45, green: 0.40, blue: 0.35))
-                + Text("jink.app")
+                + Text("jink.quest")
                     .font(.appMonospacedCaption(size: 11, weight: .bold))
                     .foregroundStyle(Color(red: 0.25, green: 0.20, blue: 0.15))
                 Spacer()

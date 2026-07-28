@@ -4,6 +4,35 @@ import Metal
 import MetalKit
 import CoreMotion
 
+// MARK: - Shared device-motion source
+// Every orb used to run its own CMMotionManager at 60Hz. That's one sensor
+// loop per visible orb. Route them all through a single 30Hz manager instead,
+// ref-counted so it stops the moment the last live orb pauses.
+final class SharedOrbMotion {
+    static let shared = SharedOrbMotion()
+    private let manager = CMMotionManager()
+    private var refCount = 0
+    /// Latest gravity unit-vector. Read directly by each renderer's draw loop.
+    private(set) var gravity = SIMD3<Float>(0, 0, 0)
+
+    private init() {}
+
+    func start() {
+        refCount += 1
+        guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
+        manager.deviceMotionUpdateInterval = 1.0 / 30.0
+        manager.startDeviceMotionUpdates(to: .main) { [weak self] m, _ in
+            guard let m = m else { return }
+            self?.gravity = SIMD3<Float>(Float(m.gravity.x), Float(m.gravity.y), Float(m.gravity.z))
+        }
+    }
+
+    func stop() {
+        refCount = max(0, refCount - 1)
+        if refCount == 0 { manager.stopDeviceMotionUpdates() }
+    }
+}
+
 // MARK: - Metal Orb View (SwiftUI wrapper)
 
 struct MetalOrbView: UIViewRepresentable {
@@ -13,6 +42,10 @@ struct MetalOrbView: UIViewRepresentable {
     let size: CGFloat
     var rotation: SIMD2<Float> = .zero
     var isDragging: Bool = false
+    /// When true the view stops drawing entirely (backgrounded / off-screen).
+    /// This is the single biggest energy lever — an unseen orb must burn zero
+    /// GPU, not 60fps of volumetric raymarching.
+    var paused: Bool = false
 
     func makeUIView(context: Context) -> MTKView {
         let view = MTKView()
@@ -20,7 +53,9 @@ struct MetalOrbView: UIViewRepresentable {
         view.backgroundColor = .clear
         view.isOpaque = false
         view.framebufferOnly = false
-        view.preferredFramesPerSecond = 60
+        // The smoke is slow and organic — 30fps is indistinguishable from 60
+        // and halves the draw cost. Tiny corner/sheet badges get even less.
+        view.preferredFramesPerSecond = size <= 120 ? 24 : 30
         view.enableSetNeedsDisplay = false
         view.layer.isOpaque = false
         view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
@@ -31,12 +66,21 @@ struct MetalOrbView: UIViewRepresentable {
             context.coordinator.setup(device: device, view: view, colors: colors, weights: weights)
         }
         view.delegate = context.coordinator
+        view.isPaused = paused
+        context.coordinator.setActive(!paused)
         return view
     }
 
     func updateUIView(_ uiView: MTKView, context: Context) {
         context.coordinator.updateColors(colors, weights: weights)
         context.coordinator.setRotation(rotation, dragging: isDragging)
+        uiView.isPaused = paused
+        context.coordinator.setActive(!paused)
+    }
+
+    static func dismantleUIView(_ uiView: MTKView, coordinator: OrbRenderer) {
+        uiView.isPaused = true
+        coordinator.setActive(false)
     }
 
     func makeCoordinator() -> OrbRenderer {
@@ -55,7 +99,7 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     private var orbColors: [SIMD4<Float>] = []
     private var orbWeights: [Float] = [0.6, 0.3, 0.1]
     private var setupTime: Double = 0
-    private let motionManager = CMMotionManager()
+    private var motionActive = false
     private var tilt = SIMD2<Float>(0, 0)
     private var rawTilt = SIMD2<Float>(0, 0)   // gyro-integrated accumulator
     private var tiltVel = SIMD2<Float>(0, 0)   // second-order smoothing velocity
@@ -71,15 +115,17 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     init(size: CGFloat) {
         self.size = size
         super.init()
-        startMotion()
     }
 
-    deinit { motionManager.stopDeviceMotionUpdates() }
+    deinit { setActive(false) }
 
-    private func startMotion() {
-        guard motionManager.isDeviceMotionAvailable else { return }
-        motionManager.deviceMotionUpdateInterval = 1.0 / 60.0
-        motionManager.startDeviceMotionUpdates()
+    /// Start/stop the shared motion feed as the view pauses/resumes. Idempotent
+    /// so repeated `updateUIView` calls don't leak ref-counts.
+    func setActive(_ active: Bool) {
+        guard active != motionActive else { return }
+        motionActive = active
+        if active { SharedOrbMotion.shared.start() }
+        else { SharedOrbMotion.shared.stop() }
     }
 
     func setup(device: MTLDevice, view: MTKView, colors: [Color], weights: [Float]) {
@@ -109,6 +155,12 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
 
     private func buildPipeline(view: MTKView) {
         guard let device = device else { return }
+
+        // Size-adaptive noise detail. The volumetric smoke is the per-pixel
+        // cost; a 56pt corner badge can't show the top fbm octaves the 260pt
+        // hero orb needs, so we compile fewer octaves into the small ones.
+        let baseOct = size >= 160 ? 3 : 2       // shell base octaves
+        let frontOct = size >= 160 ? 5 : 4      // front-tendril octaves
 
         let src = """
         #include <metal_stdlib>
@@ -188,7 +240,7 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
                 float2 sp = swirl * (n.xy * 0.75 + float2(n.z * 0.20));
                 sp += u.tilt * (0.20 + 0.20 * par) + float2(3.7, 1.3) * fi;
 
-                int oct = 3 + i;   // back = blurry (3), front = crisp (5)
+                int oct = \(baseOct) + i;   // back = blurry, front = crisp
                 float2 q = float2(fbm(sp*2.0 + float2(0.0, u.time*0.11), oct),
                                   fbm(sp*2.0 + float2(5.2, u.time*0.09), oct));
                 float raw = fbm(sp*1.4 + 3.0*q + u.time*(0.03 + 0.015*fi), oct + 1);
@@ -216,9 +268,9 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             wn = rotateN(wn, u.rot, 1.45);
             float2 wsp = swirl * (wn.xy * 1.1 + float2(wn.z * 0.2));
             wsp += u.tilt * 0.16 + float2(7.7, 3.1);
-            float2 wq = float2(fbm(wsp*2.5 + float2(0.0, u.time*0.07), 3),
-                               fbm(wsp*2.5 + float2(4.1, u.time*0.06), 3));
-            float whiteRaw = fbm(wsp*1.8 + 3.5*wq + u.time*0.045, 5);
+            float2 wq = float2(fbm(wsp*2.5 + float2(0.0, u.time*0.07), \(baseOct)),
+                               fbm(wsp*2.5 + float2(4.1, u.time*0.06), \(baseOct)));
+            float whiteRaw = fbm(wsp*1.8 + 3.5*wq + u.time*0.045, \(frontOct));
             float whiteDensity = pow(clamp((whiteRaw - 0.34) / 0.28, 0.0, 1.0), 1.2);
             float wa = whiteDensity * edgeFade * 0.42;
             float3 frontTint = saturate(mix(float3(archLuma), archCol, 1.35)) * 1.25;
@@ -371,14 +423,14 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             }
         }
 
-        if let m = motionManager.deviceMotion {
+        do {
             // Use gravity vector for absolute device attitude — no drift or
             // accumulation. Scale and clamp to a tiny range so the highlight
             // barely moves; it only shifts noticeably with deliberate tilts.
-            let g = m.gravity
+            let g = SharedOrbMotion.shared.gravity
             let target = SIMD2<Float>(
-                min(0.35, max(-0.35, Float(g.x) * 0.45)),
-                min(0.35, max(-0.35, Float(-g.y) * 0.40))
+                min(0.35, max(-0.35, g.x * 0.45)),
+                min(0.35, max(-0.35, -g.y * 0.40))
             )
 
             // Single-pole low-pass: alpha controls lag. Lower = snappier —
