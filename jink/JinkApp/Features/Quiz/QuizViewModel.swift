@@ -7,30 +7,23 @@ enum SwipeDirection: String {
     case right, left, skip
 }
 
-/// One image card in the swipe deck. Wraps a single question_option — scoring
-/// and deck-building key off the option, not its parent question.
+/// One image card in a round. Wraps a single question_option.
 struct SwipeCard: Identifiable {
     let optionId: String
     let questionId: String
     let imageUrl: String
-    let caption: String?
     let vector: [String: Double]
-    let primaryArchetype: String
     let isJoke: Bool
     var id: String { optionId }
 }
 
-/// The deck is mostly swipe cards with the two forced-choice cards spliced in.
-enum DeckItem: Identifiable {
-    case swipe(SwipeCard)
-    case choice(QuizQuestion)
-
-    var id: String {
-        switch self {
-        case .swipe(let c): return "s-\(c.optionId)"
-        case .choice(let q): return "c-\(q.id)"
-        }
-    }
+/// A themed round: a question shown once above its images (swipe round), or a
+/// forced-choice question with no images (choice round).
+struct DeckRound: Identifiable {
+    let question: QuizQuestion
+    let imageCards: [SwipeCard]
+    var id: String { question.id }
+    var isChoice: Bool { imageCards.isEmpty }
 }
 
 // MARK: - QuizResponse record
@@ -64,8 +57,9 @@ final class QuizViewModel {
         let swipe: SwipeDirection
     }
 
-    var deck: [DeckItem] = []
-    var currentIndex: Int = 0
+    var rounds: [DeckRound] = []
+    var roundIndex: Int = 0
+    var cardIndex: Int = 0
     var responses: [Response] = []
     var isLoading = false
     var isSubmitting = false
@@ -74,47 +68,62 @@ final class QuizViewModel {
     var isFirstTimeUser = false
     var errorMessage: String? = nil
     var isFirstQuizSubmission = false
-    /// Set after a deck finishes on a retake, so the view can offer Done / Keep going
-    /// instead of jumping straight to the profile reveal.
     var showKeepGoing = false
 
     private var cardStartTime: Date = Date()
     private var isRetake = false
-    /// Cards served in earlier decks this session, so Keep going draws fresh ones.
-    private var servedCardIds: Set<String> = []
-    private var allImageCards: [SwipeCard] = []
-    private var choiceQuestions: [QuizQuestion] = []
+    /// Questions (rounds) served in earlier decks this session, so Keep going draws fresh ones.
+    private var servedQuestionIds: Set<String> = []
+    private var allQuestions: [QuizQuestion] = []
+    private var sessionAnswered = 0
     private var hasAwardedXP = false
 
-    /// Image cards per deck. Round-robin over 9 archetypes lands ~2–3 each.
-    private static let deckSize = 24
+    /// Aim for roughly this many swipes worth of rounds per deck.
+    private static let targetSwipes = 20
     /// The user may bail out once they've given us a usable seed.
     private static let minBeforeStop = 12
-    /// Where the two forced-choice cards splice into a fresh deck.
-    private static let choiceSlots = [8, 16]
+    /// Rounds where the two forced-choice cards splice in.
+    private static let choiceSlots = [2, 4]
 
-    var currentItem: DeckItem? { deck[safe: currentIndex] }
+    // MARK: Derived state
 
+    var currentRound: DeckRound? { rounds[safe: roundIndex] }
+    var isChoiceRound: Bool { currentRound?.isChoice ?? false }
+    var currentCard: SwipeCard? {
+        guard let r = currentRound, !r.isChoice else { return nil }
+        return r.imageCards[safe: cardIndex]
+    }
+    /// The next card in the same round, for the peek behind the top card.
+    var nextCardInRound: SwipeCard? {
+        guard let r = currentRound, !r.isChoice else { return nil }
+        return r.imageCards[safe: cardIndex + 1]
+    }
+    var isFinished: Bool { roundIndex >= rounds.count }
+
+    var roundNumber: Int { min(roundIndex + 1, rounds.count) }
+    var roundCount: Int { rounds.count }
+    var cardsInRound: Int { currentRound?.imageCards.count ?? 0 }
+    var cardPositionInRound: Int { cardIndex }
+
+    /// Fine-grained: whole rounds done + progress within the current round.
     var progress: Double {
-        guard !deck.isEmpty else { return 0 }
-        return Double(min(currentIndex, deck.count)) / Double(deck.count)
+        guard !rounds.isEmpty else { return 0 }
+        let per = 1.0 / Double(rounds.count)
+        let within = cardsInRound > 0 ? Double(cardIndex) / Double(cardsInRound) * per : 0
+        return min(1, Double(roundIndex) * per + within)
     }
-    /// Cards the user has actually responded to (right/left/pick). Skips don't count.
-    var answeredCount: Int {
-        responses.filter { $0.swipe != .skip }.count
-    }
-    var canStopEarly: Bool { answeredCount >= Self.minBeforeStop }
-    var isLastCard: Bool { currentIndex >= deck.count - 1 }
+    var answeredCount: Int { responses.filter { $0.swipe != .skip }.count }
+    var canStopEarly: Bool { (sessionAnswered + answeredCount) >= Self.minBeforeStop }
 
-    /// XP the pill should promise — proportional to answered / deck, matching submit().
+    /// XP the pill promises — proportional to answered / total cards this deck.
     var earnedXP: Int {
-        guard !deck.isEmpty else { return 0 }
-        return Int(Double(ProgressService.quizCompletionXP) * Double(min(answeredCount, deck.count)) / Double(deck.count))
+        let totalCards = rounds.reduce(0) { $0 + max($1.imageCards.count, $1.isChoice ? 1 : 0) }
+        guard totalCards > 0 else { return 0 }
+        return Int(Double(ProgressService.quizCompletionXP) * Double(min(answeredCount, totalCards)) / Double(totalCards))
     }
 
-    /// Every image URL in the bank, for cache warming across decks.
     var allOptionImageURLs: [URL] {
-        allImageCards.compactMap { URL(string: $0.imageUrl) }
+        allQuestions.flatMap(\.options).compactMap(\.imageUrl).compactMap(URL.init(string:))
     }
 
     // MARK: Fetch + deck build
@@ -152,42 +161,17 @@ final class QuizViewModel {
 
             isFirstTimeUser = pastResponses.isEmpty
             isRetake = retake
-            servedCardIds = []
+            servedQuestionIds = []
+            sessionAnswered = 0
+            allQuestions = fetched
 
-            // Flatten every image-bearing option into a standalone card.
-            allImageCards = fetched.flatMap { q in
-                q.options.compactMap { opt -> SwipeCard? in
-                    guard let img = opt.imageUrl, !img.isEmpty,
-                          let primary = opt.primaryArchetype else { return nil }
-                    return SwipeCard(
-                        optionId: opt.id,
-                        questionId: q.id,
-                        imageUrl: img,
-                        caption: opt.optionText,
-                        vector: opt.aestheticScores,
-                        primaryArchetype: primary,
-                        isJoke: opt.isJoke
-                    )
-                }
-            }
-
-            // The two forced-choice cards: the reworded text questions (order 17/18).
-            // Q16 is cut; the hidden container (999) holds only image cards.
-            choiceQuestions = fetched
-                .filter { [17, 18].contains($0.questionOrder) }
-                .filter { $0.options.contains { ($0.imageUrl ?? "").isEmpty } }
-
-            let deck = Self.buildDeck(
-                imageCards: allImageCards,
-                choices: choiceQuestions,
-                servedIds: servedCardIds
-            )
-            if deck.isEmpty {
+            let built = Self.buildRounds(questions: fetched, served: servedQuestionIds)
+            if built.isEmpty {
                 isAllDone = true
-                self.deck = []
+                rounds = []
             } else {
                 isAllDone = false
-                loadDeck(deck)
+                loadRounds(built)
             }
         } catch {
             errorMessage = error.userMessage
@@ -195,75 +179,84 @@ final class QuizViewModel {
         }
     }
 
-    /// Builds a balanced deck: round-robin over archetypes for evenness, a joke
-    /// card guaranteed in the first five, choice cards spliced at fixed slots.
-    private static func buildDeck(imageCards: [SwipeCard], choices: [QuizQuestion], servedIds: Set<String>) -> [DeckItem] {
-        let pool = imageCards.filter { !servedIds.contains($0.optionId) }
-        guard !pool.isEmpty else { return [] }
-
-        // Group by primary archetype, cards shuffled within each bucket.
-        var byArch: [String: [SwipeCard]] = [:]
-        for card in pool.shuffled() { byArch[card.primaryArchetype, default: []].append(card) }
-
-        // Round-robin: take one card per archetype per pass (archetype order
-        // reshuffled each pass) until we hit the target or run dry. This yields
-        // 2–3 per archetype without clustering same-archetype cards together.
-        var picked: [SwipeCard] = []
-        while picked.count < deckSize {
-            let archs = byArch.keys.filter { !(byArch[$0]?.isEmpty ?? true) }.shuffled()
-            if archs.isEmpty { break }
-            for arch in archs where picked.count < deckSize {
-                if let card = byArch[arch]?.popLast() { picked.append(card) }
+    /// Builds shuffled themed rounds until ~targetSwipes cards are covered, then
+    /// splices the two forced-choice questions in at fixed slots.
+    /// Cut: Q16. Choice: Q17/Q18. Everything else with images becomes a round.
+    private static func buildRounds(questions: [QuizQuestion], served: Set<String>) -> [DeckRound] {
+        func cards(for q: QuizQuestion) -> [SwipeCard] {
+            q.options.compactMap { opt in
+                guard let img = opt.imageUrl, !img.isEmpty else { return nil }
+                return SwipeCard(
+                    optionId: opt.id,
+                    questionId: q.id,
+                    imageUrl: img,
+                    vector: opt.aestheticScores,
+                    isJoke: opt.isJoke
+                )
             }
         }
 
-        // Guarantee a joke card in the first five.
-        if let jokeIdx = picked.firstIndex(where: { $0.isJoke }), jokeIdx >= 5 {
-            let target = Int.random(in: 0..<5)
-            picked.swapAt(jokeIdx, target)
+        let imageQs = questions
+            .filter { ![16, 17, 18].contains($0.questionOrder) }
+            .filter { !served.contains($0.id) }
+            .filter { !cards(for: $0).isEmpty }
+            .shuffled()
+
+        var imageRounds: [DeckRound] = []
+        var swipeCount = 0
+        for q in imageQs {
+            let c = cards(for: q)
+            imageRounds.append(DeckRound(question: q, imageCards: c))
+            swipeCount += c.count
+            if swipeCount >= targetSwipes { break }
+        }
+        if imageRounds.isEmpty { return [] }
+
+        // A round containing a joke card, pulled toward the front for early levity.
+        if let jokeRoundIdx = imageRounds.firstIndex(where: { $0.imageCards.contains { $0.isJoke } }), jokeRoundIdx > 1 {
+            let r = imageRounds.remove(at: jokeRoundIdx)
+            imageRounds.insert(r, at: min(1, imageRounds.count))
         }
 
-        var items: [DeckItem] = picked.map { .swipe($0) }
-
-        // Splice the choice cards in at their slots (first deck only — there are
-        // just two, and they're consumed once served).
-        let freshChoices = choices.filter { !servedIds.contains("c-\($0.id)") }
-        for (choice, slot) in zip(freshChoices, choiceSlots) {
-            let idx = min(slot, items.count)
-            items.insert(.choice(choice), at: idx)
+        var out = imageRounds
+        let choiceQs = questions
+            .filter { [17, 18].contains($0.questionOrder) && !served.contains($0.id) }
+            .filter { $0.options.contains { ($0.imageUrl ?? "").isEmpty } }
+        for (choice, slot) in zip(choiceQs, choiceSlots) {
+            out.insert(DeckRound(question: choice, imageCards: []), at: min(slot, out.count))
         }
-        return items
+        return out
     }
 
-    private func loadDeck(_ items: [DeckItem]) {
-        deck = items
-        for item in items {
-            switch item {
-            case .swipe(let c): servedCardIds.insert(c.optionId)
-            case .choice(let q): servedCardIds.insert("c-\(q.id)")
-            }
-        }
-        currentIndex = 0
+    private func loadRounds(_ items: [DeckRound]) {
+        rounds = items
+        items.forEach { servedQuestionIds.insert($0.question.id) }
+        roundIndex = 0
+        cardIndex = 0
         responses = []
         showKeepGoing = false
         cardStartTime = Date()
     }
 
-    /// Retake only: serve another deck from cards not yet seen this session.
+    /// Retake only: serve another deck of unseen rounds.
     func keepGoing() {
-        let items = Self.buildDeck(imageCards: allImageCards, choices: choiceQuestions, servedIds: servedCardIds)
-        if items.isEmpty {
+        let built = Self.buildRounds(questions: allQuestions, served: servedQuestionIds)
+        if built.isEmpty {
             isAllDone = true
             showKeepGoing = false
         } else {
-            loadDeck(items)
+            loadRounds(built)
         }
     }
 
-    var hasMoreCards: Bool {
-        allImageCards.contains { !servedCardIds.contains($0.optionId) }
+    var hasMoreRounds: Bool {
+        allQuestions
+            .filter { ![16, 17, 18].contains($0.questionOrder) }
+            .contains { q in
+                !servedQuestionIds.contains(q.id) && q.options.contains { !($0.imageUrl ?? "").isEmpty }
+            }
     }
-    var servedCount: Int { servedCardIds.filter { !$0.hasPrefix("c-") }.count }
+    var servedCount: Int { sessionAnswered + answeredCount }
 
     // MARK: Recording
 
@@ -276,27 +269,30 @@ final class QuizViewModel {
         }
     }
 
-    /// Swipe a card. Records direction (skip stores nothing) and advances.
     func swipeCard(_ direction: SwipeDirection) {
-        guard case .swipe(let card)? = currentItem else { return }
+        guard let card = currentCard else { return }
         if direction != .skip {
             record(questionId: card.questionId, optionId: card.optionId, swipe: direction)
         }
-        advance()
+        cardIndex += 1
+        if cardIndex >= cardsInRound { nextRound() } else { cardStartTime = Date() }
     }
 
-    /// Pick an option on a forced-choice card. Always a positive (right) signal.
     func chooseOption(_ optionId: String) {
-        guard case .choice(let q)? = currentItem else { return }
-        record(questionId: q.id, optionId: optionId, swipe: .right)
-        advance()
+        guard let r = currentRound, r.isChoice else { return }
+        record(questionId: r.question.id, optionId: optionId, swipe: .right)
+        nextRound()
     }
 
-    /// Skip whatever the current item is.
-    func skipCurrent() { advance() }
+    func skipCurrent() {
+        if isChoiceRound { nextRound(); return }
+        cardIndex += 1
+        if cardIndex >= cardsInRound { nextRound() } else { cardStartTime = Date() }
+    }
 
-    private func advance() {
-        if currentIndex < deck.count { currentIndex += 1 }
+    private func nextRound() {
+        roundIndex += 1
+        cardIndex = 0
         cardStartTime = Date()
     }
 
@@ -335,7 +331,6 @@ final class QuizViewModel {
                     .execute()
             }
 
-            // Recalculate the aesthetic profile — retry up to 2 times on failure.
             var rpcError: Error?
             for attempt in 1...3 {
                 do {
@@ -363,7 +358,8 @@ final class QuizViewModel {
 
             PostHogService.shared.capture("quiz_completed", properties: ["first_time": isFirstQuizSubmission])
 
-            if isRetake && hasMoreCards {
+            sessionAnswered += answeredCount
+            if isRetake && hasMoreRounds {
                 showKeepGoing = true
             } else {
                 isDone = true
