@@ -156,7 +156,13 @@ struct MapView: View {
     @State private var contributePickedImage: UIImage? = nil
     @State private var contributeImageCoord: CLLocationCoordinate2D? = nil
     @State private var showContributeCompose = false
-    @State private var showJinkMoodSheet = false
+    /// Contribute tapped with no location fix — opens ContributeSheet in its
+    /// pick-a-location state (empty entityId) so the control always does something.
+    @State private var showContributeSubjectless = false
+    /// Mood picker — three pills fanned on an arc around the orb. Replaced the
+    /// old JinkMoodSheet bottom sheet; owned here so the tap-outside scrim and
+    /// the pre-quiz nudge can drive it.
+    @State private var moodArcOpen = false
     @State private var showKitNudgeSheet = false
     @State private var showQuiz = false
     @State private var pendingJinkMood: JinkMood? = nil
@@ -372,29 +378,25 @@ struct MapView: View {
                         .presentationDragIndicator(.visible)
                 }
             }
+            .sheet(isPresented: $showContributeSubjectless) {
+                ContributeSheet(
+                    kind: .place,
+                    entityId: "",
+                    entityTitle: "",
+                    accent: AppColors.accent
+                )
+                .environment(appState)
+            }
             .sheet(isPresented: $showKitNudgeSheet) {
                 KitNudgeSheet(
                     aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
                     onTakeQuiz: { showQuiz = true },
-                    onContinue: { showJinkMoodSheet = true }
+                    onContinue: { moodArcOpen = true }
                 )
             }
             .sheet(isPresented: $showQuiz) {
                 OnboardingQuizView(isPresented: $showQuiz)
                     .environment(appState)
-            }
-            .sheet(isPresented: $showJinkMoodSheet) {
-                JinkMoodSheet(
-                    aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
-                    onPick: { mood in
-                        // Tint the map immediately — the user shouldn't have to
-                        // start a jink before seeing Kit's canon respond to
-                        // their mood. WalkStartView still receives `seededMood`
-                        // and behaves unchanged.
-                        appState.activeMood = mood
-                        pendingJinkMood = mood
-                    }
-                )
             }
             .fullScreenCover(item: $pendingJinkMood) { mood in
                 WalkStartView(seededMood: mood)
@@ -474,6 +476,33 @@ struct MapView: View {
             // Route-preview takeover: all chrome yields to the map + card.
             if !routePreviewActive {
                 VStack(spacing: 0) {
+                    // ASK KIT is pinned here, inside the safe area, above the
+                    // map's transient chrome. It is always on screen — search is
+                    // no longer something the user has to open.
+                    KitAskBar(
+                        vm: vm,
+                        searchText: $searchText,
+                        onSearch: { runSearch() },
+                        onTextChange: { newValue in
+                            liveSearchText = newValue
+                            if newValue.isEmpty {
+                                vm.clearSearchState()
+                                photosByBin = [:]
+                                return
+                            }
+                            vm.quickSearch(query: newValue)
+                        },
+                        onFocus: {
+                            Task { await vm.loadHintIndex() }
+                            Task { await SearchService.shared.warm() }
+                        },
+                        onSelectResult: { building in vm.selectedBuilding = building },
+                        onRecenter: { coord in
+                            recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
+                        }
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
                     topBarView
                     Spacer()
                     bottomAreaView
@@ -484,39 +513,31 @@ struct MapView: View {
             // Legend is now co-located with layerControlsToolbar in bottomAreaView.
 
         }
-        // Kit orb — the bottom-right control. Collapsed it's JUST the orb; tap
-        // it and it grows in place into a card with a search bar at the top
-        // (search entry + mood ONLY — no inline results). Results always
-        // present via the separate KitSearchSurface, below.
+        // Tap-outside dismissal for the mood arc. Invisible catcher rather than
+        // a dim — the arc is a light-touch control, not a modal.
+        .overlay {
+            if moodArcOpen {
+                Color.black.opacity(0.001)
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .onTapGesture { moodArcOpen = false }
+            }
+        }
+        // Kit orb — the bottom-right control. It does ONE thing: fan out the
+        // mood arc. Search lives in the pinned KitAskBar at the top; results in
+        // the separate KitSearchSurface, below.
         .overlay(alignment: .bottomTrailing) {
             if routePreviewActive { EmptyView() } else {
             KitOrbPanel(
                 aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
                 activeMood: appState.activeMood,
-                searchText: $searchText,
                 vm: vm,
-                photosByBin: photosByBin,
-                onSelectResult: { building in
-                    vm.selectedBuilding = building
-                },
-                onRecenter: { coord in
-                    recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
-                },
-                onSearch: { runSearch() },
-                onTextChange: { newValue in
-                    liveSearchText = newValue
-                    if newValue.isEmpty {
-                        vm.clearSearchState()
-                        photosByBin = [:]
-                        return
-                    }
-                    vm.quickSearch(query: newValue)
-                },
-                onFocus: {
-                    Task { await vm.loadHintIndex() }
-                    Task { await SearchService.shared.warm() }
-                },
+                moodArcOpen: $moodArcOpen,
                 onPickMood: { mood in
+                    // Tint the map immediately — the user shouldn't have to
+                    // start a jink before seeing Kit's canon respond to their
+                    // mood. WalkStartView still receives `seededMood` and
+                    // behaves unchanged.
                     appState.activeMood = mood
                     pendingJinkMood = mood
                 },
@@ -622,10 +643,8 @@ struct MapView: View {
             }
         }
         // Maps-style results surface — appears once a search actually returns
-        // something (unified hits, or the legacy ILIKE fallback list). Carries
-        // its own pinned search bar so this is the ONLY surface on screen
-        // while results are up — KitOrbPanel's compact entry card collapses
-        // automatically the moment results land.
+        // something (unified hits, or the legacy ILIKE fallback list). No search
+        // field of its own: KitAskBar at the top of the screen owns search.
         .overlay(alignment: .bottom) {
             if hasSearchResults {
                 KitSearchSurface(
@@ -635,16 +654,6 @@ struct MapView: View {
                     onSelect: { building in vm.selectedBuilding = building },
                     onRecenter: { coord in
                         recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
-                    },
-                    onSearch: { runSearch() },
-                    onTextChange: { newValue in
-                        liveSearchText = newValue
-                        if newValue.isEmpty {
-                            vm.clearSearchState()
-                            photosByBin = [:]
-                            return
-                        }
-                        vm.quickSearch(query: newValue)
                     },
                     onClose: { closeSearch() }
                 )
@@ -764,12 +773,10 @@ struct MapView: View {
             plaques: vm.layerSearchActive
                 ? vm.searchedPlaques
                 : ((vm.showPlaques && vm.searchResults.isEmpty) ? vm.plaques : []),
-            // Named-area layer. Parks/cemeteries and landmarks are gated by
-            // separate toggles even though they share one fetch, and both are
-            // hidden while a building search owns the map.
-            places: vm.searchResults.isEmpty
-                ? places.filter { $0.kind == .landmark ? vm.showLandmarks : vm.showPlaces }
-                : [],
+            // Named-area layer: parks + cemeteries, hidden while a building
+            // search owns the map. `places` never contains the landmark kind —
+            // loadPlaces drops it.
+            places: (vm.showPlaces && vm.searchResults.isEmpty) ? places : [],
             communityPosts: vm.layerSearchActive
                 ? communityPosts.filter { vm.matchedContributionIds.contains($0.id) }
                 // Lens mode still shows the user's OWN posts — same rule as
@@ -851,20 +858,19 @@ struct MapView: View {
         maybeShowIdleBubble()
     }
 
-    /// Fetch the named-area layer (parks + cemeteries + landmarks) near a
-    /// coordinate and swap it in. The seed set is tiny and citywide, so a
-    /// single wide-radius fetch covers the viewport; PlacesService caches by
-    /// tile so pan-backs are instant. A superseded task is guarded so a stale
-    /// fetch can't win a race. Kind-level filtering (parks/cemeteries vs.
-    /// landmarks) happens at render time in `mapLayerView`, not here — either
-    /// toggle being on is enough to justify the fetch.
+    /// Fetch the named-area layer (parks + cemeteries) near a coordinate and
+    /// swap it in. The seed set is tiny and citywide, so a single wide-radius
+    /// fetch covers the viewport; PlacesService caches by tile so pan-backs are
+    /// instant. A superseded task is guarded so a stale fetch can't win a race.
+    /// Single-structure landmarks have no map layer, so they are dropped here
+    /// rather than fetched and then filtered at render time.
     private func loadPlaces(near center: CLLocationCoordinate2D) async {
-        guard vm.showPlaces || vm.showLandmarks else { places = []; return }
+        guard vm.showPlaces else { places = []; return }
         let fetched = await PlacesService.shared.fetchPlaces(
             near: (lat: center.latitude, lng: center.longitude)
         )
         if Task.isCancelled { return }
-        places = fetched
+        places = fetched.filter { $0.kind != .landmark }
     }
 
     /// All the data-reactive `.onChange` listeners for the map, bundled into a
@@ -1135,7 +1141,7 @@ struct MapView: View {
     }
 
     private var activeLayerCount: Int {
-        [showArchive, showCommunityPosts, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor, vm.showPlaces, vm.showLandmarks]
+        [showArchive, showCommunityPosts, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor, vm.showPlaces]
             .filter { $0 }.count
     }
 
@@ -1290,13 +1296,7 @@ struct MapView: View {
                     LayerRow(icon: "tree.fill", label: "parks & graves", on: vm.showPlaces) {
                         vm.showPlaces.toggle()
                         if vm.showPlaces { Task { await loadPlaces(near: region.center) } }
-                        else if !vm.showLandmarks { places = [] }
-                        bumpLayerPanelIdleTimer()
-                    }
-                    LayerRow(icon: "building.columns.fill", label: "landmarks", on: vm.showLandmarks) {
-                        vm.showLandmarks.toggle()
-                        if vm.showLandmarks { Task { await loadPlaces(near: region.center) } }
-                        else if !vm.showPlaces { places = [] }
+                        else { places = [] }
                         bumpLayerPanelIdleTimer()
                     }
                 }
@@ -1334,27 +1334,33 @@ struct MapView: View {
                         }
                     }
                     .foregroundStyle(showLayersPanel ? .white : .primary)
-                    .padding(.horizontal, 14).frame(height: 44)
-                    .background(showLayersPanel ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(showLayersPanel ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                    .padding(.horizontal, 14)
+                    .mapControlChrome(active: showLayersPanel)
                 }
 
-                // Contribute button — visible when community posts layer is active
-                if showCommunityPosts {
-                    Button {
+                // Contribute — ALWAYS present, never gated on a layer, a mode
+                // or a selection. Adding something you know is the fastest
+                // action on this screen, so it sits permanently between LAYERS
+                // and locate and wears the same chrome as both.
+                Button {
+                    if locationService.location != nil {
+                        // Photo post, tagged to where the user is standing.
                         showContributeFlow = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.appSubheadlineSemi)
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(AppColors.accent, in: Circle())
-                            .shadow(color: AppColors.accent.opacity(0.35), radius: 6, x: 0, y: 3)
+                    } else {
+                        // No fix yet — fall back to the field-contribution
+                        // sheet in its pick-a-location state (empty entityId
+                        // opens the "WHERE IS THIS?" address autocomplete), so
+                        // the button is never a dead control.
+                        showContributeSubjectless = true
                     }
-                    .disabled(locationService.location == nil)
-                    .transition(.scale.combined(with: .opacity))
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.appSubheadlineSemi)
+                        .foregroundStyle(.primary)
+                        .frame(width: 44)
+                        .mapControlChrome()
                 }
+                .accessibilityLabel("Add a contribution")
 
                 // Location button — kept on the LEFT side so it doesn't
                 // collide with the bottom-right Kit orb anchor. Sits next to
@@ -1368,10 +1374,8 @@ struct MapView: View {
                     Image(systemName: "location.fill")
                         .font(.appSubheadlineSemi)
                         .foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12), lineWidth: 1))
-                        .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                        .frame(width: 44)
+                        .mapControlChrome()
                 }
 
                 Spacer()
@@ -2384,12 +2388,20 @@ struct BuildingCallout: View {
     /// reads as a layout bug.
     private static let maxLabelWidth: CGFloat = 130
 
+    /// How far the label may shrink to fit its pill. This is what earns back the
+    /// long names, in place of a hand-maintained abbreviation table: scaling to
+    /// 0.85 buys roughly five more characters and applies to every name in the
+    /// database, not to the handful whose wording someone anticipated.
+    /// Below this the text stops reading at pill size, so we drop it instead.
+    private static let labelMinScale: CGFloat = 0.85
+
     /// Measured against the pill's own font (Atkinson Hyperlegible Bold 9pt,
-    /// `.appNanoBold`). `.frame(maxWidth:)` alone can't tell us this — SwiftUI
-    /// truncates silently.
+    /// `.appNanoBold`) at its smallest permitted scale. `.frame(maxWidth:)`
+    /// alone can't tell us this — SwiftUI truncates silently.
     private func labelFits(_ maxWidth: CGFloat) -> Bool {
         let font = UIFont(name: "AtkinsonHyperlegible-Bold", size: 9) ?? .boldSystemFont(ofSize: 9)
-        return (label as NSString).size(withAttributes: [.font: font]).width <= maxWidth
+        let width = (label as NSString).size(withAttributes: [.font: font]).width
+        return width * Self.labelMinScale <= maxWidth
     }
 
     /// Caption width under the block-zoom dot form. Narrower than the pill, so
@@ -2408,6 +2420,52 @@ struct BuildingCallout: View {
 
     private var dogEarTint: Color {
         role == .ghost ? Color.black.opacity(0.55) : color
+    }
+
+    /// How much the pill form is visually shrunk. `scaleEffect` does NOT change
+    /// the measured height, so the anchor math has to know this number too —
+    /// hence one definition read by both `pickCallout` and `mapCenterOffsetY`.
+    private var pillScale: CGFloat { 0.7 + 0.3 * ((registerStrength - 0.4) / 0.6) }
+
+    /// True when `tierBody` will render the labelled pill (nub-at-the-bottom)
+    /// rather than one of the dot forms.
+    private var rendersPill: Bool {
+        if hasMemory, role != .pick, role != .wantToVisit { return false }
+        switch role {
+        case .searchResult: return true
+        case .pick: return registerStrength > 0.4 && labelFits(Self.maxLabelWidth)
+        default: return false
+        }
+    }
+
+    /// Vertical `centerOffset` for an `MKAnnotationView` hosting this callout at
+    /// measured height `h`. The MARK is what gets anchored, not the frame:
+    ///
+    ///  - pill forms put their nub tip ON the coordinate (and account for
+    ///    `pillScale`, which shrinks the pill about the frame center without
+    ///    shrinking the frame);
+    ///  - dot/glyph forms centre the dot on the coordinate, matching the
+    ///    overlay-pin convention — their captions hang below it.
+    ///
+    /// Before this, every dot form inherited the pill's `-h/2`, which parked a
+    /// 44pt hit box entirely above the coordinate and floated the visible mark
+    /// ~14pt too high.
+    func mapCenterOffsetY(hostHeight h: CGFloat) -> CGFloat {
+        if rendersPill { return -h * pillScale / 2 }
+        // Top-aligned VStack forms: the mark sits at the top of the box, so the
+        // offset only has to lift the box by the distance from the mark's centre
+        // to the box centre.
+        let markHalf: CGFloat
+        if hasMemory, role != .pick, role != .wantToVisit {
+            markHalf = 10          // memoryPin — 20pt quote glyph
+        } else {
+            switch role {
+            case .pick:        markHalf = 8   // pickDotWithCaption — 16pt dot
+            case .wantToVisit: markHalf = 7   // wishlistStar — 14pt star
+            default:           return 0       // plain dots are centred in a 44pt box
+            }
+        }
+        return markHalf - h / 2
     }
 
     var body: some View {
@@ -2517,7 +2575,7 @@ struct BuildingCallout: View {
         // transition into the dot form doesn't jump. At s=1 we're full size;
         // at s=0.4 we're at ~0.7 — visually noticeably shrunken, just before
         // the switch to the dot+caption form.
-        let scale = 0.7 + 0.3 * ((registerStrength - 0.4) / 0.6)
+        let scale = pillScale
         return VStack(spacing: 0) {
             Text(label)
                 .font(.appNanoBold)
@@ -2526,6 +2584,7 @@ struct BuildingCallout: View {
                 // fills (olive/gold) where it otherwise washed out.
                 .shadow(color: .black.opacity(0.35), radius: 0.5, x: 0, y: 0.5)
                 .lineLimit(1)
+                .minimumScaleFactor(Self.labelMinScale)
                 .frame(maxWidth: Self.maxLabelWidth)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
@@ -2582,6 +2641,7 @@ struct BuildingCallout: View {
                     .font(.appNanoBold)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(Self.labelMinScale)
                     .frame(maxWidth: Self.maxCaptionWidth)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
@@ -3292,3 +3352,35 @@ enum KitBubbleCopy {
     }
 }
 
+
+// MARK: - Map control chrome
+//
+// One definition of the bottom-left control row's look — LAYERS, contribute,
+// locate. They had three hand-rolled copies of the same rounded-rect/material/
+// stroke/shadow stack (and the contribute button had drifted into a filled
+// circle), so this is factored out to stop them diverging again. Callers own
+// their own width/padding; height, shape and surface live here.
+struct MapControlChrome: ViewModifier {
+    /// Selected state — accent fill, no stroke (LAYERS while its panel is open).
+    var active: Bool = false
+
+    func body(content: Content) -> some View {
+        content
+            .frame(height: 44)
+            .background(
+                active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial),
+                in: RoundedRectangle(cornerRadius: 10)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+    }
+}
+
+extension View {
+    func mapControlChrome(active: Bool = false) -> some View {
+        modifier(MapControlChrome(active: active))
+    }
+}

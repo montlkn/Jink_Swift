@@ -3,7 +3,7 @@ import MapKit
 
 // MARK: - SearchSuggestionsView
 //
-// Predictive dropdown shown inside KitOrbPanel's expandedCard, directly under
+// Predictive dropdown shown inside the pinned KitAskBar, directly under
 // the search field, while it's focused and either (a) text is empty (recents
 // only) or (b) text.count >= 2 and no results are showing yet. Three lanes,
 // in priority order: building/name matches, query completions, recents.

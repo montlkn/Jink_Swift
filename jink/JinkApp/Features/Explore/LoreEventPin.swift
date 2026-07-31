@@ -37,7 +37,7 @@ struct LorePickPill: View {
             HStack(spacing: 4) {
                 Text(event.category.icon)
                     .font(.system(size: 10))
-                // Same shortening the building pills use, with a bit more room:
+                // Same treatment as the building pills, with a bit more room:
                 // this pill also carries a category glyph, and a lore pick has
                 // no dot form to fall back to, so the label has to fit here.
                 Text(shortMapLabel(event.title))
@@ -45,6 +45,7 @@ struct LorePickPill: View {
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.35), radius: 0.5, x: 0, y: 0.5)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .frame(maxWidth: 150)
             .padding(.horizontal, 6)

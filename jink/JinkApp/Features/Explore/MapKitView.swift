@@ -724,11 +724,13 @@ final class BuildingPillAnnotationView: MKAnnotationView {
         h.view.frame = CGRect(x: 0, y: 0, width: w, height: hgt)
         frame = CGRect(x: 0, y: 0, width: w, height: hgt)
         pillWidth = w
-        // The callout's point (its bottom triangle) should sit on the
-        // coordinate, so shift the whole view up by half its height. The
+        // The callout owns its own vertical anchoring: the pill sits its nub on
+        // the coordinate, the dot forms centre their dot on it. A blanket
+        // -hgt/2 lifted the dot forms' whole 44pt box above the coordinate, so
+        // the visible mark floated well above the place it points at. The
         // horizontal offset is owned by `applyEdgeNudge`, which needs the map to
         // measure against and so runs once the camera settles.
-        centerOffset = CGPoint(x: 0, y: -hgt / 2)
+        centerOffset = CGPoint(x: 0, y: callout.mapCenterOffsetY(hostHeight: hgt))
     }
 
     /// Self-apply the edge nudge as soon as MapKit lays this view out. The

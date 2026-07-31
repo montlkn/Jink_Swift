@@ -1104,6 +1104,10 @@ private struct FormattedResponse: View {
 
 // MARK: - "Ask More" trigger button (reusable)
 
+/// The one ASK KIT affordance. The dossier's inked block — square corners, flat
+/// accent fill, white four-point Spark glyph, mono all-caps label — as it has
+/// always rendered on the building info sheet. Every surface that offers an Ask
+/// Kit entry point uses this; only the `context` payload differs.
 struct AskMoreButton: View {
     let context: AskMoreContext
     @Environment(AppState.self) private var appState
@@ -1113,16 +1117,19 @@ struct AskMoreButton: View {
         Button {
             isPresented = true
         } label: {
-            Label("Ask Kit", systemImage: "sparkles")
-                .font(.appSubheadlineSemi)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .foregroundStyle(AppColors.accent)
-                .background(AppColors.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 13))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 13)
-                        .stroke(AppColors.accent.opacity(0.25), lineWidth: 1)
-                )
+            HStack(spacing: 8) {
+                DossierGlyphs.Spark()
+                    .fill(Color.white)
+                    .frame(width: 15, height: 15)
+                Text("ASK KIT")
+                    .font(.appMonospacedCaption(size: 15, weight: .bold))
+                    .tracking(2)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .foregroundStyle(.white)
+            .background(AppColors.accent)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .sheet(isPresented: $isPresented) {

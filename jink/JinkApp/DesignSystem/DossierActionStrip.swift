@@ -138,7 +138,10 @@ struct DossierActionStrip: View {
                 ShareSheet(items: [img, "Discover more on jink.quest"])
             }
         }
-        .sheet(isPresented: $showContribute) {
+        // fullScreenCover, not a sheet: this strip lives inside a sheet already,
+        // and a sheet-on-sheet is what produced the pull-down/white-platter
+        // artifact when going back.
+        .fullScreenCover(isPresented: $showContribute) {
             ContributeSheet(
                 kind: kind,
                 entityId: lore.loreEventId,

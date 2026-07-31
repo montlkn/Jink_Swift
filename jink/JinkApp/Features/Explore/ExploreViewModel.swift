@@ -126,13 +126,10 @@ final class ExploreViewModel {
     var showPlaques = false
     var showResidentAdvisor = false
     /// Named-area layer: parks + cemeteries only (the `places` table, kind in
-    /// park/cemetery). Browse layer, off by default like the others. Landmarks
-    /// (skybridges, follies, …) are a separate toggle — see `showLandmarks`.
+    /// park/cemetery). Browse layer, off by default like the others. The
+    /// single-structure `landmark` kind has no map layer — it is dropped at
+    /// fetch time in `loadPlaces`.
     var showPlaces = false
-    /// Single-structure places (`places` table, kind == landmark) — e.g. the
-    /// Gimbels Skybridge. Split out from `showPlaces` so landmarks don't read
-    /// as buried inside a "parks & graves" layer they aren't part of.
-    var showLandmarks = false
     var activeLoreCategories: Set<LoreEvent.Category> = Set(LoreEvent.Category.allCases)
 
     // Forgotten City / ghosts layer. A standalone top-level map layer (not a

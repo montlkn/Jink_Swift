@@ -66,18 +66,37 @@ struct TerminalHeader: View {
 }
 
 private struct SwipeBackEnablerView: UIViewRepresentable {
+    /// Standing in as the pop gesture's delegate (rather than nil-ing it out)
+    /// keeps it cooperating with sibling gestures (e.g. horizontal ScrollViews);
+    /// a nil delegate let the recognizer fire but dropped that coordination.
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
+        }
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.backgroundColor = .clear
         return view
     }
+
     func updateUIView(_ uiView: UIView, context: Context) {
         DispatchQueue.main.async {
             var responder: UIResponder? = uiView
             while let r = responder {
                 if let nav = r as? UINavigationController {
+                    guard nav.viewControllers.count > 1 else { break }
                     nav.interactivePopGestureRecognizer?.isEnabled = true
-                    nav.interactivePopGestureRecognizer?.delegate = nil
+                    nav.interactivePopGestureRecognizer?.delegate = context.coordinator
                     break
                 }
                 responder = r.next

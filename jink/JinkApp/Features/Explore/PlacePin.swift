@@ -36,14 +36,15 @@ struct PlacePin: View {
             HStack(spacing: 4) {
                 Text(place.kind.glyph)
                     .font(.system(size: 11))
-                // Same shortening the building pills use, and a little more room
-                // than they get — a place pin also carries a glyph, and a place
-                // has no dot form to fall back to, so the label has to fit here.
+                // Same treatment as the building pills, with a little more room:
+                // a place pin also carries a glyph, and a place has no dot form
+                // to fall back to, so the label has to fit here.
                 Text(shortMapLabel(place.name))
                     .font(.appNanoBold)
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.35), radius: 0.5, x: 0, y: 0.5)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .frame(maxWidth: 150)
             .padding(.horizontal, 7)

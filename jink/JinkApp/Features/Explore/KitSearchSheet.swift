@@ -1,15 +1,18 @@
 import SwiftUI
 import MapKit
 
-// MARK: - Orb-centric Explore controls
+// MARK: - Explore controls
 //
-// The persistent browse bottom-sheet is gone. Two pieces replace it:
+// Three pieces:
 //
-//   KitOrbPanel    — a big archetype orb anchored bottom-right. Collapsed it's
-//                    JUST the orb (Kit). Tap it and it grows IN PLACE into a
-//                    compact card: a search bar at the TOP, then the mood panel.
-//                    Everything "lives inside the orb" — there is no sheet to
-//                    browse. Picking a mood or running a search collapses it.
+//   KitAskBar      — the ASK KIT search bar, PINNED at the top of the map and
+//                    always visible. It is the app's only search entry: typing,
+//                    live suggestions, and submitting all live here, so search
+//                    is never hidden behind a tap on the orb.
+//
+//   KitOrbPanel    — the archetype orb anchored bottom-right, plus Kit's
+//                    bubble / area-brief card. Tapping it does ONE thing: open
+//                    the mood sheet. No search bar, no card growing in place.
 //
 //   KitSearchSurface — a Google/Apple-Maps-style draggable sheet that only
 //                    appears once a search actually returns results. A
@@ -21,10 +24,9 @@ import MapKit
 
 /// Same mono-caption loading voice as AskMoreSheet/BuildingInfoView's
 /// "KIT IS SEARCHING THE WEB…" line — a single live status line, no skeleton
-/// bars — adapted to name the live query. Shared by the compact entry card
-/// (KitOrbPanel, before results exist) and the results surface
-/// (KitSearchSurface, after a query is re-edited), so there is never a moment
-/// during `isRefining` where neither surface shows any feedback.
+/// bars — adapted to name the live query. Shared by the pinned KitAskBar and
+/// the results surface, so there is never a moment during `isRefining` where
+/// neither surface shows any feedback.
 struct SearchingStatusLine: View {
     let query: String
 
@@ -37,44 +39,141 @@ struct SearchingStatusLine: View {
     }
 }
 
+// MARK: - KitAskBar
+//
+// The ASK KIT search bar, pinned at the top of the map screen and always
+// visible. Previously this was the first section of the card that grew out of
+// the orb, so search only existed after a tap on the orb — the single most-used
+// control on the map was two taps deep. Now it owns the top edge and the orb
+// owns mood only.
+//
+// Focus is tracked from ExploreSearchBar's own `onFocus` callback rather than a
+// `.focused` binding on the wrapper: the TextField holds its own FocusState, so
+// an outer binding never reflects the real editing state.
+
+struct KitAskBar: View {
+    let vm: ExploreViewModel
+    @Binding var searchText: String
+
+    /// Search submitted (return key / suggestion tap).
+    let onSearch: () -> Void
+    /// Live text changed (quick client-side suggestions / clear).
+    let onTextChange: (String) -> Void
+    /// Search field gained focus (warm up interpreter, load hint index).
+    let onFocus: () -> Void
+    /// A suggestion resolved to a real building — open it.
+    let onSelectResult: (Building) -> Void
+    /// Pan the map to a coordinate.
+    let onRecenter: (CLLocationCoordinate2D) -> Void
+
+    @State private var editing = false
+
+    /// Dropdown shows while the user is editing and either the text is empty
+    /// (recents-only lane) or long enough to have live suggestions.
+    private var showSuggestions: Bool {
+        editing && (searchText.isEmpty || searchText.count >= 2)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Text("ASK KIT")
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .kerning(1.5)
+                    .foregroundStyle(.primary)
+                    .fixedSize()
+                ExploreSearchBar(
+                    searchText: $searchText,
+                    onSearch: {
+                        editing = false
+                        onSearch()
+                    },
+                    onTextChange: onTextChange,
+                    onFocus: {
+                        editing = true
+                        onFocus()
+                    }
+                )
+                .frame(height: 44)
+                .background(.thinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 1))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+
+            // A submitted search that hasn't landed results yet (semantic
+            // queries have no name-prefix provisional match) shows the same mono
+            // status line the results surface uses once it takes over.
+            if vm.isRefining {
+                SearchingStatusLine(query: searchText)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 10)
+                    .transition(.opacity)
+            } else if showSuggestions {
+                Divider().background(Color.primary.opacity(0.12))
+                SearchSuggestionsView(
+                    vm: vm,
+                    query: searchText,
+                    onSelectBuilding: { building in
+                        // A resolved building suggestion jumps straight to it —
+                        // the same as tapping a result row — instead of running a
+                        // whole new search for its own name.
+                        if let lat = building.latitude, let lng = building.longitude {
+                            onRecenter(CLLocationCoordinate2D(latitude: lat, longitude: lng))
+                        }
+                        editing = false
+                        onSelectResult(building)
+                    },
+                    onSelectQuery: { text in
+                        searchText = text
+                        editing = false
+                        onSearch()
+                    }
+                )
+                .padding(.bottom, 6)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: vm.isRefining)
+        .animation(.easeOut(duration: 0.18), value: showSuggestions)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.14), radius: 12, y: 3)
+        // Only the card itself takes taps; the map keeps every gesture around it.
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
+}
+
 // MARK: - KitOrbPanel
 
 struct KitOrbPanel: View {
     let aesthetic: AestheticProfile
     let activeMood: JinkMood?
 
-    @Binding var searchText: String
-
-    /// The search / explore view-model — drives results display inline.
+    /// The search / explore view-model — read only to know whether the results
+    /// surface currently owns the bottom of the screen.
     let vm: ExploreViewModel
-    /// Pre-fetched user photos keyed by clean BIN.
-    var photosByBin: [String: String] = [:]
-    /// A result row was tapped — open its detail.
-    let onSelectResult: (Building) -> Void
-    /// Pan the map to a coordinate (used by result rows).
-    let onRecenter: (CLLocationCoordinate2D) -> Void
 
-    /// Search submitted (return key / explicit search).
-    let onSearch: () -> Void
-    /// Live text changed (quick client-side suggestions / clear).
-    let onTextChange: (String) -> Void
-    /// Search field gained focus (warm up interpreter, load hint index).
-    let onFocus: () -> Void
-    /// A mood was picked.
+    /// Whether the mood arc is fanned out around the orb. Owned by MapView so
+    /// the map's tap-to-dismiss scrim and the pre-quiz nudge can drive it too.
+    @Binding var moodArcOpen: Bool
+    /// A mood pill was tapped.
     let onPickMood: (JinkMood) -> Void
     /// Active mood cleared.
     let onClearMood: () -> Void
     /// Orb tapped with no aesthetic profile yet (nudge to quiz).
     let onNeedsProfile: () -> Void
     /// Orb tapped while KitSearchSurface is showing results — closes it
-    /// (same as the surface's own X) instead of doing nothing, since the
-    /// compact entry card can't show while results are up.
+    /// (same as the surface's own X) instead of opening the mood sheet on top.
     var onCloseResults: (() -> Void)? = nil
 
-    // Kit bubble — ephemeral line floating above the orb (restored here after
-    // the KitOrbBadge → KitOrbPanel migration dropped its rendering). When
-    // `areaBrief` is non-nil the bubble is the brief's hook and tapping it
-    // expands the full KitBriefCard in place.
+    // Kit bubble — ephemeral line floating above the orb. When `areaBrief` is
+    // non-nil the bubble is the brief's hook and tapping it expands the full
+    // KitBriefCard in place.
     var bubbleText: String? = nil
     /// Tap on a plain (non-brief) bubble — e.g. open the referenced building.
     var onBubbleTap: (() -> Void)? = nil
@@ -88,26 +187,14 @@ struct KitOrbPanel: View {
     /// LOOK FOR line tapped — resolved anchor BIN.
     var onBriefLookFor: ((String) -> Void)? = nil
 
-    @State private var expanded = false
     @State private var briefOpen = false
     /// Drives the emphasized bubble's slow attention ebb.
     @State private var bubblePulse = false
-    @FocusState private var fieldFocused: Bool
 
-    /// Whether results exist ANYWHERE (drives whether this orb card still
-    /// shows suggestions, or defers to KitSearchSurface). The orb card is now
-    /// search entry + mood ONLY — results always present via KitSearchSurface,
-    /// never inline here.
+    /// Whether results exist ANYWHERE — while they do, KitSearchSurface owns
+    /// the bottom of the screen and Kit stays quiet.
     private var hasResults: Bool {
         !vm.unifiedHits.isEmpty || !vm.searchResults.isEmpty || !vm.venueHits.isEmpty || !vm.poiOnlyItems.isEmpty
-    }
-
-    /// Dropdown shows while the field is focused and either the text is empty
-    /// (recents-only lane) or long enough to have live suggestions — but never
-    /// once real results are already on screen (KitSearchSurface takes over).
-    private var showSuggestions: Bool {
-        guard fieldFocused, !hasResults else { return false }
-        return searchText.isEmpty || searchText.count >= 2
     }
 
     // Big orb — the bottom-right anchor. ArchetypeOrb reserves size+80 of glow
@@ -130,26 +217,15 @@ struct KitOrbPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 10) {
-            // Compact entry card is search-before-results ONLY. Once hits land,
-            // KitSearchSurface (the draggable results container) takes over the
-            // search bar itself — mounting both at once was the sheet-on-sheet
-            // bug. `onChange` below collapses this card the instant results
-            // appear so there is never a moment with two surfaces visible.
-            if expanded && !hasResults {
-                // Full-width search surface — no longer a small bottom-right
-                // popover. Spans the screen with standard 16pt side margins so
-                // the search field and mood rows have real room.
-                expandedCard
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
+        // spacing 0 + the group's negative bottom padding below: the orb's
+        // 120pt frame carries 28pt of invisible glow buffer above the circle,
+        // so any positive spacing here parks the bubble ~40pt clear of the orb
+        // and it reads as unattached. Pull that buffer back out instead.
+        VStack(alignment: .trailing, spacing: 0) {
             // Kit speaking — brief card (expanded) or hook/one-liner bubble.
-            // Hidden while the search card OR the results surface is open —
-            // either one owns the bottom of the screen at that point.
-            if !expanded && !hasResults {
+            // Hidden while the results surface owns the bottom of the screen,
+            // and while the mood arc is fanned out over the same space.
+            if !hasResults && !moodArcOpen {
                 if briefOpen, let brief = areaBrief {
                     KitBriefCard(
                         brief: brief,
@@ -159,6 +235,7 @@ struct KitOrbPanel: View {
                         onClose: { briefOpen = false }
                     )
                     .padding(.trailing, 24)
+                    .padding(.bottom, -20)   // eat the orb's glow buffer
                     .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottomTrailing)))
                 } else if let text = bubbleText {
                     Button {
@@ -197,6 +274,7 @@ struct KitOrbPanel: View {
                     }
                     .scaleEffect(bubblePulse ? 1.04 : 1.0, anchor: .bottomTrailing)
                     .padding(.trailing, 24)
+                    .padding(.bottom, -20)   // eat the orb's glow buffer
                     .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottomTrailing)))
                     .onAppear { updateBubblePulse() }
                     .onChange(of: bubbleEmphasized) { _, _ in updateBubblePulse() }
@@ -204,7 +282,7 @@ struct KitOrbPanel: View {
             }
 
             HStack(spacing: 10) {
-                if !expanded, let mood = activeMood {
+                if let mood = activeMood {
                     moodPill(mood)
                         .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
@@ -213,6 +291,7 @@ struct KitOrbPanel: View {
             .padding(.trailing, 16)
         }
         .animation(.easeOut(duration: 0.3), value: bubbleText)
+        .animation(.easeOut(duration: 0.18), value: moodArcOpen)
         .animation(.easeOut(duration: 0.25), value: briefOpen)
         .onChange(of: areaBrief) { _, newVal in
             // A new (or cleared) brief resets the expansion.
@@ -225,15 +304,7 @@ struct KitOrbPanel: View {
         // 28pt of buffer per side, then pulls 16 back with negative padding, so
         // it still occupies 12pt beyond the circle — the number this assumes.)
         .padding(.bottom, 12)
-        .animation(.spring(response: 0.4, dampingFraction: 0.82), value: expanded)
         .animation(.easeOut(duration: 0.25), value: activeMood)
-        // The moment results land, KitSearchSurface (which now carries the
-        // search bar itself) takes over — collapse the entry card so tapping
-        // the orb again after closing results starts from a clean state
-        // instead of re-showing a stale expanded card behind the sheet.
-        .onChange(of: hasResults) { _, has in
-            if has { expanded = false }
-        }
     }
 
     // MARK: orb
@@ -244,21 +315,18 @@ struct KitOrbPanel: View {
             size: orbSize,
             tapAction: {
                 if hasResults {
-                    // The compact card can't show while results are up (see
-                    // `onChange(of: hasResults)` below) — tapping the orb here
-                    // would otherwise be a dead control, so treat it as the
-                    // results surface's own close button.
+                    // Results own the screen — treat the orb as the results
+                    // surface's close button rather than a dead control.
                     onCloseResults?()
                     return
                 }
-                if aesthetic.dominant == nil && !expanded {
+                if aesthetic.dominant == nil {
                     // No signal yet — nudge toward the quiz instead of opening
                     // an empty mood panel.
                     onNeedsProfile()
                     return
                 }
-                if expanded { fieldFocused = false }
-                expanded.toggle()
+                moodArcOpen.toggle()
             },
             animatedGlow: false
         )
@@ -269,154 +337,17 @@ struct KitOrbPanel: View {
         // layout with negative padding so the visible circle stays exactly where
         // it was against the LAYERS row and the trailing margin.
         .frame(width: orbSize + 56, height: orbSize + 56)
+        // Centre-aligned so the arc's origin is the orb's own centre. Applied
+        // before the negative padding so the geometry doesn't shift with it.
+        .overlay(alignment: .center) {
+            MoodArcPills(isOpen: moodArcOpen) { mood in
+                moodArcOpen = false
+                onPickMood(mood)
+            }
+        }
         .padding(.trailing, -16)
         .padding(.bottom, -16)
-        .accessibilityLabel(expanded ? "Close Kit" : "Open Kit — search and mood")
-    }
-
-    // MARK: expanded card
-
-    private var expandedCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Header + search bar are always pinned at top
-            VStack(alignment: .leading, spacing: 14) {
-                header
-                searchField
-            }
-            .padding(16)
-
-            // A submitted search that hasn't landed results yet (semantic
-            // queries have no name-prefix provisional match, so this is the
-            // ONLY visible feedback during that wait — KitSearchSurface isn't
-            // mounted until `hasResults` flips true) shows the same mono
-            // status line the results surface uses once it takes over.
-            if vm.isRefining {
-                SearchingStatusLine(query: searchText)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 16)
-                    .transition(.opacity)
-            } else if showSuggestions {
-                SearchSuggestionsView(
-                    vm: vm,
-                    query: searchText,
-                    onSelectBuilding: { building in
-                        // A resolved building suggestion jumps straight to
-                        // it — the same as tapping a result row — instead of
-                        // running a whole new search for its own name.
-                        if let lat = building.latitude, let lng = building.longitude {
-                            onRecenter(CLLocationCoordinate2D(latitude: lat, longitude: lng))
-                        }
-                        fieldFocused = false
-                        expanded = false
-                        onSelectResult(building)
-                    },
-                    onSelectQuery: { text in
-                        searchText = text
-                        fieldFocused = false
-                        onSearch()
-                    }
-                )
-                .transition(.opacity)
-            } else if !fieldFocused {
-                // Orb card is search entry + mood ONLY — results always present
-                // via KitSearchSurface (a separate draggable sheet), never inline
-                // here.
-                Divider().background(Color.primary.opacity(0.12)).padding(.horizontal, 16)
-                moodSection.padding(16)
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: vm.isRefining)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(Color.primary.opacity(0.10), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.16), radius: 16, y: 4)
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            Text("ASK KIT")
-                .font(.appMonospacedCaption(size: 12, weight: .bold))
-                .kerning(1.5)
-                .foregroundStyle(.primary)
-            Spacer()
-            if let mood = activeMood {
-                Button(action: onClearMood) {
-                    HStack(spacing: 4) {
-                        Text(mood.label)
-                            .font(.appCaption2)
-                            .foregroundStyle(AppColors.accent)
-                        Image(systemName: "xmark")
-                            .font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(AppColors.accent.opacity(0.10), in: Capsule())
-                }
-                .buttonStyle(.plain)
-            } else if let dom = aesthetic.dominant {
-                Text(dom.name)
-                    .font(.appCaption2)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var searchField: some View {
-        ExploreSearchBar(
-            searchText: $searchText,
-            onSearch: {
-                onSearch()
-                // Keep panel open — results appear inline below the search bar.
-                fieldFocused = false
-            },
-            onTextChange: onTextChange,
-            onFocus: onFocus
-        )
-        .focused($fieldFocused)
-        .frame(height: 44)
-        .background(.thinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 1))
-    }
-
-    private var moodSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("IN THE MOOD FOR")
-                .font(.appMonospacedCaption(size: 10, weight: .bold))
-                .kerning(1.0)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 6) {
-                ForEach(JinkMood.allCases) { mood in
-                    let active = activeMood == mood
-                    Button {
-                        onPickMood(mood)
-                        expanded = false
-                    } label: {
-                        Text(mood.label)
-                            .font(.appCaptionSemi)
-                            .foregroundStyle(active ? AppColors.accent : .primary)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .background(AppColors.accent.opacity(active ? 0.16 : 0.06), in: Capsule())
-                            .overlay(
-                                Capsule().stroke(AppColors.accent.opacity(active ? 0.35 : 0.16), lineWidth: 1)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            if let mood = activeMood {
-                Text(mood.hint)
-                    .font(.appCaption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.15), value: activeMood)
+        .accessibilityLabel("Kit — pick a mood")
     }
 
     // MARK: collapsed mood pill
@@ -443,14 +374,12 @@ struct KitOrbPanel: View {
         .accessibilityLabel("Clear \(mood.label) mood")
     }
 }
-
 // MARK: - KitSearchSurface
 //
-// The ONE surface for search, top to bottom. Appears once a search returns
-// results and carries the search bar itself pinned at its top — there is
-// never a second card floating above it (KitOrbPanel's compact entry card
-// collapses the instant results land; see its `onChange(of: hasResults)`).
-// Hand-rolled drag container (NOT a system `.sheet`) so the map stays
+// The results container. Appears once a search returns results. It carries NO
+// search field of its own: KitAskBar is pinned at the top of the map and is
+// always visible, so a second field here would be the same control twice on one
+// screen. Hand-rolled drag container (NOT a system `.sheet`) so the map stays
 // interactive behind it.
 
 struct KitSearchSurface: View {
@@ -460,8 +389,6 @@ struct KitSearchSurface: View {
     /// Pan the map to a tapped result and open its detail.
     let onSelect: (Building) -> Void
     let onRecenter: (CLLocationCoordinate2D) -> Void
-    let onSearch: () -> Void
-    let onTextChange: (String) -> Void
     /// Dismiss the sheet (clears search).
     let onClose: () -> Void
 
@@ -473,7 +400,6 @@ struct KitSearchSurface: View {
     @State private var detent: Detent = .carousel
     @State private var dragOffset: CGFloat = 0
     @State private var aiExpanded = true
-    @FocusState private var fieldFocused: Bool
 
     private let grabberHeight: CGFloat = 22
 
@@ -489,15 +415,6 @@ struct KitSearchSurface: View {
         return vm.poiOnlyItems.count
     }
 
-    /// This surface's own instance persists while the user re-edits the query
-    /// (results from the PREVIOUS search stay up until the new one lands) —
-    /// without this, retyping showed no live predictive feedback at all,
-    /// since the compact entry card (the only place that had a suggestions
-    /// dropdown) is unmounted the whole time results are up.
-    private var showSuggestions: Bool {
-        fieldFocused && (searchText.isEmpty || searchText.count >= 2)
-    }
-
     var body: some View {
         GeometryReader { geo in
             let maxH = geo.size.height
@@ -511,36 +428,6 @@ struct KitSearchSurface: View {
             VStack(spacing: 0) {
                 grabber
                 header
-                searchField
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
-                if showSuggestions {
-                    // Retyping an active search — live predictive dropdown
-                    // takes over, same as the compact entry card before any
-                    // results existed. Submitting (return / row tap) clears
-                    // `fieldFocused`, handing back to the status line / list.
-                    SearchSuggestionsView(
-                        vm: vm,
-                        query: searchText,
-                        onSelectBuilding: { building in
-                            // Jump straight to the resolved building — same
-                            // as tapping a result row — instead of re-running
-                            // the whole search pipeline for its own name.
-                            if let lat = building.latitude, let lng = building.longitude {
-                                onRecenter(CLLocationCoordinate2D(latitude: lat, longitude: lng))
-                            }
-                            fieldFocused = false
-                            onSelect(building)
-                        },
-                        onSelectQuery: { text in
-                            searchText = text
-                            fieldFocused = false
-                            onSearch()
-                        }
-                    )
-                    .padding(.horizontal, 16)
-                    .transition(.opacity)
-                } else {
                 // Mono status line while a search is in flight — the same
                 // "SEARCHING — <query>" voice used by AskMoreSheet/
                 // BuildingInfoView, so this reads as the app's one loading
@@ -577,7 +464,6 @@ struct KitSearchSurface: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, 28)
                     }
-                }
                 }
             }
             .frame(height: resolved, alignment: .top)
@@ -626,22 +512,6 @@ struct KitSearchSurface: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
-    }
-
-    private var searchField: some View {
-        ExploreSearchBar(
-            searchText: $searchText,
-            onSearch: {
-                onSearch()
-                fieldFocused = false
-            },
-            onTextChange: onTextChange,
-            onFocus: {}
-        )
-        .focused($fieldFocused)
-        .frame(height: 44)
-        .background(.thinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 1))
     }
 
     /// Same mono-caption loading voice as AskMoreSheet/BuildingInfoView's

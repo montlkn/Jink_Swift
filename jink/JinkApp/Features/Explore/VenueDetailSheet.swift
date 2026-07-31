@@ -21,7 +21,6 @@ struct VenueDetailSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
-    @State private var showAskMore = false
 
     private var accentColor: Color { VenueCategory.color(for: venue.category) }
 
@@ -44,17 +43,6 @@ struct VenueDetailSheet: View {
         }
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
-        .sheet(isPresented: $showAskMore) {
-            AskMoreSheet(context: .building(
-                name: venue.name,
-                address: venue.category ?? "",
-                year: venue.buildingYear.map(String.init),
-                architect: nil,
-                style: venue.category,
-                description: nil
-            ))
-            .environment(appState)
-        }
     }
 
     // MARK: - Hero
@@ -138,22 +126,17 @@ struct VenueDetailSheet: View {
             sectionRule
             utilityStrip
 
-            // Ask Kit
-            Button { showAskMore = true } label: {
-                HStack(spacing: 8) {
-                    DossierGlyphs.Spark()
-                        .fill(Color.white)
-                        .frame(width: 15, height: 15)
-                    Text("ASK KIT")
-                        .font(.appMonospacedCaption(size: 15, weight: .bold))
-                        .tracking(2)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-                .foregroundStyle(.white)
-                .background(AppColors.accent)
-            }
-            .buttonStyle(.plain)
+            // Ask Kit — shared AskMoreButton. Same venue context payload the
+            // sheet-level presentation used to carry.
+            AskMoreButton(context: .building(
+                name: venue.name,
+                address: venue.category ?? "",
+                year: venue.buildingYear.map(String.init),
+                architect: nil,
+                style: venue.category,
+                description: nil
+            ))
+            .environment(appState)
 
             Spacer(minLength: 40)
         }

@@ -153,59 +153,31 @@ struct MapItemsResult: Sendable {
 
 // MARK: - Map label shortening
 
-/// Shorten a name for a map pill, where a label has ~130pt to live in.
+/// Strip a name down to what a map pill should show.
 ///
-/// Strips the words that carry no information at a glance ("Building", "of New
-/// York") so a name fits whole instead of shipping an ellipsis. A truncated
-/// label costs the full pixel budget and delivers half the information, so the
-/// map's rule is: shorten, and if it still doesn't fit, don't render it (see
-/// `BuildingCallout.labelFits`). Shared by building pills and place pins.
+/// Deliberately holds NO vocabulary — no list of words to abbreviate, no
+/// curated set of suffixes to drop. An earlier version carried one ("Building",
+/// "of New York", "Avenue" → "Ave"); measured against the scored buildings it
+/// rescued 73 names out of 3,914 that would otherwise have been too long, which
+/// is not worth a hand-maintained table of English and NYC vocabulary sitting
+/// in the render path. Fitting is handled by measurement instead: the label
+/// scales down to fit (`BuildingCallout.labelMinScale`), and a name that still
+/// doesn't fit is dropped rather than truncated.
 ///
-/// Never returns empty — if every rule fires, the original comes back.
+/// What remains is structural, not editorial: a trailing parenthetical is
+/// punctuation, and it means the same thing in every name that has one.
+///
+/// Never returns empty — if the rule fires, the original comes back.
 nonisolated func shortMapLabel(_ name: String) -> String {
-    var s = name.trimmingCharacters(in: .whitespaces)
+    let s = name.trimmingCharacters(in: .whitespaces)
     guard !s.isEmpty else { return name }
 
     // Trailing parenthetical disambiguator — "Metropolitan Opera House (39th
     // Street)". Wikipedia-sourced titles carry these to separate same-named
-    // articles; on a pin the pin's own location already does that job.
-    if s.hasSuffix(")"), let open = s.lastIndex(of: "(") {
-        let trimmed = String(s[s.startIndex..<open]).trimmingCharacters(in: .whitespaces)
-        if trimmed.count >= 3 { s = trimmed }
-    }
-
-    // Long-form avenue names eat a pill on their own. ORDER MATTERS and this
-    // must stay an array — as a dictionary the iteration order was undefined,
-    // so " Avenue" → " Ave" could run first and leave "1271 Ave of the
-    // Americas" un-shortened. Most specific first.
-    let substitutions = [
-        ("Avenue of the Americas", "Sixth Ave"),
-        (" Boulevard", " Blvd"),
-        (" Avenue", " Ave"),
-        (" Street", " St"),
-        (" Company", " Co.")
-    ]
-    for (long, short) in substitutions {
-        s = s.replacingOccurrences(of: long, with: short)
-    }
-
-    // Trailing qualifiers, dropped only while something substantial remains —
-    // so a bare "Tower" or "The Building" keeps its name.
-    let trailing = [
-        " of the City of New York", " of New York City", " of New York",
-        " Buildings", " Building", " Tower"
-    ]
-    for suffix in trailing where s.hasSuffix(suffix) {
-        let trimmed = String(s.dropLast(suffix.count)).trimmingCharacters(in: .whitespaces)
-        if trimmed.count >= 3 { s = trimmed }
-    }
-
-    if s.hasPrefix("The ") {
-        let trimmed = String(s.dropFirst(4))
-        if trimmed.count >= 3 { s = trimmed }
-    }
-
-    return s.isEmpty ? name : s
+    // articles; on a pin, the pin's own location already does that job.
+    guard s.hasSuffix(")"), let open = s.lastIndex(of: "(") else { return s }
+    let trimmed = String(s[s.startIndex..<open]).trimmingCharacters(in: .whitespaces)
+    return trimmed.count >= 3 ? trimmed : s
 }
 
 /// Per-cell dominant-pick clustering.

@@ -31,12 +31,16 @@ final class LocationService: NSObject {
         let lats = locationBuffer.map { $0.coordinate.latitude }.sorted()
         let lngs = locationBuffer.map { $0.coordinate.longitude }.sorted()
         let mid = locationBuffer.count / 2
-        let best = locationBuffer.min(by: { $0.horizontalAccuracy < $1.horizontalAccuracy })!
-        return CLLocation(
-            coordinate: CLLocationCoordinate2D(latitude: lats[mid], longitude: lngs[mid]),
-            altitude: best.altitude, horizontalAccuracy: best.horizontalAccuracy,
-            verticalAccuracy: best.verticalAccuracy, timestamp: best.timestamp
-        )
+        let medianCoord = CLLocationCoordinate2D(latitude: lats[mid], longitude: lngs[mid])
+        // Return the REAL buffered fix nearest the component-wise median — not a
+        // synthesized lat/lng pair. Independent-axis medians produce a phantom
+        // coordinate that hops a few metres as the buffer evicts (several degrees
+        // of bearing at label range → visible-set churn / spurious >8m re-anchor).
+        // A single real sample keeps the median's outlier rejection while giving
+        // a coherent coord+timestamp+accuracy that only moves on a real fix.
+        return locationBuffer.min(by: {
+            $0.coordinate.distance(to: medianCoord) < $1.coordinate.distance(to: medianCoord)
+        })
     }
 
     // MARK: - Scan-time freshness gate (Phase 10)
