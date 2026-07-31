@@ -81,7 +81,7 @@ struct AestheticProfile: Codable, Sendable {
             ("Classicist", classicist, AppColors.archetypes.classicist,
              "Drawn to the eternal laws of proportion and symmetry. You find beauty in the permanence of stone, the order of columns, and the gravity of monumental history."),
             ("Romantic", romantic, AppColors.archetypes.romantic,
-             "An advocate for the soul of a space. You prefer the atmospheric, the overgrown, and the poetic—places that feel lived-in and heavy with untold stories."),
+             "An advocate for the soul of a space. You prefer the atmospheric, the overgrown, and the poetic, places that feel lived-in and heavy with untold stories."),
             ("Stylist", stylist, AppColors.archetypes.stylist,
              "A curator of elegance and craft. You appreciate the decorative detail, the polished finish, and the deliberate flair that transforms a building into a masterpiece."),
             ("Modernist", modernist, AppColors.archetypes.modernist,

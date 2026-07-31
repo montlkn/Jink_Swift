@@ -39,6 +39,19 @@ struct OnboardingQuizView: View {
                 onKeepGoing: { withAnimation { vm.keepGoing() } },
                 onDone: { showResults = true }
             )
+        } else if vm.isSubmitting || vm.submitFailed || vm.isFinished {
+            // The deck has nothing left to draw. Never fall through to an empty
+            // card stack — show scoring progress, or a recoverable failure.
+            QuizSubmitStateView(
+                isSubmitting: vm.isSubmitting,
+                errorMessage: vm.submitFailed ? (vm.errorMessage ?? "Could not save your answers.") : nil,
+                onRetry: finishDeck,
+                onContinue: {
+                    vm.continueWithoutSaving()
+                    showResults = true
+                },
+                onBackToDeck: { withAnimation { vm.resumeDeck() } }
+            )
         } else {
             SwipeDeckContainer(
                 vm: vm,
@@ -76,8 +89,15 @@ struct OnboardingQuizView: View {
     }
 
     private func finishDeck() {
+        // Already scored (e.g. the user swiped back from the results screen):
+        // re-show results instead of submitting a second time.
+        if vm.isDone { showResults = true; return }
         Task {
-            guard let userId = appState.currentUser?.id.uuidString else { return }
+            guard let userId = appState.currentUser?.id.uuidString else {
+                vm.errorMessage = "You're signed out. Sign in to save your quiz."
+                vm.submitFailed = true
+                return
+            }
             await vm.submit(userId: userId)
             if vm.isDone { showResults = true }
         }
@@ -154,7 +174,21 @@ private struct SwipeDeckContainer: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            Spacer()
+            // No card and no choice: the round pointer ran past the deck. Show a
+            // wrap-up affordance rather than an empty white body.
+            VStack(spacing: 18) {
+                Spacer()
+                ProgressView()
+                Text("Wrapping up…")
+                    .font(.appCaption)
+                    .foregroundStyle(.secondary)
+                Button("Finish") { onFinish() }
+                    .font(.appHeadline)
+                    .foregroundStyle(AppColors.accent)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onAppear { onFinish() }
         }
     }
 
@@ -423,6 +457,75 @@ private struct QuizAllDoneView: View {
                 .padding(.horizontal, 40)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - QuizSubmitStateView
+
+/// Shown once the deck is exhausted: scoring progress, or a recoverable error.
+private struct QuizSubmitStateView: View {
+    let isSubmitting: Bool
+    let errorMessage: String?
+    let onRetry: () -> Void
+    let onContinue: () -> Void
+    let onBackToDeck: () -> Void
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Spacer()
+            if let errorMessage {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 48))
+                    .foregroundStyle(.orange)
+                Text("Couldn't save your swipes").font(.appDisplaySM)
+                Text(errorMessage)
+                    .font(.appBody)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 32)
+                Spacer()
+                VStack(spacing: 12) {
+                    Button(action: onRetry) {
+                        Text("TRY AGAIN")
+                            .font(.appHeadline.bold())
+                            .kerning(1)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 16)
+                            .foregroundStyle(.white)
+                            .background(AppColors.accent, in: Capsule())
+                    }
+                    Button(action: onContinue) {
+                        Text("SEE MY PROFILE ANYWAY")
+                            .font(.appSubheadlineBold)
+                            .kerning(1)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    Button(action: onBackToDeck) {
+                        Text("BACK TO SWIPING")
+                            .font(.appSubheadlineBold)
+                            .kerning(1)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                    }
+                }
+                .padding(.horizontal, 32)
+                .padding(.bottom, 32)
+            } else {
+                ProgressView()
+                Text("Scoring your swipes…")
+                    .font(.appBody)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            // Self-heal: if we landed here without a submit in flight, start one.
+            if !isSubmitting && errorMessage == nil { onRetry() }
+        }
     }
 }
 
