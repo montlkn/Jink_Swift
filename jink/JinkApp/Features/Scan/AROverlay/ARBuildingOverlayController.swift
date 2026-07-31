@@ -103,13 +103,48 @@ final class ARBuildingOverlayController: NSObject {
     /// centroids, so we never claim `.confident` — see `computeTrust`.
     private var hasFootprints = false
 
-    /// World positions cached per anchor epoch.
-    private var cachedWorldPositions: [String: SCNVector3] = [:]
+    /// Camera-INDEPENDENT local offset per candidate, cached per anchor epoch.
+    /// A node's world position is `cameraWorld(now) + cachedLocalOffset[bin]`,
+    /// recomputed every frame in `reRegisterNodes` so ARKit VIO drift (which
+    /// lives entirely in the live camera term) is cancelled instead of baked
+    /// into a stale weld. Depends only on (anchorGPS, facade, northCorrection,
+    /// altitude) — all fixed within an epoch.
+    private var cachedLocalOffset: [String: SCNVector3] = [:]
     /// Facade point (closest wall to the user) per candidate, cached per anchor
     /// epoch — depends only on user position, which is fixed within an epoch.
     private var cachedFacades: [String: GeoProjection.Facade] = [:]
     private var anchorGPS: CLLocation?
     private var shownNodes: [String: SCNNode] = [:]
+
+    // MARK: Continuous re-registration (VIO-drift cancel)
+    //
+    // Nodes are re-based to `cameraWorld(now) + cachedLocalOffset` every 10Hz
+    // hop and eased in with a hysteresis deadband, so a stationary node stays
+    // bit-frozen while a drifting camera pose is quietly corrected. A
+    // stationarity gate disables it while the user actually walks, so ARKit's
+    // own world-hold supplies true parallax until the >8m re-anchor re-seeds.
+    /// EMA gain per hop (~10Hz → τ ≈ 0.45s).
+    private let reRegisterLerpK: Float = 0.2
+    /// Ceiling on a single re-registration step (≈2 m/s at 10Hz).
+    private let reRegisterMaxStepM: Float = 0.2
+    /// Hysteresis: a settled node only starts tracking again past ENTER, and
+    /// re-locks once error drops under EXIT. Keeps a still node perfectly still.
+    private let reRegisterDeadbandEnterM: Float = 0.08
+    private let reRegisterDeadbandExitM: Float = 0.02
+    /// Below this camera speed we treat the user as stationary and cancel drift.
+    private let stationarySpeedMPS = 0.12
+    private var lastCamWorld: SIMD3<Float>? = nil
+    private var lastCamTime: TimeInterval = 0
+    /// Per-bin lock flag for the deadband hysteresis.
+    private var nodeSettled: [String: Bool] = [:]
+
+    // MARK: Visible-set stability
+    /// The bin currently held by the dominant-target pass, for its hysteresis.
+    private var lastDominantBin: String? = nil
+    /// Consecutive refreshes a shown bin has been absent from the visible set.
+    private var missCounts: [String: Int] = [:]
+    /// Misses required before a node is actually removed (×refreshInterval).
+    private let removalMissThreshold = 2
 
     // Tuning. Street-level identification range. 120m covers what you can
     // actually read down a NYC street/avenue; 150m reached across the East
@@ -135,12 +170,19 @@ final class ARBuildingOverlayController: NSObject {
     /// ARKit needs a beat after `run` for `.gravityAndHeading` to settle its
     /// north. Until tracking has been `.normal` for this long we stay in
     /// `.calibrating` and show no labels.
-    private let headingSettleSeconds: TimeInterval = 1.5
+    private let headingSettleSeconds: TimeInterval = 0.8
     private let refreshInterval: TimeInterval = 0.5
     private var lastRefreshTime: TimeInterval = 0
     /// Timestamp tracking is first continuously `.normal`; nil whenever we're
     /// not in normal tracking. Drives the settling window.
     private var trackingNormalSince: TimeInterval? = nil
+    /// Timestamp tracking most recently dropped out of `.normal`. A brief dip
+    /// (< `trackingDipGraceSeconds`) is tolerated without nilling the settle
+    /// clock — ARKit world-north is continuous within a session, so a one-frame
+    /// `.limited(.relocalizing/.excessiveMotion)` shouldn't blank labels for a
+    /// full re-settle. Only a sustained loss counts.
+    private var trackingLimitedSince: TimeInterval? = nil
+    private let trackingDipGraceSeconds: TimeInterval = 0.5
     /// Delegate frames arrive at 60Hz on ARKit's queue; hop to the main
     /// actor at most 10Hz — heading/trust don't need more, and per-frame
     /// MainActor tasks starve the UI. (Atomic-enough single Double.)
@@ -164,13 +206,26 @@ final class ARBuildingOverlayController: NSObject {
     /// spikes from passing trucks / subway grates.
     private var recentDeltaSamples: [(t: TimeInterval, d: Double)] = []
     private let correctionEMAAlpha = 0.05
-    private let correctionCommitThresholdDeg = 3.0
+    private let correctionCommitThresholdDeg = 5.0
     private let deltaStabilityWindowSeconds: TimeInterval = 2.0
     private let deltaStabilitySpreadDeg = 10.0
+    /// Once a correction commits, hold off re-committing for this long unless the
+    /// error is large — stops the free-running EMA from re-committing every few
+    /// seconds on steady-state compass↔ARKit wander (the standing-still drift).
+    private let correctionRefractorySeconds: TimeInterval = 5.0
+    /// A pending error above this bypasses the refractory, so a genuinely bad
+    /// (~30°) session-start north still heals fast.
+    private let correctionLargeErrorBypassDeg = 10.0
+    private var lastCommitTime: TimeInterval? = nil
     /// Sustained-bad-compass timer: `needsCompassCalibration` must hold this
     /// long before we blank labels — brief accuracy dips shouldn't wipe the UI.
     private var compassBadSince: TimeInterval? = nil
     private let compassBadGraceSeconds: TimeInterval = 8.0
+    /// Sustained heading-split (ARKit↔compass > 60°) timer. A momentary spike
+    /// dims labels (degraded) rather than hiding them; only a split held past
+    /// `deltaHideGraceSeconds` hides. 50/60 hysteresis keeps it from toggling.
+    private var deltaBadSince: TimeInterval? = nil
+    private let deltaHideGraceSeconds: TimeInterval = 2.5
 
     /// ARKit heading with the committed north correction applied — the value
     /// all placement/visibility math should trust.
@@ -220,11 +275,18 @@ final class ARBuildingOverlayController: NSObject {
             hasPendingCorrection = true
         }
         pendingCorrectionDeg += correctionEMAAlpha * signedDelta(raw, pendingCorrectionDeg)
-        if abs(signedDelta(pendingCorrectionDeg, northCorrectionDeg)) > correctionCommitThresholdDeg {
+        let err = abs(signedDelta(pendingCorrectionDeg, northCorrectionDeg))
+        let refractoryOK = lastCommitTime.map { now - $0 >= correctionRefractorySeconds } ?? true
+        let bigError = err > correctionLargeErrorBypassDeg
+        if err > correctionCommitThresholdDeg, refractoryOK || bigError {
             northCorrectionDeg = pendingCorrectionDeg
-            // Rotate the whole label frame: force a re-anchor epoch (cheap —
-            // recomputes ≤ a few dozen cached positions, rebuilds ≤5 nodes).
-            anchorGPS = nil
+            lastCommitTime = now
+            // Force a fresh stability window before the next commit can fire.
+            recentDeltaSamples.removeAll(keepingCapacity: true)
+            // Rotate the label frame IN PLACE: recompute the cached offsets and
+            // let `reRegisterNodes` glide the ≤5 shown nodes. No re-anchor, no
+            // teardown — that blink was the old churn.
+            if let user = anchorGPS?.coordinate { rebuildCachedOffsets(user: user) }
             print(String(format: "[AROverlay] north correction committed: %+.1f°", northCorrectionDeg))
         }
     }
@@ -266,8 +328,10 @@ final class ARBuildingOverlayController: NSObject {
         clearAllNodes()
         clearGeoAnchors()
         anchorGPS = nil
-        cachedWorldPositions = [:]
+        cachedLocalOffset = [:]
+        lastCamWorld = nil
         trackingNormalSince = nil
+        trackingLimitedSince = nil
         resetHeadingEstimation()
         // Clear any compass override we were feeding.
         locationService?.updateARKitHeading(nil)
@@ -280,6 +344,8 @@ final class ARBuildingOverlayController: NSObject {
         hasPendingCorrection = false
         recentDeltaSamples.removeAll()
         compassBadSince = nil
+        deltaBadSince = nil
+        lastCommitTime = nil
     }
 
     /// Deep-copies the current camera pixel buffer the instant it's called.
@@ -355,7 +421,7 @@ final class ARBuildingOverlayController: NSObject {
             || new.contains { !$0.footprint.rings.isEmpty }
         // Force re-anchor + re-place on next frame.
         anchorGPS = nil
-        cachedWorldPositions = [:]
+        cachedLocalOffset = [:]
         cachedFacades = [:]
         clearAllNodes()
     }
@@ -403,10 +469,22 @@ final class ARBuildingOverlayController: NSObject {
         }
 
         if acc > 50 { return .fallback("GPS \(Int(acc))M") }
-        // A >60° ARKit↔compass split means one of them is badly wrong and we
-        // can't tell which — hide labels rather than dim them. (Was fallback;
-        // kept hiding, now via calibrating so the copy points at the fix.)
-        if let d = delta, d > 60 { return .calibrating("COMPASS — SWEEP PHONE IN A FIGURE-8") }
+        // A >60° ARKit↔compass split means one of them is badly wrong. Rather
+        // than blink labels the instant a magnetometer spike crosses 60, dim
+        // them (degraded) and only HIDE once the split has held for a grace.
+        // 50/60 hysteresis stops the on/dim/off strobe at a sustained ~60° bias.
+        if let d = delta {
+            if d > 60 {
+                if deltaBadSince == nil { deltaBadSince = now }
+                if now - deltaBadSince! > deltaHideGraceSeconds {
+                    return .calibrating("COMPASS — SWEEP PHONE IN A FIGURE-8")
+                }
+                return .degraded("ALIGNING Δ\(Int(d))°")
+            } else if d < 50 {
+                deltaBadSince = nil
+            }
+            // 50–60: latch — leave deltaBadSince as-is.
+        }
         if acc > 35 { return .degraded("GPS \(Int(acc))M") }
         // 30–60° split: the correction loop is actively converging on it —
         // show dimmed instead of blanking while it heals.
@@ -448,41 +526,22 @@ final class ARBuildingOverlayController: NSObject {
         let cam = frame.camera.transform.columns.3
         let cameraWorld = SIMD3<Float>(cam.x, cam.y, cam.z)
 
-        // Re-anchor epoch: first placement, GPS corrected by >8m, or a new
-        // north correction was committed (which nils anchorGPS). World
-        // positions come from GPS→ENU rotated by `northCorrectionDeg` onto
-        // ARKit's axes: the correction is how a wrong session-start north
-        // heals — see `updateNorthCorrection`.
+        // Re-anchor epoch: first placement or GPS corrected by >8m. A committed
+        // north correction rebuilds the cached offsets in place (no epoch reset,
+        // no teardown), so the ≤5 shown nodes glide to the rotated frame instead
+        // of blinking — see `updateNorthCorrection`.
         if anchorGPS == nil || anchorGPS!.distance(from: gps) > reAnchorThresholdM {
             anchorGPS = gps
-            cachedWorldPositions = [:]
-            cachedFacades = [:]
-            for c in candidates {
-                // Anchor at the wall facing the user, not the centroid buried
-                // mid-block. Falls back to centroid for ring-less candidates.
-                let facade = GeoProjection.nearestFacade(
-                    rings: c.footprint.rings,
-                    centroid: c.footprint.centroid,
-                    from: gps.coordinate
-                )
-                cachedFacades[c.bin] = facade
-                let (fe, fn) = GeoProjection.enuOffset(from: gps.coordinate, to: facade.coordinate)
-                let facadeDist = (fe * fe + fn * fn).squareRoot()
-                cachedWorldPositions[c.bin] = SCNVector3(GeoProjection.worldPosition(
-                    target: facade.coordinate,
-                    cameraGeo: gps.coordinate,
-                    cameraWorld: cameraWorld,
-                    altitudeAboveGround: GeoProjection.labelAltitude(
-                        heightRoofM: c.footprint.heightM,
-                        distanceM: facadeDist
-                    ),
-                    northCorrectionDeg: northCorrectionDeg
-                ))
-            }
-            // Anchors moved — rebuild shown nodes from scratch.
-            clearAllNodes()
+            rebuildCachedOffsets(user: gps.coordinate)
+            // Nodes are NOT torn down here: `reRegisterNodes` eases survivors to
+            // the new offsets and `applyVisibleSet` adds/removes by diff.
         }
 
+        // Everything below decides/places against the FROZEN anchor fix, not the
+        // live one: node offsets were baked from `anchorGPS`, so judging
+        // distance/bearing/occlusion from that same origin keeps the visible set
+        // as stable as the glued nodes. Only heading stays live (aiming).
+        guard let anchor = anchorGPS else { return }
         guard let camHeading = correctedARHeading else { return }
 
         // ENU of every candidate relative to the user, plus polygon rings in
@@ -508,7 +567,7 @@ final class ARBuildingOverlayController: NSObject {
             : occluderFootprints
         let occluders = GeoProjection.occluders(
             from: occluderSource,
-            user: gps.coordinate,
+            user: anchor.coordinate,
             maxDistanceM: maxLabelDistanceM + 30
         )
 
@@ -517,7 +576,7 @@ final class ARBuildingOverlayController: NSObject {
             // matches the wall the user sees and FOV gating is honest.
             let facade = cachedFacades[c.bin]
             let target = facade?.coordinate ?? c.footprint.centroid
-            let (e, n) = GeoProjection.enuOffset(from: gps.coordinate, to: target)
+            let (e, n) = GeoProjection.enuOffset(from: anchor.coordinate, to: target)
             let dist = (e * e + n * n).squareRoot()
 
             guard dist <= maxLabelDistanceM, dist > 5 else { continue }
@@ -571,7 +630,7 @@ final class ARBuildingOverlayController: NSObject {
         // — show just it (plus anything nearer still). Stops a far building
         // across the street from getting a co-equal label when you're standing
         // right in front of something. Only trusted with real footprints.
-        let gpsAcc = gps.horizontalAccuracy
+        let gpsAcc = anchor.horizontalAccuracy
         func confidence(_ p: Placed, dominant: Bool = false) -> Double {
             registrationConfidence(
                 bearingOffDeg: p.bearingOff,
@@ -582,15 +641,24 @@ final class ARBuildingOverlayController: NSObject {
         }
 
         let nearestFirst = prioritized.sorted { $0.distance < $1.distance }
-        if hasFootprints, let lead = nearestFirst.first,
-           bearingDelta(lead.bearing, camHeading) <= 12 {
+        if hasFootprints, let lead = nearestFirst.first {
             let next = nearestFirst.first { $0.candidate.bin != lead.candidate.bin }
-            let dominates = next.map { lead.distance / $0.distance < 0.6 } ?? true
-            if dominates {
-                applyVisibleSet([(lead.candidate, lead.distance, confidence(lead, dominant: true))])
+            // Hysteresis: enter dominant at 12°/0.60, but once locked onto a bin
+            // only leave past 16°/0.72 — so 1–2° hand-shake yaw (the live term
+            // that survives the frozen-anchor switch) can't flip one-vs-many.
+            let staying = (lastDominantBin == lead.candidate.bin)
+            let angleGate = staying ? 16.0 : 12.0
+            let ratioGate = staying ? 0.72 : 0.60
+            let centred = bearingDelta(lead.bearing, camHeading) <= angleGate
+            let dominates = next.map { lead.distance / $0.distance < ratioGate } ?? true
+            if centred && dominates {
+                lastDominantBin = lead.candidate.bin
+                applyVisibleSet([(lead.candidate, lead.distance, confidence(lead, dominant: true))],
+                                cameraWorld: cameraWorld)
                 return
             }
         }
+        lastDominantBin = nil
 
         var chosen: [Placed] = []
         for p in prioritized {
@@ -601,7 +669,8 @@ final class ARBuildingOverlayController: NSObject {
             if separated { chosen.append(p) }
         }
 
-        applyVisibleSet(chosen.map { ($0.candidate, $0.distance, confidence($0)) })
+        applyVisibleSet(chosen.map { ($0.candidate, $0.distance, confidence($0)) },
+                        cameraWorld: cameraWorld)
     }
 
     /// Honest-ish registration confidence for one shown label, derived from
@@ -624,7 +693,8 @@ final class ARBuildingOverlayController: NSObject {
         return min(max(conf, 0.25), 0.97)
     }
 
-    private func applyVisibleSet(_ visible: [(OverlayCandidate, Double, Double)]) {
+    private func applyVisibleSet(_ visible: [(OverlayCandidate, Double, Double)],
+                                 cameraWorld: SIMD3<Float>) {
         guard let view = scnView else { return }
         if labelRoot == nil {
             let root = SCNNode()
@@ -633,14 +703,27 @@ final class ARBuildingOverlayController: NSObject {
         }
         guard let root = labelRoot else { return }
 
+        // Removal debounce: pop in fast, fade out reluctantly. A bin must be
+        // absent for `removalMissThreshold` consecutive refreshes before its
+        // node is torn down, so a single boundary-straddling refresh (an FOV /
+        // occlusion / separation edge) can't blink a pill out.
         let visibleBins = Set(visible.map { $0.0.bin })
         for (bin, node) in shownNodes where !visibleBins.contains(bin) {
-            node.removeFromParentNode()
-            shownNodes[bin] = nil
+            let misses = (missCounts[bin] ?? 0) + 1
+            if misses >= removalMissThreshold {
+                node.removeFromParentNode()
+                shownNodes[bin] = nil
+                missCounts[bin] = nil
+                nodeSettled[bin] = nil
+            } else {
+                missCounts[bin] = misses
+            }
         }
+        for bin in visibleBins { missCounts[bin] = nil }   // present ⇒ reset
+
         for (candidate, distance, confidence) in visible {
             if shownNodes[candidate.bin] == nil,
-               let world = cachedWorldPositions[candidate.bin] {
+               let off = cachedLocalOffset[candidate.bin] {
                 let node = ARBuildingLabelNode.make(
                     bin: candidate.bin,
                     title: candidate.displayName,
@@ -649,7 +732,12 @@ final class ARBuildingOverlayController: NSObject {
                     distanceM: distance,
                     confidence: confidence
                 )
-                node.position = world
+                // Spawn at the live-camera-based world position and mark it
+                // settled; `reRegisterNodes` keeps it locked from here.
+                node.position = SCNVector3(cameraWorld.x + off.x,
+                                           cameraWorld.y + off.y,
+                                           cameraWorld.z + off.z)
+                nodeSettled[candidate.bin] = true
                 root.addChildNode(node)
                 shownNodes[candidate.bin] = node
             }
@@ -660,9 +748,82 @@ final class ARBuildingOverlayController: NSObject {
         visibleLabelCount = shownNodes.count
     }
 
+    /// Recompute the camera-independent local offset (and facade) for every
+    /// candidate against the frozen anchor fix. Called on a re-anchor epoch and
+    /// whenever a north correction commits (rotates the whole frame in place).
+    private func rebuildCachedOffsets(user: CLLocationCoordinate2D) {
+        cachedFacades = [:]
+        cachedLocalOffset = [:]
+        for c in candidates {
+            // Anchor at the wall facing the user, not the centroid buried
+            // mid-block. Falls back to centroid for ring-less candidates.
+            let facade = GeoProjection.nearestFacade(
+                rings: c.footprint.rings,
+                centroid: c.footprint.centroid,
+                from: user
+            )
+            cachedFacades[c.bin] = facade
+            let (fe, fn) = GeoProjection.enuOffset(from: user, to: facade.coordinate)
+            let facadeDist = (fe * fe + fn * fn).squareRoot()
+            // Zero camera origin → the returned vector is the pure world offset
+            // (east', altOffset, −north') independent of where the camera is.
+            cachedLocalOffset[c.bin] = SCNVector3(GeoProjection.worldPosition(
+                target: facade.coordinate,
+                cameraGeo: user,
+                cameraWorld: SIMD3<Float>(repeating: 0),
+                altitudeAboveGround: GeoProjection.labelAltitude(
+                    heightRoofM: c.footprint.heightM,
+                    distanceM: facadeDist
+                ),
+                northCorrectionDeg: northCorrectionDeg
+            ))
+        }
+    }
+
+    /// Continuous soft re-registration — the drift cancel. Runs every 10Hz hop:
+    /// re-base each shown node to `cameraWorld(now) + cachedLocalOffset` and
+    /// ease it in with a hysteresis deadband, so accumulated VIO pose drift
+    /// (which lives entirely in the live camera term) is corrected while a truly
+    /// still node stays bit-frozen. Skipped while the camera is actually moving
+    /// so ARKit's world-hold supplies real parallax until the >8m re-anchor.
+    private func reRegisterNodes(cameraWorld cw: SIMD3<Float>, now: TimeInterval) {
+        guard !geoModeEnabled, trust.showsLabels, anchorGPS != nil, !shownNodes.isEmpty else {
+            lastCamWorld = cw; lastCamTime = now; return
+        }
+        var stationary = true
+        if let prev = lastCamWorld, now > lastCamTime {
+            let dx = cw.x - prev.x, dy = cw.y - prev.y, dz = cw.z - prev.z
+            let d = (dx * dx + dy * dy + dz * dz).squareRoot()
+            stationary = Double(d) / (now - lastCamTime) < stationarySpeedMPS
+        }
+        lastCamWorld = cw; lastCamTime = now
+        guard stationary else { return }
+
+        for (bin, node) in shownNodes {
+            guard let off = cachedLocalOffset[bin] else { continue }
+            let tx = cw.x + off.x, ty = cw.y + off.y, tz = cw.z + off.z
+            let ex = tx - node.position.x, ey = ty - node.position.y, ez = tz - node.position.z
+            let dist = (ex * ex + ey * ey + ez * ez).squareRoot()
+            if nodeSettled[bin] == true {
+                if dist < reRegisterDeadbandEnterM { continue }   // stay locked
+                nodeSettled[bin] = false
+            }
+            if dist < reRegisterDeadbandExitM { nodeSettled[bin] = true; continue }
+            var sx = ex * reRegisterLerpK, sy = ey * reRegisterLerpK, sz = ez * reRegisterLerpK
+            let sl = (sx * sx + sy * sy + sz * sz).squareRoot()
+            if sl > reRegisterMaxStepM { let k = reRegisterMaxStepM / sl; sx *= k; sy *= k; sz *= k }
+            node.position = SCNVector3(node.position.x + sx,
+                                       node.position.y + sy,
+                                       node.position.z + sz)
+        }
+    }
+
     private func clearAllNodes() {
         for node in shownNodes.values { node.removeFromParentNode() }
         shownNodes = [:]
+        nodeSettled = [:]
+        missCounts = [:]
+        lastDominantBin = nil
         visibleLabelCount = 0
     }
 
@@ -716,9 +877,11 @@ final class ARBuildingOverlayController: NSObject {
         clearAllNodes()
         clearGeoAnchors()
         anchorGPS = nil
-        cachedWorldPositions = [:]
+        cachedLocalOffset = [:]
         cachedFacades = [:]
+        lastCamWorld = nil
         trackingNormalSince = nil
+        trackingLimitedSince = nil
         resetHeadingEstimation()
         if on {
             startGeoSession()
@@ -839,24 +1002,51 @@ extension ARBuildingOverlayController: ARSessionDelegate {
         let timestamp = frame.timestamp
         Task { @MainActor [headingDeg, normal, timestamp] in
             self.arHeadingDegrees = headingDeg
-            self.worldTrackingNormal = normal
-            // Track the start of a continuous-normal run for the settling gate.
-            // Any drop out of normal resets the clock so we re-settle.
+            // Tracking-dip debounce: a brief `.limited` blip (fast pan, momentary
+            // relocalize) no longer nils the settle clock or blanks labels — that
+            // re-armed the full settle every dip and read as "wait forever /
+            // reopen the app". Only a loss sustained past the grace counts; the
+            // ORIGINAL settle stamp is preserved across a blip since ARKit
+            // world-north is continuous within a session.
             if normal {
+                self.trackingLimitedSince = nil
+                self.worldTrackingNormal = true
                 if self.trackingNormalSince == nil { self.trackingNormalSince = timestamp }
             } else {
-                self.trackingNormalSince = nil
+                if self.trackingLimitedSince == nil { self.trackingLimitedSince = timestamp }
+                if timestamp - self.trackingLimitedSince! >= self.trackingDipGraceSeconds {
+                    self.worldTrackingNormal = false
+                    self.trackingNormalSince = nil   // genuine loss → re-settle on recovery
+                }
+                // within grace: keep worldTrackingNormal + settle stamp intact
             }
             // Keep the app-wide compass override alive (LocationService uses
             // it for everything heading-dependent, same as the old scan path).
-            self.locationService?.updateARKitHeading(normal ? headingDeg : nil)
+            self.locationService?.updateARKitHeading(self.worldTrackingNormal ? headingDeg : nil)
             self.updateNorthCorrection(now: timestamp)
+
+            // Continuous re-registration runs every hop (~10Hz), independent of
+            // the 0.5s visibility refresh — it's the cheap drift-cancel over ≤5
+            // nodes. Must run AFTER updateNorthCorrection so a same-tick commit's
+            // rebuilt offsets are the glide target.
+            if let cam = self.session.currentFrame?.camera.transform.columns.3 {
+                self.reRegisterNodes(cameraWorld: SIMD3<Float>(cam.x, cam.y, cam.z), now: timestamp)
+            }
 
             if timestamp - self.lastRefreshTime >= self.refreshInterval {
                 self.lastRefreshTime = timestamp
                 if let current = self.session.currentFrame {
                     self.refreshPlacement(frame: current)
                 }
+            } else if !self.trust.showsLabels,
+                      let since = self.trackingNormalSince,
+                      timestamp - since >= self.headingSettleSeconds,
+                      let current = self.session.currentFrame {
+                // Settle just elapsed — paint immediately instead of waiting up
+                // to 0.5s for the next tick. Self-limiting: this flips
+                // trust.showsLabels true, so following hops fall through.
+                self.lastRefreshTime = timestamp
+                self.refreshPlacement(frame: current)
             }
         }
     }

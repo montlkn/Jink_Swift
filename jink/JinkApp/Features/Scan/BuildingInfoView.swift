@@ -28,6 +28,12 @@ struct BuildingInfoView: View {
     /// which render exactly as before.
     var matchScore: Double? = nil
     var kitScore: KitCanonService.ScoreComponents? = nil
+    /// Opt-in circular close control. Off by default: every current presentation
+    /// of this view already carries its own dismissal affordance (a sheet
+    /// grabber, or a push with edge-swipe back), and a second X on top of the
+    /// hero image is redundant chrome. Pass `true` only from a container that
+    /// offers no way out at all.
+    var showsCloseButton: Bool = false
 
     /// True when opened from the map — drives the map-only chrome above.
     private var fromMap: Bool { matchScore != nil }
@@ -41,7 +47,6 @@ struct BuildingInfoView: View {
     @State private var showFilter: BuildingFilter? = nil
     @State private var shareItems: [Any] = []
     @State private var showShare = false
-    @State private var showAskMore = false
     @State private var showPriorConversation = false
     @State private var loreExpanded = true
     @State private var showPhotoBanner = false
@@ -62,7 +67,7 @@ struct BuildingInfoView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            ScrollView {
+            ScrollView(.vertical) {
                 VStack(spacing: 0) {
                     // Top Image Section
                     carouselSection
@@ -78,8 +83,15 @@ struct BuildingInfoView: View {
                     }
                 }
                 .padding(.bottom, 40)
+                // Pin the content to exactly the scroll container's width. Any
+                // subview that reports a wider ideal size then gets compressed
+                // instead of growing the scroll view's content size — which is
+                // what let the sheet pan sideways.
+                .containerRelativeFrame(.horizontal)
             }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .ignoresSafeArea(edges: .top)
+            .clipped()
 
             // Photo save banner — shown when scan has a scanId (photo was uploaded to backend)
             if showPhotoBanner && !photoBannerDismissed {
@@ -127,22 +139,24 @@ struct BuildingInfoView: View {
                 .zIndex(20)
             }
 
-            // Close button — this screen can be reached from a fullScreenCover
-            // (AR verify, map VERIFY) with no system back chrome, so it always
-            // needs its own explicit way out.
-            HStack {
-                Button(action: { dismiss() }) {
-                    Image(systemName: "xmark")
-                        .font(.appCaption)
-                        .foregroundStyle(.white)
-                        .padding(10)
-                        .background(.black.opacity(0.5), in: Circle())
+            // Close button — opt-in only (see `showsCloseButton`). The sheet
+            // presentations own a drag indicator, which already reads as
+            // "pull down to dismiss".
+            if showsCloseButton {
+                HStack {
+                    Button(action: { dismiss() }) {
+                        Image(systemName: "xmark")
+                            .font(.appCaption)
+                            .foregroundStyle(.white)
+                            .padding(10)
+                            .background(.black.opacity(0.5), in: Circle())
+                    }
+                    Spacer()
                 }
-                Spacer()
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .zIndex(30)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .zIndex(30)
         }
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
@@ -777,26 +791,9 @@ struct BuildingInfoView: View {
             sectionRule
             utilityStrip(building)
 
-            // Ask Kit — inked block
-            Button { showAskMore = true } label: {
-                HStack(spacing: 8) {
-                    DossierGlyphs.Spark()
-                        .fill(Color.white)
-                        .frame(width: 15, height: 15)
-                    Text("ASK KIT")
-                        .font(.appMonospacedCaption(size: 15, weight: .bold))
-                        .tracking(2)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-                .foregroundStyle(.white)
-                .background(AppColors.accent)
-            }
-            .buttonStyle(.plain)
-            .sheet(isPresented: $showAskMore) {
-                AskMoreSheet(context: .fullBuilding(building: building, perception: scanPerception))
-                    .environment(appState)
-            }
+            // Ask Kit — inked block (shared AskMoreButton)
+            AskMoreButton(context: .fullBuilding(building: building, perception: scanPerception))
+                .environment(appState)
             .sheet(isPresented: $showPriorConversation) {
                 if let convo = vm.priorConversation {
                     NavigationStack {
@@ -811,26 +808,82 @@ struct BuildingInfoView: View {
         .padding(.top, 16)
     }
 
-    /// Aesthetic-arc "Reading" block in the dossier register.
+    /// Aesthetic-arc "Reading" block in the dossier register — top archetypes
+    /// as a 2-column chip grid (color square, name, % match) linked by arrows,
+    /// the whole row tapping into Similar Buildings. No bar chart; this replaces the ledger.
     @ViewBuilder
     private func readingSection(_ building: Building) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             eyebrow("Reading")
-            if let primaryAesthetic = building.primaryAesthetic, !primaryAesthetic.isEmpty {
-                HStack(spacing: 8) {
-                    Rectangle()
-                        .fill(AppColors.archetypeColor(for: primaryAesthetic))
-                        .frame(width: 10, height: 10)
-                    Text(primaryAesthetic.styleDisplayLabel())
-                        .font(.appMonospacedCaption(size: 11, weight: .bold))
-                        .tracking(1)
-                        .foregroundStyle(.primary)
-                }
-            }
             if let profile = building.aestheticProfile {
-                ArchetypeLedger(profile: profile) { archetype in
-                    showFilter = BuildingFilter(field: "Archetype", value: archetype)
+                let top = Array(
+                    profile.all
+                        .filter { $0.score > 0.01 }
+                        .sorted { $0.score > $1.score }
+                        .prefix(4)
+                )
+                let rows = stride(from: 0, to: top.count, by: 2).map {
+                    Array(top[$0..<min($0 + 2, top.count)])
                 }
+                Button { showSimilar = true } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, rowItems in
+                            HStack(spacing: 6) {
+                                ForEach(Array(rowItems.enumerated()), id: \.element.name) { i, item in
+                                    let globalIndex = rowIndex * 2 + i
+                                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                        Rectangle()
+                                            .fill(item.color)
+                                            .frame(width: 8, height: 8)
+                                            .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
+                                        // "POP CULTURALIST" / "VERNACULARIST"
+                                        // are long enough that two chips of
+                                        // intrinsic width overflow a narrow
+                                        // screen. Wrap first, and only shrink
+                                        // (never clip) for the unbreakable
+                                        // single-word archetypes.
+                                        Text(item.name.uppercased())
+                                            .font(.appMonospacedCaption(size: 10, weight: globalIndex == 0 ? .bold : .regular))
+                                            .tracking(0.8)
+                                            .foregroundStyle(globalIndex == 0 ? .primary : .secondary)
+                                            .minimumScaleFactor(0.7)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Text("\(Int((item.score * 100).rounded()))%")
+                                            .font(.appMonospacedCaption(size: 10, weight: .regular))
+                                            .foregroundStyle(.tertiary)
+                                            .layoutPriority(1)
+                                        if globalIndex < top.count - 1 {
+                                            Image(systemName: "arrow.right")
+                                                .font(.system(size: 8, weight: .bold))
+                                                .foregroundStyle(.tertiary)
+                                                .layoutPriority(1)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+            } else if let primaryAesthetic = building.primaryAesthetic, !primaryAesthetic.isEmpty {
+                Button { showSimilar = true } label: {
+                    HStack(spacing: 8) {
+                        Rectangle()
+                            .fill(AppColors.archetypeColor(for: primaryAesthetic))
+                            .frame(width: 10, height: 10)
+                        Text(primaryAesthetic.styleDisplayLabel().uppercased())
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            .tracking(1)
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Image(systemName: "arrow.right")
+                            .font(.appCaption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .buttonStyle(.plain)
             } else {
                 Text("No reading on this one.")
                     .font(.appBody)
