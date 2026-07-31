@@ -17,6 +17,40 @@ final class CommunityContributionService {
     /// Distinct flags that hide a contribution. Matches the lore-event flow.
     static let flagThreshold = 3
 
+    /// Write result carrying the real failure text. A bare Bool hid the cause
+    /// (missing storage bucket, RLS block, absent table) behind one generic
+    /// string, which is why photo submits were undiagnosable.
+    enum SubmitOutcome: Equatable {
+        case success
+        case failure(String)
+
+        var ok: Bool { self == .success }
+        var message: String? {
+            if case .failure(let m) = self { return m }
+            return nil
+        }
+    }
+
+    /// Turn a thrown Supabase error into something a human can act on, keeping
+    /// the raw text so the console line and the inline error agree.
+    static func describe(_ error: Error, context: String) -> String {
+        let raw = String(describing: error)
+        let lower = raw.lowercased()
+        if lower.contains("bucket not found") || lower.contains("bucket_not_found") {
+            return "Photo storage bucket 'community-contribution-photos' is missing. (\(context))"
+        }
+        if lower.contains("row-level security") || lower.contains("violates row-level") || lower.contains("unauthorized") || lower.contains("42501") {
+            return "Upload was rejected by storage/table permissions. (\(context))"
+        }
+        if lower.contains("does not exist") || lower.contains("pgrst205") || lower.contains("42p01") {
+            return "A contributions table is missing on the database. (\(context))"
+        }
+        if let e = error as? LocalizedError, let d = e.errorDescription, !d.isEmpty {
+            return "\(context): \(d)"
+        }
+        return "\(context): \(raw)"
+    }
+
     /// Cache keyed by "entityType:entityId" → contributions, freshest first.
     private var cache: [String: [CommunityContribution]] = [:]
     /// Cache keyed by "entityType:entityId" → photos, upload order.
@@ -126,9 +160,10 @@ final class CommunityContributionService {
         value: String,
         userId: String,
         authorName: String?
-    ) async -> Bool {
+    ) async -> SubmitOutcome {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !entityId.isEmpty else { return false }
+        guard !trimmed.isEmpty else { return .failure("Nothing to submit — the value is empty.") }
+        guard !entityId.isEmpty else { return .failure("No subject picked for this contribution.") }
 
         struct Insert: Encodable {
             let entity_type: String
@@ -153,16 +188,16 @@ final class CommunityContributionService {
                 .execute()
                 .value
             guard let row = inserted.first else {
-                print("[CommunityContributionService] submit matched 0 rows — write blocked")
-                return false
+                print("[CommunityContributionService] submit matched 0 rows — write blocked by RLS")
+                return .failure("The write was blocked (0 rows returned) — check community_contributions RLS.")
             }
             // Prepend to cache (freshest first) so the UI reflects it instantly.
             let k = key(entityType, entityId)
             cache[k] = [row] + (cache[k] ?? [])
-            return true
+            return .success
         } catch {
             print("[CommunityContributionService] submit failed — \(error)")
-            return false
+            return .failure(Self.describe(error, context: "contribution insert"))
         }
     }
 
@@ -178,8 +213,9 @@ final class CommunityContributionService {
         caption: String?,
         userId: String,
         authorName: String?
-    ) async -> Bool {
-        guard !images.isEmpty, !entityId.isEmpty else { return false }
+    ) async -> SubmitOutcome {
+        guard !images.isEmpty else { return .failure("No photo data to upload (the image couldn't be encoded).") }
+        guard !entityId.isEmpty else { return .failure("No subject picked for this contribution.") }
         let handle = (authorName?.trimmingCharacters(in: .whitespaces)).flatMap { $0.isEmpty ? nil : $0 } ?? "explorer"
         let trimmedCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
         let value = (trimmedCaption?.isEmpty == false) ? trimmedCaption! : "Photo"
@@ -192,6 +228,8 @@ final class CommunityContributionService {
             let user_id: String
             let author_name: String
         }
+        // Step 1: the parent contribution row.
+        let row: CommunityContribution
         do {
             let inserted: [CommunityContribution] = try await SupabaseService.shared.client
                 .from("community_contributions")
@@ -203,20 +241,35 @@ final class CommunityContributionService {
                 .select("id,entity_type,entity_id,field_key,value,user_id,author_name,created_at")
                 .execute()
                 .value
-            guard let row = inserted.first else {
-                print("[CommunityContributionService] submitPhotos contribution insert matched 0 rows")
-                return false
+            guard let first = inserted.first else {
+                print("[CommunityContributionService] submitPhotos parent insert matched 0 rows — RLS block")
+                return .failure("The photo entry was blocked (0 rows) — check community_contributions RLS.")
             }
+            row = first
+        } catch {
+            print("[CommunityContributionService] submitPhotos parent insert failed — \(error)")
+            return .failure(Self.describe(error, context: "photo contribution insert"))
+        }
 
-            var photoRows: [CommunityContributionPhoto] = []
-            for (i, data) in images.enumerated() {
-                let fileName = "\(UUID().uuidString).jpg"
-                let storagePath = "\(row.id)/\(fileName)"
+        // Step 2: upload each image, then attach it. Failures are captured per
+        // image with their real text instead of collapsing into a bool.
+        var photoRows: [CommunityContributionPhoto] = []
+        var firstFailure: String? = nil
+        for (i, data) in images.enumerated() {
+            let fileName = "\(UUID().uuidString).jpg"
+            let storagePath = "\(row.id)/\(fileName)"
+            do {
                 try await SupabaseService.shared.client.storage
-                    .from("community-contribution-photos")
+                    .from(Self.photoBucket)
                     .upload(storagePath, data: data, options: .init(contentType: "image/jpeg"))
+            } catch {
+                print("[CommunityContributionService] photo upload failed (bucket \(Self.photoBucket), path \(storagePath)) — \(error)")
+                if firstFailure == nil { firstFailure = Self.describe(error, context: "storage upload") }
+                continue
+            }
+            do {
                 let publicUrl = try SupabaseService.shared.client.storage
-                    .from("community-contribution-photos")
+                    .from(Self.photoBucket)
                     .getPublicURL(path: storagePath).absoluteString
 
                 struct PhotoInsert: Encodable {
@@ -225,7 +278,7 @@ final class CommunityContributionService {
                     let position: Int
                     let user_id: String
                 }
-                let inserted: [CommunityContributionPhoto] = try await SupabaseService.shared.client
+                let insertedPhotos: [CommunityContributionPhoto] = try await SupabaseService.shared.client
                     .from("community_contribution_photos")
                     .insert(PhotoInsert(
                         contribution_id: row.id, image_url: publicUrl, position: i, user_id: userId
@@ -233,22 +286,37 @@ final class CommunityContributionService {
                     .select("id,contribution_id,image_url,position,user_id,created_at")
                     .execute()
                     .value
-                if let p = inserted.first { photoRows.append(p) }
+                if let p = insertedPhotos.first {
+                    photoRows.append(p)
+                } else if firstFailure == nil {
+                    print("[CommunityContributionService] photo row insert matched 0 rows — RLS block")
+                    firstFailure = "The photo row was blocked (0 rows) — check community_contribution_photos RLS."
+                }
+            } catch {
+                print("[CommunityContributionService] photo row insert failed — \(error)")
+                if firstFailure == nil { firstFailure = Self.describe(error, context: "photo row insert") }
             }
-            guard !photoRows.isEmpty else {
-                print("[CommunityContributionService] submitPhotos — all photo inserts failed")
-                return false
-            }
-
-            let k = key(entityType, entityId)
-            cache[k] = [row] + (cache[k] ?? [])
-            photoCache[k] = (photoCache[k] ?? []) + photoRows
-            return true
-        } catch {
-            print("[CommunityContributionService] submitPhotos failed — \(error)")
-            return false
         }
+
+        guard !photoRows.isEmpty else {
+            // Nothing landed: drop the orphan parent row so the ledger doesn't
+            // fill with empty "Photo" entries every time an upload fails.
+            try? await SupabaseService.shared.client
+                .from("community_contributions")
+                .delete()
+                .eq("id", value: row.id)
+                .execute()
+            return .failure(firstFailure ?? "The photo upload didn't complete.")
+        }
+
+        let k = key(entityType, entityId)
+        cache[k] = [row] + (cache[k] ?? [])
+        photoCache[k] = (photoCache[k] ?? []) + photoRows
+        return .success
     }
+
+    /// Storage bucket holding contribution photos (public read).
+    static let photoBucket = "community-contribution-photos"
 
     // MARK: - Edit / delete own
 

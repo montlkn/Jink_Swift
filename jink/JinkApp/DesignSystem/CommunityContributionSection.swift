@@ -97,7 +97,10 @@ struct CommunityContributionSection: View {
             await service.load(entityType: entityType, entityId: entityId)
             await service.loadPhotos(entityType: entityType, entityId: entityId)
         }
-        .sheet(isPresented: $showContribute) {
+        // fullScreenCover, not a sheet: this section renders inside the building
+        // and lore dossier sheets, and a sheet-on-sheet dismisses with the
+        // pull-down/white-platter artifact instead of the app's back gesture.
+        .fullScreenCover(isPresented: $showContribute) {
             ContributeSheet(
                 kind: kind,
                 entityId: entityId,
