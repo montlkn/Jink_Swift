@@ -34,6 +34,17 @@ enum GrokService {
     /// xAI 4.x models are the same price, so reliability decides.
     private static let model = "grok-4.3"
 
+    /// Cheap, fast model for short search-free generations (walk blurbs, pull
+    /// quotes, archetype bios, area briefs). Replaces grok-3-mini: at
+    /// $0.20/$1.20 per 1M it is priced like a mini model but is materially
+    /// smarter, and these calls are all under ~300 output tokens so the cost is
+    /// noise either way.
+    ///
+    /// This is also the canary for the OpenAI upstream in jink-grok-proxy. If
+    /// gpt-* routing is broken, it fails HERE — on a blurb — rather than on the
+    /// narrative path.
+    private static let fastModel = "gpt-5.6-luna"
+
     /// The Agent Tools API endpoint. The legacy `/v1/chat/completions` +
     /// `search_enabled`/`search_parameters` flow returns 410 "Live search is
     /// deprecated" — xAI removed the old Live Search entirely. All search-backed
@@ -67,18 +78,29 @@ enum GrokService {
         maxOutputTokens: Int? = nil,
         temperature: Double? = nil,
         timeout: TimeInterval = 90,
+        modelOverride: String? = nil,
         label: String
     ) async -> ResponsesResult? {
         guard let token = await accessToken() else { return nil }
-        var body: [String: Any] = ["model": model, "input": input]
+        var body: [String: Any] = ["model": modelOverride ?? model, "input": input]
         if webSearch { body["tools"] = webSearchTool }
         if let m = maxOutputTokens { body["max_output_tokens"] = m }
-        if let t = temperature { body["temperature"] = t }
-        // We chose grok-4.3 for non-reasoning behaviour (see `model` doc
-        // comment above), but reasoning defaults to "high" unless set — that
-        // silently billed a full reasoning pass on every call. "none" matches
-        // the model choice we already made.
-        body["reasoning"] = ["effort": "none"]
+
+        // Vendor-specific knobs. The two APIs share a dialect but NOT these:
+        // GPT-5.x reasoning models reject `temperature` outright, and their
+        // accepted `reasoning.effort` values differ from xAI's. Rather than
+        // guess at effort levels we haven't verified against the live API, we
+        // send neither for gpt-* and let the defaults stand — these are short
+        // calls where a default reasoning pass costs fractions of a cent.
+        // Revisit once the canary confirms routing works.
+        if (modelOverride ?? model).hasPrefix("gpt-") == false {
+            if let t = temperature { body["temperature"] = t }
+            // We chose grok-4.3 for non-reasoning behaviour (see `model` doc
+            // comment above), but reasoning defaults to "high" unless set — that
+            // silently billed a full reasoning pass on every call. "none" matches
+            // the model choice we already made.
+            body["reasoning"] = ["effort": "none"]
+        }
         // Stable cache key so xAI auto-caches our (large, static) system-prompt
         // prefix at the discounted cached-input rate.
         body["prompt_cache_key"] = "jink-\(label)"
@@ -352,31 +374,26 @@ enum GrokService {
         return remainder
     }
 
+    /// Short, search-free generation for blurbs, pull quotes and bios.
+    ///
+    /// Runs on `fastModel` (gpt-5.6-luna) through the same `/v1/responses`
+    /// transport as everything else — the old `/v1/chat/completions` +
+    /// grok-3-mini path is gone, so there is now exactly ONE request shape in
+    /// this file instead of two to keep in sync.
+    ///
+    /// `temperature` is accepted for source compatibility but NOT sent: GPT-5.x
+    /// reasoning models reject it. Callers that relied on it for variety should
+    /// vary the prompt instead.
     static func generate(prompt: String, maxTokens: Int = 300, temperature: Double = 0.1, timeout: TimeInterval = 20) async -> String? {
-        guard let token = await accessToken() else { return nil }
-        var req = URLRequest(url: proxyURL("/v1/chat/completions"))
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.timeoutInterval = timeout
-        let body: [String: Any] = [
-            "model": "grok-3-mini",
-            "messages": [["role": "user", "content": prompt]],
-            "max_tokens": maxTokens,
-            "temperature": temperature
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
-        req.httpBody = data
-        do {
-            let (res, _) = try await URLSession.shared.data(for: req)
-            if let json = try? JSONSerialization.jsonObject(with: res) as? [String: Any],
-               let choices = json["choices"] as? [[String: Any]],
-               let message = choices.first?["message"] as? [String: Any],
-               let text = message["content"] as? String {
-                return sanitize(text).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-        } catch { print("[GrokService] \(error)") }
-        return nil
+        let result = await responses(
+            input: [["role": "user", "content": prompt]],
+            webSearch: false,
+            maxOutputTokens: maxTokens,
+            timeout: timeout,
+            modelOverride: fastModel,
+            label: "generate"
+        )
+        return result?.text
     }
 
     // MARK: - Building Narratives

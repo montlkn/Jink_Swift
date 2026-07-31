@@ -17,20 +17,63 @@
  * Rate limits are per user id, enforced in a Durable Object so they hold across
  * the whole fleet rather than per isolate.
  *
+ * Upstream is chosen per request from the `model` field: `gpt-*` goes to
+ * OpenAI, `grok-*` to xAI. Both speak the same Responses API dialect, so the
+ * client sends an identical body either way. The model list is also an
+ * allow-list — anything unrecognised is rejected rather than forwarded, so a
+ * stolen token can't relay to a model we never meant to bill for.
+ *
  * Routes (all POST):
- *   /v1/responses         → api.x.ai/v1/responses          (JSON or SSE)
- *   /v1/chat/completions  → api.x.ai/v1/chat/completions   (JSON)
+ *   /v1/responses         → {api.openai.com,api.x.ai}/v1/responses   (JSON or SSE)
+ *   /v1/chat/completions  → {api.openai.com,api.x.ai}/v1/chat/completions
  *   /health               → GET, no auth
  */
 
 export interface Env {
   XAI_API_KEY: string;
+  OPENAI_API_KEY: string;
   SUPABASE_JWT_SECRET: string;
   RATE_LIMITER: DurableObjectNamespace;
 }
 
-const XAI_BASE = "https://api.x.ai";
 const ALLOWED_PATHS = new Set(["/v1/responses", "/v1/chat/completions"]);
+
+/**
+ * Model → upstream routing. Both vendors speak the same Responses API dialect
+ * (xAI cloned it), so the only thing that changes per request is the host and
+ * which key we sign with.
+ *
+ * This doubles as an allow-list. An unrecognised model is rejected rather than
+ * forwarded, so a stolen user token can't turn the proxy into an open relay to
+ * an arbitrary expensive model we never intended to bill for.
+ */
+const UPSTREAMS: Array<{
+  prefix: string;
+  base: string;
+  key: (env: Env) => string;
+  models: Set<string>;
+}> = [
+  {
+    prefix: "gpt-",
+    base: "https://api.openai.com",
+    key: (env) => env.OPENAI_API_KEY,
+    models: new Set(["gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"]),
+  },
+  {
+    prefix: "grok-",
+    base: "https://api.x.ai",
+    key: (env) => env.XAI_API_KEY,
+    models: new Set(["grok-4.3", "grok-3-mini"]),
+  },
+];
+
+function routeFor(model: string, env: Env): { base: string; key: string } | null {
+  const up = UPSTREAMS.find((u) => model.startsWith(u.prefix));
+  if (!up || !up.models.has(model)) return null;
+  const key = up.key(env);
+  if (!key) return null; // secret not set for this vendor yet
+  return { base: up.base, key };
+}
 
 // Per-user quotas. Generous for real use, ruinous for a scraper.
 const LIMIT_PER_MINUTE = 20;
@@ -184,7 +227,9 @@ export default {
     if (request.method !== "POST") return err(405, "Method not allowed");
     if (!ALLOWED_PATHS.has(url.pathname)) return err(404, "Not found");
 
-    if (!env.XAI_API_KEY || !env.SUPABASE_JWT_SECRET) {
+    // At least one vendor key must exist. Which one is required is decided
+    // per-request by the model, below.
+    if ((!env.XAI_API_KEY && !env.OPENAI_API_KEY) || !env.SUPABASE_JWT_SECRET) {
       return err(500, "Proxy is not configured");
     }
 
@@ -196,6 +241,20 @@ export default {
 
     const body = await request.arrayBuffer();
     if (body.byteLength > MAX_BODY_BYTES) return err(413, "Request too large");
+
+    // Peek at `model` to pick the upstream. We decode a copy and forward the
+    // ORIGINAL bytes untouched, so we never risk re-serialising the client's
+    // JSON into something subtly different from what it sent.
+    let model: string;
+    try {
+      model = JSON.parse(new TextDecoder().decode(body))?.model;
+    } catch {
+      return err(400, "Body must be JSON");
+    }
+    if (typeof model !== "string") return err(400, "Missing model");
+
+    const route = routeFor(model, env);
+    if (!route) return err(400, `Model not allowed: ${model}`);
 
     const limiter = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(userId));
     const verdict = await limiter.fetch("https://rate-limit/check").then((r) => r.json<{
@@ -210,11 +269,11 @@ export default {
     }
 
     // Forward. Only the method, path and body carry over — the client's
-    // Authorization header is replaced with ours and never reaches xAI.
-    const upstream = await fetch(`${XAI_BASE}${url.pathname}`, {
+    // Authorization header is replaced with ours and never reaches the vendor.
+    const upstream = await fetch(`${route.base}${url.pathname}`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${env.XAI_API_KEY}`,
+        Authorization: `Bearer ${route.key}`,
         "Content-Type": "application/json",
       },
       body,

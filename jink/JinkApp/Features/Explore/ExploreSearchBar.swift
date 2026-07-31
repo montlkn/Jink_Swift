@@ -5,6 +5,10 @@ struct ExploreSearchBar: View {
     let onSearch: () -> Void
     var onTextChange: ((String) -> Void)? = nil
     var onFocus: (() -> Void)? = nil
+    /// Search field LOST focus. Without this the suggestions dropdown has no
+    /// dismiss path at all — resignFirstResponder drops the keyboard but the
+    /// owner's `editing` flag stays true and the panel sticks on screen.
+    var onBlur: (() -> Void)? = nil
     @State private var localText: String = ""
     @State private var placeholderIndex: Int = 0
     @State private var rotationTask: Task<Void, Never>? = nil
@@ -75,7 +79,7 @@ struct ExploreSearchBar: View {
             if localText != newValue { localText = newValue }
         }
         .onChange(of: isFocused) { _, focused in
-            if focused { onFocus?() }
+            if focused { onFocus?() } else { onBlur?() }
         }
         .onChange(of: localText) { _, newValue in
             // Only notify for predictions — do NOT update searchText binding
