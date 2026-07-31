@@ -24,6 +24,7 @@
 		2E97EDB73D1D49559CB9A0D2 /* MoodReranker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6FEC22545494B6199BC0D8B /* MoodReranker.swift */; };
 		3A5001234C2EC19624891D71 /* ArcTimeSlider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 511F1AE07AB7885D56AC64BF /* ArcTimeSlider.swift */; };
 		3D5DC10E957C40A0897A2B0A /* PassagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3F80A51BC641499F180A66 /* PassagesView.swift */; };
+		BB11AA22CC33DD44EE550001 /* ScansView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB11AA22CC33DD44EE550002 /* ScansView.swift */; };
 		4769EBFFB47EC73B2950D75E /* WalkGlassCompass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D3467F162102267EEF5E11B /* WalkGlassCompass.swift */; };
 		47772115CA5F4FB330CF0A0D /* AppFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57150843F40A3A7EAAD085D4 /* AppFonts.swift */; };
 		4CEF2790D14087591A9FBC02 /* BuildingInfoViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A4098B6BFFB7DBD2FB75CE /* BuildingInfoViewModel.swift */; };
@@ -135,7 +136,6 @@
 		CAFE000300000000000000A1 /* ARSelectionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAFE000400000000000000A1 /* ARSelectionCard.swift */; };
 		CAFE000500000000000000A1 /* RewardToast.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAFE000600000000000000A1 /* RewardToast.swift */; };
 		CC001001AA001001AA001001 /* ExploreSearchBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC001001CC001001CC001001 /* ExploreSearchBar.swift */; };
-		CC0D6B17B8304C749F93D0A3 /* ArchetypeLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E441095C5BB46AAA9822FC9 /* ArchetypeLedger.swift */; };
 		CLS01BUILD01CLS01BUILD011 /* ContributeLoreSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = CLS01REF01CLS01REF01CLS01 /* ContributeLoreSheet.swift */; };
 		D2992D19FCBDB07588CC3EDB /* FlowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9310BE7A1251AAB2E1ED1AD3 /* FlowLayout.swift */; };
 		D809FEB26EAEF19360D35D78 /* MapKitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46895D82EC2ACD650B92DE7B /* MapKitView.swift */; };
@@ -238,7 +238,6 @@
 		14B368B2F574E69799F0CE89 /* ArchetypeCards.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ArchetypeCards.swift; sourceTree = "<group>"; };
 		19C74FDFCD4B0DCC1EB56075 /* WalkARProximityView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkARProximityView.swift; sourceTree = "<group>"; };
 		2A85AC39E9824D7AA6FDF993 /* PerforatedStampShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerforatedStampShape.swift; sourceTree = "<group>"; };
-		2E441095C5BB46AAA9822FC9 /* ArchetypeLedger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchetypeLedger.swift; sourceTree = "<group>"; };
 		30A4098B6BFFB7DBD2FB75CE /* BuildingInfoViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingInfoViewModel.swift; sourceTree = "<group>"; };
 		3213B808478F9B2F3B0DB040 /* AboutCheckpointSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AboutCheckpointSheet.swift; sourceTree = "<group>"; };
 		39102CAF462A4EAFA38646F1 /* ContributionsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ContributionsView.swift; sourceTree = "<group>"; };
@@ -346,6 +345,7 @@
 		ACF54F34DAF5460C8393A089 /* WrongBuildingPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WrongBuildingPickerView.swift; sourceTree = "<group>"; };
 		AE398129521FE1E061166289 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		AE3F80A51BC641499F180A66 /* PassagesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PassagesView.swift; sourceTree = "<group>"; };
+		BB11AA22CC33DD44EE550002 /* ScansView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ScansView.swift; sourceTree = "<group>"; };
 		B069AD7BA1A83B505B2523D9 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		B1B3598E0EC6F08C246B416E /* WalkNavHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkNavHeader.swift; sourceTree = "<group>"; };
 		B1R00001B1R00001B1R00001 /* BuildingImageProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuildingImageProvider.swift; sourceTree = "<group>"; };
@@ -538,7 +538,6 @@
 			children = (
 				E7A1C001E7A1C001E7A1C001E7 /* CachedAsyncImage.swift */,
 				5592A80A2F4D4ADF006AD44E /* AppColors.swift */,
-				2E441095C5BB46AAA9822FC9 /* ArchetypeLedger.swift */,
 				2A85AC39E9824D7AA6FDF993 /* PerforatedStampShape.swift */,
 				CAFE000600000000000000A1 /* RewardToast.swift */,
 				D520B2B31EE242C6A7F8D16B /* VintageStampCard.swift */,
@@ -586,6 +585,7 @@
 				5592A8112F4D4ADF006AD44E /* PassportViewModel.swift */,
 				FL001002FL001002FL001002 /* FeaturedLandmarkView.swift */,
 				AE3F80A51BC641499F180A66 /* PassagesView.swift */,
+				BB11AA22CC33DD44EE550002 /* ScansView.swift */,
 				5B70D4F93859453E50FAE8F1 /* SavedConversationDetailView.swift */,
 				39102CAF462A4EAFA38646F1 /* ContributionsView.swift */,
 			);
@@ -1050,7 +1050,6 @@
 				FE001001FE001001FE001001 /* ShakeDetector.swift in Sources */,
 				FE001002FE001002FE001002 /* FeedbackService.swift in Sources */,
 				FE001003FE001003FE001003 /* BetaFeedbackView.swift in Sources */,
-				CC0D6B17B8304C749F93D0A3 /* ArchetypeLedger.swift in Sources */,
 				5592A8312F4D4ADF006AD44E /* AuthViewModel.swift in Sources */,
 				5592A8322F4D4ADF006AD44E /* Profile.swift in Sources */,
 				TRUST1BUILD1TRUST1BUILD11 /* TrustTier.swift in Sources */,
@@ -1209,6 +1208,7 @@
 				RA004001AA004001AA004001 /* RAEventSheet.swift in Sources */,
 				C4C6788C3750A6C5FF40DECF /* SavedConversation.swift in Sources */,
 				3D5DC10E957C40A0897A2B0A /* PassagesView.swift in Sources */,
+				BB11AA22CC33DD44EE550001 /* ScansView.swift in Sources */,
 				972CCA7187F8420226F27FD7 /* SavedConversationDetailView.swift in Sources */,
 				20209C2DCED04DCB865C2F0D /* ContributionsView.swift in Sources */,
 				6FB6AD5C05B50F71D735EEAA /* GrokContext.swift in Sources */,
