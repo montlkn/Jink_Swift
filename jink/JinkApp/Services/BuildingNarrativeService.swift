@@ -148,10 +148,14 @@ enum BuildingNarrativeService {
         // is retried rather than served forever.
         if let cached = cachedBaseline, isUsable(cached) {
             if cacheable { await cache.set(bin, cached) }
-            print("[JINKDIAG] narrative bin=\(bin) SOURCE=db-cache hasSOURCES=\(cached.range(of: "SOURCES:", options: .caseInsensitive) != nil) preview=\(cached.prefix(160))")
+            print("[JINKDIAG] narrative bin=\(bin) SOURCE=db-cache hasSOURCES=\(!NarrativeParser.split(cached).sources.isEmpty) preview=\(cached.prefix(160))")
             return .narrative(cached)
         } else if cachedBaseline != nil {
             print("[JINKDIAG] narrative bin=\(bin) SOURCE=db-cache REJECTED (failed isUsable) — will regenerate")
+            // Tracks how often a cache "hit" is actually unusable and forces a
+            // full re-run of the expensive Grok pipeline (search + reasoning +
+            // completion) — otherwise invisible in the xAI cost dashboard.
+            PostHogService.shared.capture("narrative_rejected", properties: ["bin": bin, "source": "db-cache"])
         }
 
         guard let raw = await GrokService.generateBuildingNarrative(
@@ -170,10 +174,16 @@ enum BuildingNarrativeService {
         // which is why lore rendered as a flat text dump.)
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        print("[JINKDIAG] narrative bin=\(bin) SOURCE=fresh-grok hasSOURCES=\(cleaned.range(of: "SOURCES:", options: .caseInsensitive) != nil) preview=\(cleaned.prefix(220))")
+        print("[JINKDIAG] narrative bin=\(bin) SOURCE=fresh-grok hasSOURCES=\(!NarrativeParser.split(cleaned).sources.isEmpty) preview=\(cleaned.prefix(220))")
         // Grok answered but the text is a refusal/too-short stub — that IS a
         // genuine "nothing usable to say" case, distinct from a failed call.
-        guard isUsable(cleaned) else { return .empty }
+        guard isUsable(cleaned) else {
+            // A fresh Grok call (already paid for: search + reasoning + completion)
+            // that still comes back unusable. If the user retries, that's a second
+            // full pipeline cost for one narrative — worth knowing the rate of.
+            PostHogService.shared.capture("narrative_rejected", properties: ["bin": bin, "source": "fresh-grok"])
+            return .empty
+        }
 
         // Serve the caller immediately — the DB upsert and fact-enrichment RPC
         // are pure side effects the caller doesn't wait on. Detaching them

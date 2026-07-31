@@ -114,6 +114,13 @@ enum GrokService {
             .filter { ($0["type"] as? String) == "web_search_call" }.count ?? 0
         print(String(format: "[KITPERF] label=%@ total=%.1fs searches=%d (non-streaming)",
                      label, Date().timeIntervalSince(t0), searches))
+        // Aggregable counterpart to the KITPERF console line — lets us verify
+        // whether the prompt-level search caps (GrokService narrativeMessages,
+        // generatePlaceNarrative, generateLoreContribution) are actually being
+        // honored, instead of hoping a console grep catches it.
+        if webSearch {
+            PostHogService.shared.capture("grok_search_count", properties: ["label": label, "searches": searches])
+        }
         return parseResponses(json)
     }
 
@@ -422,31 +429,35 @@ enum GrokService {
                 + "Write the full, rich 5–8 sentences regardless."
         } ?? ""
 
-        // Buildings with architect + style + materials already on file don't
-        // need the full ten-query fishing expedition — a couple of targeted
-        // niche-lore searches is enough. Sparse rows (the common case for
-        // un-curated map buildings) still get the exhaustive list, since web
-        // search is genuinely their only source of anything beyond a form
-        // description. This is the main lever on web_search call volume,
-        // which billed $2.34 of $4.32 total xAI spend over the last 7 days —
-        // far more than output tokens ($0.07).
+        // Buildings with architect + style + materials already on file get a
+        // narrower NICHE-only search brief below; sparse rows get a broader one.
+        // This split was intended as the main lever on web_search call volume. It is NOT —
+        // KITPERF telemetry (grok_search_count) shows this instruction is
+        // ignored: the "2 to 3" rich-context path has logged 24 searches,
+        // the sparse path 13-19, regardless of exact wording tried. xAI's
+        // Responses API has no parameter to cap search count (confirmed
+        // against their docs), so this stays as WHAT-to-search-for guidance
+        // only — it does not, and cannot via prompt text, bound HOW MANY.
+        // Don't re-add numeric "run at most N" language here; it's dead
+        // weight in the (uncached) user-message token count for no effect.
         let hasRichContext = building.architect != nil && building.style != nil && building.materials != nil
         let searchInstruction = hasRichContext ? """
             Web search is REQUIRED, not optional. The supplied context already covers the basics \
             (architect, style, materials) — spend your searches on NICHE lore only, not re-confirming \
-            what's already given. Run 2 to 3 targeted searches: "<building name or address> nickname", \
-            "<address> scandal OR murder OR famous tenant OR film shot", and "<address> renovation OR \
-            addition OR expansion" (LPC-style records often miss later work by a different architect).
+            what's already given. Prioritize: "<building name or address> nickname", "<address> scandal \
+            OR murder OR famous tenant OR film shot", and "<address> renovation OR addition OR expansion" \
+            (LPC-style records often miss later work by a different architect).
             """ : """
             Web search is REQUIRED, not optional — this building's context is sparse (no architect, \
             style, or description), so web search is your primary source: do not fall back to a thin \
             description from context alone.
 
-            Run multiple targeted searches. Try queries like:
+            Prioritize these queries, roughly in this order:
             - "<building name or address> nickname" — many famous NYC buildings are known colloquially (Jenga, Lipstick, Vessel)
             - "<address> history" and "<building name> history"
-            - "<address> renovation OR extension OR addition OR annex OR expansion" — REQUIRED for any historic building, since LPC records often miss later work
-            - "<building name> new wing" / "<address> recent construction"
+            - "<address> renovation OR extension OR addition OR annex OR expansion OR new wing OR recent \
+              construction" — REQUIRED for any historic building, since LPC records often miss later work \
+              by a different architect
             - "<address> famous tenants" / "<address> notable residents"
             - "<address> scandal OR murder OR overdose OR fire OR death" / "<address> film OR TV OR music video shot"
             - "<address> punk OR hardcore OR no wave OR hip hop OR rap OR jazz OR art scene" — then NAME whoever surfaces
@@ -789,6 +800,7 @@ enum GrokService {
                 tFirstText.map { $0.timeIntervalSince(t0) } ?? -1,
                 Date().timeIntervalSince(t0), searchCount
             ))
+            PostHogService.shared.capture("grok_search_count", properties: ["label": "narrative-stream", "searches": searchCount])
 
             // Emit anything still safely held in the sanitizer buffer (partial
             // special-token guard) — never anything from `visibleBuffer`,
