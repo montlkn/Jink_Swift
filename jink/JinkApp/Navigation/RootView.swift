@@ -53,6 +53,20 @@ struct RootView: View {
         .sheet(isPresented: $showFeedback) {
             BetaFeedbackView()
         }
+        // The guest's route to an account. Any surface can raise this by calling
+        // appState.requireAccount(toDo:), so no screen needs its own sign-in
+        // sheet and the reason travels with the prompt. Dismisses itself once
+        // the account exists — AppState migrates the guest's work at that point.
+        .sheet(isPresented: Binding(
+            get: { appState.authPromptReason != nil && !appState.isLoggedIn },
+            set: { if !$0 { appState.authPromptReason = nil } }
+        )) {
+            AuthView(purpose: .required(reason: appState.authPromptReason ?? ""))
+                .environment(appState)
+        }
+        .onChange(of: appState.isLoggedIn) { _, loggedIn in
+            if loggedIn { appState.authPromptReason = nil }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in
             showFeedback = true
         }

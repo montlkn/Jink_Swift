@@ -8,6 +8,40 @@ final class AppState {
     var isLoggedIn: Bool = false
     var currentUser: User? = nil
     var isReady: Bool = false
+
+    /// Whether someone chose to look around without an account. The app used to
+    /// render AuthView as a hard wall in front of everything, so the first thing
+    /// a stranger met was a signup form for a product they had not seen. A guest
+    /// gets the whole browsing surface; the account is asked for at the first
+    /// action that genuinely needs one to mean anything, and their work up to
+    /// that point is migrated rather than lost (see `GuestActivityStore`).
+    ///
+    /// Persisted so relaunching does not put the wall back.
+    var isGuest: Bool = UserDefaults.standard.bool(forKey: AppState.guestKey) {
+        didSet { UserDefaults.standard.set(isGuest, forKey: AppState.guestKey) }
+    }
+    fileprivate static let guestKey = "has_entered_as_guest"
+
+    /// Whether the app shell should be shown at all.
+    var canUseApp: Bool { isLoggedIn || isGuest }
+
+    /// Set to raise the sign-in sheet over whatever the user is doing, carrying
+    /// the reason they hit it. RootView owns the presentation so any surface can
+    /// ask without needing its own sheet.
+    var authPromptReason: String? = nil
+
+    /// Ask for an account because `action` cannot mean anything without one.
+    /// Returns true when the caller may proceed (already signed in), false when
+    /// the sheet went up instead — so call sites read as a guard.
+    @discardableResult
+    func requireAccount(toDo action: String) -> Bool {
+        if isLoggedIn { return true }
+        let found = GuestActivityStore.shared.distinctBuildingCount
+        authPromptReason = found > 0
+            ? "Create an account to \(action). The \(found) building\(found == 1 ? "" : "s") you've found will come with you."
+            : "Create an account to \(action)."
+        return false
+    }
     var aestheticProfile: AestheticProfile? = nil
     var loreTaste: LoreTaste? = nil
     // The mood Kit is currently filtering the canon through, if any. Set by
@@ -59,6 +93,8 @@ final class AppState {
                 case .signedIn, .tokenRefreshed, .userUpdated:
                     self.currentUser = session?.user
                     self.isLoggedIn = true
+                    // The guest phase is over the moment an account exists.
+                    self.isGuest = false
                     if let userId = session?.user.id.uuidString {
                         PostHogService.shared.identify(userId: userId)
                     }
@@ -80,6 +116,10 @@ final class AppState {
                 await refreshAestheticProfile()
                 await refreshLoreTaste()
                 if let userId = currentUser?.id.uuidString {
+                    // Replay anything done before the account existed, first, so
+                    // the passport is already populated by the time the rest of
+                    // this refresh reads it.
+                    await GuestActivityStore.shared.migrate(userId: userId)
                     // Pull cloud-synced lists and push any local-only ones up,
                     // then fold legacy saved-lore bookmarks into the default list.
                     await ListStorageService.shared.attachUser(userId)

@@ -228,21 +228,45 @@ struct ARScanOverlayView: View {
         let userId = appState.currentUser?.id.uuidString
         let bearing = controller.correctedARHeading ?? locationService.smoothedHeading
         let candidateCount = vm.candidates.count
-        // Handle retained so BuildingInfoView can await the row before running
-        // the XP pipeline (replaces the old blind 3s sleep).
-        ScanRecordService.shared.lastConfirmedWrite = Task {
-            _ = await ScanRecordService.shared.recordConfirmedScan(
+        let lat = loc?.coordinate.latitude ?? candidate.footprint.centroid.latitude
+        let lng = loc?.coordinate.longitude ?? candidate.footprint.centroid.longitude
+        let accuracy = loc?.horizontalAccuracy
+        let pitch = locationService.devicePitch
+
+        if let userId {
+            // Handle retained so BuildingInfoView can await the row before running
+            // the XP pipeline (replaces the old blind 3s sleep).
+            ScanRecordService.shared.lastConfirmedWrite = Task {
+                _ = await ScanRecordService.shared.recordConfirmedScan(
+                    scanId: scanId,
+                    userId: userId,
+                    bin: candidate.bin,
+                    gpsLat: lat,
+                    gpsLng: lng,
+                    gpsAccuracy: accuracy,
+                    compassBearing: bearing,
+                    phonePitch: pitch,
+                    verificationMethod: method,
+                    numCandidates: candidateCount
+                )
+            }
+        } else {
+            // No account yet. Held on-device and replayed on sign-up rather
+            // than written through — an unauthenticated insert into `scans`
+            // no-ops under RLS, and user_id is a foreign key, so there is no
+            // id a guest could carry that would survive to be re-attributed.
+            GuestActivityStore.shared.record(
                 scanId: scanId,
-                userId: userId,
                 bin: candidate.bin,
-                gpsLat: loc?.coordinate.latitude ?? candidate.footprint.centroid.latitude,
-                gpsLng: loc?.coordinate.longitude ?? candidate.footprint.centroid.longitude,
-                gpsAccuracy: loc?.horizontalAccuracy,
+                gpsLat: lat,
+                gpsLng: lng,
+                gpsAccuracy: accuracy,
                 compassBearing: bearing,
-                phonePitch: locationService.devicePitch,
+                phonePitch: pitch,
                 verificationMethod: method,
                 numCandidates: candidateCount
             )
+            ScanRecordService.shared.lastConfirmedWrite = nil
         }
         if let onVerified {
             let match = ScanMatch(

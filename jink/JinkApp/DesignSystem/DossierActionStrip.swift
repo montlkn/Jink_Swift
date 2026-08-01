@@ -136,7 +136,11 @@ struct DossierActionStrip: View {
                 cell(glyph: AnyView(DossierGlyphs.Diamond(filled: isWanted)
                         .frame(width: 16, height: 16)),
                      label: isWanted ? "WANTED" : "WANT", active: isWanted) {
-                    guard let userId = appState.currentUser?.id.uuidString else { return }
+                    // Saving is the first thing that genuinely needs an account:
+                    // a wishlist has to outlive the session to be worth anything.
+                    // A guest gets the prompt here rather than a dead button.
+                    guard appState.requireAccount(toDo: "save places"),
+                          let userId = appState.currentUser?.id.uuidString else { return }
                     Task { await WishlistService.shared.toggle(savedRef, userId: userId) }
                 }
 

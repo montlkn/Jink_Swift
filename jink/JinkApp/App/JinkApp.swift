@@ -53,9 +53,13 @@ struct JinkApp: App {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if !appState.isReady {
                     Color.clear
-                } else if appState.isLoggedIn {
+                } else if appState.canUseApp {
                     RootView()
                 } else {
+                    // Only ever the FIRST launch. Once someone signs in or taps
+                    // "look around first", they land in the app and AuthView
+                    // becomes something presented at the moment an account
+                    // starts to matter, not a wall in front of the product.
                     AuthView()
                 }
             }
