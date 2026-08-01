@@ -8,6 +8,7 @@ struct PassportView: View {
     private var vm: PassportViewModel { appState.passportVM }
     @State private var showProfileDetail = false
     @State private var showScannedBuildings = false
+    @State private var showMyContributions = false
     @State private var selectedFeaturedBuilding: Building? = nil
     @State private var selectedWalk: WalkSummary? = nil
     @State private var lastSeenTrigger = -1
@@ -33,6 +34,12 @@ struct PassportView: View {
                 }
                 .navigationDestination(isPresented: $showScannedBuildings) {
                     ScansView()
+                }
+                // Declared here, alongside Buildings, rather than as a
+                // NavigationLink inside the scrolling stat row — that is the
+                // difference between a clean pop and the blank-parent artifact.
+                .navigationDestination(isPresented: $showMyContributions) {
+                    MyContributionsView()
                 }
                 .fullScreenCover(item: $selectedFeaturedBuilding) { building in
                     FeaturedLandmarkView(building: building)
@@ -63,7 +70,7 @@ struct PassportView: View {
     /// PassportHeaderView's stat row renders, so the copy never drifts from the UI.
     private var passportCoachSteps: [CoachStep] {
         let sections: [String] = [
-            "Scans", "Passages", "Contributions", "Stamps", "Lists"
+            "Scans", "Liked", "Added", "Stamps", "Lists", "Passages"
         ]
         let sectionList = sections.joined(separator: ", ")
         return [
@@ -75,7 +82,7 @@ struct PassportView: View {
             CoachStep(
                 icon: "number",
                 title: "Your tallies",
-                body: "\(sectionList). Tap any to open it — Scans is every building you've logged, Passages are conversations you saved, Stamps are what you've earned."
+                body: "\(sectionList). Tap any to open it — Scans is every building you've logged, Liked is what you've hearted, Added is every fact and photo you've contributed, Stamps are what you've earned."
             ),
             CoachStep(
                 icon: "star.square.fill",
@@ -134,7 +141,10 @@ struct PassportView: View {
                         stampCount: vm.stampCount,
                         listCount: vm.listCount,
                         conversationCount: vm.conversationCount,
-                        onScanTap: { showScannedBuildings = true }
+                        likedCount: vm.likedCount,
+                        contributionCount: vm.fieldContributionCount,
+                        onScanTap: { showScannedBuildings = true },
+                        onContributionsTap: { showMyContributions = true }
                     )
                     .padding(.top, 16)
 
@@ -542,15 +552,23 @@ struct PassportStatRow: View {
     let stampCount: Int
     let listCount: Int
     let conversationCount: Int
+    let likedCount: Int
+    let contributionCount: Int
     let onScanTap: () -> Void
+    let onContributionsTap: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             Button(action: onScanTap) { statItem(value: "\(scanCount)", label: "Scans") }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity)
-            NavigationLink(destination: PassagesView()) {
-                statItem(value: "\(conversationCount)", label: "Passages")
+            NavigationLink(destination: LikedView()) {
+                statItem(value: "\(likedCount)", label: "Liked")
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            Button(action: onContributionsTap) {
+                statItem(value: "\(contributionCount)", label: "Added")
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
@@ -561,6 +579,11 @@ struct PassportStatRow: View {
             .frame(maxWidth: .infinity)
             NavigationLink(destination: ListsView()) {
                 statItem(value: "\(listCount)", label: "Lists")
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            NavigationLink(destination: PassagesView()) {
+                statItem(value: "\(conversationCount)", label: "Passages")
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
@@ -579,6 +602,10 @@ struct PassportStatRow: View {
                 .font(.appMicro)
                 .foregroundStyle(.tertiary)
                 .tracking(0.8)
+                // Six columns now share the row — let the longest label shrink
+                // rather than truncate.
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
     }
 }

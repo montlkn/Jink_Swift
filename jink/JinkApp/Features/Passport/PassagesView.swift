@@ -306,8 +306,12 @@ private struct ConvosTabView: View {
     }
 
     /// Second pass for passages with no usable BIN: resolve their place string
-    /// against the buildings DB by name, colloquial name or address. Bounded so
-    /// a long history can't fan out into dozens of queries.
+    /// against the buildings DB by name, colloquial name or address, then fall
+    /// back to Apple geocoding for real street addresses the DB doesn't hold.
+    ///
+    /// Runs concurrently. The previous version awaited one lookup at a time
+    /// under a 24-key cap, so on a long history the cap was spent on the newest
+    /// passages and older ones were never queried at all.
     private func loadPlaceCoordinates(for convos: [SavedConversation]) async {
         var keys: [String] = []
         var seen = Set(addressCoordinates.keys)
@@ -321,13 +325,54 @@ private struct ConvosTabView: View {
         }
         guard !keys.isEmpty else { return }
 
+        // Pass 1 — buildings DB, 8 in flight at a time.
         var resolved = addressCoordinates
-        for key in keys.prefix(24) {
-            guard let coord = await Self.geocodePlace(key) else { continue }
-            resolved[key] = coord
+        var dbMisses: [String] = []
+        await withTaskGroup(of: (String, CLLocationCoordinate2D?).self) { group in
+            var iterator = keys.makeIterator()
+            var inFlight = 0
+            while inFlight < 8, let key = iterator.next() {
+                group.addTask { (key, await Self.geocodePlace(key)) }
+                inFlight += 1
+            }
+            while let (key, coord) = await group.next() {
+                if let coord { resolved[key] = coord } else { dbMisses.append(key) }
+                if let key = iterator.next() {
+                    group.addTask { (key, await Self.geocodePlace(key)) }
+                }
+            }
         }
-        guard resolved.count != addressCoordinates.count else { return }
-        addressCoordinates = resolved
+        if resolved.count != addressCoordinates.count { addressCoordinates = resolved }
+
+        // Pass 2 — Apple geocoding for street addresses absent from the DB.
+        // "6 Doyers Street" is a real Chinatown address that does not exist in
+        // buildings_full_merge_scanning under any column, so no ILIKE can ever
+        // find it. CLGeocoder is rate limited, hence the small serial budget.
+        let street = dbMisses.filter { $0.contains(where: \.isNumber) }
+        guard !street.isEmpty else { return }
+        var geocoded = addressCoordinates
+        for key in street.prefix(8) {
+            guard let coord = await Self.appleGeocode(key) else { continue }
+            geocoded[key] = coord
+        }
+        if geocoded.count != addressCoordinates.count { addressCoordinates = geocoded }
+    }
+
+    /// Apple forward-geocode. The city is appended to the query so a bare
+    /// street name cannot resolve to the same street in another state.
+    private static func appleGeocode(_ key: String) async -> CLLocationCoordinate2D? {
+        do {
+            let marks = try await CLGeocoder().geocodeAddressString("\(key), New York, NY")
+            guard let coord = marks.first?.location?.coordinate else {
+                print("[KITFIX] appleGeocode MISS key=\(key)")
+                return nil
+            }
+            print("[KITFIX] appleGeocode HIT key=\(key) -> \(coord.latitude),\(coord.longitude)")
+            return coord
+        } catch {
+            print("[KITFIX] appleGeocode ERROR key=\(key): \(error.localizedDescription)")
+            return nil
+        }
     }
 
     /// One place-string -> coordinate lookup against the buildings DB.
@@ -385,7 +430,7 @@ private struct ConvosTabView: View {
             } else if Self.normalizedNeighborhood(convo) != nil {
                 stage = "lookup-miss(grouped-by-neighborhood)"
             } else {
-                stage = "lookup-miss(NO FIX)"
+                stage = "lookup-miss(UNPLACED)"
             }
             print("""
             [KITFIX] unresolved title=\"\(convo.contextTitle)\" type=\(convo.contextType) \
@@ -446,8 +491,11 @@ private struct PassageCluster: Identifiable {
     /// Coordinate clusters read as a fix; name clusters read as a place.
     var headerLabel: String {
         if centroid == nil, let name { return name.uppercased() }
-        return coordinateLabel ?? "NO FIX"
+        return coordinateLabel ?? "UNPLACED"
     }
+
+    /// True for the bucket of passages we could not put on the map at all.
+    var isUnplaced: Bool { centroid == nil && name == nil }
 
     /// Centroid snapped to ~500 ft and formatted as a signed-hemisphere pair.
     private var coordinateLabel: String? {
@@ -468,7 +516,12 @@ private struct PassageCluster: Identifiable {
     /// and when the latest was kept.
     var secondaryLine: String {
         var parts: [String] = []
-        if centroid != nil, let hood = dominantNeighborhood { parts.append(hood) }
+        if isUnplaced {
+            // Say why, rather than presenting a bare failure label.
+            parts.append("no address on record")
+        } else if centroid != nil, let hood = dominantNeighborhood {
+            parts.append(hood)
+        }
         let n = conversations.count
         parts.append("\(n) \(n == 1 ? "passage" : "passages")")
         if let latest = conversations.map(\.createdAt).max() {

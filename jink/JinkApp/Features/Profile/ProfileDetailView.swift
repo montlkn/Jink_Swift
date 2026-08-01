@@ -1,4 +1,7 @@
 import SwiftUI
+// `appState.currentUser` is a Supabase `Auth.User`; reaching `.id` needs its
+// defining module in scope (same as CommunityContributionSection/ContributeSheet).
+import Auth
 
 // MARK: - Profile Detail View
 
@@ -265,7 +268,7 @@ struct ProfileDetailView: View {
         .background(Color.clear)
         .terminalHeaderScreenChrome()
         .sheet(item: $selectedArchetype) { info in
-            ArchetypeDetailSheet(info: info)
+            ArchetypeDetailSheet(info: info, userId: appState.currentUser?.id.uuidString)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }

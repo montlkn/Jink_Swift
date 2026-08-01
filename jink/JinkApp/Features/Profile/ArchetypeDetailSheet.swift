@@ -1,9 +1,56 @@
 import SwiftUI
 
+// MARK: - Archetype Reading Cache
+
+/// Persistent cache for the Grok generated "YOUR READING" paragraph.
+///
+/// Stored in `UserDefaults` keyed by (user, archetype), matching how the rest
+/// of the app persists small per-user derived text (see `PassportViewModel`'s
+/// JSON-in-UserDefaults cache). The MAIN `grok_narratives` table is keyed by
+/// building identity and is shared across all users, so it is the wrong home
+/// for a per-user paragraph, and adding a per-user table there would need a
+/// hand-run migration for a few hundred bytes of throwaway copy.
+enum ArchetypeReadingCache {
+
+    /// Regenerate only when the user's affinity for this archetype has moved
+    /// more than this much since the cached text was written. Scores are
+    /// stored 0...1, so 0.05 is 5 percentage points.
+    static let regenerationScoreDelta: Double = 0.05
+
+    struct Entry: Codable {
+        let text: String
+        /// Score (0...1) the text was generated at.
+        let score: Double
+        let generatedAt: Date
+    }
+
+    private static func key(userId: String, archetype: String) -> String {
+        "archetype_reading_\(userId)_\(archetype.lowercased())"
+    }
+
+    /// Cached text if one exists and the score has not diverged past the
+    /// threshold; `nil` when a fresh generation is required.
+    static func text(userId: String, archetype: String, score: Double) -> String? {
+        guard let data = UserDefaults.standard.data(forKey: key(userId: userId, archetype: archetype)),
+              let entry = try? JSONDecoder().decode(Entry.self, from: data) else { return nil }
+        guard abs(score - entry.score) <= regenerationScoreDelta else { return nil }
+        return entry.text
+    }
+
+    /// Writes (or replaces) the entry along with the score it was generated at.
+    static func store(_ text: String, userId: String, archetype: String, score: Double) {
+        let entry = Entry(text: text, score: score, generatedAt: Date())
+        guard let data = try? JSONEncoder().encode(entry) else { return }
+        UserDefaults.standard.set(data, forKey: key(userId: userId, archetype: archetype))
+    }
+}
+
 // MARK: - Archetype Detail Sheet
 
 struct ArchetypeDetailSheet: View {
     let info: ArchetypeInfo
+    /// Supplied by the presenting view so the reading cache is per-account.
+    var userId: String? = nil
 
     @State private var personalBio: String? = nil
     @State private var loadingBio = false
@@ -186,14 +233,34 @@ struct ArchetypeDetailSheet: View {
         .terminalHeaderScreenChrome()
         .task(id: info.name) {
             guard info.score > 0 else { return }
+
+            // Serve the cached reading with no network call and no loading
+            // state unless the score has drifted past the threshold.
+            if let userId,
+               let cached = ArchetypeReadingCache.text(
+                    userId: userId, archetype: info.name, score: info.score
+               ) {
+                personalBio = cached
+                loadingBio = false
+                return
+            }
+
             loadingBio = true
             let prompt = """
             Write 2 sentences (max 40 words total) describing what it means that someone has \(Int(info.score * 100))% affinity \
             for \(info.name) architecture. Be personal and specific. Mention the \(info.vibes.prefix(3).joined(separator: ", ")) qualities \
             they're drawn to. Speak directly to them ("You are drawn to..."). Never use em dashes or en dashes; use commas or periods instead.
             """
-            personalBio = await GrokService.generate(prompt: prompt, maxTokens: 100, temperature: 0.75)
+            let generated = await GrokService.generate(prompt: prompt, maxTokens: 100, temperature: 0.75)
+            personalBio = generated
             loadingBio = false
+
+            // A genuine regeneration replaces the entry and its stored score.
+            if let userId, let generated, !generated.isEmpty {
+                ArchetypeReadingCache.store(
+                    generated, userId: userId, archetype: info.name, score: info.score
+                )
+            }
         }
     }
 }

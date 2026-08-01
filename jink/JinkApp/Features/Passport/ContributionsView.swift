@@ -1,5 +1,6 @@
 import SwiftUI
 import Auth
+import CoreLocation
 
 struct ContributionsSection: View {
     @Environment(AppState.self) private var appState
@@ -9,7 +10,12 @@ struct ContributionsSection: View {
     @State private var contributionToDelete: CommunityPost? = nil
     @State private var selectedLore: LoreContributionService.MyContribution? = nil
     @State private var loreToDelete: LoreContributionService.MyContribution? = nil
-    @State private var showContribute = false
+    // Photo-first contribute flow — identical to the map's "+" control:
+    // pick a photo, then compose the community post.
+    @State private var showPhotoPicker = false
+    @State private var showPostCompose = false
+    @State private var pickedImage: UIImage? = nil
+    @State private var pickedCoord: CLLocationCoordinate2D? = nil
 
     private var totalCount: Int { vm.contributions.count + vm.loreContributions.count }
 
@@ -19,19 +25,39 @@ struct ContributionsSection: View {
         GridItem(.flexible(), spacing: 10)
     ]
 
+    // Split into stored sub-views: the whole screen in one `body` expression
+    // exceeded the type-checker's budget.
     var body: some View {
+        core
+            .modifier(FeedPresentation(vm: vm, feedStartIndex: $feedStartIndex, appState: appState))
+            .modifier(ComposeFlow(
+                showPhotoPicker: $showPhotoPicker,
+                showPostCompose: $showPostCompose,
+                pickedImage: $pickedImage,
+                pickedCoord: $pickedCoord,
+                appState: appState,
+                vm: vm
+            ))
+            .modifier(DeleteDialogs(
+                selectedLore: $selectedLore,
+                contributionToDelete: $contributionToDelete,
+                loreToDelete: $loreToDelete,
+                vm: vm
+            ))
+    }
+
+    private var core: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Text("Contributions (\(totalCount))")
+                Text("Posts (\(totalCount))")
                     .font(.appTitle4)
                     .fontWeight(.semibold)
                     .foregroundStyle(.black)
                 Spacer()
-                // One action, straight into the contribute flow. Bouncing the
-                // user to the map and making them find an entry point was the
-                // old behaviour; this opens the page itself.
+                // Same action as the map's "+": straight to the photo library,
+                // then the community-post composer.
                 Button {
-                    showContribute = true
+                    showPhotoPicker = true
                 } label: {
                     Image(systemName: "plus")
                         .font(.appHeadline.bold())
@@ -48,10 +74,10 @@ struct ContributionsSection: View {
             Group {
                 if totalCount == 0 {
                     VStack(spacing: 10) {
-                        Text("No contributions yet.")
+                        Text("No posts yet.")
                             .font(.appSubheadline)
                             .foregroundStyle(.secondary)
-                        Text("Tap ＋ to add a place to the map — a photo, a fact, or a correction.")
+                        Text("Tap ＋ to share a photo of a place you've seen.")
                             .font(.appCaption)
                             .foregroundStyle(.tertiary)
                             .multilineTextAlignment(.center)
@@ -104,26 +130,89 @@ struct ContributionsSection: View {
                 }
             }
         }
-        .fullScreenCover(item: Binding(
+    }
+}
+
+// MARK: - Presentation modifiers
+
+private struct FeedPresentation: ViewModifier {
+    let vm: PassportViewModel
+    @Binding var feedStartIndex: Int?
+    let appState: AppState
+
+    func body(content: Content) -> some View {
+        content.fullScreenCover(item: Binding(
             get: { feedStartIndex.map { FeedIndex(value: $0) } },
             set: { feedStartIndex = $0?.value }
         )) { start in
             CommunityPostFeed(posts: vm.contributions, startIndex: start.value, onDismiss: { feedStartIndex = nil })
                 .environment(appState)
         }
-        // A full screen, not a sheet — same presentation as the contributions
-        // feed above, so back is the app's edge-swipe and there is no platter.
-        .fullScreenCover(isPresented: $showContribute) {
-            // No entity in this context: the form's first row is the location
-            // search, and the rest of the form is right there with it.
-            ContributeSheet(
-                kind: .place,
-                entityId: "",
-                entityTitle: "",
-                accent: AppColors.accent
+    }
+}
+
+private struct ComposeFlow: ViewModifier {
+    @Binding var showPhotoPicker: Bool
+    @Binding var showPostCompose: Bool
+    @Binding var pickedImage: UIImage?
+    @Binding var pickedCoord: CLLocationCoordinate2D?
+    let appState: AppState
+    let vm: PassportViewModel
+    @Environment(LocationService.self) private var locationService
+
+    func body(content: Content) -> some View {
+        content
+        .sheet(isPresented: $showPhotoPicker) {
+            ContributePickerWrapper(
+                onPick: { image, location in
+                    pickedImage = image
+                    pickedCoord = location
+                    showPhotoPicker = false
+                    // Let the picker finish dismissing before the composer
+                    // presents, same handoff the map control uses.
+                    Task {
+                        try? await Task.sleep(nanoseconds: 400_000_000)
+                        showPostCompose = true
+                    }
+                },
+                onCancel: { showPhotoPicker = false }
             )
-            .environment(appState)
+            .ignoresSafeArea()
         }
+        .sheet(isPresented: $showPostCompose, onDismiss: {
+            pickedImage = nil
+            pickedCoord = nil
+            Task {
+                if let userId = appState.currentUser?.id.uuidString {
+                    await vm.load(userId: userId, force: true)
+                }
+            }
+        }) {
+            if let image = pickedImage {
+                // EXIF location first, live location as the fallback — a photo
+                // from the library is usually not where the user is standing.
+                let live = locationService.location?.coordinate
+                CommunityPostSheet(
+                    image: image,
+                    latitude: pickedCoord?.latitude ?? live?.latitude ?? 0,
+                    longitude: pickedCoord?.longitude ?? live?.longitude ?? 0
+                )
+                .environment(appState)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+        }
+    }
+}
+
+private struct DeleteDialogs: ViewModifier {
+    @Binding var selectedLore: LoreContributionService.MyContribution?
+    @Binding var contributionToDelete: CommunityPost?
+    @Binding var loreToDelete: LoreContributionService.MyContribution?
+    let vm: PassportViewModel
+
+    func body(content: Content) -> some View {
+        content
         .sheet(item: $selectedLore) { item in
             LoreContributionEditSheet(item: item)
         }
