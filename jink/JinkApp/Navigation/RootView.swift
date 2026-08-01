@@ -1,6 +1,5 @@
 import SwiftUI
 import Supabase
-import UserNotifications
 
 struct RootView: View {
     @Environment(AppState.self) private var appState
@@ -81,10 +80,12 @@ struct RootView: View {
                     .execute()
             }
         }
-        .onAppear {
-            locationService.requestPermission()
-            requestNotificationPermission()
-        }
+        // No permission prompts here. Cold launch used to fire the location and
+        // notification dialogs on the same frame, before the user had seen a
+        // single building — two system alerts standing between a stranger and
+        // the one thing the app is for. Each is now asked at the moment it is
+        // actually needed: location when the map or scanner first wants to
+        // place you, notifications when something exists that would notify.
         .task {
             if let forced = debugForceOnboarding {
                 present(forced)
@@ -110,9 +111,6 @@ struct RootView: View {
         }
     }
 
-    private func requestNotificationPermission() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-    }
 }
 
 #Preview {

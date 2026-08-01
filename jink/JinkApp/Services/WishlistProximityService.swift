@@ -32,8 +32,19 @@ final class WishlistProximityService: NSObject {
     // MARK: - Public API
 
     /// Called after sign-in once we know the user's wishlist is loaded.
+    ///
+    /// Does nothing when there is nothing to monitor. This used to run for every
+    /// signed-in user, so a brand-new account with an empty wishlist was asked
+    /// to grant background location to watch for zero places — a prompt with no
+    /// visible cause, which is how you train someone to say no. There has to be
+    /// at least one saved place before the escalation is worth asking for.
     func start() {
         guard !isMonitoring else { return }
+        guard hasAnythingToMonitor else { return }
+        // These alerts are the only notifications the app sends, so this is the
+        // only honest place to ask. Cold launch used to ask before a single
+        // notification could possibly exist.
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         let status = locationManager.authorizationStatus
         if status == .authorizedAlways {
             beginMonitoring()
@@ -41,6 +52,11 @@ final class WishlistProximityService: NSObject {
             // Escalate — iOS will show the "upgrade to Always" prompt.
             locationManager.requestAlwaysAuthorization()
         }
+    }
+
+    /// Whether any wishlisted building or saved lore site exists to fire on.
+    private var hasAnythingToMonitor: Bool {
+        !loreCoordinates.isEmpty || !WishlistService.shared.wishlisted.isEmpty
     }
 
     func stop() {
