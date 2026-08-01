@@ -33,7 +33,6 @@ final class AppState {
     var discoveryRoute: DiscoveryRoute? = nil
     var passportVM = PassportViewModel()
     var stampsVM = StampsViewModel()
-    var achievementsVM = AchievementsViewModel()
 
     init() {
         PostHogService.shared.capture("app_opened")
