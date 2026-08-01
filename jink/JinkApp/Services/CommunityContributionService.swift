@@ -21,10 +21,16 @@ final class CommunityContributionService {
     /// (missing storage bucket, RLS block, absent table) behind one generic
     /// string, which is why photo submits were undiagnosable.
     enum SubmitOutcome: Equatable {
-        case success
+        /// Carries the XP this contribution actually earned — 0 when the user
+        /// had already been paid for this (entity, field) pair.
+        case success(xp: Int)
         case failure(String)
 
-        var ok: Bool { self == .success }
+        var ok: Bool { if case .success = self { return true }; return false }
+        var xpAwarded: Int {
+            if case .success(let xp) = self { return xp }
+            return 0
+        }
         var message: String? {
             if case .failure(let m) = self { return m }
             return nil
@@ -174,6 +180,10 @@ final class CommunityContributionService {
             let author_name: String
         }
         let handle = (authorName?.trimmingCharacters(in: .whitespaces)).flatMap { $0.isEmpty ? nil : $0 } ?? "explorer"
+        // A field someone had already filled makes this a correction, which is
+        // worth more than filling a blank. Read it BEFORE the insert.
+        let hadPrior = contributions(entityType: entityType, entityId: entityId)
+            .contains { $0.fieldKey == fieldKey }
         do {
             // Select back so an RLS-blocked insert (0 rows) reports failure
             // rather than looking like success.
@@ -194,7 +204,11 @@ final class CommunityContributionService {
             // Prepend to cache (freshest first) so the UI reflects it instantly.
             let k = key(entityType, entityId)
             cache[k] = [row] + (cache[k] ?? [])
-            return .success
+            let xp = await ProgressService.shared.awardCommunityContributionXP(
+                userId: userId, entityType: entityType, entityId: entityId,
+                fieldKey: fieldKey, hadPriorValue: hadPrior
+            )
+            return .success(xp: xp)
         } catch {
             print("[CommunityContributionService] submit failed — \(error)")
             return .failure(Self.describe(error, context: "contribution insert"))
@@ -312,7 +326,11 @@ final class CommunityContributionService {
         let k = key(entityType, entityId)
         cache[k] = [row] + (cache[k] ?? [])
         photoCache[k] = (photoCache[k] ?? []) + photoRows
-        return .success
+        let xp = await ProgressService.shared.awardCommunityContributionXP(
+            userId: userId, entityType: entityType, entityId: entityId,
+            fieldKey: ContributableFields.photo.key, hadPriorValue: false
+        )
+        return .success(xp: xp)
     }
 
     /// Storage bucket holding contribution photos (public read).
@@ -348,7 +366,9 @@ final class CommunityContributionService {
         }
     }
 
-    /// Delete the caller's own contribution. RLS gates to the owner.
+    /// Delete the caller's own contribution. RLS gates to the owner. Any photos
+    /// hanging off it go too, and the XP it earned is clawed back so
+    /// delete-and-resubmit can't launder around the one-award-per-field rule.
     @MainActor
     @discardableResult
     func deleteMine(_ contribution: CommunityContribution) async -> Bool {
@@ -361,11 +381,236 @@ final class CommunityContributionService {
             mutateCache(for: contribution) { list in
                 list.removeAll { $0.id == contribution.id }
             }
+            let k = key(contribution.entityType, contribution.entityId)
+            photoCache[k]?.removeAll { $0.contributionId == contribution.id }
+            mine.removeAll { $0.contribution.id == contribution.id }
+            await ProgressService.shared.revokeCommunityContributionXP(
+                userId: contribution.userId,
+                entityType: contribution.entityType,
+                entityId: contribution.entityId,
+                fieldKey: contribution.fieldKey
+            )
             return true
         } catch {
             print("[CommunityContributionService] deleteMine failed — \(error)")
             return false
         }
+    }
+
+    /// Delete a single photo off a photo contribution, leaving the rest intact.
+    /// The parent row is only removed when its last image goes — an empty
+    /// "Photo" entry is noise on both the building sheet and the ledger.
+    @MainActor
+    @discardableResult
+    func deleteMyPhoto(_ photo: CommunityContributionPhoto, parent: CommunityContribution) async -> Bool {
+        do {
+            try await SupabaseService.shared.client
+                .from("community_contribution_photos")
+                .delete()
+                .eq("id", value: photo.id)
+                .execute()
+        } catch {
+            print("[CommunityContributionService] deleteMyPhoto failed — \(error)")
+            return false
+        }
+
+        // Best-effort storage cleanup — the row is already gone either way.
+        if let path = Self.storagePath(from: photo.imageUrl) {
+            try? await SupabaseService.shared.client.storage
+                .from(Self.photoBucket)
+                .remove(paths: [path])
+        }
+
+        let k = key(parent.entityType, parent.entityId)
+        photoCache[k]?.removeAll { $0.id == photo.id }
+        if let i = mine.firstIndex(where: { $0.contribution.id == parent.id }) {
+            mine[i].photos.removeAll { $0.id == photo.id }
+            if mine[i].photos.isEmpty {
+                await deleteMine(parent)
+                return true
+            }
+        }
+        let remaining = (photoCache[k] ?? []).filter { $0.contributionId == parent.id }
+        if remaining.isEmpty {
+            await deleteMine(parent)
+        }
+        return true
+    }
+
+    /// Recover the object path inside the bucket from a public URL.
+    private static func storagePath(from urlString: String) -> String? {
+        guard let range = urlString.range(of: "/\(photoBucket)/") else { return nil }
+        let path = String(urlString[range.upperBound...])
+        return path.isEmpty ? nil : path.removingPercentEncoding ?? path
+    }
+
+    // MARK: - The user's own ledger
+
+    /// One row of the contributions page: what was contributed, to what, plus
+    /// any images. `subjectTitle` is resolved lazily — the DB row only stores
+    /// the entity id, so names are looked up per kind after the fetch.
+    struct MyContribution: Identifiable, Equatable {
+        var contribution: CommunityContribution
+        var photos: [CommunityContributionPhoto] = []
+        var subjectTitle: String? = nil
+        var subjectAddress: String? = nil
+        var subjectLat: Double? = nil
+        var subjectLng: Double? = nil
+        var id: String { contribution.id }
+
+        var kind: SavedRef.Kind? { SavedRef.Kind(rawValue: contribution.entityType) }
+        var fieldLabel: String { ContributableFields.label(forKey: contribution.fieldKey) }
+        var isPhoto: Bool { contribution.fieldKey == ContributableFields.photo.key }
+        /// What to show as the subject line — a resolved name, else the raw id.
+        var subjectDisplay: String {
+            if let t = subjectTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !t.isEmpty, t != "0" { return t }
+            if let a = subjectAddress, !a.isEmpty { return a }
+            return contribution.entityId
+        }
+    }
+
+    /// The signed-in user's contributions, freshest first. Observed by the page.
+    private(set) var mine: [MyContribution] = []
+    private(set) var mineLoaded = false
+
+    /// Load every contribution this user has made, with photos and resolved
+    /// subject names. Buildings resolve off the BUILDINGS project; lore/plaque/
+    /// wiki and places resolve off their own tables on MAIN.
+    @MainActor
+    func loadMine(userId: String) async {
+        do {
+            let rows: [CommunityContribution] = try await SupabaseService.shared.client
+                .from("community_contributions")
+                .select("id,entity_type,entity_id,field_key,value,user_id,author_name,created_at")
+                .eq("user_id", value: userId)
+                .is("hidden_at", value: nil)
+                .order("created_at", ascending: false)
+                .execute()
+                .value
+
+            var items = rows.map { MyContribution(contribution: $0) }
+
+            // Photos, one round-trip for every photo-typed contribution.
+            let photoIds = rows
+                .filter { $0.fieldKey == ContributableFields.photo.key }
+                .map(\.id)
+            if !photoIds.isEmpty {
+                let photos: [CommunityContributionPhoto] = (try? await SupabaseService.shared.client
+                    .from("community_contribution_photos")
+                    .select("id,contribution_id,image_url,position,user_id,created_at")
+                    .in("contribution_id", values: photoIds)
+                    .order("position", ascending: true)
+                    .execute()
+                    .value) ?? []
+                let byParent = Dictionary(grouping: photos, by: { $0.contributionId })
+                for i in items.indices {
+                    items[i].photos = byParent[items[i].contribution.id] ?? []
+                }
+            }
+
+            await resolveSubjects(&items)
+            mine = items
+            mineLoaded = true
+        } catch {
+            print("[CommunityContributionService] loadMine failed — \(error)")
+            mineLoaded = true
+        }
+    }
+
+    /// Fill in subject names/coords per entity kind, batched by kind.
+    private func resolveSubjects(_ items: inout [MyContribution]) async {
+        func ids(_ kind: SavedRef.Kind) -> [String] {
+            Array(Set(items.filter { $0.contribution.entityType == kind.rawValue }
+                           .map { $0.contribution.entityId }))
+                .filter { !$0.isEmpty }
+        }
+
+        // Buildings — BUILDINGS project, both raw and .0-suffixed bins.
+        let bins = ids(.building)
+        var buildingByBin: [String: Building] = [:]
+        if !bins.isEmpty {
+            let allBins = bins + bins.map { "\($0).0" }
+            let rows: [Building] = (try? await SupabaseService.shared.buildingsClient
+                .from("buildings_full_merge_scanning")
+                .select("bin,building_name,address,geocoded_lat,geocoded_lng")
+                .in("bin", values: allBins)
+                .execute()
+                .value) ?? []
+            for b in rows {
+                buildingByBin[b.bin.replacingOccurrences(of: ".0", with: "")] = b
+            }
+        }
+
+        // Lore / plaque / wiki all resolve out of `lore_events` on MAIN.
+        let loreIds = ids(.lore) + ids(.plaque) + ids(.wiki)
+        struct LoreRow: Decodable { let id: String; let title: String?; let address: String?; let lat: Double?; let lng: Double? }
+        var loreById: [String: LoreRow] = [:]
+        if !loreIds.isEmpty {
+            let rows: [LoreRow] = (try? await SupabaseService.shared.client
+                .from("lore_events")
+                .select("id,title,address,lat,lng")
+                .in("id", values: loreIds)
+                .execute()
+                .value) ?? []
+            for r in rows { loreById[r.id] = r }
+        }
+
+        // Places.
+        let placeIds = ids(.place)
+        struct PlaceRow: Decodable { let id: String; let name: String?; let borough: String?; let latitude: Double?; let longitude: Double? }
+        var placeById: [String: PlaceRow] = [:]
+        if !placeIds.isEmpty {
+            let rows: [PlaceRow] = (try? await SupabaseService.shared.client
+                .from("places")
+                .select("id,name,borough,latitude,longitude")
+                .in("id", values: placeIds)
+                .execute()
+                .value) ?? []
+            for r in rows { placeById[r.id] = r }
+        }
+
+        for i in items.indices {
+            let c = items[i].contribution
+            switch SavedRef.Kind(rawValue: c.entityType) {
+            case .building:
+                if let b = buildingByBin[c.entityId.replacingOccurrences(of: ".0", with: "")] {
+                    items[i].subjectTitle = b.name
+                    items[i].subjectAddress = b.address
+                    items[i].subjectLat = b.latitude
+                    items[i].subjectLng = b.longitude
+                }
+            case .lore, .plaque, .wiki:
+                if let r = loreById[c.entityId] {
+                    items[i].subjectTitle = r.title
+                    items[i].subjectAddress = r.address
+                    items[i].subjectLat = r.lat
+                    items[i].subjectLng = r.lng
+                }
+            case .place:
+                if let r = placeById[c.entityId] {
+                    items[i].subjectTitle = r.name
+                    items[i].subjectAddress = r.borough
+                    items[i].subjectLat = r.latitude
+                    items[i].subjectLng = r.longitude
+                }
+            default:
+                break
+            }
+        }
+    }
+
+    /// Local echo of an edit into the `mine` ledger, so the page updates without
+    /// a refetch after `updateMine`.
+    @MainActor
+    func applyEditToMine(id: String, newValue: String) {
+        guard let i = mine.firstIndex(where: { $0.contribution.id == id }) else { return }
+        mine[i].contribution = mine[i].contribution.withValue(newValue)
+    }
+
+    func clearMine() {
+        mine = []
+        mineLoaded = false
     }
 
     // MARK: - Flag

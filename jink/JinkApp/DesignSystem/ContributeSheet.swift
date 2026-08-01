@@ -30,6 +30,8 @@ struct ContributeSheet: View {
     @FocusState private var textFocused: Bool
     @State private var pickedImages: [UIImage] = []
     @State private var showImagePicker = false
+    /// XP this submission earned, shown briefly before the sheet closes.
+    @State private var awardedXP: Int? = nil
 
     // Subject (what this contribution is about). Normally handed in by the
     // surface that opened the screen. When it isn't — the passport "+" and the
@@ -41,8 +43,6 @@ struct ContributeSheet: View {
     @State private var subjectQuery = ""
     @State private var subjectCompleter = AddressCompleter()
     @State private var resolvingSubject = false
-    /// Horizontal back-swipe travel (the app's screen-dismiss gesture).
-    @State private var dragX: CGFloat = 0
 
     /// True when the caller handed in no entity: the user names the spot here.
     private var subjectIsFreeform: Bool { entityId.isEmpty }
@@ -92,40 +92,13 @@ struct ContributeSheet: View {
     }
     private var currentYear: Int { Calendar.current.component(.year, from: Date()) }
 
+    // Exactly the screen shape PassagesView / StampsView / ListsView use: an
+    // opaque page, a TerminalHeader whose chevron calls dismiss(), the nav bar
+    // hidden, and terminalHeaderScreenChrome() re-enabling the system
+    // interactive pop. Pushed into a NavigationStack, that gives a real parent
+    // underneath the back-swipe — no hand-rolled drag, nothing to reveal.
     var body: some View {
-        content
-            .offset(x: dragX)
-            .overlay(alignment: .leading) {
-                // The app's screen-back gesture: a narrow leading-edge strip
-                // carries the drag, leaving the form's own gestures alone.
-                Color.clear
-                    .frame(width: 28)
-                    .contentShape(Rectangle())
-                    .gesture(edgeSwipe)
-                    .ignoresSafeArea()
-            }
-    }
-
-    /// Horizontal edge-swipe back, mirroring CommunityPostFeed. This screen is a
-    /// fullScreenCover, so UIKit's own pop gesture never fires.
-    private var edgeSwipe: some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .local)
-            .onChanged { dragX = max(0, $0.translation.width) }
-            .onEnded { value in
-                let travelled = max(0, value.translation.width)
-                if travelled > 90 || value.predictedEndTranslation.width > 220 {
-                    withAnimation(.easeOut(duration: 0.2)) { dragX = UIScreen.main.bounds.width }
-                    dismiss()
-                } else {
-                    withAnimation(.interactiveSpring(response: 0.3, dampingFraction: 0.85)) { dragX = 0 }
-                }
-            }
-    }
-
-    private var content: some View {
         ZStack {
-            // Opaque page. As a fullScreenCover there is no sheet platter behind
-            // this, so nothing can show through during the back transition.
             AppColors.paper.background
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
@@ -182,9 +155,37 @@ struct ContributeSheet: View {
 
                 submitButton
             }
+
+            if let awardedXP {
+                xpConfirmation(awardedXP)
+            }
         }
+        .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
         .onAppear { seedIfNeeded(for: selected) }
+    }
+
+    /// Filed-and-paid confirmation. Deliberately the same typographic register
+    /// as the rest of the ledger — a stamp, not a game popup.
+    private func xpConfirmation(_ xp: Int) -> some View {
+        ZStack {
+            AppColors.paper.background.opacity(0.94).ignoresSafeArea()
+            VStack(spacing: 10) {
+                Text("FILED")
+                    .font(.appMonospacedCaption(size: 12, weight: .bold))
+                    .tracking(2)
+                    .foregroundStyle(AppColors.ink.tertiary)
+                Text("+\(xp) XP")
+                    .font(.appMonospacedCaption(size: 34, weight: .bold))
+                    .foregroundStyle(accent)
+                Text(ContributableFields.label(forKey: selected.key))
+                    .font(.appMonospacedCaption(size: 11, weight: .medium))
+                    .tracking(1.2)
+                    .foregroundStyle(AppColors.ink.secondary)
+            }
+        }
+        .transition(.opacity)
+        .allowsHitTesting(false)
     }
 
     // MARK: - Location row (first row when no subject was handed in)
@@ -590,9 +591,16 @@ struct ContributeSheet: View {
             await MainActor.run {
                 submitting = false
                 switch outcome {
-                case .success:
+                case .success(let xp):
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    dismiss()
+                    // Show what it earned before leaving. 0 means this field was
+                    // already paid for — say nothing rather than flash "+0".
+                    if xp > 0 {
+                        withAnimation(.easeOut(duration: 0.18)) { awardedXP = xp }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { dismiss() }
+                    } else {
+                        dismiss()
+                    }
                 case .failure(let detail):
                     // Surface the real cause. The generic line hid missing
                     // buckets / RLS blocks and made this undiagnosable.
@@ -640,6 +648,38 @@ struct ContributeSheet: View {
         UIApplication.shared.sendAction(
             #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
         )
+    }
+}
+
+// MARK: - Navigation stack detection
+//
+// The contribute screen must be PUSHED so the back-swipe reveals its real
+// parent. Two of its entry points render inside dossier sheets, and only some
+// of those sheets wrap their content in a NavigationStack (BuildingInfoView and
+// LoreEventSheet do; LoreDetailSheet, PlaqueSheet and PlacePin do not — those
+// files are owned by other work right now). This probe walks the responder
+// chain the same way SwipeBackEnablerView does and reports whether there is a
+// UINavigationController to push into, so the caller picks the push when one
+// exists and supplies its own stack when it doesn't.
+struct NavigationStackProbe: UIViewRepresentable {
+    let onResolve: (Bool) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.backgroundColor = .clear
+        v.isUserInteractionEnabled = false
+        return v
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        DispatchQueue.main.async {
+            var responder: UIResponder? = uiView
+            while let r = responder {
+                if r is UINavigationController { onResolve(true); return }
+                responder = r.next
+            }
+            onResolve(false)
+        }
     }
 }
 

@@ -26,6 +26,32 @@ struct CommunityContributionSection: View {
 
     @State private var contributeField: ContributableField? = nil
     @State private var showContribute = false
+    /// Whether this section is rendered inside a NavigationStack, which decides
+    /// push vs. self-hosted stack for the contribute screen.
+    @State private var insideNavigationStack = false
+
+    /// One flag, routed to whichever presentation this host supports.
+    private var pushBinding: Binding<Bool> {
+        Binding(get: { showContribute && insideNavigationStack },
+                set: { if !$0 { showContribute = false } })
+    }
+    private var modalBinding: Binding<Bool> {
+        Binding(get: { showContribute && !insideNavigationStack },
+                set: { if !$0 { showContribute = false } })
+    }
+
+    @ViewBuilder
+    private var contributeScreen: some View {
+        ContributeSheet(
+            kind: kind,
+            entityId: entityId,
+            entityTitle: entityTitle,
+            entitySubtitle: entitySubtitle,
+            accent: accent,
+            preselected: contributeField
+        )
+        .environment(appState)
+    }
 
     private var entityType: String { kind.rawValue }
     private var rows: [CommunityContribution] {
@@ -97,19 +123,15 @@ struct CommunityContributionSection: View {
             await service.load(entityType: entityType, entityId: entityId)
             await service.loadPhotos(entityType: entityType, entityId: entityId)
         }
-        // fullScreenCover, not a sheet: this section renders inside the building
-        // and lore dossier sheets, and a sheet-on-sheet dismisses with the
-        // pull-down/white-platter artifact instead of the app's back gesture.
-        .fullScreenCover(isPresented: $showContribute) {
-            ContributeSheet(
-                kind: kind,
-                entityId: entityId,
-                entityTitle: entityTitle,
-                entitySubtitle: entitySubtitle,
-                accent: accent,
-                preselected: contributeField
-            )
-            .environment(appState)
+        // Push into the host sheet's own NavigationStack when it has one
+        // (BuildingInfoView, LoreEventSheet) so back is a real pop over real
+        // parent content. Hosts without a stack get one wrapped around the
+        // pushed screen instead, so the chevron still pops rather than
+        // dismissing a modal layer.
+        .background(NavigationStackProbe { insideNavigationStack = $0 })
+        .navigationDestination(isPresented: pushBinding) { contributeScreen }
+        .sheet(isPresented: modalBinding) {
+            NavigationStack { contributeScreen }
         }
     }
 

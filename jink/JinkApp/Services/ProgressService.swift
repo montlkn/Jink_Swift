@@ -454,6 +454,103 @@ final class ProgressService {
         ])
     }
 
+    // MARK: - Community contribution XP
+
+    /// What a single field-level contribution is worth. Weighted by effort so a
+    /// one-tap year can't pay the same as a researched paragraph or a photo.
+    /// `hadPriorValue` marks a correction — someone had already filled the field.
+    static func communityContributionXP(fieldKey: String, hadPriorValue: Bool) -> Int {
+        if fieldKey == ContributableFields.photo.key { return 25 }
+        if fieldKey == ContributableFields.note.key { return 25 }
+        if hadPriorValue { return 15 }
+        return 10
+    }
+
+    /// The ledger key that makes contribution XP idempotent. One award per
+    /// (user, entity, field) forever — re-adding, deleting and re-adding, or
+    /// piling more values onto the same field all earn nothing extra.
+    static func contributionXPReason(entityType: String, entityId: String, fieldKey: String) -> String {
+        "contrib:\(entityType):\(entityId):\(fieldKey)"
+    }
+
+    /// Award XP for a community contribution, once per (user, entity, field).
+    /// Returns the XP actually granted (0 when this field was already paid for),
+    /// so callers can drive the reward toast off a real number.
+    @discardableResult
+    func awardCommunityContributionXP(
+        userId: String,
+        entityType: String,
+        entityId: String,
+        fieldKey: String,
+        hadPriorValue: Bool
+    ) async -> Int {
+        let reason = Self.contributionXPReason(entityType: entityType, entityId: entityId, fieldKey: fieldKey)
+        // `award_xp` has no server-side dedup — this lookup is what makes the
+        // one-per-field rule real. A failed lookup skips rather than risking
+        // a duplicate, the same stance as the quiz award.
+        do {
+            let existing: [AnyJSON] = try await SupabaseService.shared.client
+                .from("xp_transactions")
+                .select("id")
+                .eq("user_id", value: userId)
+                .eq("reason", value: reason)
+                .limit(1)
+                .execute()
+                .value
+            guard existing.isEmpty else {
+                print("[ProgressService] Contribution XP already awarded for \(reason) — skipping")
+                return 0
+            }
+        } catch {
+            print("[ProgressService] Contribution XP guard lookup failed: \(error). Skipping award.")
+            return 0
+        }
+
+        let amount = Self.communityContributionXP(fieldKey: fieldKey, hadPriorValue: hadPriorValue)
+        await callRPC("award_xp", params: [
+            "p_user_id": AnyJSON.string(userId),
+            "p_amount": AnyJSON.integer(amount),
+            "p_reason": AnyJSON.string(reason)
+        ])
+        print("[ProgressService] ✅ Awarded contribution XP +\(amount) (\(reason))")
+        return amount
+    }
+
+    /// Claw XP back when the user deletes a contribution they were paid for.
+    /// Without this, delete-and-resubmit would launder around the one-per-field
+    /// rule. The reversal carries the same key prefixed `revoke:` so the pair is
+    /// auditable, and the original award row is deleted so a genuine future
+    /// contribution to that field can earn again.
+    func revokeCommunityContributionXP(
+        userId: String,
+        entityType: String,
+        entityId: String,
+        fieldKey: String
+    ) async {
+        let reason = Self.contributionXPReason(entityType: entityType, entityId: entityId, fieldKey: fieldKey)
+        struct TxRow: Decodable { let id: String; let amount: Int }
+        do {
+            let rows: [TxRow] = try await SupabaseService.shared.client
+                .from("xp_transactions")
+                .select("id,amount")
+                .eq("user_id", value: userId)
+                .eq("reason", value: reason)
+                .limit(1)
+                .execute()
+                .value
+            guard let tx = rows.first, tx.amount > 0 else { return }
+            _ = await deductXP(userId: userId, amount: tx.amount, reason: "revoke:" + reason)
+            try await SupabaseService.shared.client
+                .from("xp_transactions")
+                .delete()
+                .eq("id", value: tx.id)
+                .execute()
+            print("[ProgressService] Revoked contribution XP −\(tx.amount) (\(reason))")
+        } catch {
+            print("[ProgressService] revokeCommunityContributionXP failed: \(error)")
+        }
+    }
+
     /// XP granted the first time a user completes the aesthetic quiz.
     static let quizCompletionXP = 100
 
