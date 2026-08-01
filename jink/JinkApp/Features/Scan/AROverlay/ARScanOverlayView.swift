@@ -115,7 +115,10 @@ struct ARScanOverlayView: View {
                     ),
                     scanPhoto: capturedPhoto,
                     scanId: currentScanId,
-                    confirmedBin: candidate.bin
+                    confirmedBin: candidate.bin,
+                    // Pushed from inside a fullScreenCover with the nav bar
+                    // hidden — no back button, so this one keeps its X.
+                    showsCloseButton: true
                 )
             }
             .sheet(isPresented: $showCommunityPost) {
@@ -136,10 +139,14 @@ struct ARScanOverlayView: View {
             controller.configure(locationService: locationService)
             controller.onSelect = { candidate in handleTap(candidate) }
             controller.start()
-            Task {
-                await vm.loadCandidates(locationService: locationService)
-                controller.setCandidates(vm.candidates, occluders: vm.occluderFootprints)
-            }
+        }
+        // Load candidates when the first GPS fix arrives (key goes nil→cell) and
+        // reload when the user moves ~40m (cell→cell). The old one-shot Task in
+        // onAppear silently loaded nothing if GPS was cold — the "no pin until I
+        // reopen the app" case — and never refreshed for a walking user.
+        .task(id: locationCellKey) {
+            await vm.loadCandidates(locationService: locationService)
+            controller.setCandidates(vm.candidates, occluders: vm.occluderFootprints)
         }
         .onDisappear {
             controller.stop()
@@ -151,6 +158,18 @@ struct ARScanOverlayView: View {
                 locationService.startLowPowerUpdating()
             }
         }
+    }
+
+    /// A coarse ~40m location cell, nil until the first GPS fix. Drives
+    /// `.task(id:)` so candidates load on first fix and reload as the user walks
+    /// a block, without re-running on every metre of GPS jitter.
+    private var locationCellKey: String? {
+        guard let c = (locationService.smoothedLocation ?? locationService.location)?.coordinate else { return nil }
+        let dLat = 0.00036                                   // ~40m
+        let dLng = 0.00036 / max(cos(c.latitude * .pi / 180), 0.01)
+        let latCell = Int((c.latitude / dLat).rounded(.down))
+        let lngCell = Int((c.longitude / dLng).rounded(.down))
+        return "\(latCell)_\(lngCell)"
     }
 
     /// Distance from the user to the candidate's centroid — display only.

@@ -69,6 +69,9 @@ final class QuizViewModel {
     var errorMessage: String? = nil
     var isFirstQuizSubmission = false
     var showKeepGoing = false
+    /// Set when a submit attempt failed. Drives the retry screen so the deck
+    /// never dead-ends on a blank view.
+    var submitFailed = false
 
     private var cardStartTime: Date = Date()
     private var isRetake = false
@@ -302,6 +305,7 @@ final class QuizViewModel {
         guard !isSubmitting else { return }
         isSubmitting = true
         errorMessage = nil
+        submitFailed = false
         defer { isSubmitting = false }
 
         do {
@@ -314,8 +318,13 @@ final class QuizViewModel {
             isFirstQuizSubmission = (existingCount == 0)
 
             let now = ISO8601DateFormatter().string(from: Date())
-            let rows = responses.map { r in
-                QuizResponseRow(
+            // One row per OPTION, not per question: a themed round produces several
+            // swipes that all share a question_id, so the conflict target must be the
+            // option. Dedupe defensively so a batch can never carry the same option twice.
+            var seen = Set<String>()
+            let rows = responses.compactMap { r -> QuizResponseRow? in
+                guard seen.insert(r.optionId).inserted else { return nil }
+                return QuizResponseRow(
                     userId: userId,
                     questionId: r.questionId,
                     selectedOptionId: r.optionId,
@@ -325,10 +334,7 @@ final class QuizViewModel {
                 )
             }
             if !rows.isEmpty {
-                try await SupabaseService.shared.client
-                    .from("quiz_responses")
-                    .upsert(rows, onConflict: "user_id,question_id")
-                    .execute()
+                try await saveResponses(rows, userId: userId)
             }
 
             var rpcError: Error?
@@ -366,7 +372,55 @@ final class QuizViewModel {
             }
         } catch {
             errorMessage = error.userMessage
+            submitFailed = true
             print("[QuizViewModel] Submit error: \(error)")
+        }
+    }
+
+    /// Writes the swipe rows. Primary path is an upsert keyed on the option.
+    /// If the DB still carries the legacy one-row-per-question unique constraint
+    /// (or is missing the option-level one), the upsert fails; fall back to a
+    /// delete-then-insert for exactly the options in this batch so the user is
+    /// not blocked on a migration they have not run yet.
+    private func saveResponses(_ rows: [QuizResponseRow], userId: String) async throws {
+        do {
+            try await SupabaseService.shared.client
+                .from("quiz_responses")
+                .upsert(rows, onConflict: "user_id,selected_option_id")
+                .execute()
+        } catch {
+            print("[QuizViewModel] Option-keyed upsert failed (\(error)); falling back to delete+insert")
+            let optionIds = rows.map(\.selectedOptionId)
+            _ = try? await SupabaseService.shared.client
+                .from("quiz_responses")
+                .delete()
+                .eq("user_id", value: userId)
+                .in("selected_option_id", values: optionIds)
+                .execute()
+            try await SupabaseService.shared.client
+                .from("quiz_responses")
+                .insert(rows)
+                .execute()
+        }
+    }
+
+    /// Escape hatch from the failure screen: go to results with whatever profile
+    /// already exists rather than trapping the user in the deck.
+    func continueWithoutSaving() {
+        submitFailed = false
+        errorMessage = nil
+        isDone = true
+    }
+
+    /// Lets the user swipe again after a failed submit instead of staring at a
+    /// finished deck with nothing left to interact with.
+    func resumeDeck() {
+        submitFailed = false
+        errorMessage = nil
+        if roundIndex >= rounds.count && !rounds.isEmpty {
+            roundIndex = max(0, rounds.count - 1)
+            cardIndex = max(0, (currentRound?.imageCards.count ?? 1) - 1)
+            cardStartTime = Date()
         }
     }
 }

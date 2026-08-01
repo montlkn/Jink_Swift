@@ -1058,6 +1058,22 @@ async function proxyImageById(ioId: string, fullRes = false): Promise<Response> 
     }
   });
 
+  // Records with no digitised image still return 200 — with a 64-byte 1x1
+  // placeholder SVG (`<svg ... height="0" width="1"/>`). Passing that through as
+  // 200 renders a blank tile in the app strip, so report it as missing instead.
+  const ct = imageResp.headers.get("Content-Type") || "";
+  const len = parseInt(imageResp.headers.get("Content-Length") || "", 10);
+  if (ct.includes("svg") || (!Number.isNaN(len) && len < 512)) {
+    return new Response(JSON.stringify({ error: "no image for this record", io: ioId }), {
+      status: 404,
+      headers: {
+        "Content-Type": "application/json",
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "public, max-age=86400"
+      }
+    });
+  }
+
   return new Response(imageResp.body, {
     status: imageResp.status,
     headers: {

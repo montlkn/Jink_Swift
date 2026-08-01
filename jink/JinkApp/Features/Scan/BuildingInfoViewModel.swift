@@ -51,12 +51,39 @@ final class BuildingInfoViewModel {
             .eq("user_id", value: userId)
             .eq("confirmed_bin", value: cleanBin)
             .not("user_photo_url", operator: .is, value: "null")
+            // Rows written before the photo upload lands carry an empty string,
+            // not NULL — without this the newest such row wins and the sheet
+            // falls back to the placeholder even though a photo exists.
+            .neq("user_photo_url", value: "")
             .order("created_at", ascending: false)
-            .limit(1)
+            // A few candidates, not one: many pre-AR rows point at R2 objects
+            // that no longer exist, and an older surviving photo beats none.
+            .limit(5)
             .execute()
             .value
-        let url = rows?.first?.userPhotoUrl
-        await MainActor.run { self.userPhotoUrl = url?.contains("/scans/") == true ? nil : url }
+        // Scan photos live under R2's /scans/ prefix. An older guard nil'd
+        // exactly those URLs (back when the bucket 404'd), which silently
+        // discarded every contributed scan photo on revisit. The bucket serves
+        // current photos fine, so resolve to the newest URL that still exists —
+        // an unreachable one would render as a permanent spinner card.
+        let candidates = (rows ?? []).compactMap { $0.userPhotoUrl }.filter { !$0.isEmpty }
+        var resolved: String? = nil
+        for candidate in candidates {
+            guard let url = URL(string: candidate) else { continue }
+            if await Self.resourceExists(url) { resolved = candidate; break }
+        }
+        await MainActor.run { self.userPhotoUrl = resolved }
+    }
+
+    /// Cheap HEAD probe. Photo hosting is a plain public bucket, so a dead
+    /// object is a 404 rather than an error the image loader can distinguish.
+    private static func resourceExists(_ url: URL) async -> Bool {
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 5
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse else { return false }
+        return (200..<300).contains(http.statusCode)
     }
 
 /// Instantly populate building from scan match data (no network)

@@ -1,0 +1,16 @@
+name = "jink-grok-proxy"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+
+# Secrets (never in this file — set with `npx wrangler secret put <NAME>`):
+#   XAI_API_KEY          the xAI key, moved out of the app bundle
+#   OPENAI_API_KEY       used for gpt-* models; xAI stays for grok-*
+#   SUPABASE_JWT_SECRET  MAIN project → Settings → API → JWT Secret
+
+[[durable_objects.bindings]]
+name = "RATE_LIMITER"
+class_name = "RateLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RateLimiter"]

@@ -18,21 +18,43 @@ struct LedgerRow: View {
                 .font(.appMonospacedCaption(size: 11, weight: .semibold))
                 .tracking(0.5)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
-            // Dotted leader fills the gap to the value.
-            Text(String(repeating: "·", count: 80))
-                .font(.appMonospacedCaption(size: 11, weight: .regular))
-                .foregroundStyle(.secondary.opacity(0.4))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 4)
+
+            // Dotted leader fills the gap to the value. Drawn, not typed: a
+            // literal run of "·" characters is one unbreakable word whose
+            // intrinsic width (80 glyphs) can push the row — and with it the
+            // whole scroll view — wider than the viewport. A stroked dashed
+            // line has no intrinsic width and simply takes what is left over.
+            LeaderLine()
+                .stroke(style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [1, 4]))
+                .foregroundStyle(.secondary.opacity(0.45))
+                .frame(height: 2)
+                .frame(minWidth: 12, maxWidth: .infinity)
+                .padding(.horizontal, 6)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] }
+
             Text(value)
                 .font(.appMonospacedCaption(size: 11, weight: .semibold))
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.trailing)
+                // Long values (a two-firm architect credit) WRAP onto further
+                // lines instead of being squeezed into one clipped line.
+                .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Horizontal rule used as the ledger's dotted leader. Zero intrinsic width —
+/// it only ever occupies the slack between label and value.
+private struct LeaderLine: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.midY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.midY))
+        return p
     }
 }
 

@@ -1,4 +1,7 @@
 import SwiftUI
+// `appState.currentUser` is a Supabase `Auth.User`; reaching `.id` needs its
+// defining module in scope (same as CommunityContributionSection/ContributeSheet).
+import Auth
 
 // MARK: - Profile Detail View
 
@@ -12,6 +15,7 @@ struct ProfileDetailView: View {
     @State private var showRetakeConfirm = false
     @State private var showSignOutConfirm = false
     @State private var showTuneKit = false
+    @State private var showAskKit = false
 
     var sortedArchetypes: [(name: String, score: Double, color: Color, bio: String)] {
         aestheticProfile.all.sorted { $0.score > $1.score }
@@ -19,9 +23,10 @@ struct ProfileDetailView: View {
 
     private var summaryText: String {
         guard let dom = sortedArchetypes.first else {
-            return "Your architectural sensibility is taking shape — scan buildings and take the quiz to refine it."
+            return "Your architectural sensibility is taking shape. Scan buildings and take the quiz to refine it."
         }
-        return dom.bio
+        // Sanitized at render time so DB / Grok sourced copy is covered too.
+        return dom.bio.withoutEmDashes
     }
 
     var body: some View {
@@ -39,11 +44,11 @@ struct ProfileDetailView: View {
                     // ── ORB ──────────────────────────────────────
                     ArchetypeOrb(aesthetic: aestheticProfile)
                         .padding(.vertical, 28)
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, AppMetrics.hPad)
                     Divider()
 
                     // ── SUMMARY ──────────────────────────────────
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: AppMetrics.labelGap) {
                         Text("ESSENCE")
                             .font(.appCaptionBold)
                             .kerning(2)
@@ -51,10 +56,26 @@ struct ProfileDetailView: View {
                         Text(summaryText)
                             .font(.appBody)
                             .fixedSize(horizontal: false, vertical: true)
+
+                        // Inline affordance replaces the old bottom Ask Kit button.
+                        Button {
+                            showAskKit = true
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text("Ask Kit more")
+                                    .font(.appSubheadlineSemi)
+                                Text("→")
+                                    .font(.appSubheadlineSemi)
+                            }
+                            .foregroundStyle(AppColors.accent)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 20)
+                    .padding(.horizontal, AppMetrics.hPad)
+                    .padding(.vertical, AppMetrics.sectionVPad)
                     Divider()
 
                     // ── TOP 3 ─────────────────────────────────────
@@ -66,8 +87,8 @@ struct ProfileDetailView: View {
                                 .foregroundStyle(.secondary)
                             Spacer()
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 20)
+                        .padding(.horizontal, AppMetrics.hPad)
+                        .padding(.top, AppMetrics.sectionVPad)
                         .padding(.bottom, 4)
 
                         ForEach(sortedArchetypes.prefix(3).indices, id: \.self) { idx in
@@ -111,8 +132,8 @@ struct ProfileDetailView: View {
                                 .font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(.tertiary)
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 20)
+                        .padding(.horizontal, AppMetrics.hPad)
+                        .padding(.top, AppMetrics.sectionVPad)
                         .padding(.bottom, 4)
 
                         ForEach(sortedArchetypes.indices, id: \.self) { idx in
@@ -153,115 +174,110 @@ struct ProfileDetailView: View {
                                         .foregroundStyle(.secondary)
                                         .frame(width: 34, alignment: .trailing)
                                 }
-                                .padding(.horizontal, 20)
+                                .padding(.horizontal, AppMetrics.hPad)
                                 .padding(.vertical, 12)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             if idx < sortedArchetypes.count - 1 {
-                                Divider().padding(.leading, 20)
+                                Divider().padding(.leading, AppMetrics.hPad)
                             }
                         }
                         .padding(.bottom, 4)
                     }
                     Divider()
 
-                    // ── EXPLORE ───────────────────────────────────
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("ASK KIT")
-                            .font(.appCaptionBold)
-                            .kerning(2)
-                            .foregroundStyle(.secondary)
-                        AskMoreButton(context: .aestheticProfile(profile: aestheticProfile))
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 20)
-                    Divider()
+                    // ── SETTINGS (collapsed by default) ───────────
+                    CollapsibleSection(label: "SETTINGS", alwaysPadContent: false) {
+                        VStack(spacing: 0) {
+                            Divider()
 
-                    // ── TUNE KIT ──────────────────────────────────
-                    Button {
-                        showTuneKit = true
-                    } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Tune Kit")
-                                    .font(.appSubheadlineBold)
-                                tuneKitSubtitle
-                                    .font(.appCaption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                            Button {
+                                showTuneKit = true
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("Tune Kit")
+                                            .font(.appSubheadlineBold)
+                                        tuneKitSubtitle
+                                            .font(.appCaption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "slider.horizontal.3")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, AppMetrics.hPad)
+                                .padding(.vertical, AppMetrics.rowGap)
+                                .contentShape(Rectangle())
                             }
-                            Spacer()
-                            Image(systemName: "slider.horizontal.3")
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 16)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    Divider()
+                            .buttonStyle(.plain)
+                            Divider()
 
-                    // ── ACTIONS ───────────────────────────────────
-                    VStack(spacing: 0) {
-                        Button {
-                            showRetakeConfirm = true
-                        } label: {
-                            HStack {
-                                Text("Retake the quiz")
-                                    .font(.appSubheadlineBold)
-                                Spacer()
-                                Image(systemName: "arrow.clockwise")
+                            Button {
+                                showRetakeConfirm = true
+                            } label: {
+                                HStack {
+                                    Text("Retake the quiz")
+                                        .font(.appSubheadlineBold)
+                                    Spacer()
+                                    Image(systemName: "arrow.clockwise")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, AppMetrics.hPad)
+                                .padding(.vertical, AppMetrics.rowGap)
+                                .contentShape(Rectangle())
                             }
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 16)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .confirmationDialog("Retake the quiz?", isPresented: $showRetakeConfirm, titleVisibility: .visible) {
-                            Button("Retake") { showQuiz = true }
-                            Button("Cancel", role: .cancel) { }
-                        } message: {
-                            Text("This replaces your current aesthetic profile with new answers to all questions.")
-                        }
-                        Divider()
+                            .buttonStyle(.plain)
+                            .confirmationDialog("Retake the quiz?", isPresented: $showRetakeConfirm, titleVisibility: .visible) {
+                                Button("Retake") { showQuiz = true }
+                                Button("Cancel", role: .cancel) { }
+                            } message: {
+                                Text("This replaces your current aesthetic profile with new answers to all questions.")
+                            }
+                            Divider()
 
-                        Button(role: .destructive) {
-                            showSignOutConfirm = true
-                        } label: {
-                            HStack {
-                                Text("Sign out")
-                                    .font(.appSubheadlineBold)
-                                    .foregroundStyle(.red)
-                                Spacer()
-                                Image(systemName: "rectangle.portrait.and.arrow.right")
-                                    .foregroundStyle(.red)
+                            Button {
+                                showSignOutConfirm = true
+                            } label: {
+                                HStack {
+                                    Text("Sign out")
+                                        .font(.appSubheadlineBold)
+                                        .foregroundStyle(.red)
+                                    Spacer()
+                                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                                        .foregroundStyle(.red)
+                                }
+                                .padding(.horizontal, AppMetrics.hPad)
+                                .padding(.vertical, AppMetrics.rowGap)
+                                .contentShape(Rectangle())
                             }
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 16)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .confirmationDialog("Sign Out?", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
-                            Button("Sign Out", role: .destructive) { Task { try? await appState.signOut() } }
-                            Button("Cancel", role: .cancel) { }
+                            .buttonStyle(.plain)
+                            .confirmationDialog("Sign Out?", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
+                                Button("Sign Out", role: .destructive) { Task { try? await appState.signOut() } }
+                                Button("Cancel", role: .cancel) { }
+                            }
                         }
                     }
 
-                    Spacer().frame(height: 48)
+                    Spacer().frame(height: AppMetrics.scrollBottomInset)
                 }
             }
         }
         .background(Color.clear)
         .terminalHeaderScreenChrome()
         .sheet(item: $selectedArchetype) { info in
-            ArchetypeDetailSheet(info: info)
+            ArchetypeDetailSheet(info: info, userId: appState.currentUser?.id.uuidString)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showQuiz) {
             OnboardingQuizView(isPresented: $showQuiz, retake: true)
+        }
+        .sheet(isPresented: $showAskKit) {
+            AskMoreSheet(context: .aestheticProfile(profile: aestheticProfile))
+                .environment(appState)
         }
         .sheet(isPresented: $showTuneKit) {
             TuneKitSheet()
@@ -308,15 +324,15 @@ private struct PrimaryArchetypeRow: View {
                     .font(.system(size: 22, weight: .black, design: .monospaced))
                     .foregroundStyle(color)
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, AppMetrics.hPad)
             .padding(.top, 16)
 
             if !bio.isEmpty {
-                Text(bio)
+                Text(bio.withoutEmDashes)
                     .font(.appCaption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, AppMetrics.hPad)
                     .padding(.top, 8)
             }
 

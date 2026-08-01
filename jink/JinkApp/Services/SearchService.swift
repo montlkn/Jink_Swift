@@ -60,6 +60,55 @@ struct UnifiedHit: Decodable, Identifiable {
     var cleanBin: String? {
         bin?.replacingOccurrences(of: ".0", with: "")
     }
+
+    /// Client-constructed hit. `UnifiedHit` is `Decodable`-only, so there was
+    /// no way to build one locally — needed for Apple/MapKit results, which
+    /// merge into the same list rather than living in a parallel array (the
+    /// results list and the map already disagreed about which array to read,
+    /// and a second source would have made that worse).
+    init(
+        type: String,
+        id: String,
+        score: Double,
+        name: String,
+        why: String? = nil,
+        year: Int? = nil,
+        style: String? = nil,
+        category: String? = nil,
+        lat: Double? = nil,
+        lng: Double? = nil,
+        distM: Double? = nil,
+        photoUrl: String? = nil,
+        bin: String? = nil,
+        bbl: String? = nil,
+        loreStatus: String? = nil,
+        snippet: String? = nil,
+        matchPct: Int? = nil
+    ) {
+        self.type = type
+        self.id = id
+        self.score = score
+        self.name = name
+        self.why = why
+        self.year = year
+        self.style = style
+        self.category = category
+        self.lat = lat
+        self.lng = lng
+        self.distM = distM
+        self.photoUrl = photoUrl
+        self.bin = bin
+        self.bbl = bbl
+        self.loreStatus = loreStatus
+        self.snippet = snippet
+        self.matchPct = matchPct
+    }
+
+    /// Hit type for an Apple Maps result. Kept as a `type` string rather than a
+    /// separate `source` field because `type` is already a free string switched
+    /// on in the row/tap/pin dispatchers — one new case, no schema change.
+    static let appleType = "apple"
+    var isApple: Bool { type == Self.appleType }
 }
 
 /// A removable facet chip surfaced by the backend's query parse. `param` is the

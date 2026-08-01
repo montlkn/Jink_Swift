@@ -1,8 +1,8 @@
 import SwiftUI
 import Auth
+import CoreLocation
 
-struct ContributionsView: View {
-    @Environment(\.dismiss) private var dismiss
+struct ContributionsSection: View {
     @Environment(AppState.self) private var appState
     private var vm: PassportViewModel { appState.passportVM }
 
@@ -10,6 +10,12 @@ struct ContributionsView: View {
     @State private var contributionToDelete: CommunityPost? = nil
     @State private var selectedLore: LoreContributionService.MyContribution? = nil
     @State private var loreToDelete: LoreContributionService.MyContribution? = nil
+    // Photo-first contribute flow — identical to the map's "+" control:
+    // pick a photo, then compose the community post.
+    @State private var showPhotoPicker = false
+    @State private var showPostCompose = false
+    @State private var pickedImage: UIImage? = nil
+    @State private var pickedCoord: CLLocationCoordinate2D? = nil
 
     private var totalCount: Int { vm.contributions.count + vm.loreContributions.count }
 
@@ -19,92 +25,194 @@ struct ContributionsView: View {
         GridItem(.flexible(), spacing: 10)
     ]
 
+    // Split into stored sub-views: the whole screen in one `body` expression
+    // exceeded the type-checker's budget.
     var body: some View {
-        ZStack {
-            AppColors.paper.background.ignoresSafeArea()
+        core
+            .modifier(FeedPresentation(vm: vm, feedStartIndex: $feedStartIndex, appState: appState))
+            .modifier(ComposeFlow(
+                showPhotoPicker: $showPhotoPicker,
+                showPostCompose: $showPostCompose,
+                pickedImage: $pickedImage,
+                pickedCoord: $pickedCoord,
+                appState: appState,
+                vm: vm
+            ))
+            .modifier(DeleteDialogs(
+                selectedLore: $selectedLore,
+                contributionToDelete: $contributionToDelete,
+                loreToDelete: $loreToDelete,
+                vm: vm
+            ))
+    }
 
-            VStack(spacing: 0) {
-                TerminalHeader(
-                    title: "Contributions",
-                    count: totalCount,
-                    backAction: { dismiss() }
-                )
+    private var core: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Text("Posts (\(totalCount))")
+                    .font(.appTitle4)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.black)
+                Spacer()
+                // Same action as the map's "+": straight to the photo library,
+                // then the community-post composer.
+                Button {
+                    showPhotoPicker = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.appHeadline.bold())
+                        .foregroundStyle(AppColors.accent)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add to map")
+            }
+            .padding(.leading, 20)
+            .padding(.trailing, 8)
 
+            Group {
                 if totalCount == 0 {
-                    VStack(spacing: 12) {
-                        Image(systemName: "camera.badge.plus")
-                            .font(.appLargeTitle)
+                    VStack(spacing: 10) {
+                        Text("No posts yet.")
+                            .font(.appSubheadline)
                             .foregroundStyle(.secondary)
-                        Text("No contributions yet.")
-                            .font(.appBody)
-                            .foregroundStyle(.secondary)
-                        Text("Scan a building and submit photos or data, or add lore to the map to contribute.")
+                        Text("Tap ＋ to share a photo of a place you've seen.")
                             .font(.appCaption)
                             .foregroundStyle(.tertiary)
                             .multilineTextAlignment(.center)
-                            .padding(.horizontal, 32)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .padding(.horizontal, 32)
                 } else {
-                    // ScrollView (not List) so the photo grid sizes correctly —
-                    // a LazyVGrid nested in a List row can't get a height and its
-                    // cells overlap. Delete is a long-press context menu on each
-                    // item (swipe-to-delete needs a List, which we've dropped).
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 20) {
-                            // Lore submissions (map contributions)
-                            if !vm.loreContributions.isEmpty {
-                                VStack(spacing: 10) {
-                                    ForEach(vm.loreContributions) { item in
-                                        Button { selectedLore = item } label: {
-                                            LoreContributionRow(item: item)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .contextMenu {
-                                            Button(role: .destructive) {
-                                                loreToDelete = item
-                                            } label: {
-                                                Label("Delete", systemImage: "trash")
-                                            }
+                    VStack(alignment: .leading, spacing: 16) {
+                        // Lore submissions (map contributions)
+                        if !vm.loreContributions.isEmpty {
+                            VStack(spacing: 10) {
+                                ForEach(vm.loreContributions) { item in
+                                    Button { selectedLore = item } label: {
+                                        LoreContributionRow(item: item)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button(role: .destructive) {
+                                            loreToDelete = item
+                                        } label: {
+                                            Label("Delete", systemImage: "trash")
                                         }
                                     }
                                 }
-                                .padding(.horizontal, 16)
                             }
-
-                            // Photo contributions — Instagram-style square grid
-                            if !vm.contributions.isEmpty {
-                                LazyVGrid(columns: photoColumns, spacing: 10) {
-                                    ForEach(Array(vm.contributions.enumerated()), id: \.element.id) { index, post in
-                                        Button { feedStartIndex = index } label: {
-                                            ContributionCard(post: post)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .contextMenu {
-                                            Button(role: .destructive) {
-                                                contributionToDelete = post
-                                            } label: {
-                                                Label("Delete", systemImage: "trash")
-                                            }
-                                        }
-                                    }
-                                }
-                                .padding(.horizontal, 16)
-                            }
+                            .padding(.horizontal, 16)
                         }
-                        .padding(.top, 12)
-                        .padding(.bottom, 40)
+
+                        // Photo contributions — Instagram-style square grid
+                        if !vm.contributions.isEmpty {
+                            LazyVGrid(columns: photoColumns, spacing: 10) {
+                                ForEach(Array(vm.contributions.enumerated()), id: \.element.id) { index, post in
+                                    Button { feedStartIndex = index } label: {
+                                        ContributionCard(post: post)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button(role: .destructive) {
+                                            contributionToDelete = post
+                                        } label: {
+                                            Label("Delete", systemImage: "trash")
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                        }
                     }
                 }
             }
         }
-        .fullScreenCover(item: Binding(
+    }
+}
+
+// MARK: - Presentation modifiers
+
+private struct FeedPresentation: ViewModifier {
+    let vm: PassportViewModel
+    @Binding var feedStartIndex: Int?
+    let appState: AppState
+
+    func body(content: Content) -> some View {
+        content.fullScreenCover(item: Binding(
             get: { feedStartIndex.map { FeedIndex(value: $0) } },
             set: { feedStartIndex = $0?.value }
         )) { start in
             CommunityPostFeed(posts: vm.contributions, startIndex: start.value, onDismiss: { feedStartIndex = nil })
                 .environment(appState)
         }
+    }
+}
+
+private struct ComposeFlow: ViewModifier {
+    @Binding var showPhotoPicker: Bool
+    @Binding var showPostCompose: Bool
+    @Binding var pickedImage: UIImage?
+    @Binding var pickedCoord: CLLocationCoordinate2D?
+    let appState: AppState
+    let vm: PassportViewModel
+    @Environment(LocationService.self) private var locationService
+
+    func body(content: Content) -> some View {
+        content
+        .sheet(isPresented: $showPhotoPicker) {
+            ContributePickerWrapper(
+                onPick: { image, location in
+                    pickedImage = image
+                    pickedCoord = location
+                    showPhotoPicker = false
+                    // Let the picker finish dismissing before the composer
+                    // presents, same handoff the map control uses.
+                    Task {
+                        try? await Task.sleep(nanoseconds: 400_000_000)
+                        showPostCompose = true
+                    }
+                },
+                onCancel: { showPhotoPicker = false }
+            )
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showPostCompose, onDismiss: {
+            pickedImage = nil
+            pickedCoord = nil
+            Task {
+                if let userId = appState.currentUser?.id.uuidString {
+                    await vm.load(userId: userId, force: true)
+                }
+            }
+        }) {
+            if let image = pickedImage {
+                // EXIF location first, live location as the fallback — a photo
+                // from the library is usually not where the user is standing.
+                let live = locationService.location?.coordinate
+                CommunityPostSheet(
+                    image: image,
+                    latitude: pickedCoord?.latitude ?? live?.latitude ?? 0,
+                    longitude: pickedCoord?.longitude ?? live?.longitude ?? 0
+                )
+                .environment(appState)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+        }
+    }
+}
+
+private struct DeleteDialogs: ViewModifier {
+    @Binding var selectedLore: LoreContributionService.MyContribution?
+    @Binding var contributionToDelete: CommunityPost?
+    @Binding var loreToDelete: LoreContributionService.MyContribution?
+    let vm: PassportViewModel
+
+    func body(content: Content) -> some View {
+        content
         .sheet(item: $selectedLore) { item in
             LoreContributionEditSheet(item: item)
         }
@@ -144,7 +252,6 @@ struct ContributionsView: View {
                  ? "This is live on the map and will be removed for everyone."
                  : "This removes your submission.")
         }
-        .terminalHeaderScreenChrome()
     }
 }
 
@@ -259,9 +366,42 @@ struct CommunityPostFeed: View {
 
     @Environment(AppState.self) private var appState
     @State private var postToDelete: CommunityPost? = nil
+    @State private var dragX: CGFloat = 0
     private var vm: PassportViewModel { appState.passportVM }
 
+    /// This screen is a fullScreenCover, so UIKit's interactive pop gesture never
+    /// fires. A narrow leading-edge strip carries the drag instead, which keeps
+    /// the vertical ScrollView's gestures untouched.
+    private var edgeSwipe: some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .local)
+            .onChanged { value in
+                dragX = max(0, value.translation.width)
+            }
+            .onEnded { value in
+                let travelled = max(0, value.translation.width)
+                let flick = value.predictedEndTranslation.width
+                if travelled > 90 || flick > 220 {
+                    withAnimation(.easeOut(duration: 0.2)) { dragX = UIScreen.main.bounds.width }
+                    onDismiss()
+                } else {
+                    withAnimation(.interactiveSpring(response: 0.3, dampingFraction: 0.85)) { dragX = 0 }
+                }
+            }
+    }
+
     var body: some View {
+        content
+            .offset(x: dragX)
+            .overlay(alignment: .leading) {
+                Color.clear
+                    .frame(width: 28)
+                    .contentShape(Rectangle())
+                    .gesture(edgeSwipe)
+                    .ignoresSafeArea()
+            }
+    }
+
+    private var content: some View {
         ZStack {
             AppColors.paper.background.ignoresSafeArea()
 
@@ -352,6 +492,7 @@ private struct CommunityPostPage: View {
                 .frame(height: 280)
                 .clipped()
                 .background(Color(uiColor: .secondarySystemBackground))
+                .padding(.horizontal, 12)
 
             if isEditing {
                 VStack(alignment: .leading, spacing: 8) {
@@ -433,7 +574,10 @@ private struct CommunityPostPage: View {
                             Image(systemName: "ellipsis")
                                 .font(.appHeadline.bold())
                                 .foregroundStyle(.secondary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 16)

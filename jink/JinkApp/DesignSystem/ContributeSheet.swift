@@ -30,6 +30,24 @@ struct ContributeSheet: View {
     @FocusState private var textFocused: Bool
     @State private var pickedImages: [UIImage] = []
     @State private var showImagePicker = false
+    /// XP this submission earned, shown briefly before the sheet closes.
+    @State private var awardedXP: Int? = nil
+
+    // Subject (what this contribution is about). Normally handed in by the
+    // surface that opened the screen. When it isn't — the passport "+" and the
+    // map's always-on contribute button both open with no entity — the form is
+    // identical, with a location row at the top that names the spot.
+    @State private var subjectId: String
+    @State private var subjectTitle: String
+    @State private var subjectSubtitle: String?
+    @State private var subjectQuery = ""
+    @State private var subjectCompleter = AddressCompleter()
+    @State private var resolvingSubject = false
+
+    /// True when the caller handed in no entity: the user names the spot here.
+    private var subjectIsFreeform: Bool { entityId.isEmpty }
+    /// A freeform subject still needs a location before anything can be filed.
+    private var subjectMissing: Bool { subjectId.isEmpty }
 
     init(kind: SavedRef.Kind, entityId: String, entityTitle: String,
          entitySubtitle: String? = nil, accent: Color,
@@ -40,16 +58,28 @@ struct ContributeSheet: View {
         self.entitySubtitle = entitySubtitle
         self.accent = accent
         self.preselected = preselected
-        let fallback = ContributableFields.fields(for: kind).first ?? ContributableFields.note
+        let fallback = Self.structuredFields(kind: kind, freeform: entityId.isEmpty).first
+            ?? ContributableFields.note
         _selected = State(initialValue: preselected ?? fallback)
+        _subjectId = State(initialValue: entityId)
+        _subjectTitle = State(initialValue: entityTitle)
+        _subjectSubtitle = State(initialValue: entitySubtitle)
     }
 
-    /// Structured fields for this kind, plus the universal freeform note + link + photo.
+    /// A spot the user pins themselves is a structure until proven otherwise, so
+    /// it gets the building register (NAME…USE) rather than the thinner `place`
+    /// set — the freeform entry points must offer the same chips as a building.
+    private static func structuredFields(kind: SavedRef.Kind, freeform: Bool) -> [ContributableField] {
+        ContributableFields.fields(for: freeform ? .building : kind)
+    }
+
+    /// Structured fields for this subject, plus the universal note + link + photo.
     private var options: [ContributableField] {
-        ContributableFields.fields(for: kind) + [ContributableFields.note, ContributableFields.link, ContributableFields.photo]
+        Self.structuredFields(kind: kind, freeform: subjectIsFreeform)
+            + [ContributableFields.note, ContributableFields.link, ContributableFields.photo]
     }
     private var canSubmit: Bool {
-        guard !submitting else { return false }
+        guard !submitting, !subjectMissing else { return false }
         if selected.input == .image { return !pickedImages.isEmpty }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
@@ -62,70 +92,210 @@ struct ContributeSheet: View {
     }
     private var currentYear: Int { Calendar.current.component(.year, from: Date()) }
 
+    // Exactly the screen shape PassagesView / StampsView / ListsView use: an
+    // opaque page, a TerminalHeader whose chevron calls dismiss(), the nav bar
+    // hidden, and terminalHeaderScreenChrome() re-enabling the system
+    // interactive pop. Pushed into a NavigationStack, that gives a real parent
+    // underneath the back-swipe — no hand-rolled drag, nothing to reveal.
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            TerminalHeader(
-                title: "CONTRIBUTE",
-                backAction: { dismiss() },
-                context: .sheet
-            )
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    subjectBlock
-
-                    // Field picker
-                    VStack(alignment: .leading, spacing: 8) {
-                        fieldLabel("WHAT ARE YOU ADDING?")
-                        FieldChips(options: options, selectedKey: selected.key, accent: accent) { field in
-                            selectField(field)
-                        }
-                    }
-
-                    // Value entry — control depends on the field's input type.
-                    VStack(alignment: .leading, spacing: 8) {
-                        fieldLabel(editorTitle)
-                        valueEditor
-                    }
-
-                    if let error {
-                        Text(error)
-                            .font(.appMonospacedCaption(size: 11, weight: .medium))
-                            .foregroundStyle(AppColors.error)
-                    }
-
-                    Text("Added as a community contribution, shown alongside the record — not a replacement. You can edit or remove it anytime.")
-                        .font(.appMonospacedCaption(size: 10, weight: .regular))
-                        .foregroundStyle(.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Color.clear.frame(height: 8)
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
-            }
-            .scrollDismissesKeyboard(.interactively)
-
-            submitButton
-        }
-        .background(
-            // Tap anywhere off an input to dismiss the keyboard.
-            Color(uiColor: .systemBackground)
+        ZStack {
+            AppColors.paper.background
                 .ignoresSafeArea()
-                .onTapGesture { dismissKeyboard() }
-        )
+                .contentShape(Rectangle())
+                .onTapGesture { dismissKeyboard() }   // tap off an input = hide keyboard
+
+            VStack(alignment: .leading, spacing: 0) {
+                TerminalHeader(
+                    title: "CONTRIBUTE",
+                    backAction: { dismiss() }
+                )
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        // The location row is the first row of the SAME form —
+                        // never a gate that hides the rest of it.
+                        if subjectIsFreeform {
+                            subjectPicker
+                        } else {
+                            subjectBlock
+                        }
+
+                        // Field picker
+                        VStack(alignment: .leading, spacing: 8) {
+                            fieldLabel("WHAT ARE YOU ADDING?")
+                            FieldChips(options: options, selectedKey: selected.key, accent: accent) { field in
+                                selectField(field)
+                            }
+                        }
+
+                        // Value entry — control depends on the field's input type.
+                        VStack(alignment: .leading, spacing: 8) {
+                            fieldLabel(editorTitle)
+                            valueEditor
+                        }
+
+                        if let error {
+                            Text(error)
+                                .font(.appMonospacedCaption(size: 11, weight: .medium))
+                                .foregroundStyle(AppColors.error)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Text("Added as a community contribution, shown alongside the record — not a replacement. You can edit or remove it anytime.")
+                            .font(.appMonospacedCaption(size: 10, weight: .regular))
+                            .foregroundStyle(.tertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Color.clear.frame(height: 8)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                }
+                .scrollDismissesKeyboard(.interactively)
+
+                submitButton
+            }
+
+            if let awardedXP {
+                xpConfirmation(awardedXP)
+            }
+        }
+        .navigationBarHidden(true)
+        .terminalHeaderScreenChrome()
         .onAppear { seedIfNeeded(for: selected) }
+    }
+
+    /// Filed-and-paid confirmation. Deliberately the same typographic register
+    /// as the rest of the ledger — a stamp, not a game popup.
+    private func xpConfirmation(_ xp: Int) -> some View {
+        ZStack {
+            AppColors.paper.background.opacity(0.94).ignoresSafeArea()
+            VStack(spacing: 10) {
+                Text("FILED")
+                    .font(.appMonospacedCaption(size: 12, weight: .bold))
+                    .tracking(2)
+                    .foregroundStyle(AppColors.ink.tertiary)
+                Text("+\(xp) XP")
+                    .font(.appMonospacedCaption(size: 34, weight: .bold))
+                    .foregroundStyle(accent)
+                Text(ContributableFields.label(forKey: selected.key))
+                    .font(.appMonospacedCaption(size: 11, weight: .medium))
+                    .tracking(1.2)
+                    .foregroundStyle(AppColors.ink.secondary)
+            }
+        }
+        .transition(.opacity)
+        .allowsHitTesting(false)
+    }
+
+    // MARK: - Location row (first row when no subject was handed in)
+
+    private var subjectPicker: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            fieldLabel("WHERE IS THIS?")
+            if !subjectMissing {
+                // Chosen: show it the way a handed-in subject is shown, with a
+                // way back to searching.
+                HStack(alignment: .firstTextBaseline) {
+                    subjectBlock
+                    Spacer()
+                    Button("Change") {
+                        subjectId = ""
+                        subjectQuery = ""
+                        subjectCompleter.suggestions = []
+                    }
+                    .font(.appMonospacedCaption(size: 10, weight: .bold))
+                    .foregroundStyle(accent)
+                }
+            }
+            Text("Search the building, address, or spot you want to add something to.")
+                .font(.appMonospacedCaption(size: 10, weight: .regular))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            boxed {
+                TextField("Search an address or place", text: $subjectQuery)
+                    .font(.appBody)
+                    .focused($textFocused)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .onChange(of: subjectQuery) { _, new in subjectCompleter.update(new) }
+            }
+
+            if resolvingSubject {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Locating…")
+                        .font(.appMonospacedCaption(size: 10, weight: .regular))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if !subjectCompleter.suggestions.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(subjectCompleter.suggestions.prefix(6).enumerated()), id: \.offset) { _, s in
+                        Button {
+                            resolveSubject(s)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(s.title)
+                                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                if !s.subtitle.isEmpty {
+                                    Text(s.subtitle)
+                                        .font(.appMonospacedCaption(size: 10, weight: .regular))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 9)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1)
+                    }
+                }
+                .overlay(Rectangle().stroke(Color.primary.opacity(0.4), lineWidth: 1))
+            }
+        }
+    }
+
+    /// Turn a picked completion into a stable subject id. Coordinates (5dp ≈ 1m)
+    /// make the id reproducible for the same spot; the text form is the fallback
+    /// when the geocode can't be resolved.
+    private func resolveSubject(_ completion: MKLocalSearchCompletion) {
+        dismissKeyboard()
+        subjectCompleter.suggestions = []
+        let title = completion.title
+        let subtitle = completion.subtitle
+        subjectQuery = [title, subtitle].filter { !$0.isEmpty }.joined(separator: ", ")
+        resolvingSubject = true
+        Task {
+            var id: String? = nil
+            if let response = try? await MKLocalSearch(request: .init(completion: completion)).start(),
+               let coord = response.mapItems.first?.placemark.coordinate {
+                id = String(format: "loc:%.5f,%.5f", coord.latitude, coord.longitude)
+            }
+            await MainActor.run {
+                resolvingSubject = false
+                subjectTitle = title
+                subjectSubtitle = subtitle.isEmpty ? nil : subtitle
+                subjectId = id ?? "loc:\(subjectQuery.lowercased())"
+                seedIfNeeded(for: selected)
+            }
+        }
     }
 
     // MARK: - Subject + chrome
 
     private var subjectBlock: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(entityTitle)
+            Text(subjectTitle)
                 .font(.appHeadline)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let sub = entitySubtitle, !sub.isEmpty {
+            if let sub = subjectSubtitle, !sub.isEmpty {
                 Text(sub.uppercased())
                     .font(.appMonospacedCaption(size: 10, weight: .regular))
                     .tracking(0.5)
@@ -356,20 +526,28 @@ struct ContributeSheet: View {
     // MARK: - Submit
 
     private var submitButton: some View {
-        Button(action: submit) {
-            HStack(spacing: 8) {
-                if submitting { ProgressView().tint(.white) }
-                Text(submitting ? "SUBMITTING…" : "SUBMIT")
-                    .font(.appMonospacedCaption(size: 15, weight: .bold))
-                    .tracking(2)
+        VStack(spacing: 6) {
+            // Say WHY it's off rather than leaving a dead grey bar.
+            if subjectMissing {
+                Text("Pick a location above to file this.")
+                    .font(.appMonospacedCaption(size: 10, weight: .regular))
+                    .foregroundStyle(.tertiary)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .foregroundStyle(.white)
-            .background(canSubmit ? AppColors.accent : Color.gray.opacity(0.4))
+            Button(action: submit) {
+                HStack(spacing: 8) {
+                    if submitting { ProgressView().tint(.white) }
+                    Text(submitting ? "SUBMITTING…" : "SUBMIT")
+                        .font(.appMonospacedCaption(size: 15, weight: .bold))
+                        .tracking(2)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+                .foregroundStyle(.white)
+                .background(canSubmit ? AppColors.accent : Color.gray.opacity(0.4))
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSubmit)
         }
-        .buttonStyle(.plain)
-        .disabled(!canSubmit)
         .padding(.horizontal, 20)
         .padding(.bottom, 20)
     }
@@ -384,23 +562,26 @@ struct ContributeSheet: View {
         error = nil
         Task {
             let handle = await service.authorName(for: uid)
-            let ok: Bool
+            let outcome: CommunityContributionService.SubmitOutcome
             if selected.input == .image {
                 let datas = pickedImages.compactMap { img -> Data? in
                     img.resizedToFit(maxDimension: 1920).jpegData(compressionQuality: 0.75)
                 }
-                ok = await service.submitPhotos(
+                if datas.count < pickedImages.count {
+                    print("[ContributeSheet] \(pickedImages.count - datas.count) image(s) failed JPEG encoding")
+                }
+                outcome = await service.submitPhotos(
                     entityType: kind.rawValue,
-                    entityId: entityId,
+                    entityId: subjectId,
                     images: datas,
                     caption: value,
                     userId: uid,
                     authorName: handle
                 )
             } else {
-                ok = await service.submit(
+                outcome = await service.submit(
                     entityType: kind.rawValue,
-                    entityId: entityId,
+                    entityId: subjectId,
                     fieldKey: selected.key,
                     value: value,
                     userId: uid,
@@ -409,11 +590,22 @@ struct ContributeSheet: View {
             }
             await MainActor.run {
                 submitting = false
-                if ok {
+                switch outcome {
+                case .success(let xp):
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    dismiss()
-                } else {
-                    error = "Couldn't submit just now. Try again."
+                    // Show what it earned before leaving. 0 means this field was
+                    // already paid for — say nothing rather than flash "+0".
+                    if xp > 0 {
+                        withAnimation(.easeOut(duration: 0.18)) { awardedXP = xp }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { dismiss() }
+                    } else {
+                        dismiss()
+                    }
+                case .failure(let detail):
+                    // Surface the real cause. The generic line hid missing
+                    // buckets / RLS blocks and made this undiagnosable.
+                    print("[ContributeSheet] submit failed — \(detail)")
+                    error = "Couldn't submit. \(detail)"
                 }
             }
         }
@@ -456,6 +648,38 @@ struct ContributeSheet: View {
         UIApplication.shared.sendAction(
             #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
         )
+    }
+}
+
+// MARK: - Navigation stack detection
+//
+// The contribute screen must be PUSHED so the back-swipe reveals its real
+// parent. Two of its entry points render inside dossier sheets, and only some
+// of those sheets wrap their content in a NavigationStack (BuildingInfoView and
+// LoreEventSheet do; LoreDetailSheet, PlaqueSheet and PlacePin do not — those
+// files are owned by other work right now). This probe walks the responder
+// chain the same way SwipeBackEnablerView does and reports whether there is a
+// UINavigationController to push into, so the caller picks the push when one
+// exists and supplies its own stack when it doesn't.
+struct NavigationStackProbe: UIViewRepresentable {
+    let onResolve: (Bool) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.backgroundColor = .clear
+        v.isUserInteractionEnabled = false
+        return v
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        DispatchQueue.main.async {
+            var responder: UIResponder? = uiView
+            while let r = responder {
+                if r is UINavigationController { onResolve(true); return }
+                responder = r.next
+            }
+            onResolve(false)
+        }
     }
 }
 

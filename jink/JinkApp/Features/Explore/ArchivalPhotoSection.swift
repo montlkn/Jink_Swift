@@ -59,12 +59,17 @@ struct ArchivalPhotoSection: View {
         }
     }
 
+    /// Production by default, including in the simulator — pointing the simulator
+    /// at a local `wrangler dev` unconditionally meant the section silently showed
+    /// "no archival photos" whenever that server wasn't running. Opt into the local
+    /// worker with the `-ArchiveProxyLocal` launch argument instead.
     private var proxyBase: String {
-        #if targetEnvironment(simulator)
-        return "http://127.0.0.1:8788"
-        #else
-        return "https://nyc-archive-proxy.archivalimages.workers.dev"
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ArchiveProxyLocal") {
+            return "http://127.0.0.1:8788"
+        }
         #endif
+        return "https://nyc-archive-proxy.archivalimages.workers.dev"
     }
 
     var body: some View {
@@ -84,19 +89,24 @@ struct ArchivalPhotoSection: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 8)
 
-            } else if hasError || images.isEmpty || includesOtherLotsOnBlock {
+            } else if hasError || images.isEmpty {
+                Text("No archival photos found for this building.")
+                    .font(.appCaption.monospaced())
+                    .foregroundStyle(.secondary)
+
+            } else {
                 if includesOtherLotsOnBlock {
-                    Text("No archival photos found for this exact lot.\n1940 survey images for the surrounding block exist but may show different buildings.")
+                    Text("No frame filed under this exact lot. Showing the surrounding tax block — some images may be neighbouring buildings.")
                         .font(.appCaption.monospaced())
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("No archival photos found for this building.")
+                } else if resolvedExtent == "search" {
+                    Text("Matched by name, not by tax lot — these records may not all show this building.")
                         .font(.appCaption.monospaced())
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
-            } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(images) { img in
@@ -143,12 +153,46 @@ struct ArchivalPhotoSection: View {
         }
     }
 
+    /// Ordered by how strongly the result is tied to THIS building:
+    ///   1. exact tax lot   — the 1940 surveyor's own Block/Lot board. Ground truth.
+    ///   2. tax block       — the 1940 lot number differs from today's PLUTO lot
+    ///                        (always true for condo unit lots, ≥1000). Right
+    ///                        streetscape, possibly a neighbouring frame.
+    ///   3. name full-text  — a guess. Preservica's `?s=` searches every collection,
+    ///                        so "Empire State Building" returns unrelated interiors.
+    ///                        Last resort only, and labelled as such in the UI.
     private func loadImages() async {
         let lim = Self.listLimit
+        defer { isLoading = false }
 
-        // Step 1: Try name-based search if building has a usable name.
-        // Use displayName as fallback (strips "Court Name:" prefix etc.) but
-        // skip if it's just the address — an address search gives wrong results.
+        let bbl = building.bbl ?? ""
+        let cleanBbl = bbl.replacingOccurrences(of: ".0", with: "").trimmingCharacters(in: .whitespaces)
+
+        if cleanBbl.count >= 10 {
+            // 1. Exact lot.
+            if let url = URL(string: "\(proxyBase)/list?bbl=\(cleanBbl)&extent=lot&strict=1&limit=\(lim)"),
+               let parsed = await Self.fetchList(url), let imgs = parsed.images, !imgs.isEmpty {
+                images = Self.mapArchiveItems(imgs)
+                resolvedExtent = "lot"
+                moreFramesAvailable = Self.extraFrameCount(parsed: parsed, shown: imgs.count)
+                return
+            }
+
+            // 2. Whole tax block. Keep these — a same-block 1940 frame is far
+            //    closer to the building than a name-matched record from another
+            //    collection, so we show it with a caveat instead of discarding it.
+            if let url = URL(string: "\(proxyBase)/list?bbl=\(cleanBbl)&extent=block&limit=\(lim)"),
+               let parsed = await Self.fetchList(url), let imgs = parsed.images, !imgs.isEmpty {
+                images = Self.mapArchiveItems(imgs)
+                resolvedExtent = parsed.extent ?? "block"
+                includesOtherLotsOnBlock = resolvedExtent == "block"
+                moreFramesAvailable = Self.extraFrameCount(parsed: parsed, shown: imgs.count)
+                return
+            }
+        }
+
+        // 3. Name full-text. Skip when the "name" is really just the address —
+        //    an address search returns arbitrary records.
         let rawName = building.name.flatMap { $0 == "0" || $0.isEmpty ? nil : $0 }
         let searchName: String? = rawName ?? {
             let dn = building.displayName
@@ -157,61 +201,23 @@ struct ArchivalPhotoSection: View {
         }()
         if let name = searchName,
            let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-           let searchUrl = URL(string: "\(proxyBase)/search?term=\(encoded)&limit=\(lim)") {
-            var req = URLRequest(url: searchUrl, cachePolicy: .reloadIgnoringLocalCacheData)
-            req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
-               let http = resp as? HTTPURLResponse, http.statusCode == 200,
-               let parsed = try? JSONDecoder().decode(ArchiveListResponse.self, from: data),
-               let imgs = parsed.images, !imgs.isEmpty {
-                images = Self.mapArchiveItems(imgs)
-                resolvedExtent = "search"
-                moreFramesAvailable = Self.extraFrameCount(parsed: parsed, shown: imgs.count)
-                isLoading = false
-                return
-            }
-        }
-
-        // Step 2: BBL exact-lot fallback
-        let bbl = building.bbl ?? ""
-        let cleanBbl = bbl.replacingOccurrences(of: ".0", with: "").trimmingCharacters(in: .whitespaces)
-        guard cleanBbl.count >= 10 else {
-            hasError = images.isEmpty
-            isLoading = false
+           let url = URL(string: "\(proxyBase)/search?term=\(encoded)&limit=\(lim)"),
+           let parsed = await Self.fetchList(url), let imgs = parsed.images, !imgs.isEmpty {
+            images = Self.mapArchiveItems(imgs)
+            resolvedExtent = "search"
+            moreFramesAvailable = Self.extraFrameCount(parsed: parsed, shown: imgs.count)
             return
         }
 
-        guard let strictUrl = URL(string: "\(proxyBase)/list?bbl=\(cleanBbl)&extent=lot&strict=1&limit=\(lim)"),
-              let wideUrl = URL(string: "\(proxyBase)/list?bbl=\(cleanBbl)&extent=lot&limit=\(lim)") else {
-            hasError = true; isLoading = false; return
-        }
+        hasError = true
+    }
 
-        do {
-            let (data0, resp0) = try await URLSession.shared.data(from: strictUrl)
-            if let http0 = resp0 as? HTTPURLResponse, http0.statusCode == 200,
-               let parsed = try? JSONDecoder().decode(ArchiveListResponse.self, from: data0),
-               let imgs = parsed.images, !imgs.isEmpty {
-                images = Self.mapArchiveItems(imgs)
-                resolvedExtent = "lot"
-                moreFramesAvailable = Self.extraFrameCount(parsed: parsed, shown: imgs.count)
-            } else {
-                let (data1, resp1) = try await URLSession.shared.data(from: wideUrl)
-                guard let http1 = resp1 as? HTTPURLResponse, http1.statusCode == 200,
-                      let parsed = try? JSONDecoder().decode(ArchiveListResponse.self, from: data1),
-                      let imgs = parsed.images, !imgs.isEmpty else {
-                    hasError = images.isEmpty; isLoading = false; return
-                }
-                includesOtherLotsOnBlock = parsed.extent == "block"
-                resolvedExtent = parsed.extent ?? "lot"
-                if !includesOtherLotsOnBlock {
-                    images = Self.mapArchiveItems(imgs)
-                    moreFramesAvailable = Self.extraFrameCount(parsed: parsed, shown: imgs.count)
-                }
-            }
-        } catch {
-            if images.isEmpty { hasError = true }
-        }
-        isLoading = false
+    /// GET + decode one proxy list/search response. `nil` on any transport,
+    /// status, or decode failure so the caller can fall through to the next tier.
+    private static func fetchList(_ url: URL) async -> ArchiveListResponse? {
+        guard let (data, resp) = try? await URLSession.shared.data(from: url),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+        return try? JSONDecoder().decode(ArchiveListResponse.self, from: data)
     }
 
     private static func mapArchiveItems(_ items: [ArchiveListResponse.Item]) -> [ArchiveImage] {

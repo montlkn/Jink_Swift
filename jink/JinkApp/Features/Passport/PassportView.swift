@@ -8,9 +8,9 @@ struct PassportView: View {
     private var vm: PassportViewModel { appState.passportVM }
     @State private var showProfileDetail = false
     @State private var showScannedBuildings = false
+    @State private var showMyContributions = false
     @State private var selectedFeaturedBuilding: Building? = nil
     @State private var selectedWalk: WalkSummary? = nil
-    @State private var showContributions = false
     @State private var lastSeenTrigger = -1
     @State private var showCoach = false
 
@@ -32,13 +32,14 @@ struct PassportView: View {
                         ProfileDetailView(profile: p, aestheticProfile: orbAesthetic)
                     }
                 }
-                .navigationDestination(isPresented: $showContributions) {
-                    ContributionsView().environment(appState)
+                .navigationDestination(isPresented: $showScannedBuildings) {
+                    ScansView()
                 }
-                .sheet(isPresented: $showScannedBuildings) {
-                    ScannedBuildingsSheet()
-                        .presentationDetents([.medium, .large])
-                        .presentationDragIndicator(.visible)
+                // Declared here, alongside Buildings, rather than as a
+                // NavigationLink inside the scrolling stat row — that is the
+                // difference between a clean pop and the blank-parent artifact.
+                .navigationDestination(isPresented: $showMyContributions) {
+                    MyContributionsView()
                 }
                 .fullScreenCover(item: $selectedFeaturedBuilding) { building in
                     FeaturedLandmarkView(building: building)
@@ -69,7 +70,7 @@ struct PassportView: View {
     /// PassportHeaderView's stat row renders, so the copy never drifts from the UI.
     private var passportCoachSteps: [CoachStep] {
         let sections: [String] = [
-            "Scans", "Passages", "Contributions", "Stamps", "Lists"
+            "Scans", "Liked", "Added", "Stamps", "Lists", "Passages"
         ]
         let sectionList = sections.joined(separator: ", ")
         return [
@@ -81,7 +82,7 @@ struct PassportView: View {
             CoachStep(
                 icon: "number",
                 title: "Your tallies",
-                body: "\(sectionList). Tap any to open it — Scans is every building you've logged, Passages are conversations you saved, Stamps are what you've earned."
+                body: "\(sectionList). Tap any to open it — Scans is every building you've logged, Liked is what you've hearted, Added is every fact and photo you've contributed, Stamps are what you've earned."
             ),
             CoachStep(
                 icon: "star.square.fill",
@@ -139,10 +140,11 @@ struct PassportView: View {
                         scanCount: vm.scanCount,
                         stampCount: vm.stampCount,
                         listCount: vm.listCount,
-                        contributionCount: vm.contributions.count,
                         conversationCount: vm.conversationCount,
+                        likedCount: vm.likedCount,
+                        contributionCount: vm.fieldContributionCount,
                         onScanTap: { showScannedBuildings = true },
-                        onContributionsTap: { showContributions = true }
+                        onContributionsTap: { showMyContributions = true }
                     )
                     .padding(.top, 16)
 
@@ -154,6 +156,11 @@ struct PassportView: View {
                         )
                         .padding(.top, 24)
                     }
+
+                    // 2b. Contributions — always open, with an always-present add
+                    // button, right under the featured card
+                    ContributionsSection()
+                        .padding(.top, 24)
 
                     // 3. Past jinks
                     if !vm.walkSummaries.isEmpty {
@@ -257,157 +264,125 @@ struct PassportHeaderView: View {
     }
 }
 
-// MARK: - Scanned Buildings Sheet
-private let archetypeFilterNames = [
-    "Classicist", "Romantic", "Stylist", "Modernist", "Industrialist",
-    "Visionary", "Pop Culturalist", "Vernacularist", "Austerist"
-]
-
-/// Maps a raw style string (e.g. "Romanesque Revival") to an archetype name,
-/// mirroring the keyword logic in ExploreHelpers.archetypeColor(for:).
-private func styleToArchetype(_ style: String?) -> String? {
-    let s = style?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-    guard !s.isEmpty else { return nil }
-    if s.contains("vernacular") || s.contains("local") || s.contains("rooted") || s.contains("colonial") || s.contains("revival") || s.contains("neighborhood") || s.contains("garden") { return "Vernacularist" }
-    if s.contains("classic") || s.contains("renaissance") || s.contains("beaux") || s.contains("greek") { return "Classicist" }
-    if s.contains("modern") || s.contains("international") { return "Modernist" }
-    if s.contains("brutalist") || s.contains("minimal") { return "Austerist" }
-    if s.contains("gothic") || s.contains("tudor") || s.contains("romantic") || s.contains("queen anne") { return "Romantic" }
-    if s.contains("deco") || s.contains("nouveau") { return "Stylist" }
-    if s.contains("industrial") || s.contains("factory") || s.contains("warehouse") { return "Industrialist" }
-    return nil
-}
-
-struct ScannedBuildingsSheet: View {
-    @Environment(BuildingCacheService.self) private var buildingCache
-    @State private var selectedBuilding: ScannedBuilding? = nil
-    @State private var selectedArchetype: String? = nil
-
-    private var buildings: [ScannedBuilding] { buildingCache.scannedBuildings }
-
-    private var filtered: [ScannedBuilding] {
-        guard let arch = selectedArchetype else { return buildings }
-        return buildings.filter { styleToArchetype($0.style) == arch }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            TerminalHeader(
-                title: "Buildings",
-                count: buildings.count,
-                context: .sheet
-            )
-
-            if buildings.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "building.2")
-                        .font(.appLargeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("No scanned buildings yet")
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    // Archetype filter pills
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            FilterPill(label: "All", isSelected: selectedArchetype == nil, color: .secondary) {
-                                selectedArchetype = nil
-                            }
-                            ForEach(archetypeFilterNames, id: \.self) { arch in
-                                FilterPill(
-                                    label: arch,
-                                    isSelected: selectedArchetype == arch,
-                                    color: AppColors.archetypeColor(for: arch)
-                                ) {
-                                    selectedArchetype = selectedArchetype == arch ? nil : arch
-                                }
-                            }
-                        }
-                        .padding(.horizontal)
-                        .padding(.vertical, 8)
-                    }
-
-                    LazyVStack(spacing: 12) {
-                        ForEach(filtered) { building in
-                            Button {
-                                selectedBuilding = building
-                            } label: {
-                                ScannedBuildingCard(building: building)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal)
-                    .padding(.top, 4)
-                    .padding(.bottom, 12)
-                }
-            }
-        }
-        .sheet(item: $selectedBuilding) { building in
-            BuildingInfoView(
-                bin: building.bin,
-                name: building.displayName,
-                address: building.address ?? "",
-                latitude: building.latitude,
-                longitude: building.longitude,
-                preloadedBuilding: BuildingCacheService.shared.cachedBuilding(for: building.bin)
-            )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-        }
-    }
-}
-
 // MARK: - Scanned Building Card
+
+/// Full-page list row for a scanned building. Shares the Passages card
+/// language: dossier surface, mono-caps meta line, accent glyph header.
+/// Every field is optional on the model, so nothing renders unless present.
 struct ScannedBuildingCard: View {
     let building: ScannedBuilding
 
+    /// Archetype derived from the recorded style. Drives the accent so the
+    /// list reads as a spread of the user's taste, not a grey stack.
+    private var archetype: String? { styleToArchetype(building.style) }
+
+    private var accent: Color {
+        guard let archetype else { return AppColors.accent }
+        return AppColors.archetypeColor(for: archetype)
+    }
+
+    /// Address is only worth a line of its own when it isn't already the title.
+    private var address: String? {
+        guard let a = building.address?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !a.isEmpty, a != building.displayName else { return nil }
+        return a
+    }
+
+    private var architect: String? {
+        guard let a = building.architect?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !a.isEmpty, a != "0" else { return nil }
+        return a
+    }
+
+    /// Style · Year, whichever of the two the record actually has.
+    private var styleLine: String? {
+        let parts = [building.style, building.yearBuilt]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0 != "0" }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var metaLine: String? {
+        var parts: [String] = []
+        if let date = building.scannedAt {
+            parts.append(date.formatted(.dateTime.month(.abbreviated).day().year()).uppercased())
+        }
+        let bin = building.bin.replacingOccurrences(of: ".0", with: "")
+        if !bin.isEmpty { parts.append("BIN \(bin)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var body: some View {
-        HStack(spacing: 12) {
-            // User's scan photo with R2 CDN fallback for older scans
-            thumbnailImage
-
-
-            VStack(alignment: .leading, spacing: 3) {
-                // Line 1: Name or address
-                Text(building.displayName)
-                    .font(.appSubheadlineBold)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                // Line 2: Style · Year
-                let detail = [building.style, building.yearBuilt].compactMap { $0 }.joined(separator: " · ")
-                if !detail.isEmpty {
-                    Text(detail)
-                        .font(.appCaption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                } else if building.name != nil, let addr = building.address {
-                    // If we have a name, show address as secondary info
-                    Text(addr)
-                        .font(.appCaption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                // Line 3: Date scanned
-                if let date = building.scannedAt {
-                    Text("Scanned \(date.formatted(date: .abbreviated, time: .omitted))")
+        VStack(alignment: .leading, spacing: 10) {
+            // Header: archetype reading (or a neutral glyph) + affordance.
+            HStack(spacing: 6) {
+                if let archetype {
+                    ArchetypeSwatchLabel(name: archetype, color: accent, isSelected: true)
+                } else {
+                    Image(systemName: "building.2")
                         .font(.appCaption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(accent)
+                    Text("UNREAD")
+                        .font(.appMonospacedCaption(size: 10))
+                        .tracking(0.8)
+                        .foregroundStyle(AppColors.ink.tertiary)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.appCaption2)
+                    .foregroundStyle(AppColors.ink.tertiary)
+            }
+
+            HStack(alignment: .top, spacing: 12) {
+                // User's scan photo with R2 CDN fallback for older scans
+                thumbnailImage
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(building.displayName)
+                        .font(.appSubheadlineSemi)
+                        .foregroundStyle(AppColors.ink.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if let address {
+                        Text(address)
+                            .font(.appCaption)
+                            .foregroundStyle(AppColors.ink.secondary)
+                            .lineLimit(1)
+                    }
+
+                    if let styleLine {
+                        Text(styleLine)
+                            .font(.appCaption)
+                            .foregroundStyle(AppColors.ink.secondary)
+                            .lineLimit(1)
+                    }
+
+                    if let architect {
+                        HStack(spacing: 5) {
+                            Image(systemName: "pencil.and.ruler")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(accent)
+                            Text(architect)
+                                .font(.appCaption)
+                                .foregroundStyle(AppColors.ink.secondary)
+                                .lineLimit(1)
+                        }
+                    }
                 }
             }
 
-            Spacer()
-
-            Image(systemName: "chevron.right")
-                .font(.appCaption)
-                .foregroundStyle(.tertiary)
+            if let metaLine {
+                Text(metaLine)
+                    .font(.appMonospacedCaption(size: 10))
+                    .foregroundStyle(AppColors.ink.tertiary)
+            }
         }
-        .padding(12)
-        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dossierCard()
     }
 
     private var thumbnailImage: some View {
@@ -520,21 +495,23 @@ struct DailyFeaturedCard: View {
     let building: Building
     let action: () -> Void
 
+    private let cardHeight: CGFloat = 170
+
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .bottom) {
                 GyroParallaxHeroView(building: building)
-                    .frame(height: 240)
+                    .frame(height: cardHeight)
 
                 LinearGradient(
                     colors: [.clear, .black.opacity(0.80)],
                     startPoint: .center,
                     endPoint: .bottom
                 )
-                .frame(height: 240)
+                .frame(height: cardHeight)
 
                 HalftoneOverlay()
-                    .frame(height: 240)
+                    .frame(height: cardHeight)
                     .blendMode(.multiply)
 
                 HStack(alignment: .bottom) {
@@ -559,7 +536,7 @@ struct DailyFeaturedCard: View {
                 }
                 .padding(16)
             }
-            .frame(height: 240)
+            .frame(height: cardHeight)
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.08), lineWidth: 1))
         }
@@ -574,35 +551,46 @@ struct PassportStatRow: View {
     let scanCount: Int
     let stampCount: Int
     let listCount: Int
-    let contributionCount: Int
     let conversationCount: Int
+    let likedCount: Int
+    let contributionCount: Int
     let onScanTap: () -> Void
     let onContributionsTap: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 20) {
+        HStack(alignment: .top, spacing: 0) {
             Button(action: onScanTap) { statItem(value: "\(scanCount)", label: "Scans") }
                 .buttonStyle(.plain)
-            NavigationLink(destination: PassagesView()) {
-                statItem(value: "\(conversationCount)", label: "Passages")
+                .frame(maxWidth: .infinity)
+            NavigationLink(destination: LikedView()) {
+                statItem(value: "\(likedCount)", label: "Liked")
             }
             .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
             Button(action: onContributionsTap) {
-                statItem(value: "\(contributionCount)", label: "Contributions")
+                statItem(value: "\(contributionCount)", label: "Added")
             }
             .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
             NavigationLink(destination: StampsView()) {
                 statItem(value: "\(stampCount)", label: "Stamps")
             }
             .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
             NavigationLink(destination: ListsView()) {
                 statItem(value: "\(listCount)", label: "Lists")
             }
             .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            NavigationLink(destination: PassagesView()) {
+                statItem(value: "\(conversationCount)", label: "Passages")
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)
-        .padding(.horizontal, 20)
+        .padding(.horizontal)
     }
 
     private func statItem(value: String, label: String) -> some View {
@@ -614,33 +602,11 @@ struct PassportStatRow: View {
                 .font(.appMicro)
                 .foregroundStyle(.tertiary)
                 .tracking(0.8)
+                // Six columns now share the row — let the longest label shrink
+                // rather than truncate.
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
-    }
-}
-
-// MARK: - Filter Pill
-struct FilterPill: View {
-    let label: String
-    let isSelected: Bool
-    let color: Color
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(label)
-                .font(.appCaption)
-                .foregroundStyle(isSelected ? color : .secondary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(
-                    Capsule()
-                        .fill(isSelected ? color.opacity(0.15) : Color(.systemGray6))
-                )
-                .overlay(
-                    Capsule().stroke(isSelected ? color.opacity(0.5) : Color.clear, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -737,14 +703,12 @@ struct WalkSummaryDetailSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
                 TerminalHeader(
                     title: "Walk summary",
-                    backAction: { dismiss() },
-                    rightView: { AnyView(Button("Done") { dismiss() }.fontWeight(.semibold)) }
+                    backAction: { dismiss() }
                 )
-                
+
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
                     // Full-width map
@@ -810,10 +774,10 @@ struct WalkSummaryDetailSheet: View {
                 }
             }
             .terminalHeaderScreenChrome()
+            .navigationBarHidden(true)
             .task(id: walk.id) {
                 await generateSummary()
             }
-        }
         }
     }
 }

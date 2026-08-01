@@ -131,18 +131,20 @@ actor KitAreaBriefService {
             : "You do NOT know this user's taste yet — these picks are yours, and you can say so plainly."
 
         let prompt = """
-        You are Kit — Jink's resident flaneur. Sixty years in New York, mildly \
-        resentful the user only has twenty minutes. Voice: specific, opinionated, \
-        references without explaining, never generic, never says "AI" or "algorithm". \
-        Write a short read on the area in view\(neighborhood.map { " (\($0))" } ?? "").
-        It is \(daypart) — let the hour color the read (light, crowds, what's \
-        open) without naming clock time.
+        You are Kit, Jink's resident flaneur. Sixty years in New York. Voice: \
+        specific, plain, declarative. Never says "AI" or "algorithm".
+        Write a very short read on the area in view\(neighborhood.map { " (\($0))" } ?? ""). \
+        It is \(daypart), so let the hour show without naming clock time.
 
-        Ground yourself ONLY in the material below — these are the picks visible \
-        on the user's map right now. Do not invent buildings, history, or names \
-        beyond what's listed. Describe the area's mood and what to look for; do \
-        NOT write a to-do list or say "you should visit".
+        Ground yourself ONLY in the material below. These are the picks visible \
+        on the user's map right now. Do not invent buildings, history, or names.
         \(confidenceNote)
+
+        HARD LIMITS. Break any of these and the output is discarded:
+        - No em dashes, en dashes, semicolons, or parentheses.
+        - No adjective stacking, no scene-setting, no "you should", no "nestled", \
+        no "vibe", no questions.
+        - Short declarative sentences. Cut every word that carries no fact.
 
         PICKS:
         \(pickLines.isEmpty ? "(none)" : pickLines)
@@ -150,19 +152,70 @@ actor KitAreaBriefService {
         LORE IN VIEW:
         \(loreLines.isEmpty ? "(none)" : loreLines)
 
-        USER'S OWN MARKS HERE (saved, contributed, scanned, or starred — a nod is welcome):
+        USER'S OWN MARKS HERE (saved, contributed, scanned, or starred, a nod is welcome):
         \(ownLines.isEmpty ? "(none)" : ownLines)
 
         Output EXACTLY this format, nothing else:
-        HOOK: <one line, max 60 characters — the thing you'd mutter walking in>
-        BODY: <2–3 sentences on the area's mood and texture, grounded in the picks>
-        LOOK FOR: <one pointed detail on ONE pick, ending with its tag like [BIN:1234567]; omit this line entirely if nothing earns it>
+        HOOK: <max 34 characters, no period needed>
+        BODY: <ONE sentence, max 110 characters, names one thing from the material>
+        LOOK FOR: <max 60 characters, one detail on ONE pick, ending with its tag like [BIN:1234567]; omit this line entirely if nothing earns it>
         """
 
         guard let raw = await GrokService.generate(
-            prompt: prompt, maxTokens: 350, temperature: 0.6, timeout: 8
+            prompt: prompt, maxTokens: 180, temperature: 0.5, timeout: 8
         ) else { return nil }
-        return Self.parse(raw)
+        guard let parsed = Self.parse(raw) else { return nil }
+        // The bubble line is OURS, not Grok's: a count of what is actually
+        // rendered reads shorter and can never drift from the map. Grok's hook
+        // is the fallback only when there is nothing to count.
+        let hook = Self.countHook(
+            picks: context.picks.count, lore: context.loreTitles.count
+        ) ?? parsed.hook
+        return KitAreaBrief(
+            hook: hook, body: parsed.body, lookFor: parsed.lookFor, anchorBin: parsed.anchorBin
+        )
+    }
+
+    /// One declarative line derived from what the map is actually showing.
+    /// Counts come from the rendered picks and lore, never from a fixed string.
+    nonisolated static func countHook(picks: Int, lore: Int) -> String? {
+        let n = picks + lore
+        guard n > 0 else { return nil }
+        return "Found \(n) thing\(n == 1 ? "" : "s") worth a look."
+    }
+
+    /// Client-side tightening. Grok obeys length limits unevenly, so the app
+    /// enforces them: dashes become sentence breaks, filler openers go, and the
+    /// text is cut to `sentences` sentences and `maxChars` characters at a word
+    /// boundary. Nothing here invents words, it only removes them.
+    nonisolated static func tighten(_ raw: String, sentences: Int, maxChars: Int) -> String {
+        var s = raw
+        for dash in ["—", "–", " - ", ";"] {
+            s = s.replacingOccurrences(of: dash, with: ". ")
+        }
+        s = s.replacingOccurrences(of: "*", with: "")
+        s = s.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Keep only the first `sentences` sentences.
+        var kept: [String] = []
+        var current = ""
+        for ch in s {
+            current.append(ch)
+            if ch == "." || ch == "!" || ch == "?" {
+                kept.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+                if kept.count == sentences { break }
+            }
+        }
+        if kept.count < sentences, !current.trimmingCharacters(in: .whitespaces).isEmpty {
+            kept.append(current.trimmingCharacters(in: .whitespaces))
+        }
+        s = kept.joined(separator: " ").replacingOccurrences(of: "..", with: ".")
+        guard s.count > maxChars else { return s }
+        // Cut at the last word boundary inside the budget rather than mid-word.
+        let clipped = String(s.prefix(maxChars))
+        let cut = clipped.lastIndex(of: " ").map { String(clipped[clipped.startIndex..<$0]) } ?? clipped
+        return cut.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: ",.")) + "."
     }
 
     /// Parse the HOOK/BODY/LOOK FOR envelope. Tolerant of extra whitespace;
@@ -195,7 +248,18 @@ actor KitAreaBriefService {
             cleanLook = look.replacingCharacters(in: range, with: "")
                 .trimmingCharacters(in: .whitespaces)
         }
-        return KitAreaBrief(hook: h, body: b, lookFor: cleanLook?.isEmpty == true ? nil : cleanLook, anchorBin: anchorBin)
+        // Enforce the length/punctuation contract here rather than trusting the
+        // model: one sentence of body, one clause of LOOK FOR, no dashes.
+        let tightHook = tighten(h, sentences: 1, maxChars: 40)
+        let tightBody = tighten(b, sentences: 1, maxChars: 110)
+        let tightLook = cleanLook.map { tighten($0, sentences: 1, maxChars: 60) }
+        guard !tightHook.isEmpty, !tightBody.isEmpty else { return nil }
+        return KitAreaBrief(
+            hook: tightHook,
+            body: tightBody,
+            lookFor: (tightLook?.isEmpty ?? true) ? nil : tightLook,
+            anchorBin: anchorBin
+        )
     }
 
     // MARK: Geocode

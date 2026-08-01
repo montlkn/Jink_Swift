@@ -1,138 +1,23 @@
 import SwiftUI
 import CoreLocation
 
-// MARK: - Kit Orb Badge
-// Small archetype-colored orb that lives in the bottom-right of the map.
-// Tapping it opens the Jink mood prompt.
-
-struct KitOrbBadge: View {
-    let aesthetic: AestheticProfile
-    let action: () -> Void
-    /// Optional bubble text that floats above the orb. Nil = no bubble.
-    /// Caller controls when the bubble appears and clears.
-    var bubbleText: String? = nil
-    /// Optional action invoked when the user taps the bubble. When non-nil
-    /// the bubble renders as a button (with a small affordance) so the user
-    /// can act on Kit's suggestion. Nil = decorative bubble only.
-    var onBubbleTap: (() -> Void)? = nil
-    /// Invoked when the user taps a non-actionable bubble (dismiss early).
-    var onBubbleDismiss: (() -> Void)? = nil
-    /// Currently active mood, if any. Renders a small pill to the left of
-    /// the orb showing the label with an × to clear. Nil = no pill.
-    var activeMood: JinkMood? = nil
-    /// Invoked when the user taps the × on the active-mood pill.
-    var onClearMood: (() -> Void)? = nil
-    /// When true, shifts the bubble upward to avoid overlapping the layer panel.
-    var layerPanelOpen: Bool = false
-
-    // ArchetypeOrb has an internal frame of (size + 80) for its outer glow
-    // layers. When anchored to a corner, that buffer pushes the visible orb
-    // center too far from the edge. Constrain the badge to a tighter frame
-    // (size + 24) so the orb sits closer to the corner while still letting
-    // some glow bleed.
-    private let orbSize: CGFloat = 56
-
-    @State private var revealedText: String = ""
-    @State private var revealTask: Task<Void, Never>? = nil
-
-    var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            // Bubble floats above + to the left of the orb. Shifts higher
-            // when the layer panel is open to avoid overlapping the toggles.
-            if let _ = bubbleText, !revealedText.isEmpty {
-                Group {
-                    if let tap = onBubbleTap {
-                        Button(action: tap) {
-                            KitBubble(text: revealedText, tappable: true)
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        Button(action: { onBubbleDismiss?() }) {
-                            KitBubble(text: revealedText, tappable: false)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .offset(x: -16, y: -(orbSize + 18))
-                .transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .bottomTrailing)))
-            }
-
-            ArchetypeOrb(aesthetic: aesthetic, size: orbSize, tapAction: action, animatedGlow: false)
-                .frame(width: orbSize + 24, height: orbSize + 24)
-                .accessibilityLabel("Kit — start a jink")
-
-            // Active-mood pill — sits left of the orb so the user always has
-            // a way to clear a sticky mood. Without this, picking "curious"
-            // once and never starting a jink leaves the canon tinted forever.
-            if let mood = activeMood {
-                MoodPill(label: mood.label, onClear: onClearMood ?? {})
-                    .offset(x: -(orbSize + 12), y: -(orbSize / 2 - 14))
-                    .transition(.opacity.combined(with: .move(edge: .trailing)))
-            }
-        }
-        .animation(.easeOut(duration: 0.35), value: bubbleText)
-        .animation(.easeOut(duration: 0.25), value: activeMood)
-        .onChange(of: bubbleText) { _, newVal in
-            revealTask?.cancel()
-            revealedText = ""
-            guard let full = newVal, !full.isEmpty else { return }
-            // Stream characters at ~28ms each, but cap total duration at ~1.5s
-            // so long lines don't drag. Minimum delay 18ms, max 28ms.
-            let charCount = full.count
-            let delayNs = charCount > 54
-                ? UInt64(max(18, 1500 / charCount) * 1_000_000)
-                : 28_000_000
-            revealTask = Task {
-                for char in full {
-                    guard !Task.isCancelled else { return }
-                    revealedText.append(char)
-                    try? await Task.sleep(nanoseconds: delayNs)
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Mood Pill
-// Small dismissable indicator that surfaces the active mood and lets the
-// user clear it. Lives next to the Kit orb in the map overlay.
-
-private struct MoodPill: View {
-    let label: String
-    let onClear: () -> Void
-
-    var body: some View {
-        // Whole pill is the clear target — not just a tiny ×. Tapping anywhere
-        // on it removes the mood, so a stuck mood is always one obvious tap away.
-        Button(action: onClear) {
-            HStack(spacing: 6) {
-                Text("MOOD")
-                    .font(.appMonospacedCaption(size: 10, weight: .bold))
-                    .foregroundStyle(.secondary)
-                Text(label.lowercased())
-                    .font(.appFootnote)
-                    .foregroundStyle(.primary)
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.primary, Color.primary.opacity(0.12))
-            }
-            .padding(.leading, 12)
-            .padding(.trailing, 8)
-            .padding(.vertical, 7)
-            .background(.regularMaterial, in: Capsule())
-            .overlay(Capsule().stroke(Color.primary.opacity(0.18), lineWidth: 1))
-            .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Clear \(label) mood")
-        .accessibilityHint("Removes the active mood filter")
-    }
-}
-
 // MARK: - Bubble Nub
 // Small downward-pointing triangle tail so the ink card still reads as the
 // orb "speaking" — the editorial replacement for the old 3-circle cartoon nub.
 // Anchored toward the bottom-trailing corner (above the orb).
+
+/// Shared geometry so the bubble, the brief card and the orb agree on where
+/// the tail lands. The orb's visible circle centre sits 60pt in from the screen
+/// trailing edge (KitOrbPanel: 16pt panel inset, 64pt orb inside a 120pt glow
+/// frame that overhangs the inset by 16pt). The cards inset 24pt, so the nub's
+/// centre must be 36pt from their trailing edge to point straight down at it.
+enum KitBubbleMetrics {
+    static let cardWidth: CGFloat = 300
+    static let nubWidth: CGFloat = 18
+    static let nubHeight: CGFloat = 10
+    /// Trailing inset of the nub inside the card, so nub centre == orb centre.
+    static let nubTrailingInset: CGFloat = 36 - nubWidth / 2
+}
 
 private struct BubbleNub: Shape {
     func path(in rect: CGRect) -> Path {
@@ -162,7 +47,12 @@ struct KitBubble: View {
     // five-line column that read as a paragraph parked on the map; a bubble is
     // a caption. The full text, when there is more of it, lives in
     // `KitBriefCard`.
-    private let cardW: CGFloat = 260
+    //
+    // 300 + the panel's 24pt trailing inset = 324, which still clears the
+    // narrowest supported iPhone width, so the card can never overflow the
+    // leading edge. The nub's trailing inset is measured from the card's
+    // trailing edge, so widening the card does not move the tail off the orb.
+    private let cardW: CGFloat = KitBubbleMetrics.cardWidth
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -176,11 +66,11 @@ struct KitBubble: View {
 
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(text)
-                        .font(.appFootnote)
+                        .font(.appSubheadline)
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
-                        .lineSpacing(1)
-                        .lineLimit(3)
+                        .lineSpacing(2)
+                        .lineLimit(4)
                         .truncationMode(.tail)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -204,14 +94,14 @@ struct KitBubble: View {
             )
             .shadow(color: emphasized ? AppColors.accent.opacity(0.30) : .clear, radius: 10)
 
-            // Nub points down toward the orb, offset to the trailing side.
+            // Nub points down at the orb's centre (see KitBubbleMetrics).
             BubbleNub()
                 .fill(.regularMaterial)
-                .frame(width: 18, height: 10)
+                .frame(width: KitBubbleMetrics.nubWidth, height: KitBubbleMetrics.nubHeight)
                 .overlay(
                     BubbleNub().stroke(Color.primary.opacity(0.10), lineWidth: 1)
                 )
-                .padding(.trailing, 28)
+                .padding(.trailing, KitBubbleMetrics.nubTrailingInset)
                 .frame(width: cardW, alignment: .trailing)
                 .offset(y: -1)   // tuck under the card edge so the seam reads clean
         }
@@ -231,7 +121,7 @@ struct KitBriefCard: View {
     var onLookFor: (() -> Void)? = nil
     let onClose: () -> Void
 
-    private let cardW: CGFloat = 280
+    private let cardW: CGFloat = KitBubbleMetrics.cardWidth
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -271,9 +161,9 @@ struct KitBriefCard: View {
 
             BubbleNub()
                 .fill(.regularMaterial)
-                .frame(width: 18, height: 10)
+                .frame(width: KitBubbleMetrics.nubWidth, height: KitBubbleMetrics.nubHeight)
                 .overlay(BubbleNub().stroke(Color.primary.opacity(0.10), lineWidth: 1))
-                .padding(.trailing, 28)
+                .padding(.trailing, KitBubbleMetrics.nubTrailingInset)
                 .frame(width: cardW, alignment: .trailing)
                 .offset(y: -1)
         }
@@ -646,65 +536,81 @@ struct KitNudgeSheet: View {
     }
 }
 
-// MARK: - Jink Mood Sheet
+// MARK: - Mood Arc
+//
+// The mood picker. Replaces the old bottom sheet: a tap on the orb fans three
+// compact pills out on an arc around it, sweeping up-and-left away from the
+// screen corner so nothing is clipped. Labels only — the longer "hint" copy
+// belonged to a sheet with room for it and reads as clutter at this size.
+//
+// Positioned as a centre-aligned overlay on the orb's frame, so (0,0) is the
+// orb's centre. Pills climb up-and-left: their trailing edges ride an 88pt
+// circle around the orb, stepped 38pt vertically so they never collide with
+// each other or with the orb, and never reach far enough left to clip.
 
-struct JinkMoodSheet: View {
-    let aesthetic: AestheticProfile
+struct MoodArcPills: View {
+    let isOpen: Bool
     let onPick: (JinkMood) -> Void
-    @Environment(\.dismiss) private var dismiss
+
+    /// Radius of the arc the pills' TRAILING edges ride on, measured from the
+    /// orb's centre. The orb's visible circle is 32pt in radius, so 88 keeps
+    /// every pill's near edge well clear of it.
+    private let radius: CGFloat = 88
+
+    /// Vertical distance between adjacent pills. Pills are ~33pt tall, so 38
+    /// leaves a small gap — the arc is stepped by EQUAL VERTICAL SPACING
+    /// rather than equal angle, because equal angles on a circle bunch the
+    /// pills near the horizontal where their width makes them collide.
+    private let rowStep: CGFloat = 38
+
+    /// Uniform pill width. Fixed (rather than hug-the-text) so the trailing
+    /// edges can be placed on the arc from a known half-width, and so the
+    /// three read as one cluster instead of three ragged chips.
+    private let pillWidth: CGFloat = 128
+
+    /// Centre offset for pill `idx`, relative to the orb's centre. The pill's
+    /// trailing edge sits on the circle; y walks down the arc one `rowStep` at
+    /// a time from the top. Count-derived: more moods simply continue the
+    /// sweep down-and-left, still evenly spaced and still clear of the orb.
+    private func offset(_ idx: Int) -> CGSize {
+        let y = min(radius, max(-radius, -radius + CGFloat(idx) * rowStep))
+        let edgeX = -(radius * radius - y * y).squareRoot()
+        return CGSize(width: edgeX - pillWidth / 2, height: y)
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Monospaced masthead — matches the Terminal Header register.
-            HStack(spacing: 12) {
-                Text("IN THE MOOD FOR")
-                    .font(.appMonospacedCaption(size: 14, weight: .bold))
-                    .foregroundStyle(.primary)
-                Spacer()
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 24)
-            Divider().background(Color.primary).padding(.horizontal, 20).padding(.top, 6)
-
-            VStack(spacing: 16) {
-                ArchetypeOrb(aesthetic: aesthetic, size: 96)
-                    .frame(width: 96, height: 96)
-            }
-            .padding(.top, 24)
-            .padding(.bottom, 24)
-
-            // Mood chips — AskMore affordance (accent hairline + tint).
-            VStack(spacing: 12) {
-                ForEach(JinkMood.allCases) { mood in
-                    Button {
-                        onPick(mood)
-                        dismiss()
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(mood.label)
-                                .font(.appHeadline)
-                                .foregroundStyle(AppColors.accent)
-                            Text(mood.hint)
-                                .font(.appSubheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 16)
-                        .padding(.horizontal, 20)
-                        .background(AppColors.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 13))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 13)
-                                .stroke(AppColors.accent.opacity(0.22), lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
+        ZStack {
+            ForEach(Array(JinkMood.allCases.enumerated()), id: \.element.id) { idx, mood in
+                let target = offset(idx)
+                Button { onPick(mood) } label: {
+                    Text(mood.label)
+                        .font(.appFootnote)
+                        .foregroundStyle(AppColors.accent)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(width: pillWidth, height: 33)
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(AppColors.accent.opacity(0.45), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
                 }
+                .buttonStyle(.plain)
+                .offset(
+                    x: isOpen ? target.width : 0,
+                    y: isOpen ? target.height : 0
+                )
+                .scaleEffect(isOpen ? 1 : 0.5, anchor: .bottomTrailing)
+                .opacity(isOpen ? 1 : 0)
+                // Staggered spring — outward in order on open, inward in
+                // reverse on close, so the fan collapses back into the orb.
+                .animation(
+                    .spring(response: 0.36, dampingFraction: 0.72)
+                        .delay(Double(isOpen ? idx : (JinkMood.allCases.count - 1 - idx)) * 0.045),
+                    value: isOpen
+                )
+                .allowsHitTesting(isOpen)
+                .accessibilityLabel("Mood: \(mood.label)")
             }
-            .padding(.horizontal, 20)
-
-            Spacer(minLength: 24)
         }
-        .presentationDetents([.medium])
-        .presentationDragIndicator(.visible)
+        .allowsHitTesting(isOpen)
     }
 }

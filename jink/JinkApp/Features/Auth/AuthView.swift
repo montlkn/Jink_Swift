@@ -8,6 +8,11 @@ struct AuthView: View {
 
     enum AuthMode { case signIn, signUp }
 
+    /// Whether this build is signed by a team that can carry the Sign in with
+    /// Apple entitlement. Personal (free) teams cannot, so the button is hidden.
+    /// True since enrolling in the paid Apple Developer Program.
+    static let appleSignInAvailable = true
+
     var body: some View {
         NavigationStack {
         VStack(spacing: 32) {
@@ -111,14 +116,22 @@ struct AuthView: View {
                 .tint(.primary)
                 .disabled(vm.isLoading)
 
-                SignInWithAppleButton(.signIn) { request in
-                    vm.prepareAppleRequest(request)
-                } onCompletion: { result in
-                    Task { await vm.signInWithApple(result: result) }
+                // Hidden until the team enrols in the paid Apple Developer Program.
+                // Personal teams cannot be issued the com.apple.developer.applesignin
+                // entitlement, so the button would always fail with error 1000 —
+                // worse than not offering it. The sign-in path itself is complete:
+                // flip this to `true`, add the entitlement back to jink.entitlements,
+                // and enable the Apple provider in Supabase.
+                if AuthView.appleSignInAvailable {
+                    SignInWithAppleButton(.signIn) { request in
+                        vm.prepareAppleRequest(request)
+                    } onCompletion: { result in
+                        Task { await vm.signInWithApple(result: result) }
+                    }
+                    .signInWithAppleButtonStyle(.black)
+                    .frame(height: 44)
+                    .disabled(vm.isLoading)
                 }
-                .signInWithAppleButtonStyle(.black)
-                .frame(height: 44)
-                .disabled(vm.isLoading)
             }
             .padding(.horizontal)
 

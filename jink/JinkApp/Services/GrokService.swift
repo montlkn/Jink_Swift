@@ -1,9 +1,29 @@
 import Foundation
 import CoreLocation
+import Supabase
+import Auth
 
 enum GrokService {
-    private static var apiKey: String {
-        Bundle.main.object(forInfoDictionaryKey: "GROK_API_KEY") as? String ?? ""
+    /// Base URL of `jink-grok-proxy`, which holds the xAI key as a Worker secret
+    /// and forwards to api.x.ai after verifying the caller.
+    ///
+    /// The key used to ship inside the app bundle, which meant anyone with the
+    /// IPA had our unmetered, billable xAI key. It now never touches the client.
+    private static var proxyBase: String {
+        (Bundle.main.object(forInfoDictionaryKey: "GROK_PROXY_URL") as? String)
+            .flatMap { $0.hasPrefix("$(") || $0.isEmpty ? nil : $0 }
+            ?? "https://jink-grok-proxy.archivalimages.workers.dev"
+    }
+
+    private static func proxyURL(_ path: String) -> URL {
+        URL(string: proxyBase + path)!
+    }
+
+    /// The caller's Supabase access token. The proxy requires a real user token —
+    /// the anon key is rejected — so an unauthenticated call fails fast here
+    /// rather than burning a round trip.
+    private static func accessToken() async -> String? {
+        try? await SupabaseService.shared.client.auth.session.accessToken
     }
 
     /// Single model for every call. grok-4.3 (NON-reasoning behaviour for our
@@ -14,6 +34,17 @@ enum GrokService {
     /// xAI 4.x models are the same price, so reliability decides.
     private static let model = "grok-4.3"
 
+    /// Cheap, fast model for short search-free generations (walk blurbs, pull
+    /// quotes, archetype bios, area briefs). Replaces grok-3-mini: at
+    /// $0.20/$1.20 per 1M it is priced like a mini model but is materially
+    /// smarter, and these calls are all under ~300 output tokens so the cost is
+    /// noise either way.
+    ///
+    /// This is also the canary for the OpenAI upstream in jink-grok-proxy. If
+    /// gpt-* routing is broken, it fails HERE — on a blurb — rather than on the
+    /// narrative path.
+    private static let fastModel = "gpt-5.6-luna"
+
     /// The Agent Tools API endpoint. The legacy `/v1/chat/completions` +
     /// `search_enabled`/`search_parameters` flow returns 410 "Live search is
     /// deprecated" — xAI removed the old Live Search entirely. All search-backed
@@ -21,7 +52,7 @@ enum GrokService {
     /// returns REAL citations (as `annotations` + `web_search_call.sources`) for
     /// the right building instead of a model-written SOURCES block it can get
     /// wrong.
-    private static let responsesURL = URL(string: "https://api.x.ai/v1/responses")!
+    private static var responsesURL: URL { proxyURL("/v1/responses") }
 
     /// The built-in web-search tool descriptor for `/v1/responses`.
     private static let webSearchTool: [[String: Any]] = [["type": "web_search"]]
@@ -47,18 +78,29 @@ enum GrokService {
         maxOutputTokens: Int? = nil,
         temperature: Double? = nil,
         timeout: TimeInterval = 90,
+        modelOverride: String? = nil,
         label: String
     ) async -> ResponsesResult? {
-        guard !apiKey.isEmpty else { return nil }
-        var body: [String: Any] = ["model": model, "input": input]
+        guard let token = await accessToken() else { return nil }
+        var body: [String: Any] = ["model": modelOverride ?? model, "input": input]
         if webSearch { body["tools"] = webSearchTool }
         if let m = maxOutputTokens { body["max_output_tokens"] = m }
-        if let t = temperature { body["temperature"] = t }
-        // We chose grok-4.3 for non-reasoning behaviour (see `model` doc
-        // comment above), but reasoning defaults to "high" unless set — that
-        // silently billed a full reasoning pass on every call. "none" matches
-        // the model choice we already made.
-        body["reasoning"] = ["effort": "none"]
+
+        // Vendor-specific knobs. The two APIs share a dialect but NOT these:
+        // GPT-5.x reasoning models reject `temperature` outright, and their
+        // accepted `reasoning.effort` values differ from xAI's. Rather than
+        // guess at effort levels we haven't verified against the live API, we
+        // send neither for gpt-* and let the defaults stand — these are short
+        // calls where a default reasoning pass costs fractions of a cent.
+        // Revisit once the canary confirms routing works.
+        if (modelOverride ?? model).hasPrefix("gpt-") == false {
+            if let t = temperature { body["temperature"] = t }
+            // We chose grok-4.3 for non-reasoning behaviour (see `model` doc
+            // comment above), but reasoning defaults to "high" unless set — that
+            // silently billed a full reasoning pass on every call. "none" matches
+            // the model choice we already made.
+            body["reasoning"] = ["effort": "none"]
+        }
         // Stable cache key so xAI auto-caches our (large, static) system-prompt
         // prefix at the discounted cached-input rate.
         body["prompt_cache_key"] = "jink-\(label)"
@@ -66,7 +108,7 @@ enum GrokService {
         var req = URLRequest(url: responsesURL)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.timeoutInterval = timeout
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         req.httpBody = data
@@ -94,6 +136,13 @@ enum GrokService {
             .filter { ($0["type"] as? String) == "web_search_call" }.count ?? 0
         print(String(format: "[KITPERF] label=%@ total=%.1fs searches=%d (non-streaming)",
                      label, Date().timeIntervalSince(t0), searches))
+        // Aggregable counterpart to the KITPERF console line — lets us verify
+        // whether the prompt-level search caps (GrokService narrativeMessages,
+        // generatePlaceNarrative, generateLoreContribution) are actually being
+        // honored, instead of hoping a console grep catches it.
+        if webSearch {
+            PostHogService.shared.capture("grok_search_count", properties: ["label": label, "searches": searches])
+        }
         return parseResponses(json)
     }
 
@@ -325,32 +374,26 @@ enum GrokService {
         return remainder
     }
 
+    /// Short, search-free generation for blurbs, pull quotes and bios.
+    ///
+    /// Runs on `fastModel` (gpt-5.6-luna) through the same `/v1/responses`
+    /// transport as everything else — the old `/v1/chat/completions` +
+    /// grok-3-mini path is gone, so there is now exactly ONE request shape in
+    /// this file instead of two to keep in sync.
+    ///
+    /// `temperature` is accepted for source compatibility but NOT sent: GPT-5.x
+    /// reasoning models reject it. Callers that relied on it for variety should
+    /// vary the prompt instead.
     static func generate(prompt: String, maxTokens: Int = 300, temperature: Double = 0.1, timeout: TimeInterval = 20) async -> String? {
-        guard !apiKey.isEmpty else { return nil }
-        guard let url = URL(string: "https://api.x.ai/v1/chat/completions") else { return nil }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        req.timeoutInterval = timeout
-        let body: [String: Any] = [
-            "model": "grok-3-mini",
-            "messages": [["role": "user", "content": prompt]],
-            "max_tokens": maxTokens,
-            "temperature": temperature
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
-        req.httpBody = data
-        do {
-            let (res, _) = try await URLSession.shared.data(for: req)
-            if let json = try? JSONSerialization.jsonObject(with: res) as? [String: Any],
-               let choices = json["choices"] as? [[String: Any]],
-               let message = choices.first?["message"] as? [String: Any],
-               let text = message["content"] as? String {
-                return sanitize(text).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-        } catch { print("[GrokService] \(error)") }
-        return nil
+        let result = await responses(
+            input: [["role": "user", "content": prompt]],
+            webSearch: false,
+            maxOutputTokens: maxTokens,
+            timeout: timeout,
+            modelOverride: fastModel,
+            label: "generate"
+        )
+        return result?.text
     }
 
     // MARK: - Building Narratives
@@ -403,31 +446,35 @@ enum GrokService {
                 + "Write the full, rich 5–8 sentences regardless."
         } ?? ""
 
-        // Buildings with architect + style + materials already on file don't
-        // need the full ten-query fishing expedition — a couple of targeted
-        // niche-lore searches is enough. Sparse rows (the common case for
-        // un-curated map buildings) still get the exhaustive list, since web
-        // search is genuinely their only source of anything beyond a form
-        // description. This is the main lever on web_search call volume,
-        // which billed $2.34 of $4.32 total xAI spend over the last 7 days —
-        // far more than output tokens ($0.07).
+        // Buildings with architect + style + materials already on file get a
+        // narrower NICHE-only search brief below; sparse rows get a broader one.
+        // This split was intended as the main lever on web_search call volume. It is NOT —
+        // KITPERF telemetry (grok_search_count) shows this instruction is
+        // ignored: the "2 to 3" rich-context path has logged 24 searches,
+        // the sparse path 13-19, regardless of exact wording tried. xAI's
+        // Responses API has no parameter to cap search count (confirmed
+        // against their docs), so this stays as WHAT-to-search-for guidance
+        // only — it does not, and cannot via prompt text, bound HOW MANY.
+        // Don't re-add numeric "run at most N" language here; it's dead
+        // weight in the (uncached) user-message token count for no effect.
         let hasRichContext = building.architect != nil && building.style != nil && building.materials != nil
         let searchInstruction = hasRichContext ? """
             Web search is REQUIRED, not optional. The supplied context already covers the basics \
             (architect, style, materials) — spend your searches on NICHE lore only, not re-confirming \
-            what's already given. Run 2 to 3 targeted searches: "<building name or address> nickname", \
-            "<address> scandal OR murder OR famous tenant OR film shot", and "<address> renovation OR \
-            addition OR expansion" (LPC-style records often miss later work by a different architect).
+            what's already given. Prioritize: "<building name or address> nickname", "<address> scandal \
+            OR murder OR famous tenant OR film shot", and "<address> renovation OR addition OR expansion" \
+            (LPC-style records often miss later work by a different architect).
             """ : """
             Web search is REQUIRED, not optional — this building's context is sparse (no architect, \
             style, or description), so web search is your primary source: do not fall back to a thin \
             description from context alone.
 
-            Run multiple targeted searches. Try queries like:
+            Prioritize these queries, roughly in this order:
             - "<building name or address> nickname" — many famous NYC buildings are known colloquially (Jenga, Lipstick, Vessel)
             - "<address> history" and "<building name> history"
-            - "<address> renovation OR extension OR addition OR annex OR expansion" — REQUIRED for any historic building, since LPC records often miss later work
-            - "<building name> new wing" / "<address> recent construction"
+            - "<address> renovation OR extension OR addition OR annex OR expansion OR new wing OR recent \
+              construction" — REQUIRED for any historic building, since LPC records often miss later work \
+              by a different architect
             - "<address> famous tenants" / "<address> notable residents"
             - "<address> scandal OR murder OR overdose OR fire OR death" / "<address> film OR TV OR music video shot"
             - "<address> punk OR hardcore OR no wave OR hip hop OR rap OR jazz OR art scene" — then NAME whoever surfaces
@@ -520,7 +567,7 @@ enum GrokService {
         perception: GrokContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil
     ) async -> String? {
-        guard !apiKey.isEmpty else { return nil }
+        // Auth is enforced in `responses` (proxy requires a user token).
         let messages = await narrativeMessages(for: building, perception: perception, aesthetic: aesthetic)
 
         // 1200 output tokens: enough for 5–8 sentence prose + the FACTS: tail
@@ -556,7 +603,6 @@ enum GrokService {
     /// on failure. Places have no BIN/architect, so the sources block is ordered
     /// purely by the encyclopedia-demotion pass in `sourcesBlock`.
     static func generatePlaceNarrative(for place: Place) async -> String? {
-        guard !apiKey.isEmpty else { return nil }
 
         let kindWord: String
         switch place.kind {
@@ -653,7 +699,7 @@ enum GrokService {
         onComplete: @escaping @Sendable (String) -> Void,
         onError: @escaping @Sendable () -> Void
     ) async {
-        guard !apiKey.isEmpty else { onError(); return }
+        guard let token = await accessToken() else { onError(); return }
         let messages = await narrativeMessages(for: building, perception: perception, aesthetic: aesthetic)
 
         var body: [String: Any] = [
@@ -670,7 +716,7 @@ enum GrokService {
         var req = URLRequest(url: responsesURL)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         // Same 90s budget as the non-streaming call — the web_search phase
         // runs before any text is emitted either way.
         req.timeoutInterval = 90
@@ -771,6 +817,7 @@ enum GrokService {
                 tFirstText.map { $0.timeIntervalSince(t0) } ?? -1,
                 Date().timeIntervalSince(t0), searchCount
             ))
+            PostHogService.shared.capture("grok_search_count", properties: ["label": "narrative-stream", "searches": searchCount])
 
             // Emit anything still safely held in the sanitizer buffer (partial
             // special-token guard) — never anything from `visibleBuffer`,
@@ -853,7 +900,6 @@ enum GrokService {
         anchor: Building?,
         coordinate: CLLocationCoordinate2D
     ) async -> String? {
-        guard !apiKey.isEmpty else { return nil }
 
         // Build the location anchor block. We always give the raw coordinate;
         // the building (when resolved) sharpens identity but is explicitly framed
@@ -953,7 +999,7 @@ enum GrokService {
     /// The verifier uses web search to RETRIEVE the cited pages itself rather
     /// than us shipping HTML on-device (brittle: bot-blocks, JS pages, size).
     static func verifyLoreContribution(prose: String, sources: [URL]) async -> String? {
-        guard !apiKey.isEmpty, !sources.isEmpty else { return nil }
+        guard !sources.isEmpty else { return nil }
 
         let sourceList = sources.map { "- \($0.absoluteString)" }.joined(separator: "\n")
         let system = """
@@ -1043,8 +1089,8 @@ enum GrokService {
         onComplete: @escaping @Sendable () -> Void,
         onError: @escaping @Sendable (String) -> Void
     ) async {
-        guard !apiKey.isEmpty else {
-            await MainActor.run { onError("Grok API key not configured.") }
+        guard let token = await accessToken() else {
+            await MainActor.run { onError("Please sign in to ask Kit.") }
             return
         }
 
@@ -1090,7 +1136,7 @@ enum GrokService {
         var req = URLRequest(url: responsesURL)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.timeoutInterval = 60
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
         req.httpBody = data

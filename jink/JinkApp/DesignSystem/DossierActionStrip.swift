@@ -36,6 +36,29 @@ struct DossierActionStrip: View {
     @State private var shareImage: UIImage? = nil
     @State private var showShare = false
     @State private var showContribute = false
+    /// Whether this strip sits inside a NavigationStack (push) or not (own stack).
+    @State private var insideNavigationStack = false
+
+    private var pushBinding: Binding<Bool> {
+        Binding(get: { showContribute && insideNavigationStack },
+                set: { if !$0 { showContribute = false } })
+    }
+    private var modalBinding: Binding<Bool> {
+        Binding(get: { showContribute && !insideNavigationStack },
+                set: { if !$0 { showContribute = false } })
+    }
+
+    @ViewBuilder
+    private var contributeScreen: some View {
+        ContributeSheet(
+            kind: kind,
+            entityId: lore.loreEventId,
+            entityTitle: lore.title,
+            entitySubtitle: lore.address,
+            accent: accent
+        )
+        .environment(appState)
+    }
 
     private var savedRef: SavedRef {
         SavedRef(
@@ -138,15 +161,13 @@ struct DossierActionStrip: View {
                 ShareSheet(items: [img, "Discover more on jink.quest"])
             }
         }
-        .sheet(isPresented: $showContribute) {
-            ContributeSheet(
-                kind: kind,
-                entityId: lore.loreEventId,
-                entityTitle: lore.title,
-                entitySubtitle: lore.address,
-                accent: accent
-            )
-            .environment(appState)
+        // Push into the host sheet's NavigationStack when it has one, else host
+        // a stack for the pushed screen. Never another modal layer over the
+        // dossier — that is what produced the pull-down artifact.
+        .background(NavigationStackProbe { insideNavigationStack = $0 })
+        .navigationDestination(isPresented: pushBinding) { contributeScreen }
+        .sheet(isPresented: modalBinding) {
+            NavigationStack { contributeScreen }
         }
         }
     }

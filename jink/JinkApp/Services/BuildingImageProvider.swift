@@ -65,8 +65,18 @@ actor BuildingImageProvider {
     }
 
     func image(for bin: String, name: String? = nil, address: String?, borough: String? = nil, lat: Double?, lng: Double?, architect: String? = nil) async -> BuildingImage {
-        let key = Self.normalize(bin)
-        guard !key.isEmpty else { return .unavailable }
+        // BIN is the cache key, but it must NOT be the eligibility guard. Venue
+        // and POI rows legitimately have no BIN (`bin: hit.bin ?? ""`), and
+        // bailing here meant every one of them fell straight to a grey glyph
+        // tile even though the resolve chain below has a pure-coordinate Look
+        // Around path that would have worked. Coordinates are a valid identity
+        // for a place; synthesize a key from them so those rows resolve and
+        // still cache deterministically.
+        var key = Self.normalize(bin)
+        if key.isEmpty {
+            guard let lat, let lng else { return .unavailable }
+            key = String(format: "geo:%.5f,%.5f", lat, lng)  // ~1m precision
+        }
 
         let haveArchitect = (architect?.trimmingCharacters(in: .whitespaces)).map { !$0.isEmpty && $0 != "0" } ?? false
         let haveName = (name?.trimmingCharacters(in: .whitespaces)).map { !$0.isEmpty && $0 != "0" && $0 != "Building" } ?? false
@@ -202,7 +212,11 @@ actor BuildingImageProvider {
             }
         }
 
-        // 3. R2 aerial top-down — last resort before placeholder.
+        // 3. R2 aerial top-down — last resort before placeholder. Keyed by real
+        // BIN only: coordinate-keyed callers (venues/POIs with no BIN) carry a
+        // synthetic "geo:lat,lng" key that would build a guaranteed-404 URL and
+        // burn two round-trips before falling through.
+        guard bin.allSatisfy(\.isNumber), !bin.isEmpty else { return (.unavailable, .none) }
         let candidates = [
             "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(bin)/0deg_40pitch.jpg",
             "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(bin)/0deg_0pitch.jpg"

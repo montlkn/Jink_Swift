@@ -15,6 +15,11 @@ final class PassportViewModel {
     var loreContributions: [LoreContributionService.MyContribution] = []
     var listCount: Int = 0
     var conversationCount: Int = 0
+    /// Everything the user has hearted, all kinds — drives the Liked stat.
+    var likedCount: Int = 0
+    /// Field-level community contributions the user has filed — drives the
+    /// Contributions stat. Distinct from `contributions` above, which are posts.
+    var fieldContributionCount: Int = 0
     var isLoading = false
     var errorMessage: String? = nil
     private(set) var hasLoadedOnce = false
@@ -58,6 +63,8 @@ final class PassportViewModel {
             group.addTask { await self.fetchLoreContributions(userId: userId) }
             group.addTask { await self.fetchConversationCount(userId: userId) }
             group.addTask { await self.fetchListCount() }
+            group.addTask { await self.fetchLikedCount(userId: userId) }
+            group.addTask { await self.fetchFieldContributionCount(userId: userId) }
         }
 
         hasLoadedOnce = true
@@ -219,6 +226,17 @@ final class PassportViewModel {
 
     private func fetchListCount() async {
         listCount = ListStorageService.shared.getAllLists().count
+    }
+
+    /// Loading the wishlist here doubles as the warm-up for LikedView — the
+    /// page then opens on real rows instead of an empty state that fills in.
+    private func fetchLikedCount(userId: String) async {
+        likedCount = await WishlistService.shared.loadAll(userId: userId).count
+    }
+
+    private func fetchFieldContributionCount(userId: String) async {
+        await CommunityContributionService.shared.loadMine(userId: userId)
+        fieldContributionCount = CommunityContributionService.shared.mine.count
     }
 
     private func fetchContributions(userId: String) async {

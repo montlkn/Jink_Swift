@@ -33,16 +33,21 @@ struct GrokLivePanel: View {
 // Falls back to the legacy `searchResults` (ILIKE path) when unifiedHits is
 // empty but the backend was unreachable.
 
-/// Tap dispatch for a unified hit — shared by the full-list `KitResultsList`
-/// and the carousel-detent strip in `KitSearchSurface` so tapping a hit does
-/// the same thing (recenter + open detail / venue sheet) no matter which
-/// surface it was tapped from.
+/// Tap dispatch for a unified hit — shared by every detent of the one
+/// `KitSearchSurface` sheet, so tapping a hit does the same thing (recenter +
+/// open detail / venue sheet) regardless of how far the sheet is pulled up.
 func handleUnifiedHitTap(
     _ hit: UnifiedHit,
     vm: ExploreViewModel,
     onSelect: (Building) -> Void,
-    onRecenter: (CLLocationCoordinate2D) -> Void
+    onRecenter: (CLLocationCoordinate2D) -> Void,
+    /// Marks the hit as the selected map pin, so tapping a ROW highlights the
+    /// same pin that tapping the pin would. Without this the list and the map
+    /// had no shared notion of "the thing you're looking at" — which is why
+    /// selecting a result left every pin looking identical.
+    onSelectPin: ((UnifiedHit) -> Void)? = nil
 ) {
+    onSelectPin?(hit)
     switch hit.type {
     case "building":
         if let bin = hit.cleanBin, let building = vm.buildingsByBin[bin] {
@@ -51,11 +56,13 @@ func handleUnifiedHitTap(
         } else if let c = hit.coordinate {
             onRecenter(c)
         }
-    case "venue":
+    case "venue", "apple":
+        if let c = hit.coordinate { onRecenter(c) }
         vm.selectedVenue = VenueHit(hit: hit)
     default:
-        // lore / plaque / contribution — recenter only (no dedicated
-        // detail-sheet wiring keyed by unified-hit id yet).
+        // lore / plaque / contribution. The pin now always exists (rendered
+        // from the hit itself), so recentring lands on something visible even
+        // when the full row was never fetched locally.
         if let c = hit.coordinate { onRecenter(c) }
     }
 }
@@ -65,13 +72,15 @@ struct KitResultsList: View {
     var photosByBin: [String: String] = [:]
     let onSelect: (Building) -> Void
     let onRecenter: (CLLocationCoordinate2D) -> Void
+    /// Marks the tapped hit as the selected map pin (see handleUnifiedHitTap).
+    var onSelectPin: ((UnifiedHit) -> Void)? = nil
 
     var body: some View {
         LazyVStack(spacing: 8) {
             if !vm.unifiedHits.isEmpty {
                 ForEach(vm.unifiedHits) { hit in
                     UnifiedHitRow(hit: hit, vm: vm, photosByBin: photosByBin) {
-                        handleUnifiedHitTap(hit, vm: vm, onSelect: onSelect, onRecenter: onRecenter)
+                        handleUnifiedHitTap(hit, vm: vm, onSelect: onSelect, onRecenter: onRecenter, onSelectPin: onSelectPin)
                     }
                 }
             } else {
@@ -136,7 +145,10 @@ struct UnifiedHitRow: View {
             } else {
                 UnifiedFallbackRow(hit: hit, action: action)
             }
-        case "venue":
+        case "venue", "apple":
+            // Apple results reuse the venue row wholesale — same shape, same
+            // thumb strategy — and are marked as Apple-sourced by their
+            // accent line rather than a different-looking card.
             VenueResultRow(hit: hit, action: action)
         default:
             LoreHitRow(hit: hit, action: action)
@@ -326,6 +338,9 @@ struct VenueResultRow: View {
             title: hit.name,
             metaDotColor: VenueCategory.color(for: hit.category),
             metaText: metaText,
+            // Apple-sourced results are labelled, so a result the app knows
+            // nothing about doesn't read as a gap in our own data.
+            accentLine: hit.isApple ? "APPLE MAPS" : nil,
             whyLine: hit.year == nil ? hit.why : nil
         ) {
             venueThumb

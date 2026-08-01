@@ -192,6 +192,25 @@ enum NarrativeParser {
         let quality: Quality?
     }
 
+    /// Finds `marker` only when it starts a line (immediately after "\n", or
+    /// at the very start of `text`) — never mid-sentence. A bare
+    /// `range(of:)` false-positives whenever the model's own prose contains
+    /// the word naturally (e.g. "...corroborated by primary sources: the..."),
+    /// which truncates the displayed prose there and feeds the real,
+    /// later-appearing SOURCES: block's URLs to a scan that finds nothing
+    /// before it, so the citations silently vanish. Skips false matches and
+    /// keeps scanning forward for a genuinely anchored one.
+    private static func lineAnchoredRange(of marker: String, in text: String) -> Range<String.Index>? {
+        var searchStart = text.startIndex
+        while let found = text.range(of: marker, options: [.caseInsensitive], range: searchStart..<text.endIndex) {
+            let atStart = found.lowerBound == text.startIndex
+            let afterNewline = !atStart && text[text.index(before: found.lowerBound)] == "\n"
+            if atStart || afterNewline { return found }
+            searchStart = found.upperBound
+        }
+        return nil
+    }
+
     static func split(_ raw: String) -> Parts {
         // QUALITY: and FACTS: must both be parsed before SOURCES is stripped,
         // since they live after the SOURCES block. Pull them first so the
@@ -199,7 +218,7 @@ enum NarrativeParser {
         var working = raw
 
         var quality: Quality? = nil
-        if let qRange = working.range(of: "QUALITY:", options: [.caseInsensitive]) {
+        if let qRange = lineAnchoredRange(of: "QUALITY:", in: working) {
             let after = working[qRange.upperBound...]
             if let jsonLine = after.split(separator: "\n").first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
                 let line = jsonLine.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -217,7 +236,7 @@ enum NarrativeParser {
         }
 
         var facts: [String: String] = [:]
-        if let factsRange = working.range(of: "FACTS:", options: [.caseInsensitive]) {
+        if let factsRange = lineAnchoredRange(of: "FACTS:", in: working) {
             let after = working[factsRange.upperBound...]
             // First non-empty line after FACTS: should be the JSON object.
             if let jsonLine = after.split(separator: "\n").first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
@@ -235,7 +254,7 @@ enum NarrativeParser {
             working = String(working[..<factsRange.lowerBound])
         }
 
-        guard let range = working.range(of: "SOURCES:", options: [.caseInsensitive]) else {
+        guard let range = lineAnchoredRange(of: "SOURCES:", in: working) else {
             return Parts(
                 prose: working.trimmingCharacters(in: .whitespacesAndNewlines),
                 sources: [],
@@ -584,11 +603,17 @@ enum FacadeSourceService {
     /// True when the URL points to a deep project page (path has ≥2 non-empty
     /// segments), not a bare homepage. e.g. "/projects/via57" passes;
     /// "/" or a single-segment path does not.
+    /// True unless `url` is a bare homepage (empty or "/" path). Used to be
+    /// ≥2 path segments, which rejected legitimate single-segment article
+    /// URLs — common on flat-structured blogs (Forgotten New York, Daytonian
+    /// in Manhattan, and similar sites this app's own prompts point Grok at)
+    /// that publish at "site.com/article-slug" with no date folder. That was
+    /// silently discarding real citations as if they were homepages.
     static func isDeepProjectPage(_ url: URL) -> Bool {
         let path = url.path
         if path.isEmpty || path == "/" { return false }
         let segments = path.split(separator: "/", omittingEmptySubsequences: true)
-        return segments.count >= 2
+        return segments.count >= 1
     }
 
     static func firmPageURL(architect: String, subject: String) async -> URL? {

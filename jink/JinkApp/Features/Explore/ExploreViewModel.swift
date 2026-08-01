@@ -126,13 +126,10 @@ final class ExploreViewModel {
     var showPlaques = false
     var showResidentAdvisor = false
     /// Named-area layer: parks + cemeteries only (the `places` table, kind in
-    /// park/cemetery). Browse layer, off by default like the others. Landmarks
-    /// (skybridges, follies, …) are a separate toggle — see `showLandmarks`.
+    /// park/cemetery). Browse layer, off by default like the others. The
+    /// single-structure `landmark` kind has no map layer — it is dropped at
+    /// fetch time in `loadPlaces`.
     var showPlaces = false
-    /// Single-structure places (`places` table, kind == landmark) — e.g. the
-    /// Gimbels Skybridge. Split out from `showPlaces` so landmarks don't read
-    /// as buried inside a "parks & graves" layer they aren't part of.
-    var showLandmarks = false
     var activeLoreCategories: Set<LoreEvent.Category> = Set(LoreEvent.Category.allCases)
 
     // Forgotten City / ghosts layer. A standalone top-level map layer (not a
@@ -916,6 +913,61 @@ final class ExploreViewModel {
         return keys.map { v[$0] ?? 0.0 }
     }
 
+    /// Merge Apple Maps hits into the backend's ranked list.
+    ///
+    /// Concatenation with a policy, NOT an interleave: Apple returns no score,
+    /// and its ordering is not comparable to RRF's on any scale, so pretending
+    /// the two lists can be sorted together would be dishonest ranking.
+    ///
+    /// The policy is about who is more likely to hold the answer:
+    ///   - `address` intent, or a thin backend result → Apple LEADS. If someone
+    ///     types a street address, Apple's geocoder is authoritative and our
+    ///     buildings table is the one with gaps.
+    ///   - otherwise → Apple TRAILS. Our own rows carry the lore, the archival
+    ///     photos and the venue provenance; a bare Apple POI is the fallback.
+    static func mergeAppleHits(
+        _ appleHits: [UnifiedHit],
+        into backendHits: [UnifiedHit],
+        intent: String?
+    ) -> [UnifiedHit] {
+        guard !appleHits.isEmpty else { return backendHits }
+        let fresh = appleHits.filter { !isDuplicate($0, of: backendHits) }
+        guard !fresh.isEmpty else { return backendHits }
+
+        let appleLeads = (intent == "address") || backendHits.count < 3
+        return appleLeads ? fresh + backendHits : backendHits + fresh
+    }
+
+    /// Coordinate proximity AND normalized-name equality.
+    ///
+    /// There is no shared identifier between Apple and our corpora — no BIN, no
+    /// FSQ id — so this deliberately only catches the EXACT case. Fuzzy POI
+    /// merging with no shared key produces false merges that silently hide our
+    /// own rows (which carry the venue provenance the app is built on), and a
+    /// visible duplicate is the cheaper failure.
+    private static func isDuplicate(_ apple: UnifiedHit, of hits: [UnifiedHit]) -> Bool {
+        guard let ac = apple.coordinate else { return false }
+        let appleName = normalizedForDedupe(apple.name)
+        guard !appleName.isEmpty else { return false }
+        let appleLoc = CLLocation(latitude: ac.latitude, longitude: ac.longitude)
+
+        return hits.contains { hit in
+            guard normalizedForDedupe(hit.name) == appleName,
+                  let hc = hit.coordinate else { return false }
+            // 40m, not the 150m used for building-cluster dedupe: a Manhattan
+            // block holds many distinct POIs, and 150m would merge neighbours.
+            return CLLocation(latitude: hc.latitude, longitude: hc.longitude)
+                .distance(from: appleLoc) <= 40
+        }
+    }
+
+    private static func normalizedForDedupe(_ s: String) -> String {
+        s.lowercased()
+            .folding(options: .diacriticInsensitive, locale: .current)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .joined()
+    }
+
     /// Client-side re-rank for house-number address queries. The unified backend
     /// scores "matched: name" fuzzily and lets fame dominate, so "469 broome"
     /// puts 570 Broome at rank 1 and the exact 469-475 Broome at rank 21. When
@@ -1024,6 +1076,14 @@ final class ExploreViewModel {
         let sendUserVector = false
         let hasVector = sendUserVector && vector.contains { $0 != 0 }
 
+        // Apple Maps runs CONCURRENTLY with the backend, not after it. MapKit
+        // answers in a few hundred ms against unifiedSearch's 8s ceiling, so
+        // joined below it costs effectively nothing.
+        async let appleHitsTask: [UnifiedHit] = AppleSearchService.shared.search(
+            query: cleanQuery,
+            center: searchCenter
+        )
+
         let response = await SearchService.shared.unifiedSearch(
             query: cleanQuery,
             center: searchCenter,
@@ -1031,8 +1091,13 @@ final class ExploreViewModel {
             filters: activeFilters,
             userVector: hasVector ? vector : nil,
             scannedBins: scannedBins.isEmpty ? nil : scannedBins,
-            limit: 40
+            // 40 was a quota the backend filled with whatever the corpus had,
+            // because no relevance floor existed. The floor now trims the tail
+            // server-side, so this is a genuine ceiling on a good list.
+            limit: 18
         )
+
+        let appleHits = await appleHitsTask
 
         guard currentToken == token else { return }
 
@@ -1045,7 +1110,7 @@ final class ExploreViewModel {
             // we float the buildings whose address range contains it to the top,
             // preserving backend order otherwise. No-op for non-numeric queries.
             let rankedHits = Self.rerankByHouseNumber(response.hits, query: cleanQuery)
-            unifiedHits = rankedHits
+            unifiedHits = Self.mergeAppleHits(appleHits, into: rankedHits, intent: response.intent)
             searchHeader = response.header
             searchIntent = response.intent
             searchFacets = response.facets
@@ -1153,6 +1218,12 @@ final class ExploreViewModel {
                 token: token
             )
         } else {
+            // Backend unreachable. Apple still answered, so an address or POI
+            // query stays useful instead of falling back to the ILIKE-only
+            // building list.
+            if !appleHits.isEmpty {
+                unifiedHits = appleHits
+            }
             grokLiveText = ""
             grokLiveStreaming = false
         }

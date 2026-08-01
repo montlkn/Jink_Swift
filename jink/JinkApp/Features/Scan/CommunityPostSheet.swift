@@ -237,7 +237,7 @@ struct CommunityPostSheet: View {
                     Button(action: submitPost) {
                         HStack {
                             if isSubmitting { ProgressView().tint(.white) }
-                            Text(isSubmitting ? "Posting..." : "Post to Community")
+                            Text(isSubmitting ? "Posting..." : "Post")
                                 .fontWeight(.semibold)
                         }
                         .frame(maxWidth: .infinity)
