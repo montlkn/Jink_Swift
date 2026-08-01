@@ -438,7 +438,11 @@ struct BuildingInfoView: View {
             .clipped()
         ))
         // Card 3+: community-contributed photos (from ContributeSheet's photo field)
-        let contributedPhotos = CommunityContributionService.shared.photos(entityType: "building", entityId: currentBin)
+        // Must use the same entity id CommunityContributionSection loads under
+        // (raw building.bin) — a cleaned bin is a different cache key, so the
+        // strip showed the photos and the carousel showed none.
+        let contributionBin = vm.building?.bin ?? bin
+        let contributedPhotos = CommunityContributionService.shared.photos(entityType: "building", entityId: contributionBin)
         for photo in contributedPhotos {
             cards.append(AnyView(
                 CachedAsyncImage(url: URL(string: photo.imageUrl), contentMode: .fill)
