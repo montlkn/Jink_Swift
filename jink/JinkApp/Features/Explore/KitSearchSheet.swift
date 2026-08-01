@@ -92,7 +92,8 @@ struct KitAskBar: View {
                     onFocus: {
                         editing = true
                         onFocus()
-                    }
+                    },
+                    onBlur: { editing = false }
                 )
                 .frame(height: 44)
                 .background(.thinMaterial, in: Capsule())
@@ -389,15 +390,22 @@ struct KitSearchSurface: View {
     /// Pan the map to a tapped result and open its detail.
     let onSelect: (Building) -> Void
     let onRecenter: (CLLocationCoordinate2D) -> Void
+    /// Marks a tapped result as the selected map pin.
+    var onSelectPin: ((UnifiedHit) -> Void)? = nil
     /// Dismiss the sheet (clears search).
     let onClose: () -> Void
 
-    enum Detent { case carousel, half, full }
+    enum Detent { case peek, half, full }
 
-    // Lands on `.carousel` — map fully visible, pins doing the work — and the
+    // Lands on `.peek` — map fully visible, pins doing the work — and the
     // user pulls up for the full list. Matches the Google/Apple Maps pattern
     // the redesign is targeting instead of immediately covering the map.
-    @State private var detent: Detent = .carousel
+    //
+    // All three detents render the SAME vertical list; only the height
+    // changes. The old `.carousel` detent swapped in a horizontal card strip,
+    // which meant dragging up didn't grow the list — it replaced one UI with a
+    // different one. That read as two separate search surfaces.
+    @State private var detent: Detent = .peek
     @State private var dragOffset: CGFloat = 0
     @State private var aiExpanded = true
 
@@ -419,10 +427,10 @@ struct KitSearchSurface: View {
         GeometryReader { geo in
             let maxH = geo.size.height
             let targetHeight = height(for: detent, maxH: maxH)
-            // The carousel detent gets its own small floor — the blanket 30%-
+            // The peek detent gets its own small floor — the blanket 30%-
             // of-screen floor used by half/full would override its whole
             // point (a short strip that keeps the map visible above it).
-            let minH: CGFloat = detent == .carousel ? carouselHeight * 0.7 : maxH * 0.30
+            let minH: CGFloat = detent == .peek ? peekHeight * 0.7 : maxH * 0.30
             let resolved = max(minH, min(maxH, targetHeight - dragOffset))
 
             VStack(spacing: 0) {
@@ -437,14 +445,13 @@ struct KitSearchSurface: View {
                         .padding(.horizontal, 16)
                         .padding(.bottom, 8)
                 }
-                if detent == .carousel {
-                    // Map fully visible above; a short strip of result cards
-                    // below, pins doing the rest of the work.
-                    carousel
-                        .padding(.bottom, 12)
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        // The header/facets/AI block are context ABOUT the
+                        // result set — at peek height they'd eat the whole
+                        // sheet and push every actual result out of view, so
+                        // they only appear once the user has pulled up.
+                        if detent != .peek {
                             if let header = vm.searchHeader, !header.isEmpty {
                                 Text(header)
                                     .font(.appCaption)
@@ -454,17 +461,26 @@ struct KitSearchSurface: View {
                                 aiBlock
                             }
                             SearchFacetChips(vm: vm, center: vm.loadCenter)
-                            KitResultsList(
-                                vm: vm,
-                                photosByBin: photosByBin,
-                                onSelect: onSelect,
-                                onRecenter: onRecenter
-                            )
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 28)
+                        KitResultsList(
+                            vm: vm,
+                            photosByBin: photosByBin,
+                            onSelect: onSelect,
+                            onRecenter: onRecenter,
+                            onSelectPin: onSelectPin
+                        )
                     }
+                    .padding(.horizontal, 16)
+                    // Clears the system tab bar + home indicator. The sheet
+                    // deliberately extends its material behind that chrome
+                    // (`.ignoresSafeArea` below), so without this inset the
+                    // bottom ~83pt of content renders underneath it. 96 is the
+                    // clearance MapKitView already uses for the same chrome.
+                    .padding(.bottom, tabBarClearance)
                 }
+                // Peek shows the top of the list and nothing else; scrolling
+                // within the strip would fight the drag-to-grow gesture.
+                .scrollDisabled(detent == .peek)
             }
             .frame(height: resolved, alignment: .top)
             .frame(maxWidth: .infinity)
@@ -558,17 +574,28 @@ struct KitSearchSurface: View {
         .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.08), lineWidth: 1))
     }
 
-    /// Fixed height for the carousel detent — grabber + header + search bar +
-    /// one row of compact cards, tall enough to read a title/thumb but short
-    /// enough that most of the map stays visible above it (the Google/Apple
-    /// Maps pattern: pins do the work, the sheet is a strip at the bottom).
-    private let carouselHeight: CGFloat = 230
+    /// System tab bar (~49pt) + home indicator (~34pt), rounded up. The sheet
+    /// draws its material behind both, so every content edge needs this back.
+    /// Matches the 96pt clearance MapKitView uses to lift map attribution.
+    private let tabBarClearance: CGFloat = 96
+
+    /// Fixed height for the peek detent: grabber + header + TWO full result
+    /// rows + the tab-bar clearance. Sized off the row geometry rather than a
+    /// round number so two rows are genuinely readable — the previous 230pt
+    /// left ~90pt of usable space for rows wanting a 64pt thumb plus text.
+    private var peekHeight: CGFloat {
+        grabberHeight + headerHeight + (resultRowHeight * 2) + tabBarClearance
+    }
+
+    private let headerHeight: CGFloat = 40
+    /// 64pt thumb + 8pt card padding top/bottom + 8pt inter-row spacing.
+    private let resultRowHeight: CGFloat = 88
 
     private func height(for d: Detent, maxH: CGFloat) -> CGFloat {
         switch d {
-        case .carousel: return carouselHeight
-        case .half: return maxH * 0.5
-        case .full: return maxH * 0.9
+        case .peek: return min(peekHeight, maxH * 0.45)
+        case .half: return maxH * 0.55
+        case .full: return maxH * 0.92
         }
     }
 
@@ -579,57 +606,17 @@ struct KitSearchSurface: View {
                 let velocity = v.predictedEndTranslation.height
                 dragOffset = 0
                 if velocity < -60 {
-                    // Swipe up: carousel -> half -> full.
-                    detent = (detent == .carousel) ? .half : .full
+                    // Swipe up: peek -> half -> full.
+                    detent = (detent == .peek) ? .half : .full
                 } else if velocity > 60 {
-                    // Swipe down: full -> half -> carousel -> close.
+                    // Swipe down: full -> half -> peek -> close.
                     switch detent {
                     case .full: detent = .half
-                    case .half: detent = .carousel
-                    case .carousel: onClose()
+                    case .half: detent = .peek
+                    case .peek: onClose()
                     }
                 }
             }
     }
 
-    /// Compact horizontal strip for the carousel detent — EVERY hit type,
-    /// not just buildings, so a lore/venue-heavy result set (e.g. "something
-    /// spooky") doesn't show a near-empty strip under a header that says
-    /// "40" results. Reuses the same row family + tap dispatch as the full
-    /// list (`UnifiedHitRow` / `handleUnifiedHitTap`), just width-capped.
-    private var carousel: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                if !vm.unifiedHits.isEmpty {
-                    ForEach(vm.unifiedHits) { hit in
-                        UnifiedHitRow(hit: hit, vm: vm, photosByBin: photosByBin) {
-                            handleUnifiedHitTap(hit, vm: vm, onSelect: onSelect, onRecenter: onRecenter)
-                        }
-                        .frame(width: 280)
-                    }
-                } else {
-                    ForEach(vm.searchResults) { building in
-                        let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
-                        Button {
-                            if let lat = building.latitude, let lng = building.longitude {
-                                onRecenter(CLLocationCoordinate2D(latitude: lat, longitude: lng))
-                            }
-                            onSelect(building)
-                        } label: {
-                            DossierBuildingRow(
-                                building: building,
-                                distanceM: distanceMeters(to: building, from: vm.loadCenter),
-                                userPhotoUrl: photosByBin[cleanBin]
-                            )
-                            .padding(8)
-                            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
-                        }
-                        .buttonStyle(.plain)
-                        .frame(width: 280)
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-        }
-    }
 }

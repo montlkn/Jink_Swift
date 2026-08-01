@@ -1,0 +1,160 @@
+import Foundation
+import MapKit
+
+/// MKLocalSearch as a search corpus.
+///
+/// The app is already on Apple Maps, so every NYC address and POI is available
+/// for free — but nothing on the Explore search path ever asked for it. A query
+/// for a real address the buildings DB happens not to carry ("1 south first")
+/// returned only fuzzy neighbours from kilometres away, because our corpora
+/// were the only corpora.
+///
+/// This runs ALONGSIDE the unified backend (see `ExploreViewModel.search`'s
+/// `async let`), never after it, so it costs no added latency: MKLocalSearch
+/// typically answers in a few hundred ms against the backend's 8s ceiling.
+///
+/// Results are mapped to `UnifiedHit` here so the view model, the results list,
+/// the tap dispatcher and the map pins all stay on one type.
+actor AppleSearchService {
+    static let shared = AppleSearchService()
+
+    /// Small LRU-ish cache. `SearchService` caches backend responses; without a
+    /// matching cache here a cached backend hit would still re-fire MapKit.
+    private var cache: [String: [UnifiedHit]] = [:]
+    private var cacheOrder: [String] = []
+    private let cacheLimit = 40
+
+    /// Matches the backend's `radiusMeters: 4000` so both corpora answer the
+    /// same question about "near here".
+    private let searchRadius: CLLocationDistance = 4_000
+
+    func search(
+        query: String,
+        center: CLLocationCoordinate2D?,
+        limit: Int = 8
+    ) async -> [UnifiedHit] {
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.count >= 2 else { return [] }
+
+        let key = cacheKey(clean, center)
+        if let hit = cache[key] { return hit }
+
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = clean
+        request.resultTypes = [.address, .pointOfInterest]
+        if let center {
+            request.region = MKCoordinateRegion(
+                center: center,
+                latitudinalMeters: searchRadius * 2,
+                longitudinalMeters: searchRadius * 2
+            )
+        }
+
+        let response: MKLocalSearch.Response?
+        do {
+            response = try await MKLocalSearch(request: request).start()
+        } catch {
+            // A no-results MKLocalSearch THROWS rather than returning empty, so
+            // this is the ordinary "nothing found" path, not an error worth
+            // surfacing. Search must degrade to backend-only, never fail.
+            response = nil
+        }
+
+        let hits = (response?.mapItems ?? [])
+            .prefix(limit)
+            .compactMap { Self.makeHit(from: $0, center: center) }
+
+        let result = Array(hits)
+        store(result, for: key)
+        return result
+    }
+
+    private func cacheKey(_ query: String, _ center: CLLocationCoordinate2D?) -> String {
+        // Coarse coordinate bucket (~1km) so panning slightly still hits cache.
+        guard let center else { return query.lowercased() }
+        return String(format: "%@|%.2f,%.2f", query.lowercased(), center.latitude, center.longitude)
+    }
+
+    private func store(_ hits: [UnifiedHit], for key: String) {
+        cache[key] = hits
+        cacheOrder.append(key)
+        while cacheOrder.count > cacheLimit {
+            let oldest = cacheOrder.removeFirst()
+            cache[oldest] = nil
+        }
+    }
+
+    // MARK: - Mapping
+
+    private static func makeHit(
+        from item: MKMapItem,
+        center: CLLocationCoordinate2D?
+    ) -> UnifiedHit? {
+        let placemark = item.placemark
+        let coord = placemark.coordinate
+        guard CLLocationCoordinate2DIsValid(coord) else { return nil }
+
+        let name = item.name ?? formattedAddress(placemark)
+        guard let name, !name.isEmpty else { return nil }
+
+        var distM: Double? = nil
+        if let center {
+            distM = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
+                .distance(from: CLLocation(latitude: center.latitude, longitude: center.longitude))
+        }
+
+        // MKMapItem.identifier is iOS 18+ and nil for many items, so it can't
+        // be the id. Coordinate + name is stable across repeat searches and
+        // unique enough that ForEach won't see duplicates.
+        let id = String(format: "apple:%.6f,%.6f:%@", coord.latitude, coord.longitude, name)
+
+        return UnifiedHit(
+            type: UnifiedHit.appleType,
+            id: id,
+            // Apple returns no score, and its scale would be meaningless next
+            // to RRF anyway. Zero is honest: the merge policy in
+            // ExploreViewModel decides placement explicitly rather than
+            // pretending these are comparable.
+            score: 0,
+            name: name,
+            why: whyLine(item, placemark),
+            category: displayCategory(item),
+            lat: coord.latitude,
+            lng: coord.longitude,
+            distM: distM,
+            snippet: formattedAddress(placemark)
+        )
+    }
+
+    /// "123 Main Street" from placemark components — MKPlacemark's `title`
+    /// includes city/state noise the row doesn't need.
+    private static func formattedAddress(_ p: MKPlacemark) -> String? {
+        let parts = [p.subThoroughfare, p.thoroughfare].compactMap { $0 }
+        guard !parts.isEmpty else { return p.title }
+        return parts.joined(separator: " ")
+    }
+
+    private static func whyLine(_ item: MKMapItem, _ p: MKPlacemark) -> String {
+        var bits: [String] = []
+        if let cat = displayCategory(item) { bits.append(cat) }
+        if let addr = formattedAddress(p), item.name != nil { bits.append(addr) }
+        bits.append("Apple Maps")
+        return bits.joined(separator: " · ")
+    }
+
+    /// `MKPointOfInterestCategory` raw values look like "MKPOICategoryRestaurant".
+    /// Strip the prefix and space out the camel case so the string is both
+    /// human-readable AND matchable by `VenueCategory.color/glyph`, which do
+    /// lowercased substring checks.
+    private static func displayCategory(_ item: MKMapItem) -> String? {
+        guard let raw = item.pointOfInterestCategory?.rawValue else { return nil }
+        let stripped = raw.replacingOccurrences(of: "MKPOICategory", with: "")
+        guard !stripped.isEmpty else { return nil }
+        var out = ""
+        for (i, ch) in stripped.enumerated() {
+            if i > 0, ch.isUppercase { out.append(" ") }
+            out.append(ch)
+        }
+        return out
+    }
+}

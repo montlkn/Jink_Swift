@@ -48,6 +48,13 @@ final class OverlayAnnotation: NSObject, MKAnnotation {
         case droppedPin
         /// Discovery-route preview stop — numbered, tinted by source.
         case routeStop(RouteStop, index: Int, highlighted: Bool)
+        /// A non-building search hit (lore / plaque / contribution / Apple POI)
+        /// rendered STRAIGHT from the unified result, not from a locally
+        /// fetched row. The layer arrays above can only show a hit whose full
+        /// row happens to be loaded, which for search meant a matched result
+        /// outside the lore/plaque fetch radius — or any contribution at all —
+        /// silently had no pin. The hit already carries name/coord/type.
+        case searchHit(UnifiedHit, emphasis: SearchPinEmphasis)
     }
     let id: String
     let payload: Payload
@@ -123,6 +130,12 @@ struct MapKitView: UIViewRepresentable {
     var places: [Place]
     var communityPosts: [CommunityPost]
     var raEvents: [RAEvent]
+    /// Non-building search hits, rendered directly from the unified response
+    /// so every result in the list has a pin regardless of what's cached.
+    var searchHits: [UnifiedHit] = []
+    /// `id` of the search hit the user tapped, if any — the others dim.
+    var selectedSearchHitID: String? = nil
+    var onSelectSearchHit: (UnifiedHit) -> Void = { _ in }
     var droppedPin: CLLocationCoordinate2D?
     var onSelectLoreItem: (LoreItem) -> Void
     var onSelectLoreEvent: (LoreEvent) -> Void
@@ -414,6 +427,19 @@ struct MapKitView: UIViewRepresentable {
             for e in parent.raEvents {
                 if let c = e.coordinate { add("ra_\(e.id)", .raEvent(e), c) }
             }
+            for hit in parent.searchHits {
+                guard let c = hit.coordinate else { continue }
+                // Selection is baked into the id so a selection change re-adds
+                // the affected pins — the reuse-pool diff below only touches
+                // annotations whose id changed (same trick as routeStop).
+                let emphasis: SearchPinEmphasis
+                if let selID = parent.selectedSearchHitID {
+                    emphasis = (selID == hit.id) ? .selected : .dimmed
+                } else {
+                    emphasis = .normal
+                }
+                add("shit_\(hit.id)_\(emphasis)", .searchHit(hit, emphasis: emphasis), c)
+            }
             if let pin = parent.droppedPin { add("droppedpin", .droppedPin, pin) }
             for (i, stop) in parent.routeStops.enumerated() {
                 // Highlight state is baked into the id so paging the preview
@@ -594,6 +620,7 @@ struct MapKitView: UIViewRepresentable {
                 case .raEvent(let e): parent.onSelectRAEvent(e)
                 case .droppedPin: parent.onDroppedPinTap()
                 case .routeStop(_, let index, _): parent.onSelectRouteStop(index)
+                case .searchHit(let hit, emphasis: _): parent.onSelectSearchHit(hit)
                 }
             }
         }
@@ -851,6 +878,7 @@ final class OverlayAnnotationView: MKAnnotationView {
         case .raEvent(let e):           content = AnyView(RAEventPin(event: e))
         case .droppedPin:               content = AnyView(DroppedPinView())
         case .routeStop(let s, let i, let hl): content = AnyView(RouteStopPin(stop: s, index: i, isHighlighted: hl))
+        case .searchHit(let hit, let e): content = AnyView(SearchHitPin(hit: hit, emphasis: e))
         }
         let h: UIHostingController<AnyView>
         if let existing = host {

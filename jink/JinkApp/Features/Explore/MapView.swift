@@ -63,7 +63,6 @@ struct MapView: View {
 
     @Environment(LocationService.self) private var locationService
     @Environment(AppState.self) private var appState
-    @FocusState private var searchFocused: Bool
     @State private var vm = ExploreViewModel()
     @State private var region = MKCoordinateRegion(
         center: CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840),
@@ -83,7 +82,6 @@ struct MapView: View {
     @State private var lastLoadCenter: CLLocationCoordinate2D? = nil
     @State private var showSearchHere = false
     @State private var searchText = ""
-    @State private var liveSearchText = ""
     @State private var mapItems: [MapItem] = []
     // Precomputed legend rows. Derived once when mapItems changes (in
     // recomputeMapItems) rather than on every body pass — deriving it inline in
@@ -129,11 +127,13 @@ struct MapView: View {
     /// `@AppStorage`): the map opens to the lens on every launch; the archive
     /// is something you open today, not a setting you left on.
     @State private var showArchive = false
-    @State private var showCommunityPosts = false  // off by default — opt-in at block zoom
     @State private var selectedLoreItem: LoreItem? = nil
     @State private var selectedLoreEvent: LoreEvent? = nil
     @State private var selectedLoreStack: LoreStackPresentation? = nil
     @State private var selectedPlaque: PlaqueMark? = nil
+    /// `UnifiedHit.id` of the currently-selected search pin. Drives both the
+    /// selected pin's emphasis and the de-emphasis of every other one.
+    @State private var selectedSearchHitID: String? = nil
     @State private var selectedRAEvent: RAEvent? = nil
     /// Named-area layer (parks + cemeteries). Fetched from the `places_near`
     /// RPC on camera settle; a small citywide seed set.
@@ -295,6 +295,36 @@ struct MapView: View {
             return Set(building.prefix(10).compactMap { $0.cleanBin })
         }
         return Set(vm.searchResults.prefix(10).map { $0.bin.replacingOccurrences(of: ".0", with: "") })
+    }
+
+    /// Search hits that are NOT buildings or venues — lore, plaques,
+    /// contributions, Apple POIs. Buildings already render through the
+    /// buildings layer (`searchResultBins`) and venues through their own path;
+    /// everything else had no pin at all until now.
+    private var nonBuildingSearchHits: [UnifiedHit] {
+        guard hasSearchResults else { return [] }
+        return vm.unifiedHits.filter {
+            $0.type != "building" && $0.coordinate != nil
+        }
+    }
+
+    /// Open the right detail surface for a hit tapped on the MAP. Mirrors
+    /// `handleUnifiedHitTap`'s list behaviour so a pin and its row do the same
+    /// thing — but resolves lore/plaque/contribution to their real sheets when
+    /// the underlying row is loaded, instead of only recentering.
+    private func openUnifiedHitDetail(_ hit: UnifiedHit) {
+        switch hit.type {
+        case "venue", "apple":
+            vm.selectedVenue = VenueHit(hit: hit)
+        case "plaque":
+            if let p = vm.plaques.first(where: { $0.id == hit.id }) { selectedPlaque = p }
+        case "contribution":
+            if let post = communityPosts.first(where: { $0.id == hit.id }) { selectedPost = post }
+        default:
+            if let e = (vm.loreEvents + vm.ghostLoreEvents).first(where: { $0.id == hit.id }) {
+                selectedLoreEvent = e
+            }
+        }
     }
 
     private func kitRole(for bin: String) -> KitRole {
@@ -484,7 +514,6 @@ struct MapView: View {
                         searchText: $searchText,
                         onSearch: { runSearch() },
                         onTextChange: { newValue in
-                            liveSearchText = newValue
                             if newValue.isEmpty {
                                 vm.clearSearchState()
                                 photosByBin = [:]
@@ -655,6 +684,7 @@ struct MapView: View {
                     onRecenter: { coord in
                         recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
                     },
+                    onSelectPin: { hit in selectedSearchHitID = hit.id },
                     onClose: { closeSearch() }
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -668,12 +698,6 @@ struct MapView: View {
         .onChange(of: hasSearchResults) { _, hasResults in
             if hasResults { fitCameraToTopSearchHits() }
         }
-    }
-
-    /// The current user's own community posts — rendered even in lens mode.
-    private var ownCommunityPosts: [CommunityPost] {
-        guard let uid = appState.currentUser?.id.uuidString else { return [] }
-        return communityPosts.filter { $0.userId.caseInsensitiveCompare(uid) == .orderedSame }
     }
 
     /// Refresh the lens-mode cross-layer lore picks around the map center.
@@ -781,13 +805,23 @@ struct MapView: View {
                 ? communityPosts.filter { vm.matchedContributionIds.contains($0.id) }
                 // Lens mode still shows the user's OWN posts — same rule as
                 // their lore contributions above.
-                : (showCommunityPosts ? communityPosts : ownCommunityPosts),
+                : communityPosts,
             // During a search that matched RA events, show those pins (tonight's
             // real programming for the query). Otherwise the browse-layer set,
             // gated to when no search results are on top.
             raEvents: !vm.searchedRAEvents.isEmpty
                 ? vm.searchedRAEvents
                 : ((vm.showResidentAdvisor && vm.searchResults.isEmpty) ? vm.raEvents : []),
+            // Non-building hits pinned straight from the unified response.
+            // The layer arrays above can only render a hit whose full row is
+            // already loaded locally, which silently dropped any lore/plaque
+            // match outside the fetch radius and EVERY contribution match.
+            searchHits: nonBuildingSearchHits,
+            selectedSearchHitID: selectedSearchHitID,
+            onSelectSearchHit: { hit in
+                selectedSearchHitID = hit.id
+                openUnifiedHitDetail(hit)
+            },
             droppedPin: droppedPin,
             onSelectLoreItem: { selectedLoreItem = $0 },
             onSelectLoreEvent: { selectedLoreEvent = $0 },
@@ -1141,7 +1175,7 @@ struct MapView: View {
     }
 
     private var activeLayerCount: Int {
-        [showArchive, showCommunityPosts, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor, vm.showPlaces]
+        [showArchive, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor, vm.showPlaces]
             .filter { $0 }.count
     }
 
@@ -1261,10 +1295,6 @@ struct MapView: View {
                         vm.showWikipedia.toggle()
                         if vm.showWikipedia { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
                         else { vm.loreItems = [] }
-                        bumpLayerPanelIdleTimer()
-                    }
-                    LayerRow(icon: "person.2.fill", label: "community", on: showCommunityPosts) {
-                        showCommunityPosts.toggle()
                         bumpLayerPanelIdleTimer()
                     }
                     LayerRow(icon: "flame.fill", label: "lore", on: vm.showLoreEvents) {
@@ -1722,9 +1752,9 @@ struct MapView: View {
     /// KitSearchSurface's own X or by tapping the orb while results are up.
     private func closeSearch() {
         searchText = ""
-        liveSearchText = ""
         vm.clearSearchState()
         photosByBin = [:]
+        selectedSearchHitID = nil
     }
 
     /// Run a unified search for the current `searchText`. Owns the Task so a
@@ -1735,10 +1765,8 @@ struct MapView: View {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else {
             vm.clearSearchState()
-            liveSearchText = ""
             return
         }
-        liveSearchText = query
         vm.recordRecentSearch(query)
         searchTask?.cancel()
         searchTask = Task {
@@ -2947,7 +2975,7 @@ struct CommunityPostDetailSheet: View {
             HStack(spacing: 12) {
                 Image(systemName: "lightbulb.fill")
                     .foregroundStyle(.yellow)
-                Text("Community Find")
+                Text("Post")
                     .font(.appCaptionBold)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -3180,7 +3208,9 @@ private struct ExploreSheetsModifier: ViewModifier {
     }
 }
 
-private struct ContributePickerWrapper: UIViewControllerRepresentable {
+// Internal, not private: the Passport contributions "+" presents the same
+// photo-first flow as the map's contribute control and reuses this picker.
+struct ContributePickerWrapper: UIViewControllerRepresentable {
     let onPick: (UIImage, CLLocationCoordinate2D?) -> Void
     let onCancel: () -> Void
 

@@ -1,0 +1,87 @@
+import SwiftUI
+
+// MARK: - SearchHitPin
+//
+// The map pin for a non-building search result — lore, plaque, contribution,
+// or an Apple-sourced POI.
+//
+// Every other pin on the map is driven by a locally fetched model row
+// (`LoreEvent`, `PlaqueMark`, `CommunityPost`), which is exactly why search
+// results went pinless: a hit only rendered if its full row happened to be in
+// the lore/plaque fetch radius, and contributions had no repair path at all.
+// This pin renders from the `UnifiedHit` itself, so anything in the results
+// list is guaranteed to be on the map.
+//
+// Glyph and tint come from `hit.type`, matching the row glyphs in
+// ExploreSearchResultsView so a pin and its list row read as the same object.
+
+/// How loudly a search pin should render. Computed by the map coordinator,
+/// which is the only place that knows whether ANYTHING is selected — a pin
+/// can't derive "dimmed" from its own `isSelected` alone.
+enum SearchPinEmphasis {
+    /// Nothing is selected; every pin renders at full strength.
+    case normal
+    /// This is the tapped pin — larger, heavier ring.
+    case selected
+    /// Something else is selected; fade back so the selection reads.
+    case dimmed
+}
+
+struct SearchHitPin: View {
+    let hit: UnifiedHit
+    var emphasis: SearchPinEmphasis = .normal
+
+    private var isSelected: Bool { emphasis == .selected }
+
+    private var glyph: String {
+        switch hit.type {
+        case "plaque":       return "seal"
+        case "contribution": return "person.crop.circle.badge.plus"
+        case "apple":        return VenueCategory.glyph(for: hit.category)
+        case "venue":        return VenueCategory.glyph(for: hit.category)
+        default:             return "book.closed"
+        }
+    }
+
+    private var tint: Color {
+        switch hit.type {
+        case "plaque":       return Color(hex: "#C49A3C")
+        case "contribution": return AppColors.accent
+        case "apple", "venue": return VenueCategory.color(for: hit.category)
+        default:             return AppColors.accent
+        }
+    }
+
+    private var diameter: CGFloat { isSelected ? 40 : 32 }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Circle()
+                    .fill(.white)
+                    .frame(width: diameter, height: diameter)
+                    .overlay(
+                        Circle().stroke(tint, lineWidth: isSelected ? 2.5 : 1.5)
+                    )
+                    .shadow(color: .black.opacity(0.35), radius: isSelected ? 6 : 4, x: 0, y: 2)
+
+                if let photo = hit.photoUrl, let url = URL(string: photo) {
+                    CachedAsyncImage(url: url, contentMode: .fill)
+                        .frame(width: diameter - 4, height: diameter - 4)
+                        .clipShape(Circle())
+                        .transition(.opacity)
+                } else {
+                    Image(systemName: glyph)
+                        .font(.system(size: isSelected ? 17 : 14, weight: .medium))
+                        .foregroundStyle(tint)
+                }
+            }
+
+            Triangle()
+                .fill(.white)
+                .frame(width: 9, height: 6)
+                .shadow(color: .black.opacity(0.15), radius: 1, x: 0, y: 1)
+        }
+        .opacity(emphasis == .dimmed ? 0.45 : 1.0)
+    }
+}
