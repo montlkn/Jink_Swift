@@ -66,7 +66,20 @@ enum AppColors {
         default:               return accent
         }
     }
-} 
+
+    /// Stable colour for a contribution field key, derived from the key itself
+    /// so a filter chip and every card carrying that field always agree. Two
+    /// NOTE cards can never read as different types.
+    static func fieldColor(for key: String) -> Color {
+        let palette: [Color] = [
+            archetypes.modernist, archetypes.industrialist, archetypes.visionary,
+            archetypes.romantic, archetypes.stylist, archetypes.vernacularist,
+            archetypes.popCulturalist, archetypes.classicist, archetypes.austerist
+        ]
+        let hash = key.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFFFF }
+        return palette[hash % palette.count]
+    }
+}
 
 // MARK: - Color Hex Init
 extension Color {

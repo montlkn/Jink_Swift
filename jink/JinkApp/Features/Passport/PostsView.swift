@@ -2,14 +2,15 @@ import SwiftUI
 import Auth
 import CoreLocation
 
-struct ContributionsSection: View {
+struct PostsSection: View {
+    /// Open the vertical post feed at this index. The destination is declared at
+    /// PassportView's top level, not here — a navigationDestination buried in
+    /// the scrolling body is what produced the blank-parent artifact.
+    let onOpenFeed: (Int) -> Void
+
     @Environment(AppState.self) private var appState
     private var vm: PassportViewModel { appState.passportVM }
-
-    @State private var feedStartIndex: Int? = nil
-    @State private var contributionToDelete: CommunityPost? = nil
-    @State private var selectedLore: LoreContributionService.MyContribution? = nil
-    @State private var loreToDelete: LoreContributionService.MyContribution? = nil
+    @State private var postToDelete: CommunityPost? = nil
     // Photo-first contribute flow — identical to the map's "+" control:
     // pick a photo, then compose the community post.
     @State private var showPhotoPicker = false
@@ -17,7 +18,7 @@ struct ContributionsSection: View {
     @State private var pickedImage: UIImage? = nil
     @State private var pickedCoord: CLLocationCoordinate2D? = nil
 
-    private var totalCount: Int { vm.contributions.count + vm.loreContributions.count }
+    private var totalCount: Int { vm.posts.count }
 
     private let photoColumns = [
         GridItem(.flexible(), spacing: 10),
@@ -29,7 +30,6 @@ struct ContributionsSection: View {
     // exceeded the type-checker's budget.
     var body: some View {
         core
-            .modifier(FeedPresentation(vm: vm, feedStartIndex: $feedStartIndex, appState: appState))
             .modifier(ComposeFlow(
                 showPhotoPicker: $showPhotoPicker,
                 showPostCompose: $showPostCompose,
@@ -38,12 +38,7 @@ struct ContributionsSection: View {
                 appState: appState,
                 vm: vm
             ))
-            .modifier(DeleteDialogs(
-                selectedLore: $selectedLore,
-                contributionToDelete: $contributionToDelete,
-                loreToDelete: $loreToDelete,
-                vm: vm
-            ))
+            .modifier(DeleteDialogs(postToDelete: $postToDelete, vm: vm))
     }
 
     private var core: some View {
@@ -87,37 +82,19 @@ struct ContributionsSection: View {
                     .padding(.horizontal, 32)
                 } else {
                     VStack(alignment: .leading, spacing: 16) {
-                        // Lore submissions (map contributions)
-                        if !vm.loreContributions.isEmpty {
-                            VStack(spacing: 10) {
-                                ForEach(vm.loreContributions) { item in
-                                    Button { selectedLore = item } label: {
-                                        LoreContributionRow(item: item)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .contextMenu {
-                                        Button(role: .destructive) {
-                                            loreToDelete = item
-                                        } label: {
-                                            Label("Delete", systemImage: "trash")
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, 16)
-                        }
-
-                        // Photo contributions — Instagram-style square grid
-                        if !vm.contributions.isEmpty {
+                        // The user's own posts — Instagram-style square grid.
+                        // Lore submissions used to sit above this; they are
+                        // contributions, not posts, and now live in the ledger.
+                        if !vm.posts.isEmpty {
                             LazyVGrid(columns: photoColumns, spacing: 10) {
-                                ForEach(Array(vm.contributions.enumerated()), id: \.element.id) { index, post in
-                                    Button { feedStartIndex = index } label: {
-                                        ContributionCard(post: post)
+                                ForEach(Array(vm.posts.enumerated()), id: \.element.id) { index, post in
+                                    Button { onOpenFeed(index) } label: {
+                                        PostCard(post: post)
                                     }
                                     .buttonStyle(.plain)
                                     .contextMenu {
                                         Button(role: .destructive) {
-                                            contributionToDelete = post
+                                            postToDelete = post
                                         } label: {
                                             Label("Delete", systemImage: "trash")
                                         }
@@ -134,22 +111,6 @@ struct ContributionsSection: View {
 }
 
 // MARK: - Presentation modifiers
-
-private struct FeedPresentation: ViewModifier {
-    let vm: PassportViewModel
-    @Binding var feedStartIndex: Int?
-    let appState: AppState
-
-    func body(content: Content) -> some View {
-        content.fullScreenCover(item: Binding(
-            get: { feedStartIndex.map { FeedIndex(value: $0) } },
-            set: { feedStartIndex = $0?.value }
-        )) { start in
-            CommunityPostFeed(posts: vm.contributions, startIndex: start.value, onDismiss: { feedStartIndex = nil })
-                .environment(appState)
-        }
-    }
-}
 
 private struct ComposeFlow: ViewModifier {
     @Binding var showPhotoPicker: Bool
@@ -206,210 +167,56 @@ private struct ComposeFlow: ViewModifier {
 }
 
 private struct DeleteDialogs: ViewModifier {
-    @Binding var selectedLore: LoreContributionService.MyContribution?
-    @Binding var contributionToDelete: CommunityPost?
-    @Binding var loreToDelete: LoreContributionService.MyContribution?
+    @Binding var postToDelete: CommunityPost?
     let vm: PassportViewModel
 
     func body(content: Content) -> some View {
         content
-        .sheet(item: $selectedLore) { item in
-            LoreContributionEditSheet(item: item)
-        }
         .confirmationDialog(
-            "Delete this contribution?",
+            "Delete this post?",
             isPresented: Binding(
-                get: { contributionToDelete != nil },
-                set: { if !$0 { contributionToDelete = nil } }
+                get: { postToDelete != nil },
+                set: { if !$0 { postToDelete = nil } }
             ),
             titleVisibility: .visible
         ) {
             Button("Delete", role: .destructive) {
-                if let p = contributionToDelete {
-                    Task { await vm.deleteContribution(id: p.id) }
+                if let p = postToDelete {
+                    Task { await vm.deletePost(id: p.id) }
                 }
-                contributionToDelete = nil
+                postToDelete = nil
             }
-            Button("Cancel", role: .cancel) { contributionToDelete = nil }
-        }
-        .confirmationDialog(
-            "Delete this lore entry?",
-            isPresented: Binding(
-                get: { loreToDelete != nil },
-                set: { if !$0 { loreToDelete = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive) {
-                if let item = loreToDelete {
-                    Task { await vm.deleteLoreContribution(item) }
-                }
-                loreToDelete = nil
-            }
-            Button("Cancel", role: .cancel) { loreToDelete = nil }
-        } message: {
-            Text(loreToDelete?.isPublished == true
-                 ? "This is live on the map and will be removed for everyone."
-                 : "This removes your submission.")
+            Button("Cancel", role: .cancel) { postToDelete = nil }
         }
     }
 }
 
-// MARK: - Lore contribution row
-
-private struct LoreContributionRow: View {
-    let item: LoreContributionService.MyContribution
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(item.isPublished ? "LIVE" : "PENDING")
-                    .font(.appCaption2Bold)
-                    .foregroundStyle(item.isPublished ? AppColors.accent : .secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(
-                        (item.isPublished ? AppColors.accent : Color.secondary).opacity(0.12),
-                        in: Capsule()
-                    )
-                if let cat = item.category, !cat.isEmpty {
-                    Text(cat.uppercased())
-                        .font(.appCaption2)
-                        .foregroundStyle(.tertiary)
-                }
-                Spacer()
-            }
-            Text(item.formattedNarrative)
-                .font(.appBody)
-                .foregroundStyle(.primary)
-                .lineLimit(3)
-            if let date = item.createdAt {
-                Text(date.formatted(date: .abbreviated, time: .omitted))
-                    .font(.appCaption)
-                    .foregroundStyle(.tertiary)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1)
-        )
-    }
-}
-
-// MARK: - Lore contribution edit sheet
-
-private struct LoreContributionEditSheet: View {
-    let item: LoreContributionService.MyContribution
-    @Environment(\.dismiss) private var dismiss
-    @Environment(AppState.self) private var appState
-    private var vm: PassportViewModel { appState.passportVM }
-
-    @State private var narrative = ""
-    @State private var isSaving = false
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if item.isPublished {
-                        Text("Live on the map — edits update it for everyone.")
-                            .font(.appCaption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("Pending review — edits update your submission.")
-                            .font(.appCaption)
-                            .foregroundStyle(.secondary)
-                    }
-                    TextEditor(text: $narrative)
-                        .font(.appBody)
-                        .frame(minHeight: 260)
-                        .padding(8)
-                        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 12))
-                }
-                .padding()
-            }
-            .navigationTitle("Edit lore")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Save") {
-                        isSaving = true
-                        let text = narrative.trimmingCharacters(in: .whitespacesAndNewlines)
-                        Task {
-                            await vm.updateLoreContribution(item, narrative: text)
-                            isSaving = false
-                            dismiss()
-                        }
-                    }
-                    .disabled(isSaving || narrative.trimmingCharacters(in: .whitespacesAndNewlines).count < 120)
-                }
-            }
-        }
-        .onAppear { narrative = item.formattedNarrative }
-    }
-}
-
-// MARK: - Instagram-style vertical feed over the user's contributions
-
-private struct FeedIndex: Identifiable { let value: Int; var id: Int { value } }
+// MARK: - Instagram-style vertical feed over the user's posts
 
 struct CommunityPostFeed: View {
     let posts: [CommunityPost]
     let startIndex: Int
-    let onDismiss: () -> Void
 
     @Environment(AppState.self) private var appState
+    @Environment(\.dismiss) private var dismiss
     @State private var postToDelete: CommunityPost? = nil
-    @State private var dragX: CGFloat = 0
     private var vm: PassportViewModel { appState.passportVM }
 
-    /// This screen is a fullScreenCover, so UIKit's interactive pop gesture never
-    /// fires. A narrow leading-edge strip carries the drag instead, which keeps
-    /// the vertical ScrollView's gestures untouched.
-    private var edgeSwipe: some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .local)
-            .onChanged { value in
-                dragX = max(0, value.translation.width)
-            }
-            .onEnded { value in
-                let travelled = max(0, value.translation.width)
-                let flick = value.predictedEndTranslation.width
-                if travelled > 90 || flick > 220 {
-                    withAnimation(.easeOut(duration: 0.2)) { dragX = UIScreen.main.bounds.width }
-                    onDismiss()
-                } else {
-                    withAnimation(.interactiveSpring(response: 0.3, dampingFraction: 0.85)) { dragX = 0 }
-                }
-            }
-    }
-
+    // Pushed onto the Passport's NavigationStack, so UIKit's own interactive pop
+    // drives back — same as every other page here. It used to be a
+    // fullScreenCover with a hand-rolled leading-edge DragGesture that offset
+    // the whole screen: the drag revealed bare window (the white flash) and the
+    // cover then dismissed downward, which is why back felt wrong on this page
+    // and nowhere else.
     var body: some View {
-        content
-            .offset(x: dragX)
-            .overlay(alignment: .leading) {
-                Color.clear
-                    .frame(width: 28)
-                    .contentShape(Rectangle())
-                    .gesture(edgeSwipe)
-                    .ignoresSafeArea()
-            }
-    }
-
-    private var content: some View {
         ZStack {
             AppColors.paper.background.ignoresSafeArea()
 
             VStack(spacing: 0) {
                 TerminalHeader(
-                    title: "Contributions",
+                    title: "Posts",
                     count: posts.count,
-                    backAction: onDismiss
+                    backAction: { dismiss() }
                 )
 
                 ScrollViewReader { proxy in
@@ -436,7 +243,7 @@ struct CommunityPostFeed: View {
             }
         }
         .confirmationDialog(
-            "Delete this contribution?",
+            "Delete this post?",
             isPresented: Binding(
                 get: { postToDelete != nil },
                 set: { if !$0 { postToDelete = nil } }
@@ -446,14 +253,15 @@ struct CommunityPostFeed: View {
             Button("Delete", role: .destructive) {
                 if let p = postToDelete {
                     Task {
-                        await vm.deleteContribution(id: p.id)
-                        onDismiss()
+                        await vm.deletePost(id: p.id)
+                        dismiss()
                     }
                 }
                 postToDelete = nil
             }
             Button("Cancel", role: .cancel) { postToDelete = nil }
         }
+        .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
     }
 }
@@ -516,7 +324,7 @@ private struct CommunityPostPage: View {
                         Button("Save") {
                             isSaving = true
                             Task {
-                                await vm.updateContribution(
+                                await vm.updatePost(
                                     id: post.id,
                                     caption: editCaption.trimmingCharacters(in: .whitespacesAndNewlines),
                                     placeName: editPlaceName.trimmingCharacters(in: .whitespacesAndNewlines),
