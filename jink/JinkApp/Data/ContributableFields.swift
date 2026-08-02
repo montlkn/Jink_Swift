@@ -49,6 +49,15 @@ enum ContributableFields {
         input: .image
     )
 
+    /// Lore submissions. Filed through the lore flow rather than the contribute
+    /// sheet — so it is deliberately absent from `fields(for:)` and never
+    /// offered as an input — but it IS a contribution and shares the ledger,
+    /// which is what this key labels.
+    static let loreSubmission = ContributableField(
+        key: "lore_submission", label: "LORE",
+        placeholder: "", input: .multiline
+    )
+
     /// Lore-event categories, sourced from the model so this never drifts.
     private static var loreCategories: [String] { LoreEvent.Category.allCases.map(\.label) }
 
@@ -98,6 +107,7 @@ enum ContributableFields {
         if key == note.key { return note.label }
         if key == link.key { return link.label }
         if key == photo.key { return photo.label }
+        if key == loreSubmission.key { return loreSubmission.label }
         for group in [building, place, loreFamily] {
             if let f = group.first(where: { $0.key == key }) { return f.label }
         }

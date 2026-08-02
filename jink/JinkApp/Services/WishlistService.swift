@@ -64,17 +64,50 @@ final class WishlistService {
                 .order("created_at", ascending: false)
                 .execute()
                 .value
-            let refs: [SavedRef] = rows.compactMap { r in
+            var refs: [SavedRef] = rows.compactMap { r in
                 guard let kind = SavedRef.Kind(rawValue: r.kind) else { return nil }
                 return SavedRef(kind: kind, refId: r.ref_id, title: r.title ?? "",
                                 address: r.address, lat: r.lat, lng: r.lng)
             }
+            await resolveImages(&refs)
             wishlisted = refs
             keys = Set(refs.map { $0.key })
             return refs
         } catch {
             print("[WishlistService] load failed: \(error)")
             return wishlisted
+        }
+    }
+
+    /// Fill in thumbnails the wishlist row can't carry. `user_wishlist` stores
+    /// no image column, so a saved story came back with imageURL nil and fell
+    /// to the kind glyph — a book icon where the building rows show a photo.
+    /// Lore, plaques and wiki entries all live in `lore_events`, which does
+    /// hold `image_url`, so one batched read repairs every one of them.
+    private func resolveImages(_ refs: inout [SavedRef]) async {
+        let loreKinds: Set<SavedRef.Kind> = [.lore, .plaque, .wiki]
+        let ids = Array(Set(refs
+            .filter { loreKinds.contains($0.kind) && $0.imageURL == nil }
+            .map(\.refId)
+            .filter { !$0.isEmpty }))
+        guard !ids.isEmpty else { return }
+
+        struct ImageRow: Decodable { let id: String; let image_url: String? }
+        let rows: [ImageRow] = (try? await SupabaseService.shared.client
+            .from("lore_events")
+            .select("id,image_url")
+            .in("id", values: ids)
+            .execute()
+            .value) ?? []
+
+        var urlById: [String: String] = [:]
+        for r in rows {
+            if let u = r.image_url, !u.isEmpty { urlById[r.id] = u }
+        }
+        guard !urlById.isEmpty else { return }
+
+        for i in refs.indices where refs[i].imageURL == nil {
+            if let u = urlById[refs[i].refId] { refs[i] = refs[i].withImageURL(u) }
         }
     }
 

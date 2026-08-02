@@ -71,9 +71,18 @@ struct CommunityContributionSection: View {
         let grouped = service.grouped(entityType: entityType, entityId: entityId)
         let order = ContributableFields.fields(for: kind).map(\.key)
         // Registry-ordered known fields first, then any stragglers (excluding notes + links).
-        let knownKeys = order.filter { grouped[$0] != nil }
+        // note/link/photo all render as their own components above — photo in
+        // particular has no textual value worth showing (the parent row stores
+        // the placeholder "Photo"), which is why it was surfacing as a
+        // "PHOTO — Photo²" line next to the real fields.
+        let ownRenderer: Set<String> = [
+            ContributableFields.note.key,
+            ContributableFields.link.key,
+            ContributableFields.photo.key
+        ]
+        let knownKeys = order.filter { grouped[$0] != nil && !ownRenderer.contains($0) }
         let extraKeys = grouped.keys
-            .filter { $0 != ContributableFields.note.key && $0 != ContributableFields.link.key && !order.contains($0) }
+            .filter { !ownRenderer.contains($0) && !order.contains($0) }
             .sorted()
         return (knownKeys + extraKeys).compactMap { k in
             grouped[k].map { (k, $0) }

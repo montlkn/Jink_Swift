@@ -316,9 +316,15 @@ struct SavedRefCard: View {
         Group {
             if let urlStr = ref.imageURL, let url = URL(string: urlStr) {
                 CachedFirstAvailableImage(urls: [url], contentMode: .fill) { glyphPlaceholder }
-            } else if ref.kind == .building {
+            } else if ref.coordinate != nil {
+                // Any saved thing with coordinates can resolve a real picture —
+                // the provider takes an empty bin and synthesizes a geo cache
+                // key, so a story or a plaque gets the same Look Around /
+                // Wikipedia chain a building does instead of a glyph. The name
+                // is passed so the Wikipedia tier can win on title.
                 LookAroundThumb(
-                    bin: ref.refId.replacingOccurrences(of: ".0", with: ""),
+                    bin: ref.kind == .building ? ref.refId.replacingOccurrences(of: ".0", with: "") : "",
+                    name: ref.title.isEmpty ? nil : ref.title,
                     address: ref.address,
                     lat: ref.lat,
                     lng: ref.lng

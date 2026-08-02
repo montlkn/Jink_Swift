@@ -635,6 +635,15 @@ struct MapView: View {
                 .padding(.bottom, 10)
             }
         }
+        // Where the location prompt now lives. It used to fire from RootView's
+        // onAppear on cold launch, before the user had seen anything; asking
+        // here means the map is already on screen when iOS presents the dialog,
+        // so the reason for it is visible behind the alert. Starting updates is
+        // what triggers the ask (LocationService requests WhenInUse only when
+        // the status is still undetermined), and it is idempotent afterwards.
+        .onAppear {
+            locationService.startLowPowerUpdating()
+        }
         // GPS fix often lands AFTER the .task's discovery check — retry once
         // a real coordinate exists.
         .onChange(of: locationService.location) { _, loc in

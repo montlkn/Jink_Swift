@@ -9,6 +9,9 @@ struct PassportView: View {
     @State private var showProfileDetail = false
     @State private var showScannedBuildings = false
     @State private var showMyContributions = false
+    /// Index the vertical post feed opens at. Declared here, alongside the other
+    /// destinations, rather than inside PostsSection's scrolling body.
+    @State private var postFeedStartIndex: Int? = nil
     @State private var selectedFeaturedBuilding: Building? = nil
     @State private var selectedWalk: WalkSummary? = nil
     @State private var lastSeenTrigger = -1
@@ -40,6 +43,9 @@ struct PassportView: View {
                 // difference between a clean pop and the blank-parent artifact.
                 .navigationDestination(isPresented: $showMyContributions) {
                     MyContributionsView()
+                }
+                .navigationDestination(item: $postFeedStartIndex) { start in
+                    CommunityPostFeed(posts: vm.posts, startIndex: start)
                 }
                 .fullScreenCover(item: $selectedFeaturedBuilding) { building in
                     FeaturedLandmarkView(building: building)
@@ -142,7 +148,7 @@ struct PassportView: View {
                         listCount: vm.listCount,
                         conversationCount: vm.conversationCount,
                         likedCount: vm.likedCount,
-                        contributionCount: vm.fieldContributionCount,
+                        contributionCount: vm.contributionCount,
                         onScanTap: { showScannedBuildings = true },
                         onContributionsTap: { showMyContributions = true }
                     )
@@ -157,9 +163,11 @@ struct PassportView: View {
                         .padding(.top, 24)
                     }
 
-                    // 2b. Contributions — always open, with an always-present add
-                    // button, right under the featured card
-                    ContributionsSection()
+                    // 2b. Posts — the user's own map posts (community_posts),
+                    // always open, with an always-present add button. Distinct
+                    // from the Added stat above, which is the field-level
+                    // contributions ledger.
+                    PostsSection(onOpenFeed: { postFeedStartIndex = $0 })
                         .padding(.top, 24)
 
                     // 3. Past jinks
@@ -804,8 +812,8 @@ private struct WalkStatCell: View {
     }
 }
 
-// MARK: - Contribution Card
-struct ContributionCard: View {
+// MARK: - Post Card
+struct PostCard: View {
     let post: CommunityPost
 
     private var encodedUrl: URL? {

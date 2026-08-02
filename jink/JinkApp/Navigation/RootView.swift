@@ -1,6 +1,5 @@
 import SwiftUI
 import Supabase
-import UserNotifications
 
 struct RootView: View {
     @Environment(AppState.self) private var appState
@@ -54,6 +53,20 @@ struct RootView: View {
         .sheet(isPresented: $showFeedback) {
             BetaFeedbackView()
         }
+        // The guest's route to an account. Any surface can raise this by calling
+        // appState.requireAccount(toDo:), so no screen needs its own sign-in
+        // sheet and the reason travels with the prompt. Dismisses itself once
+        // the account exists — AppState migrates the guest's work at that point.
+        .sheet(isPresented: Binding(
+            get: { appState.authPromptReason != nil && !appState.isLoggedIn },
+            set: { if !$0 { appState.authPromptReason = nil } }
+        )) {
+            AuthView(purpose: .required(reason: appState.authPromptReason ?? ""))
+                .environment(appState)
+        }
+        .onChange(of: appState.isLoggedIn) { _, loggedIn in
+            if loggedIn { appState.authPromptReason = nil }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in
             showFeedback = true
         }
@@ -81,10 +94,12 @@ struct RootView: View {
                     .execute()
             }
         }
-        .onAppear {
-            locationService.requestPermission()
-            requestNotificationPermission()
-        }
+        // No permission prompts here. Cold launch used to fire the location and
+        // notification dialogs on the same frame, before the user had seen a
+        // single building — two system alerts standing between a stranger and
+        // the one thing the app is for. Each is now asked at the moment it is
+        // actually needed: location when the map or scanner first wants to
+        // place you, notifications when something exists that would notify.
         .task {
             if let forced = debugForceOnboarding {
                 present(forced)
@@ -110,9 +125,6 @@ struct RootView: View {
         }
     }
 
-    private func requestNotificationPermission() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-    }
 }
 
 #Preview {

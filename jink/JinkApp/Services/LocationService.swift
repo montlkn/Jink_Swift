@@ -225,8 +225,18 @@ final class LocationService: NSObject {
         locationManager.requestAlwaysAuthorization()
     }
 
+    /// Ask for WhenInUse the first time location is genuinely wanted, rather
+    /// than on cold launch. Both start methods route through this, so the
+    /// dialog lands when the map or the scanner is already on screen and the
+    /// reason for it is self-evident. A no-op once the user has answered.
+    private func requestPermissionIfNeeded() {
+        guard locationManager.authorizationStatus == .notDetermined else { return }
+        locationManager.requestWhenInUseAuthorization()
+    }
+
     /// Full-power mode: best-accuracy GPS + compass + accelerometer. Use during scan and active walk.
     func startUpdating() {
+        requestPermissionIfNeeded()
         locationManager.desiredAccuracy = kCLLocationAccuracyBest
         locationManager.distanceFilter = 5
         isUpdating = true
@@ -240,6 +250,7 @@ final class LocationService: NSObject {
 
     /// Low-power mode: coarse GPS only, no compass, no accelerometer. Use during browse/explore.
     func startLowPowerUpdating() {
+        requestPermissionIfNeeded()
         locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
         locationManager.distanceFilter = 30
         isUpdating = true

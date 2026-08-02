@@ -11,15 +11,23 @@ final class PassportViewModel {
     var scanCount: Int = 0
     var walkSummaries: [WalkSummary] = []
     var featuredBuilding: Building? = nil
-    var contributions: [CommunityPost] = []
+    /// The user's community POSTS — a photo + caption pinned on the map.
+    /// A different object from `fieldContributionCount` below; see PostsView.
+    var posts: [CommunityPost] = []
     var loreContributions: [LoreContributionService.MyContribution] = []
     var listCount: Int = 0
     var conversationCount: Int = 0
     /// Everything the user has hearted, all kinds — drives the Liked stat.
     var likedCount: Int = 0
-    /// Field-level community contributions the user has filed — drives the
-    /// Contributions stat. Distinct from `contributions` above, which are posts.
+    /// Field-level CONTRIBUTIONS the user has filed (a field_key/value merged
+    /// into a building or lore record). Drives the Added stat, which opens
+    /// MyContributionsView. Distinct from `posts` above.
     var fieldContributionCount: Int = 0
+
+    /// What the Added stat shows: everything on the contributions ledger, which
+    /// is field-level contributions PLUS lore submissions. Computed rather than
+    /// stored because the two are fetched concurrently.
+    var contributionCount: Int { fieldContributionCount + loreContributions.count }
     var isLoading = false
     var errorMessage: String? = nil
     private(set) var hasLoadedOnce = false
@@ -59,7 +67,7 @@ final class PassportViewModel {
             group.addTask { await self.fetchWalkSummaries(userId: userId) }
             group.addTask { await self.fetchScannedBuildings(userId: userId, force: force) }
             group.addTask { await self.fetchFeaturedBuilding() }
-            group.addTask { await self.fetchContributions(userId: userId) }
+            group.addTask { await self.fetchPosts(userId: userId) }
             group.addTask { await self.fetchLoreContributions(userId: userId) }
             group.addTask { await self.fetchConversationCount(userId: userId) }
             group.addTask { await self.fetchListCount() }
@@ -239,22 +247,29 @@ final class PassportViewModel {
         fieldContributionCount = CommunityContributionService.shared.mine.count
     }
 
-    private func fetchContributions(userId: String) async {
+    private func fetchPosts(userId: String) async {
         do {
-            contributions = try await CommunityPostService.shared.fetchUserPosts(userId: userId)
+            posts = try await CommunityPostService.shared.fetchUserPosts(userId: userId)
         } catch {
-            print("[PassportViewModel] Contributions fetch error: \(error)")
+            print("[PassportViewModel] Posts fetch error: \(error)")
         }
     }
 
     @MainActor
-    func deleteContribution(id: String) async {
+    func deletePost(id: String) async {
         do {
             try await CommunityPostService.shared.deletePost(id: id)
-            contributions.removeAll { $0.id == id }
+            posts.removeAll { $0.id == id }
         } catch {
-            print("[PassportViewModel] Delete contribution error: \(error)")
+            print("[PassportViewModel] Delete post error: \(error)")
         }
+    }
+
+    /// Refresh just the lore submissions — the contributions ledger opens
+    /// directly and needs them current without a whole Passport reload.
+    @MainActor
+    func reloadLoreContributions(userId: String) async {
+        await fetchLoreContributions(userId: userId)
     }
 
     private func fetchLoreContributions(userId: String) async {
@@ -278,15 +293,15 @@ final class PassportViewModel {
     }
 
     @MainActor
-    func updateContribution(id: String, caption: String, placeName: String?, linkUrl: String? = nil) async {
+    func updatePost(id: String, caption: String, placeName: String?, linkUrl: String? = nil) async {
         do {
             try await CommunityPostService.shared.updatePost(id: id, caption: caption, placeName: placeName, linkUrl: linkUrl)
             // Refetch the user's posts so the edited row reflects DB truth.
             if let userId = userId {
-                contributions = try await CommunityPostService.shared.fetchUserPosts(userId: userId)
+                posts = try await CommunityPostService.shared.fetchUserPosts(userId: userId)
             }
         } catch {
-            print("[PassportViewModel] Update contribution error: \(error)")
+            print("[PassportViewModel] Update post error: \(error)")
         }
     }
 
