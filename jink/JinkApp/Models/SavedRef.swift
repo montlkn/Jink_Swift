@@ -36,6 +36,13 @@ struct SavedRef: Codable, Hashable, Identifiable {
     var key: String { "\(kind.rawValue):\(refId)" }
     var id: String { key }
 
+    /// Copy carrying a resolved image. `user_wishlist` stores no image column,
+    /// so lore-family rows come back bare and get filled in after the fetch.
+    func withImageURL(_ url: String?) -> SavedRef {
+        SavedRef(kind: kind, refId: refId, title: title,
+                 address: address, lat: lat, lng: lng, imageURL: url)
+    }
+
     var coordinate: CLLocationCoordinate2D? {
         guard let lat, let lng else { return nil }
         return CLLocationCoordinate2D(latitude: lat, longitude: lng)

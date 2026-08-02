@@ -315,7 +315,7 @@ final class CommunityContributionService {
         guard !photoRows.isEmpty else {
             // Nothing landed: drop the orphan parent row so the ledger doesn't
             // fill with empty "Photo" entries every time an upload fails.
-            try? await SupabaseService.shared.client
+            _ = try? await SupabaseService.shared.client
                 .from("community_contributions")
                 .delete()
                 .eq("id", value: row.id)
@@ -416,22 +416,29 @@ final class CommunityContributionService {
 
         // Best-effort storage cleanup — the row is already gone either way.
         if let path = Self.storagePath(from: photo.imageUrl) {
-            try? await SupabaseService.shared.client.storage
+            _ = try? await SupabaseService.shared.client.storage
                 .from(Self.photoBucket)
                 .remove(paths: [path])
         }
 
         let k = key(parent.entityType, parent.entityId)
         photoCache[k]?.removeAll { $0.id == photo.id }
+
+        // How many images the parent still has, according to whichever local
+        // inventory we actually have. `mine` (the ledger) is authoritative when
+        // present; photoCache only when it was loaded for this entity.
+        var remaining: Int? = nil
         if let i = mine.firstIndex(where: { $0.contribution.id == parent.id }) {
             mine[i].photos.removeAll { $0.id == photo.id }
-            if mine[i].photos.isEmpty {
-                await deleteMine(parent)
-                return true
-            }
+            remaining = mine[i].photos.count
+        } else if let cached = photoCache[k] {
+            remaining = cached.filter { $0.contributionId == parent.id }.count
         }
-        let remaining = (photoCache[k] ?? []).filter { $0.contributionId == parent.id }
-        if remaining.isEmpty {
+
+        // Only drop the parent when its LAST image is confirmed gone. Treating
+        // an absent inventory as "empty" is what made deleting one photo take
+        // the whole set with it — the ledger loads `mine`, never photoCache.
+        if remaining == 0 {
             await deleteMine(parent)
         }
         return true
@@ -496,13 +503,23 @@ final class CommunityContributionService {
                 .filter { $0.fieldKey == ContributableFields.photo.key }
                 .map(\.id)
             if !photoIds.isEmpty {
-                let photos: [CommunityContributionPhoto] = (try? await SupabaseService.shared.client
-                    .from("community_contribution_photos")
-                    .select("id,contribution_id,image_url,position,user_id,created_at")
-                    .in("contribution_id", values: photoIds)
-                    .order("position", ascending: true)
-                    .execute()
-                    .value) ?? []
+                // Not `try?` — swallowing this is why photo cards rendered empty
+                // with no way to tell an RLS block from a genuinely orphan row.
+                var photos: [CommunityContributionPhoto] = []
+                do {
+                    photos = try await SupabaseService.shared.client
+                        .from("community_contribution_photos")
+                        .select("id,contribution_id,image_url,position,user_id,created_at")
+                        .in("contribution_id", values: photoIds)
+                        .order("position", ascending: true)
+                        .execute()
+                        .value
+                } catch {
+                    print("[CommunityContributionService] loadMine photos failed for \(photoIds.count) contributions — \(error)")
+                }
+                if photos.isEmpty {
+                    print("[CommunityContributionService] loadMine: \(photoIds.count) photo contributions have 0 attached images")
+                }
                 let byParent = Dictionary(grouping: photos, by: { $0.contributionId })
                 for i in items.indices {
                     items[i].photos = byParent[items[i].contribution.id] ?? []
