@@ -45,7 +45,6 @@
 		5592A8382F4D4ADF006AD44E /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A8212F4D4ADF006AD44E /* RootView.swift */; };
 		5592A8392F4D4ADF006AD44E /* AppColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A80A2F4D4ADF006AD44E /* AppColors.swift */; };
 		5592A83A2F4D4ADF006AD44E /* Walk.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A81F2F4D4ADF006AD44E /* Walk.swift */; };
-		5592A83B2F4D4ADF006AD44E /* XPService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A8272F4D4ADF006AD44E /* XPService.swift */; };
 		5592A83C2F4D4ADF006AD44E /* LocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A8242F4D4ADF006AD44E /* LocationService.swift */; };
 		5592A83D2F4D4ADF006AD44E /* AestheticService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A8232F4D4ADF006AD44E /* AestheticService.swift */; };
 		5592A83E2F4D4ADF006AD44E /* ScanAPIService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A8252F4D4ADF006AD44E /* ScanAPIService.swift */; };
@@ -177,7 +176,6 @@
 		LORE04AA04LORE04AA04LORE /* LoreTasteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LORE04BB04LORE04BB04LORE /* LoreTasteService.swift */; };
 		LSCX0001LSCX0001LSCX0001 /* LoreShareCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = LSCX0002LSCX0002LSCX0002 /* LoreShareCard.swift */; };
 		NS001001NS001001NS001001 /* NarrativeSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = NS001002NS001002NS001002 /* NarrativeSources.swift */; };
-		OCR001001OCR001001OC /* ScanOCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = OCR001002OCR001002OC /* ScanOCRService.swift */; };
 		P41BF501AA01P41BF501AA01 /* SavedConversationBackfillService.swift in Sources */ = {isa = PBXBuildFile; fileRef = P41BF501BB01P41BF501BB01 /* SavedConversationBackfillService.swift */; };
 		P41PQ501AA01P41PQ501AA01 /* PullQuoteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = P41PQ501BB01P41PQ501BB01 /* PullQuoteService.swift */; };
 		P42SB501AA01P42SB501AA01 /* SavedConversationBinsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = P42SB501BB01P42SB501BB01 /* SavedConversationBinsService.swift */; };
@@ -264,7 +262,6 @@
 		5592A8242F4D4ADF006AD44E /* LocationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationService.swift; sourceTree = "<group>"; };
 		5592A8252F4D4ADF006AD44E /* ScanAPIService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanAPIService.swift; sourceTree = "<group>"; };
 		5592A8262F4D4ADF006AD44E /* SupabaseService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupabaseService.swift; sourceTree = "<group>"; };
-		5592A8272F4D4ADF006AD44E /* XPService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XPService.swift; sourceTree = "<group>"; };
 		5592A8422F4D4BAB006AD44E /* Secrets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Secrets.xcconfig; sourceTree = "<group>"; };
 		5592A8442F4D4C8F006AD44E /* jink-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "jink-Info.plist"; sourceTree = "<group>"; };
 		5592A8472F4D4E2F006AD450 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -405,7 +402,6 @@
 		LORE04BB04LORE04BB04LORE /* LoreTasteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreTasteService.swift; sourceTree = "<group>"; };
 		LSCX0002LSCX0002LSCX0002 /* LoreShareCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreShareCard.swift; sourceTree = "<group>"; };
 		NS001002NS001002NS001002 /* NarrativeSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NarrativeSources.swift; sourceTree = "<group>"; };
-		OCR001002OCR001002OC /* ScanOCRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanOCRService.swift; sourceTree = "<group>"; };
 		P41BF501BB01P41BF501BB01 /* SavedConversationBackfillService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedConversationBackfillService.swift; sourceTree = "<group>"; };
 		P41PQ501BB01P41PQ501BB01 /* PullQuoteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullQuoteService.swift; sourceTree = "<group>"; };
 		P42SB501BB01P42SB501BB01 /* SavedConversationBinsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedConversationBinsService.swift; sourceTree = "<group>"; };
@@ -679,10 +675,8 @@
 				9474831631295B336492E563 /* PlacesService.swift */,
 				CCSV0002CCSV0002CCSV0002 /* CommunityContributionService.swift */,
 				4DC1CD75BC78BE87B4ADD240 /* PlaceNarrativeService.swift */,
-				5592A8272F4D4ADF006AD44E /* XPService.swift */,
 				BB001001CC001001CC001001 /* JourneyArcService.swift */,
 				PH001002PH001002PH001002 /* PostHogService.swift */,
-				OCR001002OCR001002OC /* ScanOCRService.swift */,
 				AA001003BB001003BB001003 /* ListStorageService.swift */,
 				AE398129521FE1E061166289 /* GPSGridCacheService.swift */,
 				AA002003BB002003BB002003 /* WalkLiveActivityService.swift */,
@@ -991,7 +985,6 @@
 				2739F2A8A32B691BB5B2586C /* PlacesService.swift in Sources */,
 				B7CF1DAC9CB327CC3F7BBA92 /* PlaceNarrativeService.swift in Sources */,
 				PH001001PH001001PH001001 /* PostHogService.swift in Sources */,
-				OCR001001OCR001001OC /* ScanOCRService.swift in Sources */,
 				5592A82E2F4D4ADF006AD44E /* PassportView.swift in Sources */,
 				FL001001FL001001FL001001 /* FeaturedLandmarkView.swift in Sources */,
 				5592A82F2F4D4ADF006AD44E /* AppState.swift in Sources */,
@@ -1010,7 +1003,6 @@
 				5592A8392F4D4ADF006AD44E /* AppColors.swift in Sources */,
 				E7A1C002E7A1C002E7A1C002E7 /* CachedAsyncImage.swift in Sources */,
 				5592A83A2F4D4ADF006AD44E /* Walk.swift in Sources */,
-				5592A83B2F4D4ADF006AD44E /* XPService.swift in Sources */,
 				BB001001BB001001BB001001 /* JourneyArcService.swift in Sources */,
 				5592A83C2F4D4ADF006AD44E /* LocationService.swift in Sources */,
 				5592A83D2F4D4ADF006AD44E /* AestheticService.swift in Sources */,
