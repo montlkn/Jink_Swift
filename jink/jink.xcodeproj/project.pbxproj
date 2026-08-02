@@ -106,6 +106,7 @@
 		B1P00001B1P00001B1P00001 /* BuildingImageProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1R00001B1R00001B1R00001 /* BuildingImageProvider.swift */; };
 		B1P00002B1P00002B1P00002 /* LookAroundThumb.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1R00002B1R00002B1R00002 /* LookAroundThumb.swift */; };
 		B40AFDFB0A5042678971EFA8 /* SearchSuggestionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ACA4FB6D4AF4190BE0C0B98 /* SearchSuggestionsView.swift */; };
+		B79B288B25EF1A731E68D87E /* BuildingAddToListSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59753354450AEAB0807A3215 /* BuildingAddToListSheet.swift */; };
 		B7CF1DAC9CB327CC3F7BBA92 /* PlaceNarrativeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DC1CD75BC78BE87B4ADD240 /* PlaceNarrativeService.swift */; };
 		BB001001BB001001BB001001 /* JourneyArcService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB001001CC001001CC001001 /* JourneyArcService.swift */; };
 		BB003001AA003001AA003001 /* ExploreViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB003001BB003001BB003001 /* ExploreViewModel.swift */; };
@@ -322,6 +323,7 @@
 		AA002023BB002023BB002023 /* QuizResultsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuizResultsView.swift; sourceTree = "<group>"; };
 		AA11BB22CC33DD44EE55FF67 /* AskMoreSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskMoreSheet.swift; sourceTree = "<group>"; };
 		ACF54F34DAF5460C8393A089 /* WrongBuildingPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WrongBuildingPickerView.swift; sourceTree = "<group>"; };
+		59753354450AEAB0807A3215 /* BuildingAddToListSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingAddToListSheet.swift; sourceTree = "<group>"; };
 		AE398129521FE1E061166289 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		AE3F80A51BC641499F180A66 /* PassagesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PassagesView.swift; sourceTree = "<group>"; };
 		B069AD7BA1A83B505B2523D9 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
@@ -580,6 +582,7 @@
 				CPSX0002CPSX0002CPSX0002 /* CommunityPostSheet.swift */,
 				30A4098B6BFFB7DBD2FB75CE /* BuildingInfoViewModel.swift */,
 				ACF54F34DAF5460C8393A089 /* WrongBuildingPickerView.swift */,
+				59753354450AEAB0807A3215 /* BuildingAddToListSheet.swift */,
 				A0A20F0000000000000000B1 /* AROverlay */,
 			);
 			path = Scan;
@@ -1078,6 +1081,7 @@
 				A0A20F0000000000000000BD /* ARScanOverlayView.swift in Sources */,
 				A0A20F0000000000000000C1 /* LocalBuildingPickerView.swift in Sources */,
 				A34A564CF72049FCB4F6F572 /* WrongBuildingPickerView.swift in Sources */,
+				B79B288B25EF1A731E68D87E /* BuildingAddToListSheet.swift in Sources */,
 				BFCA011A7810349AC8C0438F /* ArchetypeDetailSheet.swift in Sources */,
 				2C00F5B39E029648765AEA27 /* ArchetypeInfo.swift in Sources */,
 				BB990012BB990012BB990012 /* CommunityPost.swift in Sources */,
