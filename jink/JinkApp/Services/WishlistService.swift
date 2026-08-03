@@ -132,6 +132,10 @@ final class WishlistService {
                 .from("user_wishlist")
                 .upsert(payload, onConflict: "user_id,kind,ref_id")
                 .execute()
+            // After the write, not before: the optimistic insert above is rolled
+            // back on failure, and an event for a save that did not persist
+            // would inflate the save rate.
+            PostHogService.shared.wishlistAdded(kind: ref.kind.rawValue, id: ref.refId)
         } catch {
             keys.remove(ref.key)
             wishlisted.removeAll { $0.key == ref.key }

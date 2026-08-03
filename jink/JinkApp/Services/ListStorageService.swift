@@ -206,6 +206,10 @@ final class ListStorageService {
         }
         saveToDisk()
         pushBuilding(building, to: listId, position: buildings.count - 1)
+        // Distinct from `wishlist_added`: a list is a curated collection, a
+        // wishlist is an intent to visit. Firing both from one action would
+        // double-count the save rate, so each path owns exactly one event.
+        PostHogService.shared.buildingSaved(bin: building.bin, source: "list")
     }
 
     func removeBuilding(buildingId: String, from listId: String) {
@@ -239,6 +243,7 @@ final class ListStorageService {
         loreByListId[listId] = items
         saveToDisk()
         pushLore(lore, to: listId, position: items.count - 1)
+        PostHogService.shared.loreSaved(id: lore.loreEventId, category: lore.category)
     }
 
     func removeLore(loreId: String, from listId: String) {

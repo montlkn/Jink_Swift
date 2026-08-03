@@ -236,6 +236,16 @@ struct BuildingInfoView: View {
             }
         }
         .task {
+            // Denominator for every like / save / wishlist rate. Without it
+            // "12 saves" is a number with no meaning. `source` separates a
+            // dossier reached by scanning from one reached by tapping the map
+            // or a search result — those are very different intents.
+            if !bin.isEmpty {
+                PostHogService.shared.buildingViewed(
+                    bin: bin.replacingOccurrences(of: ".0", with: ""),
+                    source: fromScan ? "scan" : "browse"
+                )
+            }
             if let match = scanMatch { vm.loadFromMatch(match) }
             let lat = latitude ?? preloadedBuilding?.latitude
             let lng = longitude ?? preloadedBuilding?.longitude
