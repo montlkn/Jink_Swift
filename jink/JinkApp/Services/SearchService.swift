@@ -399,9 +399,7 @@ final class SearchService {
                      "hero_image_url, borough, historic_district, colloquial_names"
 
         guard let rows: [Building] = try? await SupabaseService.shared.buildingsClient
-            .from("buildings_full_merge_scanning")
-            .select(fields)
-            .in("bin", values: allBins)
+            .rpc("buildings_by_bins", params: ["p_bins": AnyJSON.array(allBins.map { .string($0.replacingOccurrences(of: ".0", with: "")) })])
             .execute()
             .value
         else { return [:] }
@@ -427,17 +425,14 @@ final class SearchService {
     ) async -> [Building]? {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        let p = "%\(trimmed)%"
-        let fields = "bin, bbl, building_name, address, architect, year_built, style, " +
-                     "storytelling, landmark, mat_prim, building_type, geocoded_lat, " +
-                     "geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, " +
-                     "colloquial_names"
+        // The RPC ORs the same five columns server-side and wraps the wildcards
+        // itself, so the caller passes the bare term.
         let rows: [Building]? = try? await SupabaseService.shared.buildingsClient
-            .from("buildings_full_merge_scanning")
-            .select(fields)
-            .or("building_name.ilike.\(p),address.ilike.\(p),architect.ilike.\(p),style.ilike.\(p),colloquial_names_text.ilike.\(p)")
-            .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-            .limit(limit)
+            .rpc("buildings_text_search", params: [
+                "p_query": AnyJSON.string(trimmed),
+                "p_limit": AnyJSON.integer(limit),
+                "p_require_geo": AnyJSON.bool(true),
+            ])
             .execute()
             .value
         return rows

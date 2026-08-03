@@ -47,31 +47,14 @@ final class FilteredBuildingsViewModel {
             // Map human-facing field names to DB column names
             let column = Self.columnName(for: field)
 
-            let data: PostgrestResponse<[Building]>
-            if column == "year_built" {
-                // year_built is numeric — use eq rather than ilike
-                data = try await SupabaseService.shared.buildingsClient
-                    .from("buildings_full_merge_scanning")
-                    .select(Self.rowColumns)
-                    .eq(column, value: value)
-                    .not("building_name", operator: .is, value: AnyJSON.null)
-                    .neq("building_name", value: "")
-                    .neq("building_name", value: "0")
-                    .limit(100)
-                    .execute()
-            } else {
-                data = try await SupabaseService.shared.buildingsClient
-                    .from("buildings_full_merge_scanning")
-                    .select(Self.rowColumns)
-                    .ilike(column, pattern: "%\(value)%")
-                    .not("building_name", operator: .is, value: AnyJSON.null)
-                    .neq("building_name", value: "")
-                    .neq("building_name", value: "0")
-                    .limit(100)
-                    .execute()
-            }
-
-            rows = try JSONDecoder().decode([Building].self, from: data.data)
+            // `column` is chosen at runtime and `columnName(for:)` falls
+            // through to `field.lowercased()`, so the column name is
+            // effectively caller-supplied. The RPC whitelists it server-side
+            // rather than trusting that this view only ever passes the six it
+            // currently knows about. year_built stays an exact match; the rest
+            // are substring, same as before.
+            rows = try await BuildingQueryService.shared
+                .buildings(facet: column, value: value, exact: column == "year_built", limit: 100)
                 .map { FilteredRow(building: $0, fit: nil, distanceM: nil) }
         } catch {
             errorMessage = error.userMessage

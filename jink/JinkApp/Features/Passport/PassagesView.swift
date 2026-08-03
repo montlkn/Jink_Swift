@@ -390,13 +390,13 @@ private struct ConvosTabView: View {
             let latitude: FlexNumber?
             let longitude: FlexNumber?
         }
-        let pattern = "%" + key.split(separator: " ").joined(separator: "%") + "%"
+        let pattern = key
         do {
             let rows: [Row] = try await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("geocoded_lat,geocoded_lng,latitude,longitude")
-                .or("building_name.ilike.\(pattern),colloquial_names_text.ilike.\(pattern),address.ilike.\(pattern)")
-                .limit(1)
+                .rpc("buildings_text_search", params: [
+                    "p_query": AnyJSON.string(key),
+                    "p_limit": AnyJSON.integer(1),
+                ])
                 .execute().value
             guard let row = rows.first else {
                 print("[KITFIX] geocodePlace MISS pattern=\(pattern)")

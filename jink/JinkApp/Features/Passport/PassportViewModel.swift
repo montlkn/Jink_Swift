@@ -342,13 +342,7 @@ final class PassportViewModel {
         // Use a task with timeout to avoid cold-TCP hangs on buildingsClient
         let queryTask = Task<[Building], Error> {
                 try await SupabaseService.shared.buildingsClient
-                    .from("buildings_full_merge_scanning")
-                    .select(fields)
-                    .not("landmark", operator: .is, value: "null")
-                    .neq("landmark", value: "0")
-                    .not("building_name", operator: .is, value: "null")
-                    .order("bin", ascending: true)
-                    .limit(30)
+                    .rpc("buildings_landmarks", params: ["p_limit": AnyJSON.integer(30)])
                     .execute()
                     .value
             }
@@ -373,10 +367,7 @@ final class PassportViewModel {
                 let fallbackBins = ["1015383", "1001830", "1001028", "1000484"]
                 for fallbackBin in fallbackBins {
                     if let fallback = try? await SupabaseService.shared.buildingsClient
-                        .from("buildings_full_merge_scanning")
-                        .select(fields)
-                        .eq("bin", value: fallbackBin)
-                        .limit(1)
+                        .rpc("buildings_by_bins", params: ["p_bins": AnyJSON.array([.string(fallbackBin.replacingOccurrences(of: ".0", with: ""))])])
                         .execute()
                         .value as [Building],
                        let building = fallback.first {

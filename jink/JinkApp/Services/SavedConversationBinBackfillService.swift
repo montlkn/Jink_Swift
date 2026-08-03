@@ -60,11 +60,16 @@ enum SavedConversationBinBackfillService {
         let pattern = "%\(address.trimmingCharacters(in: .whitespacesAndNewlines))%"
         let rows: [Row]?
         do {
+            // Address-only match on purpose. A general text search would also
+            // hit architect/style/name, which for a BIN backfill means quietly
+            // writing the wrong building onto a saved conversation.
             rows = try await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("bin")
-                .ilike("address", pattern: pattern)
-                .limit(1)
+                .rpc("buildings_by_facet", params: [
+                    "p_facet": AnyJSON.string("address"),
+                    "p_value": AnyJSON.string(address.trimmingCharacters(in: .whitespacesAndNewlines)),
+                    "p_exact": AnyJSON.bool(false),
+                    "p_limit": AnyJSON.integer(1),
+                ])
                 .execute().value
         } catch {
             return nil

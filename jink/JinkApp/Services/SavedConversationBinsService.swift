@@ -37,20 +37,12 @@ enum SavedConversationBinsService {
             let geocoded_lat: FlexDouble?
             let geocoded_lng: FlexDouble?
         }
-        // The buildings DB stores `bin` as a string with a ".0" suffix
-        // ("1015862.0"), not as a clean integer. Send both forms so the
-        // IN-clause hits whichever the column actually contains.
-        var binList: [String] = []
-        for raw in bins {
-            let clean = raw.replacingOccurrences(of: ".0", with: "")
-            binList.append(clean)
-            binList.append("\(clean).0")
-        }
+        // The RPC normalizes the ".0" suffix on both sides, so the old trick
+        // of sending every BIN twice is gone.
+        let binList = bins.map { $0.replacingOccurrences(of: ".0", with: "") }
         do {
             let rows: [Row] = try await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("bin,building_name,address,geocoded_lat,geocoded_lng")
-                .in("bin", values: binList)
+                .rpc("buildings_by_bins", params: ["p_bins": AnyJSON.array(binList.map { .string($0) })])
                 .execute().value
             print("[SavedConvoBins] fetchBuildings: requested \(binList.count) bins, got \(rows.count) rows")
             return rows.compactMap { r -> Building? in

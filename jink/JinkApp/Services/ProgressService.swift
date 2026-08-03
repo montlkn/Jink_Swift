@@ -347,10 +347,7 @@ final class ProgressService {
                 }
             }
             let rows: [BuildingMeta] = try await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("borough, historic_district, architect, year_built")
-                .eq("bin", value: bin)
-                .limit(1)
+                .rpc("buildings_by_bins", params: ["p_bins": AnyJSON.array([.string(bin.replacingOccurrences(of: ".0", with: ""))])])
                 .execute()
                 .value
             guard let meta = rows.first else { return }
@@ -382,10 +379,7 @@ final class ProgressService {
 
         do {
             let rows: [Building] = try await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("bin")
-                .not("storytelling", operator: .is, value: "null")
-                .limit(50)
+                .rpc("buildings_with_storytelling", params: ["p_limit": AnyJSON.integer(50)])
                 .execute()
                 .value
 

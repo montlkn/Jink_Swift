@@ -78,30 +78,22 @@ final class GPSGridCacheService {
                 
                 let bins = nearbyRows.map { $0.bin }
                 if !bins.isEmpty {
-                    results = try await SupabaseService.shared.buildingsClient
-                        .from("buildings_full_merge_scanning")
-                        .select(fields)
-                        .in("bin", values: bins)
-                        .execute()
-                        .value
+                    results = await BuildingQueryService.shared.buildings(bins: bins)
                 }
             } catch {
                 print("[GPSGridCacheService] RPC failed, falling back to bounding box: \(error.localizedDescription)")
-                let minLat = lat - 0.002
-                let maxLat = lat + 0.002
-                let minLng = lng - 0.002
-                let maxLng = lng + 0.002
-                
-                results = try await SupabaseService.shared.buildingsClient
-                    .from("buildings_full_merge_scanning")
-                    .select(fields)
-                    .gte("geocoded_lat", value: String(minLat))
-                    .lte("geocoded_lat", value: String(maxLat))
-                    .gte("geocoded_lng", value: String(minLng))
-                    .lte("geocoded_lng", value: String(maxLng))
-                    .limit(200)
-                    .execute()
-                    .value
+                // This fallback used to return NOTHING, always. geocoded_lat and
+                // geocoded_lng are TEXT columns, so `.gte`/`.lte` compared them
+                // as strings — and for NYC's negative longitudes lexical order
+                // is inverted, making `lng >= min AND lng <= max` unsatisfiable.
+                // So every time the nearby_buildings RPC failed, the grid cache
+                // silently loaded zero buildings while logging as though it had
+                // recovered, starving both the map and the AR candidate list.
+                results = await BuildingQueryService.shared.buildings(
+                    minLat: lat - 0.002, maxLat: lat + 0.002,
+                    minLng: lng - 0.002, maxLng: lng + 0.002,
+                    limit: 200
+                )
             }
 
             mergeBuildings(results)
