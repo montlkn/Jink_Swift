@@ -37,12 +37,21 @@ create table if not exists public.choice_events (
   user_id         uuid,
   session_id      text,
 
-  -- 'map'    — pins rendered in the viewport, then one tapped
-  -- 'search' — results returned for a query, then one tapped
-  surface         text not null check (surface in ('map', 'search')),
+  -- 'map'     — pins rendered in the viewport, then one tapped
+  -- 'search'  — results returned for a query, then one tapped
+  -- 'similar' — the similar-buildings list for a source building, then one
+  --             opened. This one is the most directly useful of the three:
+  --             the list IS the ranking output, so an open is a label on the
+  --             similarity model itself rather than on a UI surface.
+  surface         text not null check (surface in ('map', 'search', 'similar')),
 
-  -- Search only. Null on map rows.
+  -- Search only. Null on map/similar rows.
   query           text,
+
+  -- Similar only: the building the list was generated FROM. Without it a
+  -- similar-surface row is uninterpretable — "rank 3 was opened" means nothing
+  -- unless you know rank 3 of what.
+  source_id       text,
 
   -- The ORDERED candidate set as shown: [{"id": "...", "rank": 0}, ...].
   -- Rank is position on screen, 0-based. This is the whole point of the table:
@@ -80,7 +89,9 @@ create table if not exists public.choice_events (
   constraint choice_events_candidates_bounded
     check (jsonb_array_length(candidates) <= 200),
   constraint choice_events_query_only_on_search
-    check (surface = 'search' or query is null)
+    check (surface = 'search' or query is null),
+  constraint choice_events_source_only_on_similar
+    check (surface = 'similar' or source_id is null)
 );
 
 -- Read patterns: "this user's choices over time" and "all choices on a surface
