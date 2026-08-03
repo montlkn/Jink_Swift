@@ -214,34 +214,17 @@ final class BuildingCacheService {
     // MARK: - Private: scanned buildings helpers
 
     private func fetchRawScans(userId: String) async throws -> [(bin: String, photoUrl: String?, address: String?, date: Date?)] {
-        struct ScanRow: Decodable {
-            let confirmedBin: String?
-            let userPhotoUrl: String?
-            let userContributedAddress: String?
-            let createdAt: Date?
-            enum CodingKeys: String, CodingKey {
-                case confirmedBin = "confirmed_bin"
-                case userPhotoUrl = "user_photo_url"
-                case userContributedAddress = "user_contributed_address"
-                case createdAt = "created_at"
-            }
-        }
         // `scans` lives on the BUILDINGS Supabase project — same project
         // that holds buildings_full_merge_scanning. Schema there: confirmed_bin,
         // user_contributed_address, etc. The main project has an empty scans
         // table with a different schema (confirmed_bbl) — do not touch it.
         // Phase 3.2.1 wrongly moved this read to `client`, blanking out the
         // passport. Restored here.
-        let rows: [ScanRow] = try await SupabaseService.shared.buildingsClient
-            .from("scans")
-            .select("confirmed_bin, user_photo_url, user_contributed_address, created_at")
-            .eq("user_id", value: userId)
-            .not("confirmed_bin", operator: .is, value: "null")
-            .neq("confirmed_bin", value: "")
-            .neq("confirmed_bin", value: "0")
-            .order("created_at", ascending: false)
-            .execute()
-            .value
+        //
+        // Reads go through ScanQueryService now: the table is no longer
+        // anon-selectable. The RPC applies the same null/empty/'0' BIN filters
+        // and the same newest-first ordering.
+        let rows = try await ScanQueryService.shared.history(userId: userId)
 
         var seen = Set<String>()
         var result: [(bin: String, photoUrl: String?, address: String?, date: Date?)] = []

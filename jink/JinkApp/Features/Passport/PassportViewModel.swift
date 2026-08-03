@@ -418,27 +418,25 @@ final class PassportViewModel {
 
     func walkSummaryText(for walk: WalkSummary, userId: String) async -> String? {
         guard let start = walk.startedAt, let end = walk.endedAt else { return nil }
-        struct ScanRow: Decodable {
-            let confirmed_bin: String?
-            let building_name: String?
-            let style: String?
-            let primary_aesthetic: String?
-        }
-        let fmt = ISO8601DateFormatter()
-        let rows: [ScanRow] = (try? await SupabaseService.shared.buildingsClient
-            .from("scans")
-            .select("confirmed_bin, building_name, style, primary_aesthetic")
-            .eq("user_id", value: userId)
-            .gte("scanned_at", value: fmt.string(from: start))
-            .lte("scanned_at", value: fmt.string(from: end))
-            .limit(20).execute().value) ?? []
 
-        let descs = rows.compactMap { r -> String? in
-            guard let bin = r.confirmed_bin else { return nil }
-            let name = r.building_name.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 } ?? "Building \(bin)"
-            let style = r.style.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
-            let aesthetic = r.primary_aesthetic.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
-            return [name, style, aesthetic].compactMap { $0 }.joined(separator: " — ")
+        // This used to select building_name / style / primary_aesthetic from
+        // `scans` and filter on `scanned_at`. None of those four columns exist
+        // on that table, so the request always errored, `try?` swallowed it,
+        // and the summary was unconditionally nil — which is why no walk
+        // summary has ever rendered. Get the BINs from the scan RPC, then read
+        // the descriptive fields off the buildings table where they live.
+        let bins = Array(
+            await ScanQueryService.shared.scannedBins(userId: userId, from: start, to: end)
+        ).prefix(20)
+        guard !bins.isEmpty else { return nil }
+
+        var descs: [String] = []
+        for bin in bins {
+            guard let b = await BuildingCacheService.shared.fetchFull(bin: bin) else { continue }
+            let name = b.name.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 } ?? "Building \(bin)"
+            let style = b.style.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
+            let aesthetic = b.primaryAesthetic.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
+            descs.append([name, style, aesthetic].compactMap { $0 }.joined(separator: " — "))
         }
         guard !descs.isEmpty else { return nil }
 
