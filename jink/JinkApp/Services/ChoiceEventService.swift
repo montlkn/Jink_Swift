@@ -21,6 +21,10 @@ final class ChoiceEventService {
     enum Surface: String {
         case map
         case search
+        /// The similar-buildings list. Unlike map and search, this surface's
+        /// ranking IS the model output, so a choice here labels the similarity
+        /// ranking directly rather than a presentation layer on top of it.
+        case similar
     }
 
     /// One shown item and its position in the set, 0-based.
@@ -63,6 +67,7 @@ final class ChoiceEventService {
     private struct Pending {
         let candidates: [Candidate]
         let query: String?
+        let sourceId: String?
         let centerLat: Double?
         let centerLng: Double?
         let shownAt: Date
@@ -79,6 +84,7 @@ final class ChoiceEventService {
         surface: Surface,
         candidates: [Candidate],
         query: String? = nil,
+        sourceId: String? = nil,
         centerLat: Double? = nil,
         centerLng: Double? = nil,
         spanMeters: Double? = nil
@@ -96,6 +102,7 @@ final class ChoiceEventService {
         pending[surface] = Pending(
             candidates: candidates,
             query: query,
+            sourceId: sourceId,
             centerLat: centerLat,
             centerLng: centerLng,
             shownAt: Date()
@@ -126,6 +133,11 @@ final class ChoiceEventService {
                 resultCount: candidates.count,
                 resultIds: candidates.map(\.id)
             )
+        case .similar:
+            PostHogService.shared.similarShown(
+                sourceBin: sourceId ?? "",
+                resultBins: candidates.map(\.id)
+            )
         }
     }
 
@@ -155,6 +167,13 @@ final class ChoiceEventService {
             PostHogService.shared.searchResultTapped(
                 query: current.query ?? "",
                 id: chosenId,
+                rank: rank,
+                outOf: current.candidates.count
+            )
+        case .similar:
+            PostHogService.shared.similarOpened(
+                sourceBin: current.sourceId ?? "",
+                bin: chosenId,
                 rank: rank,
                 outOf: current.candidates.count
             )
@@ -201,6 +220,7 @@ final class ChoiceEventService {
         let session_id: String
         let surface: String
         let query: String?
+        let source_id: String?
         let candidates: [Candidate]
         let candidate_count: Int
         let chosen_id: String?
@@ -232,6 +252,7 @@ final class ChoiceEventService {
             session_id: sessionId,
             surface: surface.rawValue,
             query: surface == .search ? pending.query : nil,
+            source_id: surface == .similar ? pending.sourceId : nil,
             candidates: candidates,
             candidate_count: pending.candidates.count,
             chosen_id: chosenId,

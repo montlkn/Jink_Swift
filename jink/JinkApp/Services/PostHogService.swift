@@ -264,10 +264,10 @@ extension PostHogService {
         ])
     }
 
-    func similarOpened(sourceBin: String, bin: String, rank: Int, outOf: Int) {
-        capture("similar_opened", properties: [
-            "source_bin": sourceBin, "bin": bin, "rank": rank, "out_of": outOf,
-        ])
+    func similarOpened(sourceBin: String, bin: String, rank: Int? = nil, outOf: Int) {
+        var props: [String: Any] = ["source_bin": sourceBin, "bin": bin, "out_of": outOf]
+        if let rank { props["rank"] = rank }
+        capture("similar_opened", properties: props)
     }
 
     // MARK: Funnel
