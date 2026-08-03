@@ -418,41 +418,27 @@ final class PassportViewModel {
 
     func walkSummaryText(for walk: WalkSummary, userId: String) async -> String? {
         guard let start = walk.startedAt, let end = walk.endedAt else { return nil }
-        // `scans` carries none of building_name/style/primary_aesthetic — those
-        // are columns on buildings_full_merge_scanning — and its timestamp is
-        // `created_at`, not `scanned_at`. Selecting them returned PostgREST
-        // 42703, which the `try?` swallowed, so this blurb has been silently
-        // empty since 2026-04-08. Read only the columns anon is granted on
-        // `scans` (see the H3 column-grant fix in docs/security_audit_2026-07-27.md),
-        // then hydrate the building details through the cache by BIN.
         struct ScanRow: Decodable {
             let confirmed_bin: String?
+            let building_name: String?
+            let style: String?
+            let primary_aesthetic: String?
         }
         let fmt = ISO8601DateFormatter()
         let rows: [ScanRow] = (try? await SupabaseService.shared.buildingsClient
             .from("scans")
-            .select("confirmed_bin")
+            .select("confirmed_bin, building_name, style, primary_aesthetic")
             .eq("user_id", value: userId)
-            .gte("created_at", value: fmt.string(from: start))
-            .lte("created_at", value: fmt.string(from: end))
+            .gte("scanned_at", value: fmt.string(from: start))
+            .lte("scanned_at", value: fmt.string(from: end))
             .limit(20).execute().value) ?? []
 
-        var seen = Set<String>()
-        let bins = rows.compactMap(\.confirmed_bin).filter { !$0.isEmpty && seen.insert($0).inserted }
-
-        var descs: [String] = []
-        for bin in bins {
-            guard let building = await BuildingCacheService.shared.fetchFull(bin: bin) else {
-                descs.append("Building \(bin)")
-                continue
-            }
-            func clean(_ s: String?) -> String? {
-                guard let s, !s.isEmpty, s != "0" else { return nil }
-                return s
-            }
-            let name = clean(building.name) ?? "Building \(bin)"
-            descs.append([name, clean(building.style), clean(building.primaryAesthetic)]
-                .compactMap { $0 }.joined(separator: " — "))
+        let descs = rows.compactMap { r -> String? in
+            guard let bin = r.confirmed_bin else { return nil }
+            let name = r.building_name.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 } ?? "Building \(bin)"
+            let style = r.style.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
+            let aesthetic = r.primary_aesthetic.flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
+            return [name, style, aesthetic].compactMap { $0 }.joined(separator: " — ")
         }
         guard !descs.isEmpty else { return nil }
 
