@@ -116,5 +116,11 @@ struct LoreDetailSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollContentBackground(.hidden)
+        // Feeds the entity-generalized taste profile: lore is an entity type
+        // alongside buildings, and a view is the denominator its save rate is
+        // measured against.
+        .task(id: item.id) {
+            PostHogService.shared.loreViewed(id: item.id, category: item.source.rawValue)
+        }
     }
 }

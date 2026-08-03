@@ -1116,6 +1116,30 @@ final class ExploreViewModel {
             buildings = orderedBuildings
             for b in orderedBuildings { BuildingCacheService.shared.prime(b) }
 
+            // Logged on the RANKED result, not the provisional first paint, so
+            // `result_ids` is the ordering the user actually chose from. Free
+            // text is the highest-bandwidth taste signal in the app — one query
+            // says more than fifty likes — and pairing it with the full result
+            // list turns every subsequent tap into a ranking label.
+            // ChoiceEventService emits `search_performed` to PostHog AND mirrors
+            // the row to Postgres. Calling PostHogService.searchPerformed here
+            // as well would double every search count.
+            //
+            // Keyed `type:id`, not the bare `hit.id`. A search result list mixes
+            // buildings, venues, lore, plaques and contributions whose id spaces
+            // are unrelated, and for buildings the joinable key is `cleanBin`,
+            // which is a different field from `id`. Matching a tap against the
+            // wrong key would silently record every choice as rank-unknown.
+            ChoiceEventService.shared.recordImpression(
+                surface: .search,
+                candidates: rankedHits.enumerated().map {
+                    .init(id: ChoiceEventService.searchKey(type: $1.type, id: $1.cleanBin ?? $1.id), rank: $0)
+                },
+                query: cleanQuery,
+                centerLat: searchCenter.latitude,
+                centerLng: searchCenter.longitude
+            )
+
             // Venue hits, for VenueDetailSheet / venue rows.
             venueHits = rankedHits.filter { $0.type == "venue" }.map(VenueHit.init)
 

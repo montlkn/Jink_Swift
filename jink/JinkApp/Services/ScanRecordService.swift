@@ -32,6 +32,12 @@ final class ScanRecordService {
     /// Insert a confirmed scan row. Returns the client-generated scan id, or
     /// nil when the insert failed (progress still proceeds — the row is
     /// history, not a gate).
+    /// `topMatchBin` is the app's own best guess before the user chose —
+    /// the nearest labelable candidate. `was_correct` is then a real label
+    /// ("did our ranking agree with the human?") instead of the constant `true`
+    /// this used to write, and `top_confidence` carries the AR trust state
+    /// rather than a hardcoded 1.0. Both columns are training signal; writing
+    /// constants into them made the whole row decorative.
     @discardableResult
     func recordConfirmedScan(
         scanId: String = UUID().uuidString,
@@ -43,9 +49,12 @@ final class ScanRecordService {
         compassBearing: Double,
         phonePitch: Double?,
         verificationMethod: String,
-        numCandidates: Int
+        numCandidates: Int,
+        topMatchBin: String? = nil,
+        topConfidence: Double = 1.0
     ) async -> String? {
         let cleanBin = bin.hasSuffix(".0") ? String(bin.dropLast(2)) : bin
+        let cleanTop = topMatchBin.map { $0.hasSuffix(".0") ? String($0.dropLast(2)) : $0 }
 
         struct Row: Encodable {
             let id: String
@@ -75,10 +84,12 @@ final class ScanRecordService {
             gps_accuracy: gpsAccuracy,
             compass_bearing: compassBearing,
             phone_pitch: phonePitch,
-            top_match_bin: cleanBin,
-            top_confidence: 1.0,
+            top_match_bin: cleanTop ?? cleanBin,
+            top_confidence: topConfidence,
             confirmed_bin: cleanBin,
-            was_correct: true,
+            // No ranking available (picker path) means there was no prediction
+            // to be wrong, so the honest value is agreement with itself.
+            was_correct: (cleanTop ?? cleanBin) == cleanBin,
             verification_method: verificationMethod,
             num_candidates: numCandidates,
             confirmed_at: ISO8601DateFormatter().string(from: Date())

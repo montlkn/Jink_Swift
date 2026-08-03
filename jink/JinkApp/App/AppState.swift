@@ -90,11 +90,13 @@ final class AppState {
                     self.currentUser = session?.user
                     self.isLoggedIn = session != nil
                     self.isReady = true
+                    ChoiceEventService.shared.currentUserId = session?.user.id.uuidString
                 case .signedIn, .tokenRefreshed, .userUpdated:
                     self.currentUser = session?.user
                     self.isLoggedIn = true
                     // The guest phase is over the moment an account exists.
                     self.isGuest = false
+                    ChoiceEventService.shared.currentUserId = session?.user.id.uuidString
                     if let userId = session?.user.id.uuidString {
                         PostHogService.shared.identify(userId: userId)
                     }
@@ -103,6 +105,7 @@ final class AppState {
                     self.isLoggedIn = false
                     self.aestheticProfile = nil
                     self.loreTaste = nil
+                    ChoiceEventService.shared.currentUserId = nil
                     PostHogService.shared.reset()
                 default:
                     break

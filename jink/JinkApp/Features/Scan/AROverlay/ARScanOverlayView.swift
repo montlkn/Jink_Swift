@@ -37,6 +37,11 @@ struct ARScanOverlayView: View {
     @State private var communityPhoto: UIImage? = nil
     @State private var showCommunityPost = false
     @State private var showCoach = false
+    /// Scan-funnel instrumentation. The core loop had no success event at all —
+    /// it was measured only on its failure paths — so `scan_confirmed` here is
+    /// the denominator for every retention number that matters.
+    @State private var scanStartedAt: Date? = nil
+    @State private var didConfirmScan = false
 
     var body: some View {
         NavigationStack {
@@ -135,6 +140,8 @@ struct ARScanOverlayView: View {
             }
         }
         .onAppear {
+            scanStartedAt = Date()
+            didConfirmScan = false
             locationService.startUpdating()
             controller.configure(locationService: locationService)
             controller.onSelect = { candidate in handleTap(candidate) }
@@ -149,6 +156,27 @@ struct ARScanOverlayView: View {
             controller.setCandidates(vm.candidates, occluders: vm.occluderFootprints)
         }
         .onDisappear {
+            // Left without confirming. `stage` says where the funnel died: the
+            // difference between "we never found anything to label" and "we
+            // labelled it and they still walked away" is the whole diagnosis.
+            if !didConfirmScan {
+                let stage: String
+                if pendingCandidate != nil {
+                    stage = "card_shown_not_confirmed"
+                } else if vm.candidates.isEmpty {
+                    stage = vm.isLoading ? "loading_candidates" : "no_candidates"
+                } else if !controller.trust.showsLabels {
+                    stage = "labels_suppressed"
+                } else {
+                    stage = "labels_shown_no_tap"
+                }
+                PostHogService.shared.scanAbandoned(
+                    stage: stage,
+                    numCandidates: vm.candidates.count,
+                    trust: trustSlug,
+                    durationMs: elapsedScanMs
+                )
+            }
             controller.stop()
             // Scan runs full-power GPS + heading + accelerometer. Step back to
             // coarse browse power on the way out so we don't leave the most
@@ -170,6 +198,52 @@ struct ARScanOverlayView: View {
         let latCell = Int((c.latitude / dLat).rounded(.down))
         let lngCell = Int((c.longitude / dLng).rounded(.down))
         return "\(latCell)_\(lngCell)"
+    }
+
+    /// Milliseconds since the scan surface appeared. Time-to-identify is the
+    /// number that tells us whether the AR path is actually faster than the
+    /// picker, which is the premise the whole on-device rebuild rests on.
+    private var elapsedScanMs: Int {
+        guard let scanStartedAt else { return 0 }
+        return Int(Date().timeIntervalSince(scanStartedAt) * 1000)
+    }
+
+    /// The AR registration state, flattened for analytics. There is no numeric
+    /// match score in this pipeline — identification is geometric — so trust is
+    /// the honest confidence signal.
+    ///
+    /// Distinct from the debug HUD's `trustLabel`, which interpolates the
+    /// associated reason (`degraded(headingChurn)`). That is useful on screen
+    /// and useless as an analytics dimension: it would shatter one bucket into
+    /// dozens. This stays coarse and stable.
+    private var trustSlug: String {
+        switch controller.trust {
+        case .confident: return "confident"
+        case .calibrating: return "calibrating"
+        case .degraded: return "degraded"
+        case .fallback: return "fallback"
+        }
+    }
+
+    /// Coarse numeric form of `trust` for `scans.top_confidence`. Ordinal, not
+    /// a probability — labelled as such so nobody later reads it as one.
+    private var trustConfidence: Double {
+        switch controller.trust {
+        case .confident: return 1.0
+        case .degraded: return 0.5
+        case .calibrating: return 0.25
+        case .fallback: return 0.0
+        }
+    }
+
+    /// Candidates ordered nearest-first. This is the app's implicit prediction
+    /// — "you are probably looking at the closest labelable building" — and
+    /// ordering by it turns the user's pick into a ranking label.
+    private func distanceRankedCandidates() -> [OverlayCandidate] {
+        vm.candidates
+            .map { ($0, distanceTo($0) ?? .greatestFiniteMagnitude) }
+            .sorted { $0.1 < $1.1 }
+            .map(\.0)
     }
 
     /// Distance from the user to the candidate's centroid — display only.
@@ -233,6 +307,28 @@ struct ARScanOverlayView: View {
         let accuracy = loc?.horizontalAccuracy
         let pitch = locationService.devicePitch
 
+        // Fired here, at the moment of identification, rather than inside
+        // ScanRecordService: guests scan before they have an account, and their
+        // rows are replayed through recordConfirmedScan on sign-up. Firing on
+        // the write would miss every guest scan and then double-count it later.
+        // The anonymous distinct_id is aliased to the account by
+        // PostHogService.identify, so the pre-signup funnel stays attached.
+        didConfirmScan = true
+        // Nearest-first is the app's implicit prediction. Where the user landed
+        // in that order is a ranking label we get for free on every scan.
+        let ranked = distanceRankedCandidates()
+        let chosenRank = ranked.firstIndex(where: { $0.bin == candidate.bin })
+        let topMatchBin = ranked.first?.bin
+        PostHogService.shared.scanConfirmed(
+            bin: candidate.bin,
+            method: method,
+            numCandidates: candidateCount,
+            durationMs: scanStartedAt.map { Int(Date().timeIntervalSince($0) * 1000) },
+            hasPhoto: capturedPhoto != nil,
+            trust: trustSlug,
+            chosenRank: chosenRank
+        )
+
         if let userId {
             // Handle retained so BuildingInfoView can await the row before running
             // the XP pipeline (replaces the old blind 3s sleep).
@@ -247,7 +343,9 @@ struct ARScanOverlayView: View {
                     compassBearing: bearing,
                     phonePitch: pitch,
                     verificationMethod: method,
-                    numCandidates: candidateCount
+                    numCandidates: candidateCount,
+                    topMatchBin: topMatchBin,
+                    topConfidence: trustConfidence
                 )
             }
         } else {
@@ -264,7 +362,9 @@ struct ARScanOverlayView: View {
                 compassBearing: bearing,
                 phonePitch: pitch,
                 verificationMethod: method,
-                numCandidates: candidateCount
+                numCandidates: candidateCount,
+                topMatchBin: topMatchBin,
+                topConfidence: trustConfidence
             )
             ScanRecordService.shared.lastConfirmedWrite = nil
         }

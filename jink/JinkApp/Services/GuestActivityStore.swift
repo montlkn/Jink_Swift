@@ -34,6 +34,11 @@ final class GuestActivityStore {
         let verificationMethod: String
         let numCandidates: Int
         let confirmedAt: Date
+        /// Optional so rows persisted by a build that predates ranking capture
+        /// still decode. A non-optional addition here would throw on decode and
+        /// silently discard every scan a guest made before updating.
+        let topMatchBin: String?
+        let topConfidence: Double?
     }
 
     private init() {}
@@ -72,7 +77,9 @@ final class GuestActivityStore {
         compassBearing: Double,
         phonePitch: Double?,
         verificationMethod: String,
-        numCandidates: Int
+        numCandidates: Int,
+        topMatchBin: String? = nil,
+        topConfidence: Double? = nil
     ) {
         var rows = pendingScans
         rows.append(PendingScan(
@@ -85,7 +92,9 @@ final class GuestActivityStore {
             phonePitch: phonePitch,
             verificationMethod: verificationMethod,
             numCandidates: numCandidates,
-            confirmedAt: Date()
+            confirmedAt: Date(),
+            topMatchBin: topMatchBin,
+            topConfidence: topConfidence
         ))
         pendingScans = rows
     }
@@ -116,7 +125,13 @@ final class GuestActivityStore {
                 compassBearing: row.compassBearing,
                 phonePitch: row.phonePitch,
                 verificationMethod: row.verificationMethod,
-                numCandidates: row.numCandidates
+                numCandidates: row.numCandidates,
+                topMatchBin: row.topMatchBin,
+                // Rows captured before ranking was recorded carry no trust
+                // value. 1.0 is the historical default those rows were written
+                // under, so replaying them keeps the old meaning rather than
+                // inventing a low-confidence reading that never happened.
+                topConfidence: row.topConfidence ?? 1.0
             )
             if id == nil { failed.append(row) } else { migrated += 1 }
         }

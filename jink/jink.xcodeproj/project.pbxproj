@@ -31,6 +31,7 @@
 		4CEF2790D14087591A9FBC02 /* BuildingInfoViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A4098B6BFFB7DBD2FB75CE /* BuildingInfoViewModel.swift */; };
 		4D32B44B296FF890E3D94AFA /* ARKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A6F7682737484F42D31BA903 /* ARKit.framework */; };
 		552C5CB22F4D50CD00F48FA7 /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 552C5CB12F4D50CD00F48FA7 /* Supabase */; };
+		PH03A0B1C2D3E4F506172839 /* PostHog in Frameworks */ = {isa = PBXBuildFile; productRef = PH02A0B1C2D3E4F506172839 /* PostHog */; };
 		5592A82B2F4D4ADF006AD44E /* AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A80D2F4D4ADF006AD44E /* AuthView.swift */; };
 		5592A82C2F4D4ADF006AD44E /* AestheticProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A81C2F4D4ADF006AD44E /* AestheticProfile.swift */; };
 		5592A82D2F4D4ADF006AD44E /* SupabaseService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A8262F4D4ADF006AD44E /* SupabaseService.swift */; };
@@ -145,6 +146,7 @@
 		DRRS0001AA01DRRS0001AA01 /* RouteStop.swift in Sources */ = {isa = PBXBuildFile; fileRef = DRRS0001BB01DRRS0001BB01 /* RouteStop.swift */; };
 		DRSV0001AA01DRSV0001AA01 /* DiscoveryRouteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DRSV0001BB01DRSV0001BB01 /* DiscoveryRouteService.swift */; };
 		E47977A11E3FF3A80B113871 /* ScanQueryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 010731DB7C1A368FE69222FF /* ScanQueryService.swift */; };
+		CE02A0B1C2D3E4F506172839 /* ChoiceEventService.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE01A0B1C2D3E4F506172839 /* ChoiceEventService.swift */; };
 		E5B8D0526E328E4CB8156A47 /* TerminalHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31079B51DA2B47BEAB65E9C /* TerminalHeader.swift */; };
 		E7A1C002E7A1C002E7A1C002E7 /* CachedAsyncImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A1C001E7A1C001E7A1C001E7 /* CachedAsyncImage.swift */; };
 		EAF59175F2655465E9BD20ED /* PlacePin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2733A6CB2AFC7915038AAE98 /* PlacePin.swift */; };
@@ -221,6 +223,7 @@
 
 /* Begin PBXFileReference section */
 		010731DB7C1A368FE69222FF /* ScanQueryService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ScanQueryService.swift; sourceTree = "<group>"; };
+		CE01A0B1C2D3E4F506172839 /* ChoiceEventService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChoiceEventService.swift; sourceTree = "<group>"; };
 		079AF752EA9466924A492FDA /* ShimmerInstructionText.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShimmerInstructionText.swift; sourceTree = "<group>"; };
 		0B489FD96BC042F1840456F0 /* PlaquePin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaquePin.swift; sourceTree = "<group>"; };
 		0BDDCF181E43FF2D8109D942 /* WalkBuildingCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkBuildingCard.swift; sourceTree = "<group>"; };
@@ -450,6 +453,7 @@
 			files = (
 				559394A02F89BAF70027FCD1 /* GoogleSignInSwift in Frameworks */,
 				552C5CB22F4D50CD00F48FA7 /* Supabase in Frameworks */,
+				PH03A0B1C2D3E4F506172839 /* PostHog in Frameworks */,
 				5593949E2F89BAF50027FCD1 /* GoogleSignIn in Frameworks */,
 				4D32B44B296FF890E3D94AFA /* ARKit.framework in Frameworks */,
 				F314018BC69FF87356C7076A /* SceneKit.framework in Frameworks */,
@@ -715,6 +719,7 @@
 				LORE04BB04LORE04BB04LORE /* LoreTasteService.swift */,
 				543F438987ACCD0D79CAE4B3 /* AppleSearchService.swift */,
 				010731DB7C1A368FE69222FF /* ScanQueryService.swift */,
+				CE01A0B1C2D3E4F506172839 /* ChoiceEventService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -880,6 +885,7 @@
 			name = jink;
 			packageProductDependencies = (
 				552C5CB12F4D50CD00F48FA7 /* Supabase */,
+				PH02A0B1C2D3E4F506172839 /* PostHog */,
 				5593949D2F89BAF50027FCD1 /* GoogleSignIn */,
 				5593949F2F89BAF70027FCD1 /* GoogleSignInSwift */,
 			);
@@ -937,6 +943,7 @@
 			packageReferences = (
 				552C5CB02F4D50C300F48FA7 /* XCRemoteSwiftPackageReference "supabase-swift" */,
 				559394922F89B3B40027FCD1 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
+				PH01A0B1C2D3E4F506172839 /* XCRemoteSwiftPackageReference "posthog-ios" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 5592A7F82F4D493D006AD44E /* Products */;
@@ -1148,6 +1155,7 @@
 				261F4AEF1C8509766C966477 /* SearchHitPin.swift in Sources */,
 				059DB92D68544D0DE4FDC605 /* AppleSearchService.swift in Sources */,
 				E47977A11E3FF3A80B113871 /* ScanQueryService.swift in Sources */,
+				CE02A0B1C2D3E4F506172839 /* ChoiceEventService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1486,6 +1494,14 @@
 				minimumVersion = 9.1.0;
 			};
 		};
+		PH01A0B1C2D3E4F506172839 /* XCRemoteSwiftPackageReference "posthog-ios" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/PostHog/posthog-ios";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 3.69.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -1503,6 +1519,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 559394922F89B3B40027FCD1 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
 			productName = GoogleSignInSwift;
+		};
+		PH02A0B1C2D3E4F506172839 /* PostHog */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = PH01A0B1C2D3E4F506172839 /* XCRemoteSwiftPackageReference "posthog-ios" */;
+			productName = PostHog;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

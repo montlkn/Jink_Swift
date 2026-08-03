@@ -525,7 +525,15 @@ struct MapView: View {
                             Task { await vm.loadHintIndex() }
                             Task { await SearchService.shared.warm() }
                         },
-                        onSelectResult: { building in vm.selectedBuilding = building },
+                        onSelectResult: { building in
+                            // Which rank the user reached for is the ranking
+                            // label the search backend can be trained against.
+                            ChoiceEventService.shared.recordChoice(
+                                surface: .search,
+                                chosenId: ChoiceEventService.searchKey(type: "building", id: building.bin)
+                            )
+                            vm.selectedBuilding = building
+                        },
                         onRecenter: { coord in
                             recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
                         }
@@ -776,6 +784,8 @@ struct MapView: View {
             buildingMeta: buildingMeta,
             selectedBin: vm.selectedBuilding?.bin,
             registerStrength: clusterRegisterStrength,
+            // Choice logging happens in MapKitView's didSelect, next to the
+            // impression it resolves against.
             onSelectBuilding: { vm.selectedBuilding = $0 },
             onSelectCluster: { handleClusterTap($0) },
             onMemoryTap: { openSavedConversation(forBin: $0) },
@@ -1645,6 +1655,9 @@ struct MapView: View {
             }
             buildingMeta = meta
             legendEntries = Self.deriveLegendEntries(from: result.items)
+            // Pin-set impression logging lives in MapKitView.schedulePinSetLog,
+            // against the annotations MapKit actually ended up with rather than
+            // the items proposed here.
         }
     }
 
