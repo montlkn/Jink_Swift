@@ -29,6 +29,37 @@ final class AestheticService {
     static let shared = AestheticService()
     private init() {}
 
+    // MARK: - Building key
+
+    /// Every aesthetic event is keyed by **BIN**, normalized here and nowhere
+    /// else.
+    ///
+    /// This used to vary by code path: like/dwell/share passed
+    /// `building.bbl ?? building.bin` while save passed `bin`, so the same
+    /// building was written under two different keys — and the `??` meant even
+    /// one path flipped key type depending on whether that building had a BBL.
+    /// Two consequences, both silent:
+    ///   * the idempotency guard and the like/unlike opposing-delete both match
+    ///     on the key, so they simply missed across paths;
+    ///   * downstream aggregation groups by the key, so one building counted as
+    ///     two entities with split weight.
+    ///
+    /// BIN is the right choice: `scans.confirmed_bin`, the building cache, and
+    /// `choice_events` all key on BIN, and BIN identifies a *building* where BBL
+    /// identifies a tax lot — several buildings can share one BBL, which is the
+    /// wrong granularity for a taste signal about a building.
+    ///
+    /// A NYC BIN is 7 digits; a BBL is 10. That difference is what makes the
+    /// guard below able to catch a regression.
+    static func normalizedBIN(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let clean = raw
+            .replacingOccurrences(of: ".0", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        guard clean.count == 7, clean.allSatisfy(\.isNumber) else { return nil }
+        return clean
+    }
+
     /// Drains unprocessed aesthetic events via RPC, then fetches the updated profile.
     /// Returns nil if the RPC fails or no profile exists yet.
     func processProfile(userId: String) async -> AestheticProfile? {
@@ -64,9 +95,11 @@ final class AestheticService {
         return rows?.first?.normalizedScores
     }
 
+    /// `buildingBin` must be a BIN. Pass `building.bin` — never
+    /// `building.bbl ?? building.bin`, which is what caused the split-key bug.
     func insertScanEvent(
         userId: String,
-        buildingBbl: String?,
+        buildingBin: String?,
         aestheticVector: [String: Double]?,
         subtype: String? = nil
     ) async throws {
@@ -122,7 +155,27 @@ final class AestheticService {
             weight = 1.0
         }
 
-        let cleanedBbl = buildingBbl.map { String($0.replacingOccurrences(of: ".0", with: "")) } ?? ""
+        // Write-time assertion. A wrongly-keyed event is worse than a missing
+        // one: it silently splits a building's history in two and there is no
+        // way to tell afterwards which rows are wrong. So a key that isn't a
+        // BIN drops the event loudly rather than corrupting the table.
+        guard let cleanedBin = Self.normalizedBIN(buildingBin) else {
+            let raw = buildingBin?.replacingOccurrences(of: ".0", with: "") ?? ""
+            let shape = buildingBin.map { "\($0.count) chars" } ?? "nil"
+            // A 10-digit key is a BBL, which can only come from a call site
+            // passing the wrong field — a code regression, so trap it in debug.
+            // Anything else is bad source data (25 of the 35,382 buildings have
+            // a malformed bin), which is not the caller's fault and must not
+            // crash a debug build.
+            if raw.count == 10, raw.allSatisfy(\.isNumber) {
+                assertionFailure("Aesthetic event keyed by BBL \(raw) — pass building.bin, not building.bbl")
+            }
+            print("""
+                [AestheticService] ✗ DROPPED \(subtype ?? "scan") event — key \
+                '\(raw)' is not a 7-digit BIN (\(shape)).
+                """)
+            return
+        }
 
         // For like/unlike: delete the opposing event so they don't stack
         if type == "building_like" || type == "building_unlike" {
@@ -131,7 +184,7 @@ final class AestheticService {
                 .from("user_aesthetic_events")
                 .delete()
                 .eq("user_id", value: userId)
-                .eq("building_bbl", value: cleanedBbl)
+                .eq("building_bbl", value: cleanedBin)
                 .eq("event_type", value: opposingType)
                 .execute()
         }
@@ -143,13 +196,13 @@ final class AestheticService {
                 .from("user_aesthetic_events")
                 .select("event_uuid")
                 .eq("user_id", value: userId)
-                .eq("building_bbl", value: cleanedBbl)
+                .eq("building_bbl", value: cleanedBin)
                 .eq("event_type", value: type)
                 .limit(1)
                 .execute()
                 .value
             if existing?.isEmpty == false {
-                print("[AestheticService] ↩ Skipped duplicate event type=\(type) bbl=\(cleanedBbl)")
+                print("[AestheticService] ↩ Skipped duplicate event type=\(type) bin=\(cleanedBin)")
                 return
             }
         }
@@ -158,7 +211,9 @@ final class AestheticService {
             userId: userId,
             eventType: type,
             eventSubtype: subtype,
-            buildingBbl: cleanedBbl.isEmpty ? nil : cleanedBbl,
+            // Column is still named `building_bbl` on MAIN; item 6b renames it
+            // to entity_id. The VALUE is a BIN.
+            buildingBbl: cleanedBin,
             payload: [:],
             aestheticVector: aestheticVector,
             baseWeight: weight,
@@ -171,7 +226,7 @@ final class AestheticService {
                 .from("user_aesthetic_events")
                 .insert(event)
                 .execute()
-            print("[AestheticService] ✓ Inserted event type=\(type) subtype=\(subtype ?? "nil") bbl=\(cleanedBbl) vector=\(aestheticVector?.keys.sorted().joined(separator: ",") ?? "nil")")
+            print("[AestheticService] ✓ Inserted event type=\(type) subtype=\(subtype ?? "nil") bin=\(cleanedBin) vector=\(aestheticVector?.keys.sorted().joined(separator: ",") ?? "nil")")
         } catch {
             print("[AestheticService] ✗ Insert failed: \(error)")
             throw error
