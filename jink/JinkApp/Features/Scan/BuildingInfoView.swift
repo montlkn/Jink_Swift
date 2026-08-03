@@ -1119,7 +1119,7 @@ struct BuildingInfoView: View {
             }
             try? await AestheticService.shared.insertScanEvent(
                 userId: userId,
-                buildingBbl: building.bbl ?? building.bin,
+                buildingBin: building.bin,
                 aestheticVector: vector,
                 subtype: "share"
             )

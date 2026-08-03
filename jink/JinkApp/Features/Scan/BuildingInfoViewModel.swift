@@ -266,7 +266,7 @@ final class BuildingInfoViewModel {
             do {
                 try await AestheticService.shared.insertScanEvent(
                     userId: userId,
-                    buildingBbl: building.bbl ?? building.bin,
+                    buildingBin: building.bin,
                     aestheticVector: building.aestheticProfile.map { profile in
                         var dict: [String: Double] = [:]
                         for item in profile.all { dict[item.name.lowercased()] = item.score }
