@@ -22,8 +22,21 @@ at design time, impossible to retrofit.
 - [x] **Walk summaries fixed** (side effect) — `PassportViewModel.walkSummaryText` was selecting four
       columns that don't exist on `scans`, so it always returned nil.
 
-Uncommitted as of writing. Commit the security work separately from the in-progress
-`similar_buildings_v3` changes.
+Committed as `c97d6f2`, separately from the still-in-progress `similar_buildings_v3` changes.
+
+- [x] **Item 1, PostHog telemetry** — `793021b` + `6535ee7`. The item had an unlisted
+      prerequisite: `PostHogService` was a stub (SPM package absent, SDK init commented out),
+      so all 16 pre-existing events had been sending **nothing**. Real SDK wired, full event
+      table added, choice sets dual-written to PostHog and a new `choice_events` table on
+      BUILDINGS. **Blocked on one user action:** `POSTHOG_API_KEY` is a `phx_` personal API
+      key (account-wide secret, shipping in the `.app`'s Info.plist). Needs revoking and
+      replacing with the `phc_` project token; `configure()` refuses anything else.
+- [~] **Item 2, bbl/bin key fix** — `1782a6e`. Swift normalized on BIN with a write-time
+      guard. **Backfill still pending:** the BBL→BIN mapping lives on BUILDINGS and MAIN
+      cannot join to it, so it's two steps — run
+      `20260803_aesthetic_key_audit_MAIN_DB.sql` (read-only) and the translation table
+      follows. Note 1,801 of 32,720 BBLs carry multiple BINs, so events written under those
+      are **not recoverable** — that subset stays an honest gap rather than a guess.
 
 ---
 
