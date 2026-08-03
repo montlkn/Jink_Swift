@@ -31,6 +31,13 @@ Committed as `c97d6f2`, separately from the still-in-progress `similar_buildings
       BUILDINGS. **Blocked on one user action:** `POSTHOG_API_KEY` is a `phx_` personal API
       key (account-wide secret, shipping in the `.app`'s Info.plist). Needs revoking and
       replacing with the `phc_` project token; `configure()` refuses anything else.
+- [~] **Item 3, buildings geo RPCs** — `77200e1`. 29 call sites (not 22) → 8 RPCs behind
+      `BuildingQueryService`. Found and fixed two silent bugs: the text-column bbox comparison
+      returned **zero rows always** (negative longitudes invert lexically), and the facet column
+      was caller-chosen. Perf measured: bbox 5,433ms→251ms via the existing geog GIST index,
+      text search 6,758ms→195ms via a missing trgm index on `style`. **Revoke NOT applied** —
+      other holders of the BUILDINGS anon key (Railway backend, nyc_scan, Workers) must be
+      checked first; see `20260803_buildings_revoke_anon_select_BUILDINGS_DB.sql`.
 - [~] **Item 2, bbl/bin key fix** — `1782a6e`. Swift normalized on BIN with a write-time
       guard. **Backfill still pending:** the BBL→BIN mapping lives on BUILDINGS and MAIN
       cannot join to it, so it's two steps — run
