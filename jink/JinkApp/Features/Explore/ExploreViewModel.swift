@@ -877,31 +877,9 @@ final class ExploreViewModel {
 
     func batchFetchPhotos(bins: [String], userId: String) async -> [String: String] {
         guard !bins.isEmpty else { return [:] }
-        let cleanBins = bins.map { $0.replacingOccurrences(of: ".0", with: "") }
-        struct ScanRow: Decodable {
-            let confirmedBin: String?
-            let userPhotoUrl: String?
-            enum CodingKeys: String, CodingKey {
-                case confirmedBin = "confirmed_bin"
-                case userPhotoUrl = "user_photo_url"
-            }
-        }
-        guard let rows: [ScanRow] = try? await SupabaseService.shared.buildingsClient
-            .from("scans")
-            .select("confirmed_bin, user_photo_url")
-            .eq("user_id", value: userId)
-            .in("confirmed_bin", values: cleanBins)
-            .not("user_photo_url", operator: .is, value: "null")
-            .order("created_at", ascending: false)
-            .limit(bins.count * 2)
-            .execute()
-            .value else { return [:] }
-        var result: [String: String] = [:]
-        for row in rows {
-            guard let bin = row.confirmedBin, let url = row.userPhotoUrl, !url.isEmpty else { continue }
-            if result[bin] == nil { result[bin] = url }
-        }
-        return result
+        // RPC returns the newest photo per BIN already, keyed on `.0`-stripped
+        // BINs, and caps the input array at 200.
+        return await ScanQueryService.shared.photos(userId: userId, bins: bins)
     }
 
     // MARK: - Search

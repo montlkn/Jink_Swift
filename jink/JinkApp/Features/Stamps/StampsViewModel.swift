@@ -191,18 +191,7 @@ final class StampsViewModel {
             let scannedBins = Set(metaRows.compactMap { $0.bin })
 
             // Also fetch scan_count from buildings DB for those achievements
-            struct CountRow: Decodable {
-                let confirmedBin: String?
-                enum CodingKeys: String, CodingKey { case confirmedBin = "confirmed_bin" }
-            }
-            let scanRows: [CountRow] = (try? await SupabaseService.shared.buildingsClient
-                .from("scans")
-                .select("confirmed_bin")
-                .eq("user_id", value: userId)
-                .not("confirmed_bin", operator: .is, value: "null")
-                .execute()
-                .value) ?? []
-            let scanCount = Set(scanRows.compactMap { $0.confirmedBin }).count
+            let scanCount = await ScanQueryService.shared.scannedBins(userId: userId).count
 
             // Build stampSlug → (current, goal) map
             var progressMap: [String: (current: Int, goal: Int)] = [:]

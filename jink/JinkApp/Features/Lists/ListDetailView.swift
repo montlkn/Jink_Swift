@@ -389,22 +389,7 @@ struct ListBuildingCard: View {
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .task(id: building.bin) {
                 guard let userId = appState.currentUser?.id.uuidString else { return }
-                let cleanBinTask = building.bin.replacingOccurrences(of: ".0", with: "")
-                struct ScanRow: Decodable {
-                    let userPhotoUrl: String?
-                    enum CodingKeys: String, CodingKey { case userPhotoUrl = "user_photo_url" }
-                }
-                let rows: [ScanRow]? = try? await SupabaseService.shared.buildingsClient
-                    .from("scans")
-                    .select("user_photo_url")
-                    .eq("user_id", value: userId)
-                    .eq("confirmed_bin", value: cleanBinTask)
-                    .not("user_photo_url", operator: .is, value: "null")
-                    .order("created_at", ascending: false)
-                    .limit(1)
-                    .execute()
-                    .value
-                let url = rows?.first?.userPhotoUrl
+                let url = await ScanQueryService.shared.photo(userId: userId, bin: building.bin)
                 userPhotoUrl = url?.contains("/scans/") == true ? nil : url
             }
             // Hydrate the full Building once so the thumbnail has architect /
