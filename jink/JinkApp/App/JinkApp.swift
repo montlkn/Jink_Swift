@@ -27,11 +27,9 @@ struct JinkApp: App {
         // Warm up the buildings DB connection so first search isn't cold-started
         if SupabaseService.shared.configurationError == nil {
             Task.detached(priority: .background) {
-                _ = try? await SupabaseService.shared.buildingsClient
-                    .from("buildings_full_merge_scanning")
-                    .select("bin")
-                    .limit(1)
-                    .execute()
+                // Warms the same RPC path the map and scan surfaces use, not
+                // the raw table — which is about to have SELECT revoked.
+                _ = await BuildingQueryService.shared.landmarks(limit: 1)
             }
         }
     }

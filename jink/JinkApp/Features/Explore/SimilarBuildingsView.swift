@@ -9,18 +9,31 @@ import Supabase
 struct SimilarEntry: Identifiable {
     let building: Building
     let aestheticSim: Double?
-    /// Combined RPC score — a 100-point component budget: profile alignment
-    /// ×0.55 + same style 0.20 + same hand 0.15 + same era 0.10. Max 1.0.
+    /// Combined RPC score — a 100-point component budget: scale (log-height)
+    /// ×0.22 + same style 0.20 + same hand 0.15 + same type 0.15 + era ×0.09 +
+    /// profile alignment ×0.07 + same material 0.06 + merit ×0.06. Max 1.0.
+    ///
+    /// Profile alignment used to own 0.52 of that budget, which read as
+    /// rigorous and behaved as noise: `aesthetic_vector` is derived from
+    /// `style`, so 35k buildings share ~3.2k distinct vectors and the term sat
+    /// near-constant. Scale and program carry the ranking now.
     let combined: Double?
     let sameStyle: Bool
     let sameArchitect: Bool
+    let sameType: Bool
+    let sameMaterial: Bool
+    /// 1.0 = identical height, decaying to 0 at a ~3.3x difference.
+    let scaleSim: Double?
+    /// The matched building's height in feet, for a concrete "why" clause.
+    let heightFt: Double?
     let yearGap: Int?
 
     var id: String { building.bin }
 
     /// Kinship percentage straight off the component budget — 100% would
-    /// require an identical profile AND same style AND same hand AND same
-    /// era, so the scale stays honest and the numbers spread.
+    /// require identical height AND same style AND same hand AND same program
+    /// AND same material AND same year, so the scale stays honest and the
+    /// numbers spread.
     var kinshipPct: Int? {
         guard let combined else { return nil }
         return min(99, max(0, Int((combined * 100).rounded())))
@@ -42,19 +55,26 @@ struct SimilarEntry: Identifiable {
             clauses.append("different schooling, same instincts")
         }
 
-        if clauses.count < 2,
-           let mat = Self.cleanValue(building.materials),
-           let srcMat = Self.cleanValue(source.materials),
-           mat.caseInsensitiveCompare(srcMat) == .orderedSame {
-            clauses.append("both cut in \(mat.lowercased())")
+        // Scale is the heaviest continuous term in the ranking, so it earns a
+        // clause before the categorical ones — and it names a real number,
+        // which no other clause can.
+        if clauses.count < 2, let scale = scaleSim, scale >= 0.7 {
+            if scale >= 0.9, let h = heightFt, h > 0 {
+                clauses.append("matched in height at \(Int(h.rounded())) ft")
+            } else {
+                clauses.append("much the same scale")
+            }
         }
 
-        if clauses.count < 2,
-           let use = Self.cleanValue(building.use),
-           let srcUse = Self.cleanValue(source.use),
-           use.caseInsensitiveCompare(srcUse) == .orderedSame {
+        // sameType / sameMaterial come off the RPC rather than re-comparing
+        // strings here: the server already stripped the "" / "0" junk values.
+        if clauses.count < 2, sameType, let use = Self.cleanValue(building.use) {
             let plural = use.lowercased().hasSuffix("s") ? use.lowercased() : use.lowercased() + "s"
             clauses.append("both built as \(plural)")
+        }
+
+        if clauses.count < 2, sameMaterial, let mat = Self.cleanValue(building.materials) {
+            clauses.append("both cut in \(mat.lowercased())")
         }
 
         if clauses.count < 2, let gap = yearGap {
@@ -146,6 +166,24 @@ final class SimilarBuildingsViewModel {
         let result = await Self.fetchEntries(for: building)
         entries = result
         if !result.isEmpty { Self.cache[building.bin] = result }
+
+        // Similar-buildings IS a ranked list, so which entry gets opened (and
+        // which nine did not) is a direct label on the ranking that produced it.
+        // Logged only on a real fetch — a cache hit is the same list re-shown,
+        // not a new impression.
+        //
+        // Routed through ChoiceEventService so the PostHog event and the
+        // Postgres row are written together — the same single dual-write path
+        // the map and search surfaces use.
+        if !result.isEmpty {
+            ChoiceEventService.shared.recordImpression(
+                surface: .similar,
+                candidates: result.enumerated().map {
+                    .init(id: $1.building.bin.replacingOccurrences(of: ".0", with: ""), rank: $0)
+                },
+                sourceId: building.bin.replacingOccurrences(of: ".0", with: "")
+            )
+        }
     }
 
     /// Metadata columns of `similar_buildings_v2` that ride alongside the
@@ -155,20 +193,29 @@ final class SimilarBuildingsViewModel {
         let aestheticSim: Double?
         let sameStyle: Bool?
         let sameArchitect: Bool?
+        let sameType: Bool?
+        let sameMaterial: Bool?
+        let scaleSim: Double?
+        let heightFt: Double?
         let yearGap: Int?
         enum CodingKeys: String, CodingKey {
             case similarity
             case aestheticSim = "aesthetic_sim"
             case sameStyle = "same_style"
             case sameArchitect = "same_architect"
+            case sameType = "same_type"
+            case sameMaterial = "same_material"
+            case scaleSim = "scale_sim"
+            case heightFt = "height_ft"
             case yearGap = "year_gap"
         }
     }
 
     private static func fetchEntries(for building: Building) async -> [SimilarEntry] {
-        // Primary: server-side ranking — aesthetic-vector cosine + deterministic
-        // style/architect/era boosts, so ties among sparse profiles break on
-        // real shared traits.
+        // Primary: server-side ranking — log-height scale + style/architect/
+        // type/material/era boosts. Scale and program do the separating; the
+        // aesthetic-vector cosine is only a tiebreaker (it tracks `style` too
+        // closely to rank on its own).
         do {
             let params: [String: AnyJSON] = [
                 "source_bin": .string(building.bin),
@@ -188,6 +235,10 @@ final class SimilarBuildingsViewModel {
                     combined: m.similarity,
                     sameStyle: m.sameStyle ?? false,
                     sameArchitect: m.sameArchitect ?? false,
+                    sameType: m.sameType ?? false,
+                    sameMaterial: m.sameMaterial ?? false,
+                    scaleSim: m.scaleSim,
+                    heightFt: m.heightFt,
                     yearGap: m.yearGap
                 )
             }
@@ -200,14 +251,11 @@ final class SimilarBuildingsViewModel {
         // lack an aesthetic_vector, or the RPC may be unreachable).
         guard let aesthetic = building.primaryAesthetic else { return [] }
         do {
-            let data = try await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("bin, building_name, address, architect, style, year_built, primary_aesthetic, borough, geocoded_lat, geocoded_lng, normalized_profile")
-                .eq("primary_aesthetic", value: aesthetic)
-                .neq("bin", value: building.bin)
-                .limit(50)
-                .execute()
-            var candidates = try JSONDecoder().decode([Building].self, from: data.data)
+            // The source BIN is excluded client-side below rather than in the
+            // RPC — the archetype RPC is shared with the Lists surface, which
+            // has nothing to exclude.
+            var candidates = await BuildingQueryService.shared
+                .buildings(archetypes: [aesthetic], limit: 50)
                 .filter { $0.hasRealName && $0.bin != building.bin }
             if let sourceVec = building.aestheticProfile?.all.map(\.score) {
                 candidates.sort {
@@ -219,7 +267,22 @@ final class SimilarBuildingsViewModel {
                 let sim = building.aestheticProfile.map {
                     cosineSimilarity($0.all.map(\.score), b.aestheticProfile?.all.map(\.score) ?? [])
                 }
-                return SimilarEntry(building: b, aestheticSim: sim, combined: sim.map { $0 * 0.55 }, sameStyle: false, sameArchitect: false, yearGap: nil)
+                // Budget cap of 0.27: this path can only verify the cosine
+                // (0.07) and an archetype match standing in for style (0.20).
+                // Scale, hand, program and material go unchecked, so the badge
+                // must not promise the kinship the server path can.
+                return SimilarEntry(
+                    building: b,
+                    aestheticSim: sim,
+                    combined: sim.map { $0 * 0.27 },
+                    sameStyle: false,
+                    sameArchitect: false,
+                    sameType: false,
+                    sameMaterial: false,
+                    scaleSim: nil,
+                    heightFt: nil,
+                    yearGap: nil
+                )
             }
         } catch {
             print("[SimilarBuildingsViewModel] Error: \(error)")
@@ -363,6 +426,17 @@ struct SimilarBuildingsView: View {
                                 )
                             }
                             .buttonStyle(.plain)
+                            // The other half of the label. Closes the loop the
+                            // impression opened: of the N kin we ranked, this is
+                            // the one worth walking to — a direct correction
+                            // signal on the similarity model.
+                            .simultaneousGesture(TapGesture().onEnded {
+                                ChoiceEventService.shared.recordChoice(
+                                    surface: .similar,
+                                    chosenId: entry.building.bin
+                                        .replacingOccurrences(of: ".0", with: "")
+                                )
+                            })
 
                             Divider()
                         }

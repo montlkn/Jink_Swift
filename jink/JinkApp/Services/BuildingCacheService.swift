@@ -45,45 +45,35 @@ final class BuildingCacheService {
             return cached
         }
 
-        let table  = "buildings_full_merge_scanning"
-        let fields = "bin, bbl, building_name, address, architect, year_built, style, " +
-                     "storytelling, landmark, mat_prim, building_type, geocoded_lat, " +
-                     "geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, " +
-                     "hero_image_url, colloquial_names"
-
         var fetched: Building?
 
+        // One call instead of two racing ones: the RPC matches `.0`-suffixed
+        // and bare BINs on both sides.
         if !cleanBIN.isEmpty && cleanBIN != "unknown" {
-            async let exactFetch: [Building]? = try? await withTimeout(seconds: 3) {
-                try await SupabaseService.shared.buildingsClient
-                    .from(table).select(fields).eq("bin", value: cleanBIN).limit(1).execute().value
+            fetched = try? await withTimeout(seconds: 3) {
+                await BuildingQueryService.shared.building(bin: cleanBIN)
             }
-            async let suffixFetch: [Building]? = try? await withTimeout(seconds: 3) {
-                try await SupabaseService.shared.buildingsClient
-                    .from(table).select(fields).eq("bin", value: "\(cleanBIN).0").limit(1).execute().value
-            }
-            let (exact, suffixed) = await (exactFetch, suffixFetch)
-            fetched = exact?.first ?? suffixed?.first
         }
 
         if fetched == nil, let name, !name.isEmpty {
-            let rows: [Building]? = try? await withTimeout(seconds: 3) {
-                try await SupabaseService.shared.buildingsClient
-                    .from(table).select(fields)
-                    .eq("building_name", value: name).limit(1).execute().value
+            fetched = try? await withTimeout(seconds: 3) {
+                try await BuildingQueryService.shared
+                    .buildings(facet: "building_name", value: name, exact: true, limit: 1).first
             }
-            fetched = rows?.first
         }
 
+        // This coordinate fallback never returned a row before. geocoded_lat
+        // and geocoded_lng are TEXT, so `.gte`/`.lte` compared them as strings,
+        // and NYC's negative longitudes make that range predicate
+        // unsatisfiable. The RPC casts to double precision.
         if fetched == nil, let lat = latitude, let lng = longitude {
-            let rows: [Building]? = try? await withTimeout(seconds: 4) {
-                try await SupabaseService.shared.buildingsClient
-                    .from(table).select(fields)
-                    .gte("geocoded_lat", value: lat - 0.0005).lte("geocoded_lat", value: lat + 0.0005)
-                    .gte("geocoded_lng", value: lng - 0.0005).lte("geocoded_lng", value: lng + 0.0005)
-                    .limit(1).execute().value
+            fetched = try? await withTimeout(seconds: 4) {
+                await BuildingQueryService.shared.buildings(
+                    minLat: lat - 0.0005, maxLat: lat + 0.0005,
+                    minLng: lng - 0.0005, maxLng: lng + 0.0005,
+                    limit: 1
+                ).first
             }
-            fetched = rows?.first
         }
 
         guard var result = fetched else { return nil }
@@ -123,21 +113,10 @@ final class BuildingCacheService {
     func fetchFull(bin: String) async -> Building? {
         let cleanBIN = normalizedBIN(bin)
         guard !cleanBIN.isEmpty, cleanBIN != "unknown" else { return nil }
-        let table  = "buildings_full_merge_scanning"
-        let fields = "bin, bbl, building_name, address, architect, year_built, style, " +
-                     "storytelling, landmark, mat_prim, building_type, geocoded_lat, " +
-                     "geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, " +
-                     "hero_image_url, colloquial_names"
-        async let exactFetch: [Building]? = try? await withTimeout(seconds: 4) {
-            try await SupabaseService.shared.buildingsClient
-                .from(table).select(fields).eq("bin", value: cleanBIN).limit(1).execute().value
+        let fetched = try? await withTimeout(seconds: 4) {
+            await BuildingQueryService.shared.building(bin: cleanBIN)
         }
-        async let suffixFetch: [Building]? = try? await withTimeout(seconds: 4) {
-            try await SupabaseService.shared.buildingsClient
-                .from(table).select(fields).eq("bin", value: "\(cleanBIN).0").limit(1).execute().value
-        }
-        let (exact, suffixed) = await (exactFetch, suffixFetch)
-        guard let result = exact?.first ?? suffixed?.first else { return nil }
+        guard let result = fetched else { return nil }
         let cacheKey = normalizedBIN(result.bin)
         if !cacheKey.isEmpty {
             lock.withLock { buildingCache[cacheKey] = result }
@@ -239,19 +218,10 @@ final class BuildingCacheService {
     }
 
     private func enrichBuildings(bins: [String]) async -> [String: Building] {
-        let fields = "bin, bbl, building_name, address, architect, year_built, style, " +
-                     "storytelling, landmark, mat_prim, building_type, geocoded_lat, " +
-                     "geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, " +
-                     "hero_image_url, borough, historic_district, colloquial_names"
-
-        // Query both raw and .0-suffixed BINs in one round-trip
-        let allBins = bins + bins.map { "\($0).0" }
-        guard let rows: [Building] = try? await SupabaseService.shared.buildingsClient
-            .from("buildings_full_merge_scanning")
-            .select(fields)
-            .in("bin", values: allBins)
-            .execute()
-            .value else { return [:] }
+        // The RPC normalizes `.0` on both sides, so the old trick of sending
+        // every BIN twice (raw and `.0`-suffixed) to cover the mixed storage
+        // format is no longer needed.
+        let rows = await BuildingQueryService.shared.buildings(bins: bins)
 
         var result: [String: Building] = [:]
         for building in rows {

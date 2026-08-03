@@ -147,6 +147,7 @@
 		DRSV0001AA01DRSV0001AA01 /* DiscoveryRouteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DRSV0001BB01DRSV0001BB01 /* DiscoveryRouteService.swift */; };
 		E47977A11E3FF3A80B113871 /* ScanQueryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 010731DB7C1A368FE69222FF /* ScanQueryService.swift */; };
 		CE02A0B1C2D3E4F506172839 /* ChoiceEventService.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE01A0B1C2D3E4F506172839 /* ChoiceEventService.swift */; };
+		BQ02A0B1C2D3E4F506172839 /* BuildingQueryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BQ01A0B1C2D3E4F506172839 /* BuildingQueryService.swift */; };
 		E5B8D0526E328E4CB8156A47 /* TerminalHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31079B51DA2B47BEAB65E9C /* TerminalHeader.swift */; };
 		E7A1C002E7A1C002E7A1C002E7 /* CachedAsyncImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A1C001E7A1C001E7A1C001E7 /* CachedAsyncImage.swift */; };
 		EAF59175F2655465E9BD20ED /* PlacePin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2733A6CB2AFC7915038AAE98 /* PlacePin.swift */; };
@@ -224,6 +225,7 @@
 /* Begin PBXFileReference section */
 		010731DB7C1A368FE69222FF /* ScanQueryService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ScanQueryService.swift; sourceTree = "<group>"; };
 		CE01A0B1C2D3E4F506172839 /* ChoiceEventService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChoiceEventService.swift; sourceTree = "<group>"; };
+		BQ01A0B1C2D3E4F506172839 /* BuildingQueryService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingQueryService.swift; sourceTree = "<group>"; };
 		079AF752EA9466924A492FDA /* ShimmerInstructionText.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShimmerInstructionText.swift; sourceTree = "<group>"; };
 		0B489FD96BC042F1840456F0 /* PlaquePin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaquePin.swift; sourceTree = "<group>"; };
 		0BDDCF181E43FF2D8109D942 /* WalkBuildingCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkBuildingCard.swift; sourceTree = "<group>"; };
@@ -720,6 +722,7 @@
 				543F438987ACCD0D79CAE4B3 /* AppleSearchService.swift */,
 				010731DB7C1A368FE69222FF /* ScanQueryService.swift */,
 				CE01A0B1C2D3E4F506172839 /* ChoiceEventService.swift */,
+				BQ01A0B1C2D3E4F506172839 /* BuildingQueryService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -1156,6 +1159,7 @@
 				059DB92D68544D0DE4FDC605 /* AppleSearchService.swift in Sources */,
 				E47977A11E3FF3A80B113871 /* ScanQueryService.swift in Sources */,
 				CE02A0B1C2D3E4F506172839 /* ChoiceEventService.swift in Sources */,
+				BQ02A0B1C2D3E4F506172839 /* BuildingQueryService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

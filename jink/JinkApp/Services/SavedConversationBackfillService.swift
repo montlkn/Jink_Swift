@@ -68,10 +68,7 @@ enum SavedConversationBackfillService {
         let rows: [Row]?
         do {
             rows = try await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("geocoded_lat, geocoded_lng")
-                .eq("bin", value: bin)
-                .limit(1)
+                .rpc("buildings_by_bins", params: ["p_bins": AnyJSON.array([.string(bin.replacingOccurrences(of: ".0", with: ""))])])
                 .execute().value
         } catch {
             return nil

@@ -549,9 +549,7 @@ final class CommunityContributionService {
         if !bins.isEmpty {
             let allBins = bins + bins.map { "\($0).0" }
             let rows: [Building] = (try? await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("bin,building_name,address,geocoded_lat,geocoded_lng")
-                .in("bin", values: allBins)
+                .rpc("buildings_by_bins", params: ["p_bins": AnyJSON.array(allBins.map { .string($0.replacingOccurrences(of: ".0", with: "")) })])
                 .execute()
                 .value) ?? []
             for b in rows {

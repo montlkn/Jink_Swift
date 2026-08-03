@@ -77,10 +77,10 @@ final class PlaceSearcher: NSObject, MKLocalSearchCompleterDelegate {
                 let address: String?
             }
             if let rows: [SimpleBuilding] = try? await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("bin, building_name, address")
-                .or("building_name.ilike.\(p),address.ilike.\(p)")
-                .limit(10)
+                .rpc("buildings_text_search", params: [
+                    "p_query": AnyJSON.string(q),
+                    "p_limit": AnyJSON.integer(10),
+                ])
                 .execute().value {
 
                 let mapped = rows.compactMap { row -> PlaceResult? in

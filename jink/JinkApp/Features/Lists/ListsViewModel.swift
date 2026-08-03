@@ -160,21 +160,23 @@ final class ListsViewModel {
             }
         }
 
-        let pattern = "%\(query)%"
-        let expandedPattern = "%\(expandedQuery)%"
-        let select = "bin, building_name, address"
         let db = SupabaseService.shared.buildingsClient!
 
-        // Two parallel queries: name+address and architect+style (collapsed from 5 for speed)
-        let archPattern = expandedQuery != query ? expandedPattern : pattern
+        // Two parallel queries, kept parallel: the RPC ORs name/address/
+        // architect/style/colloquial in one pass, but the expanded query (an
+        // abbreviation expansion) is a genuinely different term, so it still
+        // deserves its own call.
+        let archQuery = expandedQuery != query ? expandedQuery : query
         async let nameAddrRows: [BuildingSearchRow] = (try? await db
-            .from("buildings_full_merge_scanning").select(select)
-            .or("building_name.ilike.\(pattern),address.ilike.\(pattern)")
-            .limit(30).execute().value) ?? []
+            .rpc("buildings_text_search", params: [
+                "p_query": AnyJSON.string(query),
+                "p_limit": AnyJSON.integer(30),
+            ]).execute().value) ?? []
         async let archStyleRows: [BuildingSearchRow] = (try? await db
-            .from("buildings_full_merge_scanning").select(select)
-            .or("architect.ilike.\(archPattern),style.ilike.\(pattern)")
-            .limit(20).execute().value) ?? []
+            .rpc("buildings_text_search", params: [
+                "p_query": AnyJSON.string(archQuery),
+                "p_limit": AnyJSON.integer(20),
+            ]).execute().value) ?? []
 
         let (nar, asr) = await (nameAddrRows, archStyleRows)
 
@@ -230,9 +232,7 @@ final class ListsViewModel {
                 // Fetch profiles for buildings already in the list
                 let binVariants = Array(Set(existingBins + existingBins.map { "\($0).0" }))
                 let profileRows: [ProfileRow] = (try? await db
-                    .from("buildings_full_merge_scanning")
-                    .select("bin, primary_aesthetic, normalized_profile")
-                    .in("bin", values: binVariants)
+                    .rpc("buildings_by_bins", params: ["p_bins": AnyJSON.array(binVariants.map { .string($0.replacingOccurrences(of: ".0", with: "")) })])
                     .execute()
                     .value) ?? []
 
@@ -264,13 +264,10 @@ final class ListsViewModel {
 
             // Fetch candidates from buildingsClient matching top aesthetics, scored in Swift
             let candidates: [ProfileRow] = (try? await db
-                .from("buildings_full_merge_scanning")
-                .select("bin, building_name, address, primary_aesthetic, normalized_profile")
-                .in("primary_aesthetic", values: topAesthetics)
-                .not("normalized_profile", operator: .is, value: AnyJSON.null)
-                .not("building_name", operator: .is, value: AnyJSON.null)
-                .neq("building_name", value: "0")
-                .limit(60)
+                .rpc("buildings_by_archetypes", params: [
+                    "p_aesthetics": AnyJSON.array(topAesthetics.map { .string($0) }),
+                    "p_limit": AnyJSON.integer(60),
+                ])
                 .execute()
                 .value) ?? []
 

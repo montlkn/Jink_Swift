@@ -712,14 +712,7 @@ final class ExploreViewModel {
             // column on this table (that's an RPC-computed value in
             // `kit_canon_near`), so `landmark` is the best durable proxy.
             guard let rows: [HintRow] = try? await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("bin, building_name, style_family, geocoded_lat, geocoded_lng, colloquial_names, landmark")
-                .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-                .not("building_name", operator: .is, value: AnyJSON.null)
-                .neq("building_name", value: "0")
-                .neq("building_name", value: "")
-                .order("landmark", ascending: false, nullsFirst: false)
-                .limit(3000)
+                .rpc("buildings_map_prefill", params: ["p_limit": AnyJSON.integer(3000)])
                 .execute()
                 .value else { return }
             hintIndex = rows.compactMap { row in
@@ -811,11 +804,11 @@ final class ExploreViewModel {
             // If the index isn't loaded yet, fall back to a single lightweight DB call
             if hintIndex.isEmpty {
                 guard let results: [Building] = try? await SupabaseService.shared.buildingsClient
-                    .from("buildings_full_merge_scanning")
-                    .select("bin, building_name, address, geocoded_lat, geocoded_lng, primary_aesthetic, style")
-                    .ilike("building_name", value: "%\(query)%")
-                    .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-                    .limit(6)
+                    .rpc("buildings_text_search", params: [
+                        "p_query": AnyJSON.string(query),
+                        "p_limit": AnyJSON.integer(6),
+                        "p_require_geo": AnyJSON.bool(true),
+                    ])
                     .execute()
                     .value else { return }
                 guard !Task.isCancelled else { return }
