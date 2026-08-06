@@ -388,9 +388,11 @@ struct ListBuildingCard: View {
             .frame(width: 56, height: 56)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .task(id: building.bin) {
-                guard let userId = appState.currentUser?.id.uuidString else { return }
-                let url = await ScanQueryService.shared.photo(userId: userId, bin: building.bin)
-                userPhotoUrl = url?.contains("/scans/") == true ? nil : url
+                // No prefix filter: saved photos are keepers, and the old guard
+                // here discarded every one of them (see BuildingInfoViewModel).
+                // Cross-user: any confirmed scan photo of this building counts.
+                let url = await ScanQueryService.shared.photo(bin: building.bin)
+                userPhotoUrl = (url?.isEmpty == true) ? nil : url
             }
             // Hydrate the full Building once so the thumbnail has architect /
             // borough / coords for the provider's higher-priority image tiers.

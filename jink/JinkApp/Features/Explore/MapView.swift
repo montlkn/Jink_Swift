@@ -948,11 +948,10 @@ struct MapView: View {
             onSearchResultsChange: {
                 recomputeMapItems()
                 let bins = vm.searchResults.map(\.bin)
-                let userId = appState.currentUser?.id.uuidString
                 photoFetchTask?.cancel()
                 photoFetchTask = Task {
-                    guard let uid = userId, !bins.isEmpty else { return }
-                    let fetched = await vm.batchFetchPhotos(bins: bins, userId: uid)
+                    guard !bins.isEmpty else { return }
+                    let fetched = await vm.batchFetchPhotos(bins: bins)
                     guard !Task.isCancelled else { return }
                     photosByBin = fetched
                 }

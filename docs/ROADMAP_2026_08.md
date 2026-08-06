@@ -24,6 +24,12 @@ at design time, impossible to retrofit.
 
 Committed as `c97d6f2`, separately from the still-in-progress `similar_buildings_v3` changes.
 
+**Status 2026-08-03:** items 1-4 are considered handled and out of the engineering queue. They ship
+as a stacked PR chain, merged bottom-up: #5 (cleanup base) → #6 (scans leak) → #7 (item 1) →
+#8 (item 2) → #9 (item 3). Item 4 (key rotation) is a dashboard action. The per-item notes below
+still list the migrations and user-run steps each one depends on; those are tracked there, not here.
+**Active work is item 5.**
+
 - [x] **Item 1, PostHog telemetry** — `793021b` + `6535ee7`. The item had an unlisted
       prerequisite: `PostHogService` was a stub (SPM package absent, SDK init commented out),
       so all 16 pre-existing events had been sending **nothing**. Real SDK wired, full event
@@ -126,7 +132,122 @@ Every build ever distributed carries a working credential. Pointless to rotate b
 
 ---
 
-## 5. PLUTO load + relational rebuild  ·  ~1.5-2 weeks
+## 4b. Archetype label disagreed with archetype vector  ·  [x] APPLIED 2026-08-03
+
+Found while sizing item 5, fixed same day.
+Migration `20260803_archetype_vector_profile_sync_BUILDINGS_DB.sql`, applied and verified:
+**5,326 → 0 disagreeing rows.** Distinct vectors 3,228 → 3,314. Spot-checked
+`similar_buildings_v2` on Chrysler afterwards: returns 40 Wall, 70 Pine, 30 Rock, 500 Fifth,
+Empire State, 1 Wall (Art Deco, Manhattan, 1929-1932, 658-1326 ft). Ranking healthy.
+
+Backup of the 5,326 changed rows in `archetype_vector_sync_backup_20260803`; rollback SQL is in
+the migration footer. The withdrawn first draft
+(`DRAFT_INVALID_20260803_archetype_label_score_sync_*.sql.bak`) was based on a wrong diagnosis and
+must not be run.
+
+Below is the record of what was wrong and why, kept because the root cause is a class of bug that
+will recur.
+
+There are **three** archetype artefacts on this table and they are not the same thing *(measured)*:
+
+| artefact | scale | what follows it |
+|---|---|---|
+| `normalized_profile` (jsonb, 9 keys) | sums to 100 | `primary_aesthetic` matches its argmax on **99.94%** of rows |
+| `aesthetic_vector` (9-dim) | sums to 100 | similarity / matching / HNSW index |
+| `*_score` text columns | sum to ~9.7 | nothing directly; same *ordering* as the vector |
+
+`aesthetic_vector` is **not** a rescaling of `normalized_profile`: mean L2 distance between them is
+19.9, and only 3 of 35,219 rows are within 0.01.
+
+So the label the user sees comes from the profile, and the ranking comes from the vector, and
+**`primary_aesthetic` disagrees with the vector's argmax on 5,326 of 35,219 rows = 15.1%**
+*(measured)*. Largest buckets:
+
+| shown in app | ranks as | rows |
+|---|---|---|
+| classicist | romantic | 1,890 |
+| stylist | vernacularist | 634 |
+| vernacularist | industrialist | 408 |
+| romantic | industrialist | 351 |
+
+**Cause: partly identified, not fully.** `20260719_aesthetic_complex_inherit_BUILDINGS_DB.sql` writes
+`normalized_profile` / `primary_aesthetic` / `secondary_aesthetic` from each complex's dominant member
+and never writes `aesthetic_vector`. That explains the divergence for complex members, but only
+**1,675** of the 5,326 are in a real multi-building complex. The other **3,651 sit alone in a
+singleton `complex_id`** (27,592 of 28,498 "complexes" have exactly one member), so the inherit pass
+cannot be their cause. Whatever rewrote `normalized_profile` for those rows is not yet identified.
+
+Ties are not the explanation either: only 73 of the 5,326 have a tie at the maximum *(measured)*.
+
+**Why it matters:** for one building in seven, the archetype the user *sees* (orb colour,
+ArchetypeLegend, `buildings_by_archetype` filtering) is not the archetype it is *ranked by*
+(similarity, matching, walk generation). Filter the map to "classicist" and you get buildings whose
+vector is romantic. This is a coherence bug in the product's most visible concept, and it is
+invisible in testing because both values are individually plausible.
+
+**Fix direction: rebuild `aesthetic_vector` from `normalized_profile`**, so the thing that ranks
+agrees with the thing that displays. Rationale: the profile is what `primary_aesthetic` already
+follows (99.94%) and it is what the deliberate corrections were written into (complex-inherit,
+style-less Tier A/B). The vector is the stale artefact.
+
+**Do not recompute `primary_aesthetic` from the vector.** That is the cheaper-looking direction and it
+is wrong: it would relabel 5,326 buildings to match a stale vector and silently revert the
+2026-07-19 correction (Tudor City Gardens → romantic).
+
+**Blocked on one decision before writing anything.** `similar_buildings_v3` (2026-08-02) tuned its
+weights against the *current* `aesthetic_vector`, at cosine 0.07 with log-height 0.22 and
+building_type 0.15. Rebuilding the vector moves the ranking surface those weights were tuned on, so
+4b and v3 have to be re-tuned together or 4b lands and quietly degrades similar-buildings. Sequence
+4b **after** v3 is merged, then re-measure.
+
+**Root cause found, and it is still active** *(measured on the live DB, not in the repo)*. Trigger
+`auto_aesthetic_profile` on `buildings_full_merge_scanning` is **enabled** and runs
+`trg_auto_aesthetic_profile()`:
+
+```sql
+IF NEW.primary_aesthetic IS NULL OR NEW.primary_aesthetic = '' THEN
+  SELECT * INTO r FROM compute_aesthetic_profile(NEW.style, NEW.year_built, NEW.building_type);
+  NEW.primary_aesthetic := r.primary_aesthetic;
+  NEW.secondary_aesthetic := r.secondary_aesthetic;
+  NEW.normalized_profile := r.normalized_profile;   -- aesthetic_vector NOT written
+END IF;
+```
+
+So there are **two independent derivations of the same concept**: `compute_aesthetic_profile(style,
+year_built, building_type)` produces the profile and the label in-database, while `aesthetic_vector`
+came from the offline Python scorer, which used five inputs including architect and scale. They do
+not agree, and nothing keeps them in sync.
+
+The mechanism for the 3,651 singletons: Tier B of the 2026-07-19 migration sets
+`primary_aesthetic = NULL` for style-less `austerist` rows; any later UPDATE then re-fires this
+trigger, which refills profile and label from a *different* function while `aesthetic_vector` keeps
+its old value.
+
+**Consequence for the fix:** a backfill alone would have been temporary. The applied migration
+therefore did both: rebuilt the vector from the profile on the 5,326 divergent rows, **and** rewrote
+`trg_auto_aesthetic_profile()` so it now writes `aesthetic_vector` from the same
+`compute_aesthetic_profile()` result it uses for the profile and label. A row can no longer be
+internally inconsistent.
+
+**Risk was lower than first assessed.** `similar_buildings_v3` weights cosine at only **0.07**
+(log-height 0.22, style 0.20, architect 0.15, type 0.15, era 0.09, material 0.06, merit 0.06), so
+moving 5,326 vectors barely perturbs ranking. The earlier note here saying 4b had to wait for v3
+re-tuning was wrong and has been removed.
+
+**Item 6a supersedes the vector half of this.** When the vector is rebuilt on relational dimensions,
+this backfill is discarded; the trigger fix survives.
+
+Migration: **not yet written.** An earlier draft
+(`20260803_archetype_label_score_sync_BUILDINGS_DB.sql`) was based on the wrong diagnosis and must be
+rewritten or deleted before use.
+
+---
+
+## 5. Relational rebuild  ·  ~1-1.5 weeks  ·  scoped 2026-08-03
+
+Renamed from "PLUTO load". The load was never the hard part, and most of it is already done.
+Everything below marked *(measured)* was verified against BUILDINGS on 2026-08-03 by read-only
+query. Numbers are current, not estimates.
 
 ### The bug being fixed
 
@@ -135,40 +256,233 @@ Every build ever distributed carries a working credential. Pointless to rotate b
 **not PLUTO**. So "how unusual is this here" is answered against the *curated set*, not against
 what's actually on the block.
 
-Proof: `neighbor_count_r300` is **20 on every single row** (min = median = p90 = 20). The `r300`
-suffix is nominal — it's k-nearest-20 among curated rows, so the effective radius floats from half a
-block in midtown to a mile in Staten Island.
+Proof, and it's worse than previously written *(measured)*:
+
+- `neighbor_count_r300` and `neighbor_count_r1000` both have **exactly 1 distinct value** across all
+  35,382 rows. Both are 20.
+- `contextual_surprise_r300` and `contextual_surprise_r1000` have 2,417 distinct values each and
+  **differ on zero rows**. They are one number stored twice under two names.
+
+So there is no 300m feature and no 1000m feature. There is a single k-nearest-20 computation over
+curated rows, labelled with two radii it never used. The effective radius floats from half a block in
+midtown to a mile in Staten Island.
 
 This is exactly backwards in dense fabric: on a brownstone block the curated neighbours are the
 handful of *un*-typical buildings.
 
+**What real radii look like** *(measured, 160-building sample, true `ST_DWithin` at 300m)*:
+
+| Borough | median true r300 | range | column says |
+|---|---|---|---|
+| Brooklyn | 689 | 263–975 | 20 |
+| Queens | 668 | 32–997 | 20 |
+| Manhattan | 410 | 83–750 | 20 |
+| Staten Island | 224 | 79–442 | 20 |
+
+Off by 20-50x, and the variance the signal is *made of* is gone. Note Brooklyn's median exceeds
+Manhattan's: Manhattan's larger footprints mean fewer, bigger buildings per 300m. That inversion is a
+real signal the current column cannot express at all.
+
+### What's already built (this is the change to the plan)
+
+`building_footprints` **already exists on BUILDINGS**: 1,083,141 rows, 628 MB, `bin` primary key,
+`bbl`, MULTIPOLYGON `footprint` and POINT `centroid` (both GIST-indexed), `height_roof`,
+`ground_elevation`, `shape_area`, `construction_year`, `feature_code` *(measured)*.
+
+It is current: the city tracked 1,082,974 buildings as of 2026-07-13. Coverage is near-total.
+100% have polygon, BBL and area; 99.9% have height; 99.1% have construction year. It joins to the
+curated set on BIN at **35,179 / 35,382 = 99.4%** *(measured)*.
+
+Also stale in the old plan: the 500 MB Supabase cap. The database is already 910 MB.
+
+### Correction 1: footprints are the spatial base, PLUTO is an attribute join
+
+Do **not** load MapPLUTO for geometry. Two reasons, and the second is the one that matters:
+
+1. Redundant. Footprints already supply geometry, and better geometry: real building outlines rather
+   than tax-lot polygons.
+2. **PLUTO is lot-keyed and this app is building-keyed.** 1,801 of 32,720 BBLs carry multiple BINs,
+   so PLUTO's `NumFloors` and `BldgArea` describe a *lot aggregate*, not a building. Footprints'
+   `height_roof` is per building. Building-level relational features must be computed on BIN or they
+   inherit the exact key confusion item 2 just spent a day removing.
+
+So: load plain PLUTO (attribute CSV, ~70 fields, no geometry) and fan attributes down BBL → BIN,
+flagging any attribute landing on a multi-BIN lot as lot-level. This is a much smaller load than
+MapPLUTO and it keeps the key discipline intact.
+
+**What PLUTO genuinely adds** that footprints cannot: `BldgClass` and `LandUse` for the ~1.05M
+buildings outside the curated set (the curated 35k already have `bldgclass`, 177 distinct values,
+34,892 populated), `LotArea` for lot coverage, `YearBuilt` as a better-sourced year, and the two
+fields under "New signals" below.
+
+### Correction 2: a fifth of the footprints table is not buildings
+
+`feature_code` *(measured)*:
+
+| code | rows | avg height | avg area | what it is |
+|---|---|---|---|---|
+| 2100 | 868,663 | 31.7 ft | 309 m² | building |
+| 5110 | 213,479 | 11.7 ft | 59 m² | garage / shed / outbuilding |
+| others | ~1,000 | — | — | canopies, under construction |
+
+Counting 5110 as neighbours makes detached Queens and Staten Island look dense and drags every
+height mean down. **The neighbour universe is `feature_code = 2100`, ~869k rows, not 1.08M.** Getting
+this wrong would reproduce the current bug in a new form: a number that looks like density but isn't.
+
+### Correction 3: footprint `construction_year` is not authoritative
+
+Against the curated set's own `year_built` *(measured, n=34,950 with both)*: 80.5% agree within 2
+years, but **7.4% differ by more than 20 years**. Use PLUTO `YearBuilt` as primary and footprints as
+fallback. Height is the reverse: footprints cover 35,174 of 35,179 where the curated column is
+missing 138, so `height_roof` wins outright.
+
+### Correction 4: runs are chains, not connected components
+
+This is the one that changes step 5's algorithm, and the obvious approach fails.
+
+Party walls are real and measurable *(measured, Greenwich Village block 100553)*: 28 buildings, 30
+touching pairs, average shared wall 16.3 m. That number is a brownstone's depth, which is the
+correctness check.
+
+But **naive connected components collapses the entire block into one run** *(measured)*: all 28
+buildings, spanning 1840–1956 and 16–105 ft, land in a single component. In dense NYC fabric the
+attachment graph wraps continuously around the block perimeter. Components find blocks, not rows.
+
+The graph shape shows the fix *(measured, 5 blocks)*:
+
+| block | attached | degree 1 (endcap) | degree 2 (mid-row) | degree ≥3 (branch) |
+|---|---|---|---|---|
+| 100553 | 28 | 2 | 20 | 6 |
+| 300950 | 18 | 6 | 12 | 0 |
+| 302103 | 10 | 8 | 2 | 0 |
+| 101234 | 5 | 0 | 5 | 0 |
+
+Degree 2 dominates and degree ≥3 is rare. **The attachment graph is a path graph.** So the algorithm
+is not clustering, it's segmentation along a line:
+
+1. Build the party-wall graph. Edge = shared boundary > 3 m, which rejects corner-touches.
+2. Order each component into a chain, starting from a degree-1 endcap. Break cycles (a fully wrapped
+   block) at the weakest party wall. Degree ≥3 branches are the only place hand-tuning is needed.
+3. **Change-point segmentation along the chain** on height, year, footprint area and `BldgClass`. A
+   run ends where the block face visibly changes, which is a 1-D problem once ordered, not a
+   clustering problem.
+
+Sizing *(measured, 369-building sample of the curated set, buildings only)*: **89.4% are attached**
+to at least one neighbour. 73% are mid-row, 16.5% are end-of-row, and only **10.6% are freestanding**.
+So the run layer covers roughly nine tenths of the catalogue, and the roadmap's "collapse ~20k rows
+into ~1.5k runs" is the right order of magnitude.
+
+### New signals PLUTO unlocks (not in the previous plan)
+
+1. **Development pressure.** `BuiltFAR` against the maximum allowable FAR for the zoning district. A
+   two-storey building on a lot zoned for twelve is *endangered*, and that is knowable today. This is
+   the one addition here that is a product verb rather than a ranking tweak: "see it before it's
+   gone" is a reason to leave the house this week, which no current feature provides.
+2. **Intactness.** `YearAlter1` / `YearAlter2`. A building untouched since 1890 and one gutted in 1985
+   are not the same object, and nothing in the current model distinguishes them. Feeds the
+   Anomaly↔Coherence dimension in 6a directly.
+3. **Frontage-weighted context, not count-weighted.** One 200 ft warehouse defines a block face more
+   than five rowhouses do. Footprint geometry gives frontage for free; counting treats them as 1 vs 5.
+4. **Anomaly against the run, not against a radius.** Once runs exist, the sharpest available question
+   is "how much does this differ from the thing it is attached to." That is what a person actually
+   perceives walking a block, and it is strictly better than any radius statistic. A radius blurs
+   across the street, around corners and over avenues; a run does not.
+
+### Why the aesthetic vector can't wait for this
+
+`aesthetic_vector` degeneracy *(measured)*: 35,219 vectors, **3,228 distinct**. The largest identical
+cluster is **2,108 buildings sharing one vector**, and **83.6% of rows sit in clusters of 10 or more
+identical vectors**. `normalized_profile` is worse at 1,488 distinct.
+
+"Similar buildings" cannot rank inside a 2,108-way exact tie. Whatever it returns is arbitrary, which
+is consistent with the Chrysler → Queens walk-up result already diagnosed. Relational dimensions are
+what break the ties, so item 6a is gated on this and not merely sequenced after it.
+
 ### Steps
 
-1. **Load full PLUTO with PostGIS** (~860k rows). **Not on Supabase** — near the 500MB cap, and
-   860k rows with geometry is ~200-300MB. Goes on the Railway Postgres that already hosts the search
-   index. PLUTO has BBL, Block, Lot, lat/lng, YearBuilt, NumFloors, BldgArea, LotArea, BldgClass,
-   LandUse. No style/architect, which is fine: relational features need geometry, year, height, class.
-2. **Real fixed-radius neighbourhoods** via `ST_DWithin` on geography at 300m / 1000m. This is what
-   makes "contextual surprise" mean what its name says.
-3. **Recompute the surprise family over all of PLUTO** — year surprise, height surprise, class/use
-   contrast, true neighbour counts, block density.
-4. **Join ~20 derived numeric columns back** to the 35k on BBL/BIN. Small.
-5. **Block/run segmentation.** PLUTO has `Block` natively so grouping is free. The work is segmenting
-   each block face into runs: contiguous lots, same year band, same class, same height band, low
-   internal contrast. This is where the judgment lives; budget tuning time against blocks you know.
-6. **Rebuild the aesthetic vector** on corrected relational dims + the block layer.
+Compute runs on **Railway Postgres**, not Supabase: space, and keeping a 1M-row PostGIS workload off
+the database serving the map's critical path. Supabase receives only the finished derived columns.
 
-Steps 1-4: 3-4 days, mostly data loading. Step 5: ~a week including tuning.
+1. ~~Copy footprints, load PLUTO~~ **ALREADY DONE.** Verified on Railway 2026-08-03 (PG 16.14,
+   PostGIS 3.7, 889 MB): `building_footprints` 1,083,141 rows, `pluto_buildings` 857,881 rows,
+   `street_centerlines` 122,236 rows, `landmark_chunks` 91,458 rows. PLUTO joins footprints on BBL at
+   **98.0%** (1,061,238). PLUTO fill: `bldg_class` 99.96%, `zoning` 99.9%, `lot_area` 99.9%,
+   `bldg_area` 95.2%, `year_built` 95.3%. 218 building classes, 180 zoning districts. **0 days.**
+
+   Caveat: PLUTO was loaded as a **15-column subset**, not the full ~70 fields. `bldg_area` and
+   `lot_area` are present so `BuiltFAR = bldg_area/lot_area` is derivable, and `zoning` is present so
+   max-allowable FAR needs only a district→FAR lookup (180 values, a published regulatory table, not
+   a curated vocabulary). But **`YearAlter1`/`YearAlter2` are absent**, so the intactness signal
+   requires a PLUTO reload with more columns. Small job, worth doing in the same pass.
+2. **Real fixed-radius neighbourhoods** via `ST_DWithin` at 300m / 1000m over `feature_code = 2100`.
+   Index note: the geometry is SRID 4326, so a bare `::geography` join sequential-scans and times out
+   *(measured)*. Use the bbox prefilter `n.centroid && ST_Expand(f.centroid, 0.00356)` before the
+   geography test, or add a functional GIST index on `(centroid::geography)`. With the prefilter the
+   planner uses the existing GIST index and a single building's 300m neighbourhood resolves in
+   ~90 ms *(measured)*. ~1 day.
+3. **Recompute the surprise family** over the real neighbourhoods: year, height, class/use contrast,
+   true neighbour counts, block density, frontage share. ~1 day.
+4. **Party-wall graph + chain segmentation** into runs, per Correction 4. This is where the judgment
+   lives; tune against blocks you know. ~3-4 days.
+5. **Join ~20 derived numeric columns plus `run_id` back** to the 35k on BIN. Small. ~0.5 day.
+6. **Rebuild the aesthetic vector** on corrected relational dims + the run layer. Rolls into item 6a.
+
+Net: ~1-1.5 weeks, down from 1.5-2, because step 1 is now a copy rather than a load and the geometry
+question is settled.
+
+### Build log and results (2026-08-03)
+
+Scripts in `scripts/relational_rebuild/`, run against Railway (PG 16.14 / PostGIS 3.7).
+
+**Two failures worth recording, both silent-by-default:**
+
+1. **Railway's `feature_code` was NULL on all 1,083,141 rows.** The garage filter would have
+   matched nothing and every "building" statistic would have silently included 213k sheds. Caught
+   only because the working table built to zero rows. Repaired from NYC Open Data (`5zhs-2jue`),
+   giving 867,438 buildings / 213,066 garages, matching Supabase within 0.02%. A size heuristic
+   (`height < 20ft AND area < 120m²`) was measured at 96.1% precision / 96.8% recall and rejected in
+   favour of ground truth.
+2. **The r1000 grid pass exhausted the Railway volume** at ~70M intermediate rows. Now chunked into
+   24 slices. Adjacency is likewise chunked by borough.
+
+**r300, exact, all 867,438 buildings:** 1,136 distinct values, min 1, median 513, max 1,151. The
+column it replaces was the constant 20 on every row.
+
+**Runs:** 396,802 party-wall edges, 349,146 surviving the break test, **521,904 runs**, longest 64.
+
+The borough gradient is the validation that matters, and it comes out right without tuning for it:
+
+| borough | buildings | % in a run | avg run | longest |
+|---|---|---|---|---|
+| Brooklyn | 274,570 | **72.4%** | 6.79 | 64 |
+| Manhattan | 44,547 | 67.4% | 5.19 | 50 |
+| Bronx | 89,016 | 51.4% | 3.15 | 42 |
+| Queens | 334,276 | 43.9% | 3.87 | 50 |
+| Staten Island | 125,029 | **41.0%** | 2.73 | 40 |
+
+Brooklyn's brownstone fabric at the top and Staten Island's detached housing at the bottom is the
+correct shape. Citywide 54.5% attached is lower than the 89.4% measured on the *curated* set earlier,
+which is expected: the curated set is landmark-weighted toward Manhattan and Brooklyn.
+
+**Tuning finding: building class was the wrong cut criterion.** It killed 13 of 27 edges on the test
+block and split things that are visually one row. Full comparison is in `03_runs.sql`.
 
 ### Why this is worth doing even ignoring defensibility
 
 Jink currently treats all 35,382 rows as peer entities with equal claim to being a destination.
 **A brownstone row isn't forty things to visit, it's one thing to walk down. Chrysler is one thing
-to stand in front of.** Variable granularity collapses ~20k rows into ~1.5k runs.
+to stand in front of.** Variable granularity collapses ~20k rows into ~1.5k runs, and 89.4% of the
+catalogue is attached to something *(measured)*, so this applies to nearly all of it.
 
 Visible effects, in order: the map gets quieter, the walk generator stops emitting lists of
 near-identical addresses, "surprise" starts being true, styleless buildings get real profiles
 instead of defaulting to `austerist`.
+
+### Open question
+
+`building_footprints` is anon-SELECT-able on BUILDINGS today *(measured)*. It's public city data, so
+this is not a leak, but it is 628 MB of egress reachable with the shipped key. Fold into item 3's
+revoke decision rather than treating it separately.
 
 ---
 
@@ -176,8 +490,9 @@ instead of defaulting to `austerist`.
 
 ### 6a. Relational dimensions
 
-Today `normalized_profile` is `f(style)`: 35,382 buildings share only **1,475 distinct profiles**
-(~24 buildings per identical vector). `aesthetic-scoring/src/aesthetic_categorization_v2.py` is five
+Today `normalized_profile` is `f(style)`: 35,382 buildings share only **1,488 distinct profiles**
+(~24 buildings per identical profile), and `aesthetic_vector` is no better at 3,228 distinct with a
+single 2,108-building tie. See item 5 for the full degeneracy measurement. `aesthetic-scoring/src/aesthetic_categorization_v2.py` is five
 categorical lookups with fixed weights (style 0.35, architect 0.25, type 0.15, era 0.15, scale 0.05)
 and uses **zero** relational columns.
 
@@ -185,9 +500,13 @@ Keep the 9 archetypes as the *what*. Add 3 orthogonal dimensions as the *how*:
 
 | Dimension | Built from | Taste it captures |
 |---|---|---|
-| Anomaly ↔ Coherence | contextual_surprise, local_style_contrast, local_era_contrast, year_surprise | The one cast-iron loft in a sea of glass, vs. the intact block where everything agrees |
-| Prominence ↔ Recession | height_surprise, corner_building, neighbor_count, ped_traffic_mean | Monuments vs. discoveries |
+| Anomaly ↔ Coherence | contextual_surprise, local_style_contrast, local_era_contrast, year_surprise, **deviation from own run**, **intactness (YearAlter)** | The one cast-iron loft in a sea of glass, vs. the intact block where everything agrees |
+| Prominence ↔ Recession | height_surprise, corner_building, neighbor_count, ped_traffic_mean, **frontage share of block face** | Monuments vs. discoveries |
 | Rarity | style/arch/material/era/type_rarity | Unusual for the city vs. unusual only for here |
+
+Every input in bold comes from item 5 and does not exist yet. The non-bold relational inputs exist
+but are the broken ones: `contextual_surprise_r300` is the k-nearest-20-over-curated number, not a
+radius statistic. So 6a consumes item 5's output rather than today's columns.
 
 **Why this is the defensible axis:** style preference is low-variance across people (everyone likes
 Beaux-Arts a bit), so "you're a stylist" is a horoscope. Anomaly preference is *high*-variance and

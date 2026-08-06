@@ -868,11 +868,12 @@ final class ExploreViewModel {
 
     // MARK: - Batch photo fetch for search result carousel
 
-    func batchFetchPhotos(bins: [String], userId: String) async -> [String: String] {
+    func batchFetchPhotos(bins: [String]) async -> [String: String] {
         guard !bins.isEmpty else { return [:] }
         // RPC returns the newest photo per BIN already, keyed on `.0`-stripped
-        // BINs, and caps the input array at 200.
-        return await ScanQueryService.shared.photos(userId: userId, bins: bins)
+        // BINs, and caps the input array at 200. Cross-user: any confirmed
+        // scan photo of a building counts, not just the current viewer's own.
+        return await ScanQueryService.shared.photos(bins: bins)
     }
 
     // MARK: - Search

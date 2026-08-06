@@ -251,8 +251,8 @@ struct BuildingInfoView: View {
             let lng = longitude ?? preloadedBuilding?.longitude
             let userId = appState.currentUser?.id.uuidString
             async let photoTask: () = {
-                if !fromScan, let uid = userId, !bin.isEmpty {
-                    await vm.fetchUserPhotoUrl(userId: uid, bin: bin)
+                if !fromScan, !bin.isEmpty {
+                    await vm.fetchUserPhotoUrl(bin: bin)
                 }
             }()
             // Only the building row is needed to start the (slow, up to 90s)

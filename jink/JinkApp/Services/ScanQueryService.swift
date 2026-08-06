@@ -78,18 +78,19 @@ final class ScanQueryService {
     }
 
     /// Newest photo URL per BIN, for a bounded set of BINs (RPC caps at 200).
-    /// Keys are `.0`-stripped BINs.
-    func photos(userId: String, bins: [String]) async -> [String: String] {
+    /// Keys are `.0`-stripped BINs. Cross-user by design — a building's photo
+    /// should show the best available shot of the BUILDING, not gate on
+    /// whether the current viewer personally scanned it.
+    func photos(bins: [String]) async -> [String: String] {
         let cleaned = Array(Set(bins.map { $0.replacingOccurrences(of: ".0", with: "") }
             .filter { !$0.isEmpty })).prefix(200)
         guard !cleaned.isEmpty else { return [:] }
         struct Row: Decodable { let confirmed_bin: String?; let user_photo_url: String? }
         let params: [String: AnyJSON] = [
-            "p_user_id": .string(userId),
             "p_bins": .array(cleaned.map { AnyJSON.string($0) }),
         ]
         let rows: [Row]? = try? await client
-            .rpc("scan_photos_for_bins", params: params)
+            .rpc("scan_photos_for_bins_public", params: params)
             .execute()
             .value
         var out: [String: String] = [:]
@@ -100,23 +101,23 @@ final class ScanQueryService {
         return out
     }
 
-    /// Newest photo URL for a single BIN, or nil.
-    func photo(userId: String, bin: String) async -> String? {
-        await photos(userId: userId, bins: [bin])[bin.replacingOccurrences(of: ".0", with: "")]
+    /// Newest photo URL for a single BIN across all users, or nil.
+    func photo(bin: String) async -> String? {
+        await photos(bins: [bin])[bin.replacingOccurrences(of: ".0", with: "")]
     }
 
-    /// Recent photo URLs for one BIN, newest first. Callers that probe for a
-    /// live R2 object need more than one candidate: many pre-AR rows point at
-    /// objects that no longer exist, and an older surviving photo beats none.
-    func photoCandidates(userId: String, bin: String, limit: Int = 5) async -> [String] {
+    /// Recent photo URLs for one BIN across all users, newest first. Callers
+    /// that probe for a live R2 object need more than one candidate: many
+    /// pre-AR rows point at objects that no longer exist, and an older
+    /// surviving photo beats none.
+    func photoCandidates(bin: String, limit: Int = 5) async -> [String] {
         struct Row: Decodable { let user_photo_url: String? }
         let params: [String: AnyJSON] = [
-            "p_user_id": .string(userId),
             "p_bin": .string(bin),
             "p_limit": .integer(limit),
         ]
         let rows: [Row]? = try? await client
-            .rpc("scan_photos_for_bin", params: params)
+            .rpc("scan_photos_for_bin_public", params: params)
             .execute()
             .value
         return (rows ?? []).compactMap(\.user_photo_url).filter { !$0.isEmpty }
