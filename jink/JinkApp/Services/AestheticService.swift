@@ -177,16 +177,24 @@ final class AestheticService {
             return
         }
 
-        // For like/unlike: delete the opposing event so they don't stack
+        // For like/unlike: delete the opposing event so they don't stack.
+        // Goes through an RPC, not a table DELETE: user_aesthetic_events has only
+        // INSERT and SELECT policies, so a direct .delete() matches zero rows and
+        // PostgREST reports success anyway — it failed silently for months. The
+        // RPC takes user_id from auth.uid() and whitelists the event type, so it
+        // cannot be turned into a way to delete scan events.
         if type == "building_like" || type == "building_unlike" {
             let opposingType = type == "building_like" ? "building_unlike" : "building_like"
-            _ = try? await SupabaseService.shared.client
-                .from("user_aesthetic_events")
-                .delete()
-                .eq("user_id", value: userId)
-                .eq("building_bbl", value: cleanedBin)
-                .eq("event_type", value: opposingType)
-                .execute()
+            do {
+                try await SupabaseService.shared.client
+                    .rpc("delete_opposing_aesthetic_event", params: [
+                        "p_bin": cleanedBin,
+                        "p_opposing_type": opposingType
+                    ])
+                    .execute()
+            } catch {
+                print("[AestheticService] ✗ Opposing delete failed: \(error)")
+            }
         }
 
         // Idempotency guard: skip if an identical event already exists for this building
