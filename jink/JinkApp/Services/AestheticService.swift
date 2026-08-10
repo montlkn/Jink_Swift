@@ -8,8 +8,6 @@ struct AestheticEventPayload: Encodable, Sendable {
     let buildingBbl: String?
     let payload: [String: String]
     let aestheticVector: [String: Double]?
-    let baseWeight: Double
-    let finalWeight: Double
     let eventTimestamp: String
 
     enum CodingKeys: String, CodingKey {
@@ -19,8 +17,6 @@ struct AestheticEventPayload: Encodable, Sendable {
         case buildingBbl = "building_bbl"
         case payload
         case aestheticVector = "aesthetic_vector"
-        case baseWeight = "base_weight"
-        case finalWeight = "final_weight"
         case eventTimestamp = "event_timestamp"
     }
 }
@@ -104,55 +100,29 @@ final class AestheticService {
         subtype: String? = nil
     ) async throws {
 
+        // Subtype -> event_type only. The client no longer authors the weight.
+        //
+        // It used to send `base_weight` / `final_weight` on every insert, which
+        // meant the coefficients of the taste model shipped as constants in the
+        // binary and were forgeable — anyone holding the anon key could POST
+        // `final_weight = 10000` and pin their own profile to an archetype.
+        // The numbers now live in `aesthetic_event_weights` on MAIN, readable
+        // only by the SECURITY DEFINER processor, and retuning is one UPDATE
+        // plus `rebuild_aesthetic_profiles_preserving_quiz()` instead of an App
+        // Store release plus a backfill migration.
+        //
+        // The event_type strings below are the join key into that table. A type
+        // with no row there scores 0 — silently — so adding a new subtype here
+        // means adding its row on MAIN in the same change.
+        // See docs/aesthetic_weights_rollout.md.
         let type: String
-        let weight: Double
-
-        // A scan (physically visiting + identifying a building) is the
-        // dominant signal and stays at weight 1.0. Lightweight taps
-        // (like/save/share/dwell) are much smaller nudges — they used to be
-        // 1.5x-2.5x a scan, which let ~5 likes + a few saves swing a whole
-        // profile ~5% in an afternoon.
-        //
-        // Tuned against the EWMA processor's stated per-event budget of
-        // ~0.5-0.7% profile shift at weight=1.0 (see the header comment in
-        // 20260718_aesthetic_ewma_MAIN_DB.sql, lines ~38-40). Target: ~60
-        // mixed like/save/share/dwell actions ≈ 5% cumulative shift.
-        //   avg weight across {like 0.15, save 0.2, share 0.1, dwell 0.1}
-        //     = 0.55 / 4 = 0.1375
-        //   60 events × 0.1375 avg weight × 0.6% (mid-budget) ≈ 4.95% ≈ 5% ✓
-        //   (range ~4.1%-5.8% across the migration's 0.5%-0.7% budget band)
-        // Relative ordering preserved: save ≥ like > share ≈ dwell.
-        // dislike stays a small corrective negative (was -1.5, now -0.25 —
-        // proportionally scaled down like everything else, but a bit larger
-        // in magnitude than the passive taps since an explicit dislike is a
-        // stronger anti-signal than a share/dwell is a positive one).
-        //
-        // Keep these values in sync with the backfill in
-        // 20260720_aesthetic_fractional_weights_MAIN_DB.sql, which corrects
-        // already-inserted events that were stamped with the old (2.0/2.5/
-        // 1.5/0.5/-1.5) weights at insert time — changing the Swift constants
-        // alone does NOT retroactively fix rows already written to
-        // user_aesthetic_events. The older 20260716 migration's STEP 5
-        // backfill (2.0/2.5/1.5/0.5/-1.5) is now stale/superseded by this one.
         switch subtype {
-        case "like":
-            type = "building_like"
-            weight = 0.15
-        case "save":
-            type = "building_save"
-            weight = 0.2
-        case "dislike":
-            type = "building_unlike"
-            weight = -0.25
-        case "dwell":
-            type = "dwell_time_15s"
-            weight = 0.1
-        case "share":
-            type = "building_share"
-            weight = 0.1
-        default:
-            type = "building_scan"
-            weight = 1.0
+        case "like":    type = "building_like"
+        case "save":    type = "building_save"
+        case "dislike": type = "building_unlike"
+        case "dwell":   type = "dwell_time_15s"
+        case "share":   type = "building_share"
+        default:        type = "building_scan"
         }
 
         // Write-time assertion. A wrongly-keyed event is worse than a missing
@@ -224,8 +194,6 @@ final class AestheticService {
             buildingBbl: cleanedBin,
             payload: [:],
             aestheticVector: aestheticVector,
-            baseWeight: weight,
-            finalWeight: weight,
             eventTimestamp: ISO8601DateFormatter().string(from: Date())
         )
 

@@ -1,6 +1,13 @@
 # Aesthetic event weights: moving them server-side
 
-Status as of 2026-08-03: **nothing applied. Step 1 is the next action.**
+Status as of 2026-08-10: **steps 1–3 done. Step 4 is a wait, not an action.**
+
+- Step 1 (phase 1 migration) applied on MAIN, 2026-08-10.
+- Step 2 verified.
+- Step 3 (client stops sending the weights) is in the tree as of 2026-08-10 and
+  ships with the next build. **The drain clock starts at that build's release
+  date, not at this commit.**
+- Step 4 is the drain check. Do not run step 5 until it returns 0.
 
 ## What this is
 
@@ -32,7 +39,7 @@ recoverable mistake, which is why the client half was put back.
 
 ## The checklist
 
-### 1. Apply phase 1 (server becomes authoritative)
+### 1. Apply phase 1 (server becomes authoritative) — APPLIED 2026-08-10
 
 Run `supabase/migrations/20260803_aesthetic_server_side_weights_MAIN_DB.sql` by
 hand in the MAIN Supabase SQL editor (Claude has no SQL access to MAIN).
@@ -85,23 +92,22 @@ SELECT COUNT(*) AS profiles,
 FROM public.user_aesthetic_profiles;
 ```
 
-### 3. Ship a client build that omits the weights — NOT YET DONE
+### 3. Ship a client build that omits the weights — CODE DONE 2026-08-10
 
-**This change does not exist yet.** It is the follow-up. Today
-`jink/JinkApp/Services/AestheticService.swift` still populates both columns, on
-purpose, so that step 1 could go first.
+`jink/JinkApp/Services/AestheticService.swift` no longer authors a weight:
 
-What the change is (it was written once and reverted — recover it from the
-history of this file rather than rewriting it):
+- `baseWeight` / `finalWeight` are gone from `AestheticEventPayload` and its
+  `CodingKeys`, so the columns are absent from the insert body entirely;
+- the `switch subtype` is now only a `subtype -> event_type` mapping;
+- both arguments are gone from the `AestheticEventPayload(...)` construction.
 
-- drop `baseWeight` / `finalWeight` from `AestheticEventPayload` and its
-  `CodingKeys`;
-- drop the `weight` half of the `switch subtype` in `insertScanEvent`, leaving
-  only the `subtype -> event_type` mapping;
-- drop both arguments from the `AestheticEventPayload(...)` construction.
+The `event_type` strings are the join key into `aesthetic_event_weights`. A type
+with no row there scores **0**, silently — so a new subtype in that switch means
+a new row on MAIN in the same change.
 
-Then ship it and **wait for old builds to drain.** There is no forced-update
-mechanism, so this is a real wait measured in weeks, not a deploy.
+Now ship it and **wait for old builds to drain.** There is no forced-update
+mechanism, so this is a real wait measured in weeks, not a deploy. Nothing here
+is urgent: after step 1 the weights old builds send are already inert.
 
 ### 4. Verify the client change has landed everywhere
 
