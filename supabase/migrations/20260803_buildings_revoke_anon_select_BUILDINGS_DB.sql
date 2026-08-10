@@ -1,3 +1,12 @@
+-- ⚠️ SUPERSEDED — DO NOT RUN. Applied instead by
+-- 20260810_buildings_lockdown_APPLIED_BUILDINGS_DB.sql on 2026-08-10.
+-- This version revokes SELECT while eight anon-executable functions still read
+-- the table as SECURITY INVOKER, so they run as anon and lose the read. Its own
+-- verification block only tests the four SECURITY DEFINER RPCs, so it passes its
+-- own check while the map goes blank. It also misses `authenticated`, which is
+-- reachable by anyone who calls this project's /auth/v1/signup with the shipped
+-- anon key.
+--
 -- Final step of roadmap item 3. Target: BUILDINGS (cglsuoymdcchrxyzofjb).
 --
 -- NOT APPLIED YET — ON PURPOSE. Read the preconditions before running it.
