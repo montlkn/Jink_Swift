@@ -210,10 +210,21 @@ final class AestheticService {
         // plus `rebuild_aesthetic_profiles_preserving_quiz()` instead of an App
         // Store release plus a backfill migration.
         //
-        // The event_type strings below are the join key into that table. A type
-        // with no row there scores 0 — silently — so adding a new subtype here
-        // means adding its row on MAIN in the same change.
+        // The event_type strings below are the join key into that table. There
+        // is now a FK from user_aesthetic_events onto it, so an unmapped type
+        // fails loudly at insert instead of scoring 0 in silence — but adding a
+        // subtype here still means adding its row on MAIN in the same change.
         // See docs/aesthetic_weights_rollout.md.
+        //
+        // `default:` is NOT the scan path, despite the name of this method.
+        // Every caller passes a subtype, so it was dead code and
+        // `building_scan` — weight 1.0, the unit every other weight is
+        // expressed relative to — had zero rows for the life of the table.
+        // Real scans are recorded from ScanRecordService.recordConfirmedScan,
+        // which is the one place that actually knows a scan was confirmed and
+        // which the guest replay path also goes through. This branch now only
+        // catches a caller passing an unrecognised subtype, and treating that
+        // as a full-weight scan would be the worst possible guess.
         let type: String
         switch subtype {
         case "like":    type = "building_like"
@@ -221,7 +232,9 @@ final class AestheticService {
         case "dislike": type = "building_unlike"
         case "dwell":   type = "dwell_time_15s"
         case "share":   type = "building_share"
-        default:        type = "building_scan"
+        default:
+            print("[AestheticService] ✗ DROPPED event — unrecognised subtype '\(subtype ?? "nil")'")
+            return
         }
 
         // Write-time assertion. A wrongly-keyed event is worse than a missing

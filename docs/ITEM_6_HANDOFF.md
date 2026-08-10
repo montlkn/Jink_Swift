@@ -166,11 +166,22 @@ signal was a console print or a Postgres log line nobody reads.
 2. **`building_share` was never insertable.** `BuildingInfoView` emits it; the `valid_event_type`
    CHECK whitelist didn't list it. Every share ever sent was rejected. Zero rows.
 
-3. **`building_scan` has never been recorded once.** Not a constraint problem — every call site
-   passes a `subtype`, so the `default:` branch that produces it is dead code. This is the weight-1.0
-   signal that the entire tuning is *expressed relative to*: "the dominant signal; the unit the
-   others are expressed in." The profile is built from 212 dwells, 72 likes, 67 saves, 3 unlikes,
-   and zero scans. **The weights should be re-read in that light — the unit of the scale is absent.**
+3. **`building_scan` had never been recorded once.** Not a constraint problem — every call site
+   passed a `subtype`, so the `default:` branch that produced it was dead code. This is the
+   weight-1.0 signal the entire tuning is *expressed relative to*: "the dominant signal; the unit the
+   others are expressed in." The profile was built from 212 dwells, 72 likes, 67 saves, 3 unlikes,
+   and zero scans — roughly 60% of profile mass being "looked at a card for 15 seconds", a browse
+   signal available from a sofa.
+
+   **Fixed 2026-08-10.** Scans are now emitted from `ScanRecordService.recordConfirmedScan`, the
+   single choke point both the AR confirm and `GuestActivityStore`'s post-signup replay pass through.
+   The `default:` branch now drops unrecognised subtypes loudly instead of silently calling them
+   scans. Weights were deliberately left alone: retuning against zero scan observations would mean
+   hand-picking coefficients, which is the thing this workstream exists to avoid. **Revisit the
+   weights once scans have accumulated** — that is the first real chance to fit them.
+
+   DB path verified (insert accepted, FK satisfied, weight 1.0 resolved, `building_bbl` mirrored).
+   A real AR scan is field-test pending — it needs a device.
 
 The whitelist is gone, replaced by a FK onto `aesthetic_signal_map`. A CHECK list of strings cannot
 be joined against, so nothing could ever notice it drifting from the client; a FK makes an unmapped
