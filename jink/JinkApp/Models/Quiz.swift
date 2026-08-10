@@ -33,18 +33,21 @@ struct QuizQuestion: Decodable, Identifiable {
 
 // MARK: - QuestionOption
 
+/// Display fields only. The per-option 9-dim `aesthetic_scores` vector is the
+/// quiz answer key: it is what `calculate_aesthetic_profile` sums server-side to
+/// build the profile. It is deliberately NOT modelled or selected here — a
+/// client that holds it can pick the exact swipes that produce any profile it
+/// wants, and nothing on this side ever needed it.
 struct QuestionOption: Decodable, Identifiable {
     let id: String
     let optionText: String?
     let imageUrl: String?
-    let aestheticScores: [String: Double]
     let isJoke: Bool
 
     enum CodingKeys: String, CodingKey {
         case id
         case optionText = "option_text"
         case imageUrl = "image_url"
-        case aestheticScores = "aesthetic_scores"
         case isJoke = "is_joke"
     }
 
@@ -57,22 +60,6 @@ struct QuestionOption: Decodable, Identifiable {
         }
         optionText = try? c.decodeIfPresent(String.self, forKey: .optionText)
         imageUrl = try? c.decodeIfPresent(String.self, forKey: .imageUrl)
-        aestheticScores = (try? c.decode([String: Double].self, forKey: .aestheticScores)) ?? [:]
         isJoke = (try? c.decodeIfPresent(Bool.self, forKey: .isJoke)) ?? false
-    }
-
-    /// Dominant archetype, ghost-folded to the 9-archetype model so the deck
-    /// builder buckets a card the same way the scoring RPC does.
-    var primaryArchetype: String? {
-        let folded = aestheticScores.reduce(into: [String: Double]()) { acc, kv in
-            let key: String
-            switch kv.key {
-            case "naturalist": key = "vernacularist"
-            case "infrastructuralist": key = "industrialist"
-            default: key = kv.key
-            }
-            acc[key, default: 0] += kv.value
-        }
-        return folded.max(by: { $0.value < $1.value })?.key
     }
 }

@@ -506,11 +506,18 @@ actor KitCanonService {
 
         // Pass the user's aesthetic vector if available so the RPC biases
         // picks by archetype cosine similarity.
+        //
+        // How MUCH it biases is not ours to say. `in_archetype_weight` used to
+        // be sent from here (always 0.6, never anything else) and it is now a
+        // server-side constant — a caller who can move that coefficient while
+        // holding the vector fixed can watch the ordering shift and solve out
+        // each building's hidden base score from the crossover points. See
+        // 20260803_kit_canon_drop_weight_param_BUILDINGS_DB.sql. Do not add it
+        // back; retune in SQL.
         if let v = userVector, v.count == 9 {
             // Postgres `vector` literal: '[v1,v2,...]'
             let literal = "[" + v.map { String(format: "%.6f", $0) }.joined(separator: ",") + "]"
             params["in_user_vector"] = .string(literal)
-            params["in_archetype_weight"] = .double(0.6)
         }
 
         // Cache lookup — a pan-back to a recently-viewed tile is instant and

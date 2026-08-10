@@ -41,9 +41,31 @@ still list the migrations and user-run steps each one depends on; those are trac
       `BuildingQueryService`. Found and fixed two silent bugs: the text-column bbox comparison
       returned **zero rows always** (negative longitudes invert lexically), and the facet column
       was caller-chosen. Perf measured: bbox 5,433ms→251ms via the existing geog GIST index,
-      text search 6,758ms→195ms via a missing trgm index on `style`. **Revoke NOT applied** —
-      other holders of the BUILDINGS anon key (Railway backend, nyc_scan, Workers) must be
-      checked first; see `20260803_buildings_revoke_anon_select_BUILDINGS_DB.sql`.
+      text search 6,758ms→195ms via a missing trgm index on `style`. **Revoke NOT applied.**
+
+      **The external precondition is now RESOLVED** *(audited 2026-08-03)*: the Railway backend
+      connects as role `postgres` (table owner), so a revoke cannot affect it, and its Supabase keys
+      are both MAIN. nyc_scan has zero BUILDINGS references. All three Cloudflare Workers are clean.
+
+      **But the revoke is still UNSAFE, for an internal reason the file never mentions.** Nine
+      anon-executable functions read this table and are `SECURITY INVOKER`, so they run *as anon* and
+      lose the read. Five have live Swift callers: `kit_canon_near`, `similar_buildings_v2`,
+      `buildings_by_archetype`, `nearby_buildings`, `enrich_building_facts`. The migration's own
+      verification block only exercises the four `SECURITY DEFINER` RPCs, so **it would pass its own
+      check while the map, similar structures and the walk generator returned empty**. Same silent
+      empty-result failure class this whole pass exists to remove.
+
+      Blockers, in order: (1) convert those five to `SECURITY DEFINER` with a pinned `search_path` —
+      audit `enrich_building_facts` first, it is a *write* path and making it DEFINER hands anon an
+      unauthenticated write; drop the three orphans (`get_recommended_buildings`,
+      `search_buildings_by_vector`, `suggest_buildings_by_profile`). (2) Confirm no
+      `Arch_App_V2` build carrying the BUILDINGS anon key is still installed anywhere — the
+      filesystem cannot answer this. (3) Decide `building_footprints` (628 MB, still anon-readable).
+
+      Also **do not re-run `20260803_buildings_rpcs_BUILDINGS_DB.sql`**: live is ahead of the file.
+      Three MCP migrations widened `buildings_by_facet`'s whitelist to include `year_built`,
+      `building_name`, `address`; the file stops at `historic_district`, and
+      `BuildingCacheService.swift:61` calls `facet: "building_name"`. Re-running silently breaks it.
 - [~] **Item 2, bbl/bin key fix** — `1782a6e`. Swift normalized on BIN with a write-time
       guard. **Backfill still pending:** the BBL→BIN mapping lives on BUILDINGS and MAIN
       cannot join to it, so it's two steps — run
@@ -467,12 +489,64 @@ which is expected: the curated set is landmark-weighted toward Manhattan and Bro
 **Tuning finding: building class was the wrong cut criterion.** It killed 13 of 27 edges on the test
 block and split things that are visually one row. Full comparison is in `03_runs.sql`.
 
+**Final export, `rel.export_to_supabase`, 867,438 rows:**
+
+| column | populated | note |
+|---|---|---|
+| `neighbor_count_r300` | 100% | 1,136 distinct (was: the constant 20) |
+| `neighbor_count_r1000` | 100% | 5,661 distinct, range 3-8,663 |
+| `height_surprise_r300` | 99.9% | |
+| `year_surprise_r300` | 96.4% | |
+| `contextual_surprise_r300` | 100% | mean 0.734, sd 0.295 |
+| `run_height_deviation` | 30.1% | only defined for runs of 3+ |
+| `development_pressure` | 96.6% | |
+
+r300 and r1000 are now genuinely different signals (1,136 vs 5,661 distinct values). The columns they
+replace differed on **zero** rows.
+
+**Spot check.** Empire State Building: 1,239 ft, 257 real neighbours, height surprise **9.72σ**.
+30 Rockefeller Plaza 3.52σ, 40 Wall Street 2.94σ. Correctly ordered and correctly extreme.
+
+**One data-quality fix.** 870 rows had `built_far` above 15, up to 103. These are PLUTO's condo
+quirk: individual condo units get their own BBL with a tiny `lot_area`, so building area over unit
+lot area explodes. All are class D (elevator apartments). `built_far` and `development_pressure` are
+nulled above FAR 15 rather than shipping a plausible-looking wrong number.
+
+**Transfer: DONE 2026-08-03.** No direct connection string was needed in the end — `postgres_fdw` on
+Supabase pulled straight from Railway, server to server, in five borough chunks. The FDW server, user
+mapping and staging table were dropped afterwards so the Railway password is not left in Supabase's
+catalog. `07_push_to_supabase.sh` remains as the reproducible path if the FDW route is unavailable.
+
+**Landed on `buildings_full_merge_scanning`** *(verified)*: **34,022 of 35,382 rows** (96.2%).
+`rel_neighbor_count_r300` has 997 distinct values, range 1-1,065. `rel_development_pressure` on
+32,136. `idx_buildings_rel_run_id` created. The 1,360 misses are BINs absent from the footprint file
+— demolished, or synthetic entries such as `SYN-LI-002`.
+
+**These columns are anon-readable right now.** The revoke that would close them is item 3's last step
+and is still blocked; see the note there. The relational rebuild is fully exposed until it lands.
+
 ### Why this is worth doing even ignoring defensibility
 
 Jink currently treats all 35,382 rows as peer entities with equal claim to being a destination.
 **A brownstone row isn't forty things to visit, it's one thing to walk down. Chrysler is one thing
-to stand in front of.** Variable granularity collapses ~20k rows into ~1.5k runs, and 89.4% of the
-catalogue is attached to something *(measured)*, so this applies to nearly all of it.
+to stand in front of.**
+
+**CORRECTED 2026-08-03.** The earlier claim here was "collapses ~20k rows into ~1.5k runs" (~93%).
+That was wrong. Measured after the real rebuild: **34,022 curated buildings fall into 12,126 runs,
+a 64% pin reduction.** Meaningful, but a third of what was promised, not a tenth. An intermediate
+estimate of 90.7% was also wrong: it used pure 30 m proximity clustering, which chains an entire
+block into one blob — the same error that the run segmentation exists to avoid.
+
+**And collapse must not be a filter.** *(measured)* Of 4,146 runs containing 2+ curated buildings,
+**46% mix styles, 28% mix archetypes, and 80% have a merit spread above 0.3** (mean spread 21
+points). The break tests gate on height, year and footprint and never look at merit or style, so a
+run can hold one exceptional building and several ordinary ones. Rendering that as a single pin
+hides real things. Two required changes before this ships to the map:
+1. Add a merit-delta term to the break test in `03_runs.sql`.
+2. Treat runs as **zoom-level aggregation**, not filtering: run pin when zoomed out, individual
+   members when zoomed in, and always pick the highest-merit member as the run's representative.
+
+Only 3 runs mix landmarked and non-landmarked buildings, so landmarks are not at risk.
 
 Visible effects, in order: the map gets quieter, the walk generator stops emitting lists of
 near-identical addresses, "surprise" starts being true, styleless buildings get real profiles
