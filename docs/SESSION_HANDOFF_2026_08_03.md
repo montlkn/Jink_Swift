@@ -74,8 +74,26 @@ visible is what is copyable.
 | Map layer | High (named explicitly) | Yes | **Low** — styling over public geometry |
 | Lore | High | As a *format* | **Low** — ~95 curated events, automatable |
 | Gamification (passport/stamps/XP) | Medium | Directly | Low |
-| **Block / run model** | **Zero, never mentioned** | Yes, and they cannot represent it | **Highest** |
+| **Block / run model** | **Zero, never mentioned** | Yes, and they cannot represent it | **Low** — see correction |
 | Scan pipeline, AR, BIN/BBL | Zero | No | High but irrelevant to them |
+
+> **CORRECTED 2026-08-06.** The block/run row said **Highest** defensibility, and the table's own
+> conclusion — "the relational rebuild moves the taste engine from low to high defensibility, the
+> single highest-leverage line" — rested on it. That does not hold. The whole relational model was
+> built in an afternoon from two free public downloads (PLUTO and DoITT building footprints); the
+> party-wall graph is one PostGIS query, and the break thresholds (1.5 / 30 / 3.0) were hand-picked
+> in about twenty minutes against a single Village block. A competent team replicates it in a week.
+>
+> The rebuild buys **correctness**, not defensibility. It was still worth doing — the columns it
+> replaced were a constant — but it is not the moat and should not be pitched as one.
+>
+> What is actually non-replicable is unchanged and already in this document: **choice data**. What a
+> user was shown and rejected cannot be downloaded and cannot be backfilled. The relational layer
+> makes that data *worth collecting* by giving the choices meaningful features to attach to. That is
+> a supporting role, not the asset.
+>
+> The relational model becomes defensible only if its parameters are **fitted to proprietary
+> behaviour** rather than hand-set. Structure is copyable; fitted parameters are not.
 
 A "real map feature" is the cheapest thing on the list to clone. But Jink's map does not feel good
 because of styling — it feels good because **there is something at every point**. Build a real map

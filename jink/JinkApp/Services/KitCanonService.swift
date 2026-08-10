@@ -29,6 +29,7 @@ actor KitCanonService {
         let lngCell: Int
         let radiusBucket: Int
         let vectorHash: Int
+        let mood: String
     }
     private var cache: [CacheKey: CanonResult] = [:]
     private var cacheOrder: [CacheKey] = []  // oldest first
@@ -37,12 +38,13 @@ actor KitCanonService {
     /// ~400m grid (half the 800m debounce) so adjacent settles share a cell.
     private static let cacheCellDeg = 0.004
 
-    private func makeCacheKey(lat: Double, lng: Double, radiusMeters: Int, userVector: [Double]?) -> CacheKey {
+    private func makeCacheKey(lat: Double, lng: Double, radiusMeters: Int, userVector: [Double]?, mood: String?) -> CacheKey {
         CacheKey(
             latCell: Int((lat / Self.cacheCellDeg).rounded()),
             lngCell: Int((lng / Self.cacheCellDeg).rounded()),
             radiusBucket: radiusMeters / 500,
-            vectorHash: userVector?.map { ($0 * 1000).rounded() }.hashValue ?? 0
+            vectorHash: userVector?.map { ($0 * 1000).rounded() }.hashValue ?? 0,
+            mood: mood ?? ""
         )
     }
 
@@ -71,9 +73,26 @@ actor KitCanonService {
     /// Values are 0..100 norms from the buildings DB. Optional because the
     /// underlying columns can be null when the building hasn't been scored.
     struct ScoreComponents: Equatable, Sendable {
-        let merit: Double      // architectural_merit_norm
-        let surprise: Double   // contextual_surprise_norm
-        let fame: Double       // fame_score (search_interest + pageview)
+        /// Coarse band, not a number. The RPC used to return the raw 0-100
+        /// merit / surprise / fame norms — the components of its own ranking,
+        /// which is enough to solve the ranking out. `kitReadLine` only ever
+        /// compared them against fixed thresholds (>= 70, < 25), so bands lose
+        /// nothing the client actually used.
+        enum Band: String, Equatable, Sendable {
+            case low, mid, high
+
+            init(_ raw: String?) {
+                switch raw?.lowercased() {
+                case "high": self = .high
+                case "low":  self = .low
+                default:     self = .mid
+                }
+            }
+        }
+
+        let merit: Band        // merit_band
+        let surprise: Band     // surprise_band
+        let fame: Band         // fame_band
 
         /// Deterministic one-line read in Kit's voice. No LLM. Every line
         /// names at least one concrete fact (style, era, architect, landmark
@@ -95,10 +114,10 @@ actor KitCanonService {
             let isLandmark = (b.landmark?.uppercased().contains("LANDMARK") == true)
             let use = KitReadFormat.use(b.use)
             let borough = KitReadFormat.borough(b.borough)
-            let lowFame = fame < 25
-            let highFame = fame >= 70
-            let highSurprise = surprise >= 70
-            let highMerit = merit >= 70
+            let lowFame = (fame == .low)
+            let highFame = (fame == .high)
+            let highSurprise = (surprise == .high)
+            let highMerit = (merit == .high)
 
             let seed: Int = b.bin.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
             func pick(_ options: [String]) -> String? {
@@ -421,9 +440,9 @@ actor KitCanonService {
         let landmark: String?
         let borough: String?
         let jinkScore: Double?
-        let meritScore: Double?
-        let surpriseScore: Double?
-        let fameScore: Double?
+        let meritBand: String?
+        let surpriseBand: String?
+        let fameBand: String?
         let isPick: Bool
         let isGhost: Bool
 
@@ -444,9 +463,9 @@ actor KitCanonService {
             case normalizedProfile = "normalized_profile"
             case landmark, borough
             case jinkScore = "jink_score"
-            case meritScore = "merit_score"
-            case surpriseScore = "surprise_score"
-            case fameScore = "fame_score"
+            case meritBand = "merit_band"
+            case surpriseBand = "surprise_band"
+            case fameBand = "fame_band"
             case isPick = "is_pick"
             case isGhost = "is_ghost"
         }
@@ -495,7 +514,8 @@ actor KitCanonService {
         near coord: (lat: Double, lng: Double),
         radiusMeters: Int = 4000,
         limit: Int = 200,
-        userVector: [Double]? = nil
+        userVector: [Double]? = nil,
+        mood: String? = nil
     ) async -> CanonResult? {
         var params: [String: AnyJSON] = [
             "in_lat": .double(coord.lat),
@@ -503,6 +523,16 @@ actor KitCanonService {
             "in_radius_meters": .integer(radiusMeters),
             "in_limit": .integer(limit)
         ]
+
+        // Mood re-ranking happens server-side. It used to be MoodReranker.swift,
+        // which meant a full second ranking model — its weights, its archetype
+        // and use boosts — shipped inside the binary and needed the raw score
+        // components to run. The coefficients now live in `kit_mood_weights` on
+        // BUILDINGS, readable only by the SECURITY DEFINER RPC. An unknown mood
+        // degrades to pure-aesthetic picks rather than erroring.
+        if let mood, !mood.isEmpty {
+            params["in_mood"] = .string(mood)
+        }
 
         // Pass the user's aesthetic vector if available so the RPC biases
         // picks by archetype cosine similarity.
@@ -522,7 +552,7 @@ actor KitCanonService {
 
         // Cache lookup — a pan-back to a recently-viewed tile is instant and
         // skips the RPC entirely. Keyed by quantised tile + radius + vector.
-        let cacheKey = makeCacheKey(lat: coord.lat, lng: coord.lng, radiusMeters: radiusMeters, userVector: userVector)
+        let cacheKey = makeCacheKey(lat: coord.lat, lng: coord.lng, radiusMeters: radiusMeters, userVector: userVector, mood: mood)
         if let hit = cachedResult(for: cacheKey) {
             print("[KitCanonService] cache hit (\(hit.buildings.count) buildings) — skipping RPC")
             return hit
@@ -567,8 +597,12 @@ actor KitCanonService {
                     buildings.append(b)
                     if row.isPick { picks.insert(b.bin) }
                     if row.isGhost { ghosts.insert(b.bin) }
-                    if let m = row.meritScore, let s = row.surpriseScore, let f = row.fameScore {
-                        components[b.bin] = ScoreComponents(merit: m, surprise: s, fame: f)
+                    if row.meritBand != nil || row.surpriseBand != nil || row.fameBand != nil {
+                        components[b.bin] = ScoreComponents(
+                            merit: .init(row.meritBand),
+                            surprise: .init(row.surpriseBand),
+                            fame: .init(row.fameBand)
+                        )
                     }
                 } else {
                     rejectedNoCoord += 1

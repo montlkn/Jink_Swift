@@ -2122,7 +2122,8 @@ struct MapView: View {
             near: (lat: center.latitude, lng: center.longitude),
             radiusMeters: radiusMeters,
             limit: 500,
-            userVector: userVector
+            userVector: userVector,
+            mood: appState.activeMood?.rawValue
         ) else {
             // RPC failed. Keep prior picks rather than blanking the map; the
             // service already logged the SQL hint.
@@ -2156,28 +2157,17 @@ struct MapView: View {
         func clean(_ s: String) -> String { s.replacingOccurrences(of: ".0", with: "") }
 
         // Base pick/ghost sets straight from the RPC (aesthetic-first ranking).
-        var pickBuildings = result.buildings.filter { result.picks.contains($0.bin) }
-        var ghostBuildings = result.buildings.filter { result.ghosts.contains($0.bin) }
-        var pickBins = Set(pickBuildings.map { clean($0.bin) })
-        var ghostBins = Set(ghostBuildings.map { clean($0.bin) })
+        let pickBuildings = result.buildings.filter { result.picks.contains($0.bin) }
+        let ghostBuildings = result.buildings.filter { result.ghosts.contains($0.bin) }
+        let pickBins = Set(pickBuildings.map { clean($0.bin) })
+        let ghostBins = Set(ghostBuildings.map { clean($0.bin) })
 
-        // Optional mood pass: re-elect the SAME number of picks from the fresh
-        // pool only (never from prior on-screen state). Demoted picks fall into
-        // ghosts. When no mood is set this is skipped and picks stay pure-aesthetic.
-        if let mood = appState.activeMood, !pickBuildings.isEmpty {
-            let reranked = MoodReranker.rerank(
-                allBuildings: result.buildings,
-                components: result.components,
-                currentPickCount: pickBuildings.count,
-                mood: mood
-            )
-            let newPickBins = reranked.picks
-            let newGhostRaw = result.ghosts.union(reranked.demoted).subtracting(newPickBins)
-            pickBuildings = result.buildings.filter { newPickBins.contains($0.bin) }
-            ghostBuildings = result.buildings.filter { newGhostRaw.contains($0.bin) }
-            pickBins = Set(pickBuildings.map { clean($0.bin) })
-            ghostBins = Set(ghostBuildings.map { clean($0.bin) })
-        }
+        // The mood pass used to happen HERE, in MoodReranker.swift — a second
+        // complete ranking model in the binary, with its own per-mood weights,
+        // archetype boosts and use boosts, running on the raw score components
+        // the RPC handed back. It now runs inside kit_canon_near from the
+        // server-owned `kit_mood_weights` table, so `result.picks` already
+        // reflects the active mood and there is nothing to re-elect here.
 
         // Wrap the swap in a short crossfade so the constellation eases in.
         withAnimation(.easeOut(duration: 0.25)) {

@@ -8,7 +8,21 @@ import Supabase
 /// these flags — no LLM, provable from data the user can see on the card.
 struct SimilarEntry: Identifiable {
     let building: Building
-    let aestheticSim: Double?
+    /// Coarse band, not the raw cosine. The RPC used to hand back its own
+    /// continuous ranking components (`aesthetic_sim`, `scale_sim`) next to the
+    /// score they produce, which is enough to solve the weighting out. The card
+    /// only ever threshold-tested them, so bands cost nothing here.
+    enum Band: String, Equatable {
+        case low, mid, high
+        init(_ raw: String?) {
+            switch raw?.lowercased() {
+            case "high": self = .high
+            case "low":  self = .low
+            default:     self = .mid
+            }
+        }
+    }
+    let aestheticBand: Band?
     /// Combined RPC score — a 100-point component budget: scale (log-height)
     /// ×0.22 + same style 0.20 + same hand 0.15 + same type 0.15 + era ×0.09 +
     /// profile alignment ×0.07 + same material 0.06 + merit ×0.06. Max 1.0.
@@ -22,8 +36,8 @@ struct SimilarEntry: Identifiable {
     let sameArchitect: Bool
     let sameType: Bool
     let sameMaterial: Bool
-    /// 1.0 = identical height, decaying to 0 at a ~3.3x difference.
-    let scaleSim: Double?
+    /// `.high` = near-identical height, `.mid` = comparable, `.low` = not.
+    let scaleBand: Band?
     /// The matched building's height in feet, for a concrete "why" clause.
     let heightFt: Double?
     let yearGap: Int?
@@ -58,8 +72,8 @@ struct SimilarEntry: Identifiable {
         // Scale is the heaviest continuous term in the ranking, so it earns a
         // clause before the categorical ones — and it names a real number,
         // which no other clause can.
-        if clauses.count < 2, let scale = scaleSim, scale >= 0.7 {
-            if scale >= 0.9, let h = heightFt, h > 0 {
+        if clauses.count < 2, let scale = scaleBand, scale != .low {
+            if scale == .high, let h = heightFt, h > 0 {
                 clauses.append("matched in height at \(Int(h.rounded())) ft")
             } else {
                 clauses.append("much the same scale")
@@ -98,9 +112,8 @@ struct SimilarEntry: Identifiable {
             clauses.append("its \(b) cousin")
         }
 
-        if clauses.isEmpty, let sim = aestheticSim {
-            let pct = Int((min(max(sim, 0), 1)) * 100)
-            clauses.append("profiles \(pct)% aligned")
+        if clauses.isEmpty, let band = aestheticBand, band != .low {
+            clauses.append(band == .high ? "profiles closely aligned" : "profiles broadly aligned")
         }
 
         guard !clauses.isEmpty else { return nil }
@@ -190,22 +203,22 @@ final class SimilarBuildingsViewModel {
     /// Building fields in the same row.
     private struct MetaRow: Decodable {
         let similarity: Double?
-        let aestheticSim: Double?
+        let aestheticBand: String?
         let sameStyle: Bool?
         let sameArchitect: Bool?
         let sameType: Bool?
         let sameMaterial: Bool?
-        let scaleSim: Double?
+        let scaleBand: String?
         let heightFt: Double?
         let yearGap: Int?
         enum CodingKeys: String, CodingKey {
             case similarity
-            case aestheticSim = "aesthetic_sim"
+            case aestheticBand = "aesthetic_band"
             case sameStyle = "same_style"
             case sameArchitect = "same_architect"
             case sameType = "same_type"
             case sameMaterial = "same_material"
-            case scaleSim = "scale_sim"
+            case scaleBand = "scale_band"
             case heightFt = "height_ft"
             case yearGap = "year_gap"
         }
@@ -231,13 +244,13 @@ final class SimilarBuildingsViewModel {
             let joined = zip(buildings, metas).map { b, m in
                 SimilarEntry(
                     building: b,
-                    aestheticSim: m.aestheticSim,
+                    aestheticBand: .init(m.aestheticBand),
                     combined: m.similarity,
                     sameStyle: m.sameStyle ?? false,
                     sameArchitect: m.sameArchitect ?? false,
                     sameType: m.sameType ?? false,
                     sameMaterial: m.sameMaterial ?? false,
-                    scaleSim: m.scaleSim,
+                    scaleBand: .init(m.scaleBand),
                     heightFt: m.heightFt,
                     yearGap: m.yearGap
                 )
@@ -273,13 +286,17 @@ final class SimilarBuildingsViewModel {
                 // must not promise the kinship the server path can.
                 return SimilarEntry(
                     building: b,
-                    aestheticSim: sim,
+                    // Banded to match the server path's shape. Note this
+                    // fallback still ranks client-side, on `normalized_profile`
+                    // the RPCs already return — so it leaks nothing new, but it
+                    // is a second ranker and should eventually be an RPC.
+                    aestheticBand: .init(sim.map { $0 >= 0.75 ? "high" : ($0 >= 0.5 ? "mid" : "low") }),
                     combined: sim.map { $0 * 0.27 },
                     sameStyle: false,
                     sameArchitect: false,
                     sameType: false,
                     sameMaterial: false,
-                    scaleSim: nil,
+                    scaleBand: nil,
                     heightFt: nil,
                     yearGap: nil
                 )

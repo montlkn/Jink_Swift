@@ -11,6 +11,45 @@ at design time, impossible to retrofit.
 
 ---
 
+## Done (2026-08-06 → 08-10)
+
+All applied and verified. Migration files are the record; **the Supabase ledger is not** — it only
+logs `apply_migration` calls, so hand-run and MCP-applied changes leave no trace. Three files this
+session had drifted out of sync with the live database and aborted or would have silently reverted
+newer work. Trust introspection, not the folder.
+
+- [x] **Item 3 finished — buildings table locked down.** `20260810_buildings_lockdown_APPLIED`.
+      The 08-03 revoke would have blanked the map: it revoked SELECT while **eight** anon-executable
+      functions still read the table as `SECURITY INVOKER` (the handoff said five), and its own
+      verification only tested the four DEFINER RPCs. Applied instead: four live-caller functions
+      `ALTER`ed to DEFINER, three caller-less ones revoked, `REVOKE ALL` from anon **and
+      `authenticated`**. The `authenticated` half matters most — anyone with the shipped anon key can
+      call this project's `/auth/v1/signup` and become `authenticated`, so revoking only anon left the
+      entire extraction path open behind one signup. Verified as `anon`: all 12 anon-facing RPCs
+      return rows, table and `rel_*` columns denied.
+- [x] **`kit_canon_near` ranking-weight probe closed** — `20260810_kit_canon_drop_weight_param_APPLIED`.
+- [x] **Kit ranks on the corrected surprise** — `20260806_kit_canon_corrected_surprise`. The old input
+      had **one distinct value** for `neighbor_count_r300` across 34,022 rows and correlated 0.314
+      with the corrected value. Scale trap documented: the `*_norm` columns are 0-100 while
+      `rel_contextual_surprise_r300` is a raw 0-4.56, so the swap needs a materialised percentile or
+      it silently reduces Kit to merit-only ranking.
+- [x] **MAIN aesthetic sequence run** — key audit → backfill → profile rebuild → server-side weights
+      phase 1. Verified: 94 keys rewritten, 34 left deliberately wrong and listed, no event mass lost.
+- [x] **Quiz seed reaches the model** — `20260810_quiz_seed_lands_in_raw_scores`. The upsert's
+      conflict branch never wrote `raw_scores`, so the seed landed only on first INSERT and every user
+      already had a row. Two users had answered all 18 questions and carried a zero profile.
+- [x] **Confidence floor** — `20260810_confidence_quiz_floor`. The processor overwrote the quiz's
+      confidence 30 with an events-only formula, dropping a quiz-completer to 11 on their first scan
+      and giving them the shortest EWMA memory — washing out the seed one layer down.
+- [x] **Opposing like/unlike delete works** — `20260810_opposing_event_delete_rpc`. It was a
+      client-side DELETE against a table with no DELETE policy: zero rows matched, PostgREST reported
+      success, `try?` swallowed it. It had never worked.
+
+**Item 6 is now unblocked**: events are BIN-keyed, profiles rebuilt, seeds land, weights server-side.
+
+**Still open:** the `phx_` PostHog key (user action, and still the only real beta blocker — no
+analytics have ever transmitted); the ranking-shape leaks below; field test.
+
 ## Done (2026-08-03)
 
 - [x] **Security hardening pass** — `20260803_security_hardening_BUILDINGS_DB.sql`, applied.
@@ -391,8 +430,13 @@ is not clustering, it's segmentation along a line:
 
 Sizing *(measured, 369-building sample of the curated set, buildings only)*: **89.4% are attached**
 to at least one neighbour. 73% are mid-row, 16.5% are end-of-row, and only **10.6% are freestanding**.
-So the run layer covers roughly nine tenths of the catalogue, and the roadmap's "collapse ~20k rows
-into ~1.5k runs" is the right order of magnitude.
+So the run layer covers roughly nine tenths of the catalogue.
+
+**CORRECTED 2026-08-06.** This paragraph used to end by calling "collapse ~20k rows into ~1.5k runs"
+*the right order of magnitude*. It is not. High attachment is not high collapse: a run averages a
+few buildings, not twenty. Measured after the real rebuild, 34,022 curated buildings fall into
+**12,126 runs — a 64% reduction, not 93%.** See the correction under "Why this is worth doing"
+below, which has the full numbers.
 
 ### New signals PLUTO unlocks (not in the previous plan)
 
