@@ -686,11 +686,17 @@ commit;
 --     exactly 1.0. Snapshot BEFORE running step 8, compare after. Expect zero
 --     rows out of the comparison.
 --
---       CREATE TEMP TABLE before_6b AS
+--     NOT a TEMP table: the Supabase SQL editor opens a new connection per run,
+--     so a temp table is gone before you can compare against it. Ordinary table,
+--     dropped in step 10.
+--
+--       -- run this BEFORE the migration transaction above
+--       CREATE TABLE public.before_6b_profiles AS
 --       SELECT user_id, normalized_scores, confidence FROM user_aesthetic_profiles;
---       -- (run step 8 now)
---       SELECT b.user_id
---       FROM before_6b b JOIN user_aesthetic_profiles a USING (user_id)
+--
+--       -- run this AFTER step 8
+--       SELECT b.user_id, b.normalized_scores AS before, a.normalized_scores AS after
+--       FROM public.before_6b_profiles b JOIN user_aesthetic_profiles a USING (user_id)
 --       WHERE b.normalized_scores IS DISTINCT FROM a.normalized_scores;
 --
 -- 9b. Every event has an entity. Expect 0:
@@ -707,13 +713,23 @@ commit;
 --       WHERE m.event_type IS NULL;
 --
 -- 9d. Old clients still insert. This is the one that matters most — it is what
---     the trigger exists for. Expect a row with entity_type='building' and
---     entity_id equal to the bbl value:
+--     the trigger exists for, and a wrong answer here means shipped builds stop
+--     collecting taste with nothing but a console print to show for it.
+--
+--     `auth.uid()` is NULL in the SQL editor, so borrow a real user_id. The
+--     whole thing rolls back, so it writes nothing. Expect one row reading
+--     ('building', '1234567', '1234567'):
+--
+--       BEGIN;
 --       INSERT INTO user_aesthetic_events (user_id, event_type, building_bbl, aesthetic_vector, event_timestamp)
---       VALUES (auth.uid(), 'building_like', '1234567', '{"modernist":50}'::jsonb, NOW());
---       SELECT entity_type, entity_id, building_bbl FROM user_aesthetic_events
---       ORDER BY created_at DESC LIMIT 1;
---       -- then delete the test row
+--       SELECT user_id, 'building_like', '1234567', '{"modernist":50}'::jsonb, NOW()
+--       FROM user_aesthetic_profiles LIMIT 1;
+--
+--       SELECT entity_type, entity_id, building_bbl
+--       FROM user_aesthetic_events
+--       WHERE building_bbl = '1234567'
+--       ORDER BY event_timestamp DESC LIMIT 1;
+--       ROLLBACK;
 --
 -- 9e. The tuning is not client-readable. Expect all false:
 --       SELECT has_table_privilege('authenticated', 'public.aesthetic_signal_map', 'SELECT'),
@@ -727,6 +743,14 @@ commit;
 -- 9g. Lore taste actually moved across. Expect one event per pick per profile:
 --       SELECT COUNT(*) FROM user_aesthetic_events WHERE event_type = 'lore_theme_pick';
 --       SELECT * FROM user_lore_category_affinity ORDER BY share DESC LIMIT 20;
+--
+-- ---------------------------------------------------------
+-- STEP 10: drop the snapshot, once 9a has passed.
+--
+--       DROP TABLE IF EXISTS public.before_6b_profiles;
+--
+-- Keep it until then. It is the only way back to a before-picture if the
+-- rebuild produces something that looks wrong.
 --
 -- ---------------------------------------------------------
 -- AFTER THIS: THE CONTRACT PHASE, NOT YET
