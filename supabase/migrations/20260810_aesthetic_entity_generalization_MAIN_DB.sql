@@ -75,6 +75,57 @@
 begin;
 
 -- ---------------------------------------------------------
+-- STEP 0: remove a BROKEN TRIGGER that has been rejecting every insert.
+--
+-- `set_final_weight()` is a BEFORE INSERT trigger on user_aesthetic_events
+-- that computes:
+--
+--     NEW.final_weight := COALESCE(NEW.base_weight, 1.0)
+--                       * COALESCE(NEW.contextual_weight, 1.0)
+--
+-- `contextual_weight` was dropped on 2026-07-16 by
+-- 20260716_aesthetic_algorithm_rebalance_MAIN_DB.sql:197. plpgsql resolves
+-- NEW.<field> at RUNTIME, so the trigger did not break at drop time — it broke
+-- on the next insert, and on every insert since, with
+--
+--     ERROR 42703: record "new" has no field "contextual_weight"
+--
+-- Nothing surfaced it. The client's insert path prints "✗ Insert failed" and
+-- the call sites discard the error, so the app looks identical whether or not
+-- taste is being recorded. It was found on 2026-08-10 only because this
+-- migration's STEP 7 backfill is the first server-side INSERT into the table
+-- since the drop.
+--
+-- The trigger is safe to remove rather than repair: it exists to compute
+-- final_weight, and since the phase-1 weights migration the processor sources
+-- weights from a server-owned table and ignores base_weight/final_weight
+-- entirely. Its output has had no consumer for a week. Phase 2 nulls both
+-- columns outright.
+--
+-- Dropped by lookup rather than by name — it is not in any migration file, so
+-- it was created by hand on MAIN and the trigger name is not knowable from the
+-- repo.
+-- ---------------------------------------------------------
+DO $$
+DECLARE t RECORD;
+BEGIN
+  FOR t IN
+    SELECT tg.tgname
+    FROM pg_trigger tg
+    JOIN pg_class c ON c.oid = tg.tgrelid
+    JOIN pg_proc  p ON p.oid = tg.tgfoid
+    WHERE c.relname = 'user_aesthetic_events'
+      AND p.proname = 'set_final_weight'
+      AND NOT tg.tgisinternal
+  LOOP
+    EXECUTE format('DROP TRIGGER %I ON public.user_aesthetic_events', t.tgname);
+    RAISE NOTICE 'STEP 0: dropped broken trigger % (set_final_weight)', t.tgname;
+  END LOOP;
+END $$;
+
+DROP FUNCTION IF EXISTS public.set_final_weight();
+
+-- ---------------------------------------------------------
 -- STEP 1: the columns, and the backfill.
 --
 -- `building_bbl` is misnamed and has been since the item-5 key rewrite — the

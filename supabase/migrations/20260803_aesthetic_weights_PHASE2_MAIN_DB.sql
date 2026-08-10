@@ -82,26 +82,28 @@ GRANT DELETE ON TABLE public.user_aesthetic_events TO authenticated;
 -- This is destructive and not reversible. If you want the historic values kept
 -- for forensics, snapshot first — un-comment:
 --   CREATE TABLE public.user_aesthetic_events_weight_archive AS
---   SELECT event_uuid, base_weight, contextual_weight, final_weight
+--   SELECT event_uuid, base_weight, final_weight
 --   FROM public.user_aesthetic_events
 --   WHERE base_weight IS NOT NULL
---      OR contextual_weight IS NOT NULL
 --      OR final_weight IS NOT NULL;
 --   REVOKE ALL ON TABLE public.user_aesthetic_events_weight_archive
 --     FROM anon, authenticated, PUBLIC;
 -- ---------------------------------------------------------
+-- contextual_weight is deliberately absent from this statement. The column was
+-- DROPPED on 2026-07-16 (20260716_aesthetic_algorithm_rebalance_MAIN_DB.sql:197)
+-- and naming it here aborts the whole phase-2 transaction with ERROR 42703 --
+-- the same trap that had to be removed from the phase-1 migration's COMMENT
+-- block, and the same one that broke set_final_weight() for three weeks.
 UPDATE public.user_aesthetic_events
-SET base_weight = NULL, contextual_weight = NULL, final_weight = NULL
+SET base_weight = NULL, final_weight = NULL
 WHERE base_weight IS NOT NULL
-   OR contextual_weight IS NOT NULL
    OR final_weight IS NOT NULL;
 
 COMMENT ON COLUMN public.user_aesthetic_events.base_weight IS
   'DEAD. Never written, never read, not granted to any client role. Weights live in aesthetic_event_weights. Column retained only because dropping it would rewrite the table; do not repurpose it.';
 COMMENT ON COLUMN public.user_aesthetic_events.final_weight IS
   'DEAD. See base_weight.';
-COMMENT ON COLUMN public.user_aesthetic_events.contextual_weight IS
-  'DEAD. See base_weight.';
+-- No comment on contextual_weight: the column does not exist (dropped 2026-07-16).
 
 commit;
 
@@ -127,15 +129,14 @@ commit;
 -- 4. VERIFY no stored weights remain (expect: 0):
 --      SELECT COUNT(*) FROM public.user_aesthetic_events
 --      WHERE base_weight IS NOT NULL
---         OR contextual_weight IS NOT NULL
 --         OR final_weight IS NOT NULL;
 --
 -- 5. SMOKE-TEST THE REAL APP. The grant list above is a guess about which
 --    columns the client touches, and a wrong guess shows up as a silent insert
 --    failure, not an error the user sees. Like a building in the app, then:
---      SELECT event_type, building_bbl, created_at
+--      SELECT event_type, entity_type, entity_id, event_timestamp
 --      FROM public.user_aesthetic_events
---      ORDER BY created_at DESC LIMIT 5;
+--      ORDER BY event_timestamp DESC LIMIT 5;
 --    The new event must be there. If it is not, check the Postgres logs for
 --    "permission denied for column" and add that column to the GRANT INSERT
 --    list. ROLLBACK path if you need it in a hurry:
