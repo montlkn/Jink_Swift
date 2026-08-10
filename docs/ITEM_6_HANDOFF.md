@@ -3,7 +3,7 @@
 Written for a fresh chat with no context. `ROADMAP_2026_08.md` §6 has the original spec; this has
 the **current state**, what changed under it, and the decisions that are still open.
 
-**Status: 6b built, pending a hand-run migration. 6a not started.**
+**Status: 6b applied to MAIN and verified. 6a not started.**
 
 Everything below is still accurate except where §5 and §4 are marked. What
 changed on 2026-08-10, after this doc was written:
@@ -11,8 +11,8 @@ changed on 2026-08-10, after this doc was written:
 | Piece | State |
 |---|---|
 | Client stops authoring event weights (weights rollout step 3) | **Done**, ships with the next build. |
-| 6b entity generalization | **Written**, `20260810_aesthetic_entity_generalization_MAIN_DB.sql`. **Run it before shipping the client build** — the client writes `entity_type`/`entity_id` and the columns do not exist yet. |
-| Decision 3, per-source normalization | **Decided and implemented.** `sqrt(mean_n / n_source)`, clamped `[0.25, 4.0]`. |
+| 6b entity generalization | **APPLIED to MAIN 2026-08-10**, replayed, verified no-op. The client build is now safe to ship. |
+| Decision 3, per-source normalization | **Decided and implemented.** `sqrt(mean_n / n_source)`, clamped `[0.25, 4.0]`, scoped **within subspace** — see §5 for why the unscoped version was wrong. |
 | Decision 4, signal mapping as a table | **Decided and implemented.** `aesthetic_signal_map`, keyed `(entity_type, event_type)`, with a `subspace` column. |
 | Decision 5, separate subspaces | **Kept separate, still untested.** Lore lives in `user_lore_category_affinity`. The empirical question is now answerable, which was the point. |
 | Decisions 1 and 2, seed mass and the late quiz | **Still open.** Untouched. |
@@ -92,19 +92,21 @@ These are judgement calls, not implementation. Worth settling before writing cod
 2. **A late quiz still gets overwritten.** A user with events who re-takes the quiz gets a temporary
    blend in `normalized_scores` that the next event recomputes away. Fixing it means deciding how a
    late quiz should re-weight an established profile.
-3. **Per-source normalization** (roadmap 6c-1). A bar like and a building scan aren't commensurable;
-   base rates differ by orders of magnitude, so 200 lore reads swamp 5 scans. Weight each event
-   against that user's own base rate for that source.
-4. **Signal mapping as a table, not a switch** (6c-2). `(entity_type, category) → vector
-   contribution` as rows, so revising it is an UPDATE, not a build. Precedent now exists:
-   `aesthetic_event_weights` and `kit_mood_weights` are both server-owned weight tables.
+3. ~~**Per-source normalization**~~ **SETTLED 2026-08-10.** `sqrt(mean_n / n_source)` clamped
+   `[0.25, 4.0]`, computed **within a subspace**. Scoping matters: the first version normalized
+   across all sources, so three `lore_theme_pick` events damped a user's 277 building events by 0.71
+   and — because the prior is a fixed 1.0 — dragged their whole archetype profile toward uniform.
+   Only sources competing for the same budget are commensurable.
+4. ~~**Signal mapping as a table**~~ **SETTLED 2026-08-10.** `aesthetic_signal_map`, PK
+   `(entity_type, event_type)`, with a `subspace` column. `user_aesthetic_events` now has a FK onto
+   it, so an unmapped event type fails at insert rather than scoring 0 silently.
 5. **Separate subspaces?** (6c-3) Architectural taste and lore taste may be different axes. Someone
    can love brutalism and hate crime lore. **Empirical question — test once multi-entity events
    flow, don't assume.**
 
 ---
 
-## 5. 6b entity generalization — BUILT 2026-08-10, migration pending
+## 5. 6b entity generalization — APPLIED 2026-08-10
 
 `user_aesthetic_events.building_bbl` → `entity_type` + `entity_id`. Backfill existing as
 `('building', bin)`.
@@ -128,11 +130,9 @@ garbage.
 
 ### What was built
 
-`supabase/migrations/20260810_aesthetic_entity_generalization_MAIN_DB.sql` — **not applied.** Run it
-by hand on MAIN, **before** shipping a client build, then
-`rebuild_aesthetic_profiles_preserving_quiz()`. Verification queries are in the file (STEP 9),
-including a no-op check: every event today is a building event, so the normalizer is exactly 1.0 and
-nobody's profile should move.
+`supabase/migrations/20260810_aesthetic_entity_generalization_MAIN_DB.sql` — **applied and replayed
+on 2026-08-10.** Final no-op check returned zero rows: scores *and* confidence identical to the
+pre-migration snapshot for all 12 profiles.
 
 - `entity_type` + `entity_id`, backfilled `('building', bin)`. `building_bbl` stays live and a
   bidirectional trigger keeps the two in sync, so shipped builds that send only the old column keep
@@ -151,6 +151,30 @@ nobody's profile should move.
   doesn't pile up mass.
 - `lore_open` is recorded from `LoreEventSheet`, so the lore side of the affinity has real data
   instead of being structurally empty.
+
+### Found while applying it — three silent-drop bugs on one table
+
+None of these were 6b. All three were live, and all three shared a shape: a failure whose only
+signal was a console print or a Postgres log line nobody reads.
+
+1. **`tr_set_final_weight` was rejecting every insert.** A hand-made `BEFORE INSERT` trigger
+   computing `base_weight * contextual_weight`, where `contextual_weight` had been dropped. plpgsql
+   resolves `NEW.<field>` at runtime, so it broke on the next insert, not at drop time. Last
+   successful event: 2026-08-09 06:32 UTC. ~36 hours of lost taps. Dropped — since phase 1 the
+   processor reads weights from a server-owned table and its output had no consumer.
+
+2. **`building_share` was never insertable.** `BuildingInfoView` emits it; the `valid_event_type`
+   CHECK whitelist didn't list it. Every share ever sent was rejected. Zero rows.
+
+3. **`building_scan` has never been recorded once.** Not a constraint problem — every call site
+   passes a `subtype`, so the `default:` branch that produces it is dead code. This is the weight-1.0
+   signal that the entire tuning is *expressed relative to*: "the dominant signal; the unit the
+   others are expressed in." The profile is built from 212 dwells, 72 likes, 67 saves, 3 unlikes,
+   and zero scans. **The weights should be re-read in that light — the unit of the scale is absent.**
+
+The whitelist is gone, replaced by a FK onto `aesthetic_signal_map`. A CHECK list of strings cannot
+be joined against, so nothing could ever notice it drifting from the client; a FK makes an unmapped
+event type fail loudly at insert.
 
 ### What was deliberately NOT built: cross-type ranking
 

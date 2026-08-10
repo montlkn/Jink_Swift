@@ -1,7 +1,11 @@
 -- Item 6b — entity generalization. Target: MAIN (gzzvhmmywaaxljpmoacm).
 --
--- MAIN-SIDE. NOT APPLIED — Claude has no SQL access to MAIN. Run this by hand
--- in the Supabase SQL editor.
+-- ===== APPLIED to MAIN on 2026-08-10, then replayed. Verified no-op. =====
+-- Applied via MCP as migration `aesthetic_entity_generalization_6b`, plus two
+-- follow-ups folded back into this file:
+--   `aesthetic_entity_fill_insert_only_guard`
+--   `aesthetic_6b_subspace_scoped_normalizer_and_confidence_floor`
+-- This file is the merged, authoritative version. Re-running it is safe.
 --
 -- ===== ORDERING. THIS IS THE EXPAND. RUN IT BEFORE THE CLIENT BUILD. =====
 -- The matching client change writes `entity_type` / `entity_id` on insert. If
@@ -64,12 +68,30 @@
 -- for the two fixes available.
 --
 -- ---------------------------------------------------------------------------
--- NO-OP PROPERTY (verify this after running — it is the safety net)
+-- NO-OP PROPERTY (the safety net — and it caught two real bugs)
 --
--- Every event in the table today is a building event, so every user's
--- per-source normalizer computes to exactly 1.0 and the archetype half of the
--- processor produces bit-identical output to phase 1. This migration should
+-- Buildings are the only source feeding the archetype subspace, so the
+-- per-source normalizer computes to exactly 1.0 there and the archetype half of
+-- the processor produces bit-identical output to phase 1. This migration must
 -- change nobody's profile. STEP 9 has the check.
+--
+-- The first run of that check FAILED, on two counts, and both were worth having:
+--
+--   1. Six users' confidence fell 30 -> 10. The 6b processor was written on the
+--      phase-1 body, which predates the quiz confidence floor added earlier the
+--      same day, so the rewrite silently reverted it. Restored in STEP 5.
+--
+--   2. One user's SCORES moved (romantic 21.82 -> 20.67). Backfilling three
+--      lore_theme_pick events gave them a second source, so every one of their
+--      277 building events was damped by sqrt(140/277) = 0.71 — and because the
+--      prior is a fixed 1.0, scaling raw scores drags the whole profile toward
+--      uniform. Three taps in a settings menu should not rescale someone's
+--      architectural taste.
+--
+--      The fix is that the normalizer is scoped WITHIN SUBSPACE: only sources
+--      competing for the same budget are commensurable. See STEP 5.
+--
+-- Both would have shipped invisibly without the before/after snapshot. Take it.
 -- ---------------------------------------------------------------------------
 
 begin;
@@ -83,28 +105,36 @@ begin;
 --     NEW.final_weight := COALESCE(NEW.base_weight, 1.0)
 --                       * COALESCE(NEW.contextual_weight, 1.0)
 --
--- `contextual_weight` was dropped on 2026-07-16 by
--- 20260716_aesthetic_algorithm_rebalance_MAIN_DB.sql:197. plpgsql resolves
--- NEW.<field> at RUNTIME, so the trigger did not break at drop time — it broke
--- on the next insert, and on every insert since, with
+-- `contextual_weight` no longer exists. It is dropped by
+-- 20260716_aesthetic_algorithm_rebalance_MAIN_DB.sql:197 — a file dated July
+-- but, like every MAIN migration since 2026-06-16, hand-run in the SQL editor
+-- rather than through the CLI, so `supabase_migrations.schema_migrations` does
+-- not record when. The events themselves date it: the last successful insert
+-- is 2026-08-09 06:32 UTC, so the drop landed during the item-6 prerequisite
+-- session on 2026-08-09/10.
+--
+-- plpgsql resolves NEW.<field> at RUNTIME, so the trigger did not break when
+-- the column went. It broke on the next insert, and on every insert since:
 --
 --     ERROR 42703: record "new" has no field "contextual_weight"
 --
 -- Nothing surfaced it. The client's insert path prints "✗ Insert failed" and
 -- the call sites discard the error, so the app looks identical whether or not
--- taste is being recorded. It was found on 2026-08-10 only because this
--- migration's STEP 7 backfill is the first server-side INSERT into the table
--- since the drop.
+-- taste is being recorded. Found on 2026-08-10 only because this migration's
+-- STEP 7 backfill is the first server-side INSERT since the drop.
+--
+-- ~36 hours of lost taps, not the three weeks first assumed from the file's
+-- date. All 354 historic events are intact. The lesson is the silence, not the
+-- duration: an insert path whose only failure signal is a console print can be
+-- dead for any length of time without anything looking wrong.
 --
 -- The trigger is safe to remove rather than repair: it exists to compute
 -- final_weight, and since the phase-1 weights migration the processor sources
 -- weights from a server-owned table and ignores base_weight/final_weight
--- entirely. Its output has had no consumer for a week. Phase 2 nulls both
--- columns outright.
+-- entirely. Its output has no consumer. Phase 2 nulls both columns outright.
 --
--- Dropped by lookup rather than by name — it is not in any migration file, so
--- it was created by hand on MAIN and the trigger name is not knowable from the
--- repo.
+-- Dropped by lookup rather than by name — it is in no migration file, so it was
+-- created by hand on MAIN. (It is `tr_set_final_weight`, BEFORE INSERT.)
 -- ---------------------------------------------------------
 DO $$
 DECLARE t RECORD;
@@ -184,7 +214,14 @@ BEGIN
     NEW.building_bbl := NEW.entity_id;
   END IF;
 
-  IF NEW.entity_id IS NULL THEN
+  -- INSERT only. A new event with no key is a client bug and must fail loudly.
+  -- On UPDATE it must NOT raise: five dwell events from Dec 2025 predate the key
+  -- discipline and carry no building_bbl at all, and
+  -- rebuild_aesthetic_profiles_preserving_quiz() opens with a table-wide
+  -- `UPDATE user_aesthetic_events SET processed = FALSE`, so an UPDATE-time
+  -- raise aborts every future replay. Those rows carry no aesthetic_vector, so
+  -- they score nothing either way.
+  IF TG_OP = 'INSERT' AND NEW.entity_id IS NULL THEN
     RAISE EXCEPTION 'user_aesthetic_events: event with no entity_id and no building_bbl (user %, type %)',
       NEW.user_id, NEW.event_type;
   END IF;
@@ -261,8 +298,68 @@ ON CONFLICT (entity_type, event_type) DO UPDATE
       note = EXCLUDED.note,
       updated_at = NOW();
 
+-- Legacy event types, carried over from the `valid_event_type` CHECK that STEP
+-- 3b replaces. Weight 0 / affinity_only: they remain legal to insert and count
+-- as engagement, but score nothing. None of them has ever been written (the
+-- table holds exactly four types), so this is about not breaking an insert path
+-- we cannot see from the repo, not about scoring them.
+INSERT INTO public.aesthetic_signal_map (entity_type, event_type, weight, subspace, note) VALUES
+  ('building', 'quiz_answer',     0.0, 'affinity_only', 'LEGACY. The quiz seeds raw_scores directly; it does not flow through events.'),
+  ('building', 'building_dwell',  0.0, 'affinity_only', 'LEGACY. Superseded by dwell_time_15s.'),
+  ('building', 'add_note',        0.0, 'affinity_only', 'LEGACY. Never written.'),
+  ('building', 'route_complete',  0.0, 'affinity_only', 'LEGACY. Never written.'),
+  ('building', 'detail_view',     0.0, 'affinity_only', 'LEGACY. Never written.'),
+  ('building', 'quick_dismiss',   0.0, 'affinity_only', 'LEGACY. Never written.'),
+  ('building', 'dwell_time_30s',  0.0, 'affinity_only', 'LEGACY. Never written.'),
+  ('building', 'dwell_time_60s+', 0.0, 'affinity_only', 'LEGACY. Never written.'),
+  ('building', 'like',            0.0, 'affinity_only', 'LEGACY unprefixed form. Never written.'),
+  ('building', 'unlike',          0.0, 'affinity_only', 'LEGACY unprefixed form. Never written.'),
+  ('building', 'dislike',         0.0, 'affinity_only', 'LEGACY unprefixed form. Never written.'),
+  ('building', 'dwell_15',        0.0, 'affinity_only', 'LEGACY unprefixed form. Never written.'),
+  ('building', 'dwell_30',        0.0, 'affinity_only', 'LEGACY unprefixed form. Never written.'),
+  ('building', 'dwell_60',        0.0, 'affinity_only', 'LEGACY unprefixed form. Never written.')
+ON CONFLICT (entity_type, event_type) DO NOTHING;
+
 ALTER TABLE public.aesthetic_signal_map ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.aesthetic_signal_map FROM anon, authenticated, PUBLIC;
+
+-- ---------------------------------------------------------
+-- STEP 3b: the signal map becomes the ONLY definition of a legal event.
+--
+-- `valid_event_type` was a hardcoded CHECK whitelist of 19 event_type strings.
+-- It had drifted from the client in both directions, and both failures were
+-- silent:
+--
+--   * `building_share` is emitted by BuildingInfoView and is NOT in the
+--     whitelist, so every share event ever sent was rejected. Zero rows.
+--   * `building_scan` IS in the whitelist and has zero rows for a different
+--     reason: every call site passes a subtype, so the `default:` branch that
+--     produces it is dead code. The weight-1.0 "dominant signal" that all the
+--     other weights are expressed relative to has never been recorded once.
+--
+-- A whitelist in a CHECK cannot be joined against, so nothing could ever notice
+-- the drift. Replacing it with a foreign key onto aesthetic_signal_map makes
+-- the map the single source of truth and converts the failure from silent to
+-- loud: an event type with no map row now fails AT INSERT with an FK violation,
+-- instead of inserting happily and scoring 0 inside the processor where only a
+-- RAISE WARNING in the Postgres log would mark it.
+--
+-- This is a deliberate trade. A new event type in Swift without a matching map
+-- row is now a hard insert failure rather than a silent zero. That is the
+-- correct direction: this table has now produced three separate silent-drop
+-- bugs (the trigger, the share whitelist, the dead scan branch), and every one
+-- of them survived because nothing ever failed loudly.
+-- ---------------------------------------------------------
+ALTER TABLE public.user_aesthetic_events
+  DROP CONSTRAINT IF EXISTS valid_event_type;
+
+ALTER TABLE public.user_aesthetic_events
+  DROP CONSTRAINT IF EXISTS user_aesthetic_events_signal_fk;
+
+ALTER TABLE public.user_aesthetic_events
+  ADD CONSTRAINT user_aesthetic_events_signal_fk
+  FOREIGN KEY (entity_type, event_type)
+  REFERENCES public.aesthetic_signal_map (entity_type, event_type);
 
 COMMENT ON TABLE public.aesthetic_signal_map IS
   'Server-owned (entity_type, event_type) -> contribution. Supersedes aesthetic_event_weights, which is keyed on event_type alone. Retune here, then run rebuild_aesthetic_profiles_preserving_quiz(). A missing row scores 0 and warns.';
@@ -369,10 +466,12 @@ DECLARE
   v_lambda DOUBLE PRECISION;                   -- per-event EWMA forget factor
   v_unmapped_keys TEXT[];
   -- NEW (6b)
+  v_confidence_floor DOUBLE PRECISION := 10;
   v_entity_type TEXT;
   v_source_counts JSONB := '{}'::jsonb;
-  v_mean_count DOUBLE PRECISION := 1;
+  v_subspace_means JSONB := '{}'::jsonb;
   v_source_n DOUBLE PRECISION;
+  v_mean_n DOUBLE PRECISION;
   v_norm DOUBLE PRECISION;
 BEGIN
   SELECT * INTO v_profile FROM user_aesthetic_profiles WHERE user_id = p_user_id;
@@ -388,6 +487,15 @@ BEGIN
     RETURNING * INTO v_profile;
   END IF;
 
+  -- A user who answered the quiz is not a blank slate. 30 matches the quiz-alone
+  -- branch of calculate_aesthetic_profile. This floor comes from
+  -- 20260810_confidence_quiz_floor_MAIN_DB.sql and MUST be carried into any
+  -- rewrite of this function -- the first draft of 6b was built on the phase-1
+  -- body, which predates it, and silently sent every quiz completer back to 10.
+  IF EXISTS (SELECT 1 FROM public.quiz_responses WHERE user_id = p_user_id) THEN
+    v_confidence_floor := 30;
+  END IF;
+
   v_raw_scores    := v_profile.raw_scores;
   v_action_counts := v_profile.action_counts;
   v_confidence    := v_profile.confidence;
@@ -396,15 +504,35 @@ BEGIN
 
   -- NEW (6b): per-source base rates, over the user's whole history. One
   -- grouped read, then the loop is pure arithmetic.
-  SELECT COALESCE(jsonb_object_agg(t.et, t.n), '{}'::jsonb),
-         COALESCE(AVG(t.n), 1)
-    INTO v_source_counts, v_mean_count
-  FROM (
-    SELECT COALESCE(e.entity_type, 'building') AS et, COUNT(*)::DOUBLE PRECISION AS n
+  WITH c AS (
+    SELECT m.subspace AS sub,
+           COALESCE(e.entity_type, 'building') AS et,
+           COUNT(*)::DOUBLE PRECISION AS n
     FROM user_aesthetic_events e
+    JOIN public.aesthetic_signal_map m
+      ON m.entity_type = COALESCE(e.entity_type, 'building')
+     AND m.event_type  = e.event_type
     WHERE e.user_id = p_user_id
-    GROUP BY 1
-  ) t;
+    GROUP BY 1, 2
+  )
+  SELECT COALESCE(jsonb_object_agg(c.sub || '|' || c.et, c.n), '{}'::jsonb)
+    INTO v_source_counts FROM c;
+
+  WITH c AS (
+    SELECT m.subspace AS sub,
+           COALESCE(e.entity_type, 'building') AS et,
+           COUNT(*)::DOUBLE PRECISION AS n
+    FROM user_aesthetic_events e
+    JOIN public.aesthetic_signal_map m
+      ON m.entity_type = COALESCE(e.entity_type, 'building')
+     AND m.event_type  = e.event_type
+    WHERE e.user_id = p_user_id
+    GROUP BY 1, 2
+  ), s AS (
+    SELECT c.sub, AVG(c.n) AS a FROM c GROUP BY c.sub
+  )
+  SELECT COALESCE(jsonb_object_agg(s.sub, s.a), '{}'::jsonb)
+    INTO v_subspace_means FROM s;
 
   FOR v_events IN
     SELECT * FROM user_aesthetic_events
@@ -437,8 +565,9 @@ BEGIN
 
     -- NEW (6b): per-source normalization. Exactly 1.0 while a user has only
     -- one source, which is every user today.
-    v_source_n := COALESCE((v_source_counts->>v_entity_type)::DOUBLE PRECISION, 1);
-    v_norm := SQRT(GREATEST(v_mean_count, 1) / GREATEST(v_source_n, 1));
+    v_source_n := COALESCE((v_source_counts->>(v_subspace || '|' || v_entity_type))::DOUBLE PRECISION, 1);
+    v_mean_n   := COALESCE((v_subspace_means->>v_subspace)::DOUBLE PRECISION, 1);
+    v_norm := SQRT(GREATEST(v_mean_n, 1) / GREATEST(v_source_n, 1));
     v_norm := LEAST(4.0, GREATEST(0.25, v_norm));
     v_event_weight := v_event_weight * v_norm;
 
@@ -510,7 +639,10 @@ BEGIN
     END LOOP;
   END IF;
 
-  v_confidence := LEAST(95, 10 + 45.0 * LN(1.0 + (COALESCE(v_profile.total_events_processed, 0) + v_scored_events)::DOUBLE PRECISION / 35.0));
+  v_confidence := GREATEST(
+    v_confidence_floor,
+    LEAST(95, 10 + 45.0 * LN(1.0 + (COALESCE(v_profile.total_events_processed, 0) + v_scored_events)::DOUBLE PRECISION / 35.0))
+  );
 
   UPDATE user_aesthetic_profiles
   SET raw_scores = v_raw_scores,
