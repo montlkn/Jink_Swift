@@ -645,7 +645,14 @@ SELECT p.id,
        'lore_theme',
        pick,
        jsonb_build_object('category', pick, 'source', 'lore_taste_backfill'),
-       COALESCE(p.updated_at, NOW()),
+       -- NOW(), not the profile's created_at. There is no record of WHEN a
+       -- pick was made — `lore_taste` is a bare current-state blob with no
+       -- history, which was one of the reasons to stop treating it as the
+       -- model. Stamping it with account creation would run it through the
+       -- 90-day half-life and decay a preference the user still holds today to
+       -- roughly zero on any older account. A currently-checked box is current
+       -- evidence.
+       NOW(),
        FALSE
 FROM public.profiles p
 CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(p.lore_taste->'picks', '[]'::jsonb)) AS pick
