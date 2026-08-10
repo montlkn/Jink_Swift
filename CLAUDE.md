@@ -25,6 +25,11 @@ Be concise. Short sentences, no filler, no em dashes, no jargon where plain word
   - **BUILDINGS** (`cglsuoymdcchrxyzofjb`): holds `buildings_full_merge_scanning` and **`scans`**. Claude has direct SQL MCP access.
   - **MAIN** (`gzzvhmmywaaxljpmoacm`): holds `profiles`, `user_stamps`, `walks`, `grok_narratives`, etc. Claude has no SQL access — provide SQL for the user to run.
   - The real `scans` table lives on BUILDINGS. Never read or write Main's stub `scans` table.
+- **Writing SQL functions on MAIN** (learned the hard way, 2026-08-10):
+  - A `SECURITY DEFINER` function taking a caller-supplied user id **must** call `PERFORM public.assert_self(p_user_id);` as its first statement. Definer bypasses RLS, so without it any authenticated user can pass someone else's uuid.
+  - Revoking `EXECUTE` means revoking from **both `PUBLIC` and `anon`**. Either one alone grants access and `has_function_privilege` reports true through either — a half-revoke is indistinguishable from none. An event trigger (`trg_revoke_public_execute`) now does this at creation time; don't rely on `ALTER DEFAULT PRIVILEGES`, which cannot express it.
+  - Never rebuild a function body from a file in `supabase/migrations/`. Those files are a log of intent, not of deployed state, and several were applied out of order or by hand. Read the live body with `SELECT pg_get_functiondef(oid)` and edit that.
+  - A missing `aesthetic_signal_map` row scores an event **0, silently**. A new `event_type` in Swift needs its row on MAIN in the same change.
 
 ## Design System & UI Rules
 - Custom UI only. Never use default iOS components.
