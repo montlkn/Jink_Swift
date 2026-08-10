@@ -44,6 +44,14 @@ final class AppState {
     }
     var aestheticProfile: AestheticProfile? = nil
     var loreTaste: LoreTaste? = nil
+    /// How this user actually splits attention across buildings, lore and
+    /// places, fitted from their own events.
+    ///
+    /// Read it through `TasteAffinity.isFitted`. Until there is enough
+    /// behaviour it is deliberately `false`, and the correct response to that
+    /// is a neutral default — not a guess. Guessing is how a hand-set
+    /// coefficient sneaks back in through the front door.
+    var tasteAffinity: TasteAffinity? = nil
     // The mood Kit is currently filtering the canon through, if any. Set by
     // the JinkMoodSheet and scoped to a SINGLE walk. Drives a vector blend in
     // MapView.loadKitCanon (map ranking only — it no longer touches lore prose,
@@ -105,6 +113,7 @@ final class AppState {
                     self.isLoggedIn = false
                     self.aestheticProfile = nil
                     self.loreTaste = nil
+                    self.tasteAffinity = nil
                     ChoiceEventService.shared.currentUserId = nil
                     PostHogService.shared.reset()
                 default:
@@ -143,7 +152,13 @@ final class AppState {
         let processed = await AestheticService.shared.processProfile(userId: userId)
         let fetched = await AestheticService.shared.fetchProfile(userId: userId)
         let updated = processed ?? fetched
-        await MainActor.run { self.aestheticProfile = updated }
+        // Affinity is recomputed by the same RPC that drains the events, so it
+        // is only meaningful after the process call above.
+        let affinity = await AestheticService.shared.fetchTasteAffinity()
+        await MainActor.run {
+            self.aestheticProfile = updated
+            self.tasteAffinity = affinity
+        }
     }
 
     func refreshLoreTaste() async {

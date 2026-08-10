@@ -3,7 +3,20 @@
 Written for a fresh chat with no context. `ROADMAP_2026_08.md` §6 has the original spec; this has
 the **current state**, what changed under it, and the decisions that are still open.
 
-**Status: unblocked and not started.** Every prerequisite landed on 2026-08-10.
+**Status: 6b built, pending a hand-run migration. 6a not started.**
+
+Everything below is still accurate except where §5 and §4 are marked. What
+changed on 2026-08-10, after this doc was written:
+
+| Piece | State |
+|---|---|
+| Client stops authoring event weights (weights rollout step 3) | **Done**, ships with the next build. |
+| 6b entity generalization | **Written**, `20260810_aesthetic_entity_generalization_MAIN_DB.sql`. **Run it before shipping the client build** — the client writes `entity_type`/`entity_id` and the columns do not exist yet. |
+| Decision 3, per-source normalization | **Decided and implemented.** `sqrt(mean_n / n_source)`, clamped `[0.25, 4.0]`. |
+| Decision 4, signal mapping as a table | **Decided and implemented.** `aesthetic_signal_map`, keyed `(entity_type, event_type)`, with a `subspace` column. |
+| Decision 5, separate subspaces | **Kept separate, still untested.** Lore lives in `user_lore_category_affinity`. The empirical question is now answerable, which was the point. |
+| Decisions 1 and 2, seed mass and the late quiz | **Still open.** Untouched. |
+| Cross-type ranking (lore ranked against buildings) | **Deliberately not built.** See §5. |
 
 ---
 
@@ -91,7 +104,7 @@ These are judgement calls, not implementation. Worth settling before writing cod
 
 ---
 
-## 5. 6b entity generalization — the one thing to get right
+## 5. 6b entity generalization — BUILT 2026-08-10, migration pending
 
 `user_aesthetic_events.building_bbl` → `entity_type` + `entity_id`. Backfill existing as
 `('building', bin)`.
@@ -112,6 +125,55 @@ same profile. Two taste systems that never talk is the current state.
 **This is the answer to "can the aesthetic profile tune bar/venue recommendations?"** — yes, and 6b
 is the piece that makes it possible. It needs decision 3 above settled first, or the merge is
 garbage.
+
+### What was built
+
+`supabase/migrations/20260810_aesthetic_entity_generalization_MAIN_DB.sql` — **not applied.** Run it
+by hand on MAIN, **before** shipping a client build, then
+`rebuild_aesthetic_profiles_preserving_quiz()`. Verification queries are in the file (STEP 9),
+including a no-op check: every event today is a building event, so the normalizer is exactly 1.0 and
+nobody's profile should move.
+
+- `entity_type` + `entity_id`, backfilled `('building', bin)`. `building_bbl` stays live and a
+  bidirectional trigger keeps the two in sync, so shipped builds that send only the old column keep
+  inserting. Same expand/contract discipline the weights rollout needed.
+- `aesthetic_signal_map` — `(entity_type, event_type) → weight, subspace`. Building rows copied
+  **from** `aesthetic_event_weights` rather than retyped, so they cannot disagree at seed time.
+- `subspace` is what enforces decision 5: only `archetype` events move the 9-dim vector, so a lore
+  read cannot nudge "modernist" even with a vector attached.
+- `user_entity_affinity` / `user_lore_category_affinity` — recomputed from full history on every
+  process call (replay-safe, no incremental drift), 90-day half-life.
+- `get_user_taste_affinity()` returns shares + bands + an order, never the map or the weights. Its
+  `is_fitted` flag is false below 20 events, and a client seeing that **must** fall back to a neutral
+  default rather than a guess — a share derived from four taps is a number, not a measurement.
+- `LoreTasteService` folded in. `profiles.lore_taste` is now UI state (it renders what you checked);
+  the signal is `lore_theme_pick` / `lore_theme_drop` events, diffed on save so re-opening the sheet
+  doesn't pile up mass.
+- `lore_open` is recorded from `LoreEventSheet`, so the lore side of the affinity has real data
+  instead of being structurally empty.
+
+### What was deliberately NOT built: cross-type ranking
+
+Nothing scores a lore event against a building. You cannot rank a lore POI against a building on
+merit — a lore event has no architectural merit and no block to be anomalous against — so the
+cross-type coefficient would have to be picked by hand. That is the hand-tuned-parameter problem
+that makes a model copyable: structure is copyable, fitted parameters are not. And it is the one
+coefficient that decides whether the feature feels right, so guessing it now means re-setting it in
+three months from data already contaminated by the guess.
+
+The cheap intermediate shipped instead: **Kit mentions nearby lore in its read-line without ranking
+it into the pick set.** `ScoreComponents.kitReadLine(for:nearbyLore:)` appends a distance-honest
+sentence (≤300m, ghost badge preserved) after the read is already complete on the building's own
+terms. No comparable score needed. It also rescues rows whose file is too thin for a read of their
+own.
+
+That mention is gated on `user_entity_affinity` — but **only suppressed on evidence**. An absent
+`lore_event` slice means lore engagement was never recorded for that user, not that they dislike
+lore; reading absence as dislike would switch the mention off for everyone and make the signal
+unmeasurable, which is the exact hole this work exists to close.
+
+Build the real cross-type ranking once `lore_open` has accumulated enough that `is_fitted` is true
+for a meaningful share of users. The coefficient is then read from behaviour, not asserted.
 
 ---
 

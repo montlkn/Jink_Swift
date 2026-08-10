@@ -1,11 +1,38 @@
 import Foundation
 import Supabase
 
+/// What a taste event is *about*.
+///
+/// Entities are things in the world; events are signals about them. The
+/// distinction matters because getting it wrong fragments the profile: a
+/// community post is an **event** (a signal about the place it is posted at),
+/// not an entity — modelling it as one makes two posts about the same bar look
+/// like two different things.
+///
+/// Post-level likes are deliberately absent. A like on someone's post is a
+/// reputation signal about the author, not a taste signal about a place, and
+/// blending the two corrupts both.
+enum AestheticEntity: String, Encodable, Sendable {
+    case building
+    case place
+    case loreEvent = "lore_event"
+    case plaque
+    case block
+    /// An explicit stated preference (a lore category the user picked in
+    /// TuneKitSheet), rather than something they encountered.
+    case loreTheme = "lore_theme"
+}
+
 struct AestheticEventPayload: Encodable, Sendable {
     let userId: String
     let eventType: String
     let eventSubtype: String?
+    /// Legacy mirror. The column is misnamed — it holds a BIN — and is written
+    /// only for building events so that anything still reading it keeps working
+    /// until old builds drain. `entityId` is the field that is actually true.
     let buildingBbl: String?
+    let entityType: String
+    let entityId: String
     let payload: [String: String]
     let aestheticVector: [String: Double]?
     let eventTimestamp: String
@@ -15,9 +42,81 @@ struct AestheticEventPayload: Encodable, Sendable {
         case eventType = "event_type"
         case eventSubtype = "event_subtype"
         case buildingBbl = "building_bbl"
+        case entityType = "entity_type"
+        case entityId = "entity_id"
         case payload
         case aestheticVector = "aesthetic_vector"
         case eventTimestamp = "event_timestamp"
+    }
+}
+
+/// The caller's own engagement mix, as returned by `get_user_taste_affinity`.
+///
+/// This is the fitted answer to "how much is a lore stop worth relative to a
+/// landmark". It is deliberately shares and bands rather than the model's
+/// weights — the same reason `kit_canon_near` returns bands and an order.
+struct TasteAffinity: Decodable, Sendable {
+    struct Slice: Decodable, Sendable {
+        let key: String
+        let share: Double
+        let band: String
+
+        enum CodingKeys: String, CodingKey {
+            case entityType = "entity_type"
+            case category
+            case share, band
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = try c.decodeIfPresent(String.self, forKey: .entityType)
+                ?? c.decodeIfPresent(String.self, forKey: .category)
+                ?? ""
+            share = try c.decodeIfPresent(Double.self, forKey: .share) ?? 0
+            band = try c.decodeIfPresent(String.self, forKey: .band) ?? "low"
+        }
+    }
+
+    /// False when there is too little behaviour to have learned anything.
+    ///
+    /// Callers must fall back to their neutral default here, **not** to a
+    /// guess. A share derived from four taps is a number, not a measurement,
+    /// and treating it as one reintroduces exactly the hand-set coefficient
+    /// this whole mechanism exists to remove.
+    let isFitted: Bool
+    let eventCount: Int
+    let entities: [Slice]
+    let loreCategories: [Slice]
+
+    enum CodingKeys: String, CodingKey {
+        case isFitted = "is_fitted"
+        case eventCount = "event_count"
+        case entities
+        case loreCategories = "lore_categories"
+    }
+
+    static let unfitted = TasteAffinity(isFitted: false, eventCount: 0, entities: [], loreCategories: [])
+
+    init(isFitted: Bool, eventCount: Int, entities: [Slice], loreCategories: [Slice]) {
+        self.isFitted = isFitted
+        self.eventCount = eventCount
+        self.entities = entities
+        self.loreCategories = loreCategories
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        isFitted = try c.decodeIfPresent(Bool.self, forKey: .isFitted) ?? false
+        eventCount = try c.decodeIfPresent(Int.self, forKey: .eventCount) ?? 0
+        entities = try c.decodeIfPresent([Slice].self, forKey: .entities) ?? []
+        loreCategories = try c.decodeIfPresent([Slice].self, forKey: .loreCategories) ?? []
+    }
+
+    /// This user's share of engagement in a given entity type, or nil when the
+    /// profile isn't fitted yet.
+    func share(of entity: AestheticEntity) -> Double? {
+        guard isFitted else { return nil }
+        return entities.first { $0.key == entity.rawValue }?.share ?? 0
     }
 }
 
@@ -169,30 +268,58 @@ final class AestheticService {
 
         // Idempotency guard: skip if an identical event already exists for this building
         if type == "building_like" || type == "building_save" {
-            struct UUIDRow: Decodable { let event_uuid: String }
-            let existing: [UUIDRow]? = try? await SupabaseService.shared.client
-                .from("user_aesthetic_events")
-                .select("event_uuid")
-                .eq("user_id", value: userId)
-                .eq("building_bbl", value: cleanedBin)
-                .eq("event_type", value: type)
-                .limit(1)
-                .execute()
-                .value
-            if existing?.isEmpty == false {
+            if await hasEvent(userId: userId, entity: .building, entityId: cleanedBin, eventType: type) {
                 print("[AestheticService] ↩ Skipped duplicate event type=\(type) bin=\(cleanedBin)")
                 return
             }
         }
 
+        try await record(
+            userId: userId,
+            entity: .building,
+            entityId: cleanedBin,
+            eventType: type,
+            subtype: subtype,
+            aestheticVector: aestheticVector
+        )
+    }
+
+    // MARK: - Generic entity events
+
+    /// Records a taste event about any entity.
+    ///
+    /// **Requires `20260810_aesthetic_entity_generalization_MAIN_DB.sql` to
+    /// have been run.** Without it `entity_type` / `entity_id` do not exist and
+    /// every insert fails with "column does not exist" — server expands first,
+    /// always. The same ordering mistake had to be reverted once on the weights
+    /// rollout.
+    ///
+    /// What an event is *worth* is not decided here. The server resolves
+    /// `(entity_type, event_type)` against `aesthetic_signal_map`, which also
+    /// decides which subspace it moves: a lore read cannot nudge an
+    /// architectural archetype even if a vector is attached to it. An unmapped
+    /// pair scores zero, silently, so a new `eventType` here means a new row on
+    /// MAIN in the same change.
+    func record(
+        userId: String,
+        entity: AestheticEntity,
+        entityId: String,
+        eventType: String,
+        subtype: String? = nil,
+        payload: [String: String] = [:],
+        aestheticVector: [String: Double]? = nil
+    ) async throws {
         let event = AestheticEventPayload(
             userId: userId,
-            eventType: type,
+            eventType: eventType,
             eventSubtype: subtype,
-            // Column is still named `building_bbl` on MAIN; item 6b renames it
-            // to entity_id. The VALUE is a BIN.
-            buildingBbl: cleanedBin,
-            payload: [:],
+            // Mirrored only for buildings; a lore event has no BBL. The
+            // server-side trigger fills whichever half is missing, so this
+            // stays correct even against a row inserted by an older build.
+            buildingBbl: entity == .building ? entityId : nil,
+            entityType: entity.rawValue,
+            entityId: entityId,
+            payload: payload,
             aestheticVector: aestheticVector,
             eventTimestamp: ISO8601DateFormatter().string(from: Date())
         )
@@ -202,10 +329,53 @@ final class AestheticService {
                 .from("user_aesthetic_events")
                 .insert(event)
                 .execute()
-            print("[AestheticService] ✓ Inserted event type=\(type) subtype=\(subtype ?? "nil") bin=\(cleanedBin) vector=\(aestheticVector?.keys.sorted().joined(separator: ",") ?? "nil")")
+            print("[AestheticService] ✓ Inserted \(entity.rawValue) event type=\(eventType) id=\(entityId) vector=\(aestheticVector?.keys.sorted().joined(separator: ",") ?? "nil")")
         } catch {
             print("[AestheticService] ✗ Insert failed: \(error)")
             throw error
+        }
+    }
+
+    /// True when this exact (entity, event type) pair is already on record.
+    private func hasEvent(userId: String, entity: AestheticEntity, entityId: String, eventType: String) async -> Bool {
+        struct UUIDRow: Decodable { let event_uuid: String }
+        let existing: [UUIDRow]? = try? await SupabaseService.shared.client
+            .from("user_aesthetic_events")
+            .select("event_uuid")
+            .eq("user_id", value: userId)
+            .eq("entity_type", value: entity.rawValue)
+            .eq("entity_id", value: entityId)
+            .eq("event_type", value: eventType)
+            .limit(1)
+            .execute()
+            .value
+        return existing?.isEmpty == false
+    }
+
+    // MARK: - Fitted engagement mix
+
+    /// How this user actually splits their attention across buildings, lore and
+    /// places.
+    ///
+    /// This exists so that the cross-type question — how much a lore stop is
+    /// worth next to a landmark — is answered from behaviour instead of from a
+    /// number someone picked. A lore event has no architectural merit and no
+    /// block to be anomalous against, so there is no merit-based way to rank
+    /// the two against each other; the only honest source for that coefficient
+    /// is what the individual does.
+    ///
+    /// Returns `.unfitted` on any failure, which is the same thing the server
+    /// returns when there is too little behaviour to have learned anything.
+    /// Callers treat both identically: fall back to the neutral default.
+    func fetchTasteAffinity() async -> TasteAffinity {
+        do {
+            let response = try await SupabaseService.shared.client
+                .rpc("get_user_taste_affinity")
+                .execute()
+            return try JSONDecoder().decode(TasteAffinity.self, from: response.data)
+        } catch {
+            print("[AestheticService] ✗ taste affinity fetch failed: \(error)")
+            return .unfitted
         }
     }
 }

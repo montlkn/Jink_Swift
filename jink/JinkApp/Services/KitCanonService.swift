@@ -94,6 +94,26 @@ actor KitCanonService {
         let surprise: Band     // surprise_band
         let fame: Band         // fame_band
 
+        /// A lore event close enough to this building to be worth naming.
+        ///
+        /// Deliberately a plain value rather than a `LoreEvent`: mentioning
+        /// lore is not the same as ranking it, and keeping the type minimal is
+        /// what stops the mention from quietly growing into a score. See
+        /// `kitReadLine(for:nearbyLore:)`.
+        struct NearbyLore: Equatable, Sendable {
+            let title: String
+            let meters: Double
+            /// "DEMOLISHED" / "UNBUILT" / "TRANSFORMED", when the thing is a
+            /// ghost. nil for something still standing.
+            let badge: String?
+
+            init(title: String, meters: Double, badge: String? = nil) {
+                self.title = title
+                self.meters = meters
+                self.badge = badge
+            }
+        }
+
         /// Deterministic one-line read in Kit's voice. No LLM. Every line
         /// names at least one concrete fact (style, era, architect, landmark
         /// status, or use) drawn from the building itself — never pure vibe.
@@ -105,7 +125,68 @@ actor KitCanonService {
         /// fields we actually have. The BIN seeds a deterministic variant
         /// inside each bucket so the same building always lands on the same
         /// line.
-        func kitReadLine(for building: Building?) -> String? {
+        ///
+        /// `nearbyLore`, when supplied, appends a second sentence naming a lore
+        /// event close by. This is the cheap half of unifying the map, and the
+        /// restraint is the point: a lore event has no architectural merit and
+        /// no block to be anomalous against, so there is no honest way to score
+        /// one against a building today. **Mentioning costs nothing; ranking
+        /// would cost a hand-set cross-type coefficient** — and that number is
+        /// precisely what determines whether the feature feels right, so
+        /// guessing it now means re-setting it later from data already
+        /// contaminated by the guess.
+        ///
+        /// So this never reorders anything and never gates a pick. It only
+        /// says, after the read is already complete on the building's own
+        /// terms, that something else happened nearby.
+        func kitReadLine(for building: Building?, nearbyLore: NearbyLore? = nil) -> String? {
+            let base = baseReadLine(for: building)
+            guard let lore = nearbyLore, let clause = Self.loreClause(lore, seed: building?.bin) else {
+                return base
+            }
+            // A lore mention is concrete on its own, so it can stand alone for
+            // a building whose file is too thin for a read of its own — the
+            // one case where adding lore rescues a row that would otherwise
+            // hide.
+            guard let base else { return clause }
+            return "\(base) \(clause)"
+        }
+
+        /// Distance-honest phrasing. Anything past ~300m is not "nearby" in a
+        /// way a person walking would recognise, so it returns nil rather than
+        /// stretching.
+        private static func loreClause(_ lore: NearbyLore, seed: String?) -> String? {
+            let title = lore.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty, lore.meters <= 300 else { return nil }
+
+            let proximity: String
+            switch lore.meters {
+            case ..<40:    proximity = "right here"
+            case 40..<120: proximity = "steps away"
+            default:       proximity = "a block off"
+            }
+
+            let s: Int = (seed ?? title).unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+            var options: [String]
+            if let badge = lore.badge {
+                // The badge is load-bearing: "Something happened at the Astor
+                // Hotel" reads as directions unless you say it isn't there.
+                options = [
+                    "Also \(proximity): \(title) — \(badge.lowercased()).",
+                    "\(title) was \(proximity) too, now \(badge.lowercased()).",
+                    "There's \(title) \(proximity) as well, \(badge.lowercased())."
+                ]
+            } else {
+                options = [
+                    "Also \(proximity): \(title).",
+                    "\(title) is \(proximity) too.",
+                    "Something else happened \(proximity): \(title)."
+                ]
+            }
+            return options[abs(s) % options.count]
+        }
+
+        private func baseReadLine(for building: Building?) -> String? {
             guard let b = building else { return nil }
 
             let architect = KitReadFormat.architect(b.architect)

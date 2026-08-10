@@ -252,6 +252,22 @@ struct LoreEventSheet: View {
         }
         .scrollContentBackground(.hidden)
         .task(id: event.id) {
+            // Opening a lore card is the cheapest lore signal there is, and
+            // until it is recorded there is no per-user evidence about lore at
+            // all — which is what forces the lore-vs-building coefficient to
+            // be guessed. Weighted server-side (0.05, the weakest positive:
+            // opening is close to free) and scored into the lore subspace only,
+            // so it never touches the architectural archetypes.
+            if let userId = appState.currentUser?.id.uuidString {
+                try? await AestheticService.shared.record(
+                    userId: userId,
+                    entity: .loreEvent,
+                    entityId: event.id,
+                    eventType: "lore_open",
+                    payload: ["category": event.category.rawValue]
+                )
+            }
+
             let urls = probeURLs
             guard !urls.isEmpty else { probed = true; return }
             var live: Set<URL> = []

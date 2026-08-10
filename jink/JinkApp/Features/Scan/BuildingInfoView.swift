@@ -28,6 +28,10 @@ struct BuildingInfoView: View {
     /// which render exactly as before.
     var matchScore: Double? = nil
     var kitScore: KitCanonService.ScoreComponents? = nil
+    /// A lore event close enough to name in Kit's read. Supplied by the map,
+    /// which already has the lore layer loaded. Mentioned only — it never
+    /// enters the ranking that chose this building.
+    var nearbyLore: KitCanonService.ScoreComponents.NearbyLore? = nil
     /// Opt-in circular close control. Off by default: every current presentation
     /// of this view already carries its own dismissal affordance (a sheet
     /// grabber, or a push with edge-swipe back), and a second X on top of the
@@ -743,7 +747,7 @@ struct BuildingInfoView: View {
             // No LLM — composed from the building's own facts via
             // ScoreComponents.kitReadLine. Hidden when there isn't enough
             // grounding to say anything non-hollow.
-            if fromMap, let line = kitScore?.kitReadLine(for: building) {
+            if fromMap, let line = kitScore?.kitReadLine(for: building, nearbyLore: nearbyLore) {
                 Text("Kit's read: \(line)")
                     .font(.appMonospacedCaption(size: 12, weight: .regular))
                     .foregroundStyle(.primary.opacity(0.78))

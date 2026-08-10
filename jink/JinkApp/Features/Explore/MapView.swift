@@ -3132,6 +3132,38 @@ private struct ExploreSheetsModifier: ViewModifier {
     /// Recenter the map camera — used by VenueDetailSheet's "MAP" action.
     var onRecenter: (CLLocationCoordinate2D) -> Void
 
+    /// The lore event nearest `b`, if the lore layer has one worth naming.
+    ///
+    /// This is the cheap way to make the map feel like one place instead of two
+    /// overlays: Kit mentions the lore, and nothing gets ranked against
+    /// anything. A lore event has no architectural merit and no block to be
+    /// anomalous against, so scoring one against a building would mean picking
+    /// the cross-type coefficient by hand — the single number that decides
+    /// whether the feature feels right, and the one worth waiting to fit from
+    /// behaviour rather than guessing and unpicking later.
+    private func nearbyLore(for b: Building) -> KitCanonService.ScoreComponents.NearbyLore? {
+        // Suppress only on evidence. An absent lore_event slice means we have
+        // never recorded lore engagement for this user, not that they dislike
+        // lore — reading absence as dislike would keep the mention permanently
+        // switched off for everyone and make the signal unmeasurable, which is
+        // the failure that had to be avoided in the first place.
+        if let affinity = appState.tasteAffinity, affinity.isFitted,
+           let lore = affinity.entities.first(where: { $0.key == AestheticEntity.loreEvent.rawValue }),
+           lore.band == "low" {
+            return nil
+        }
+
+        guard let lat = b.latitude, let lng = b.longitude else { return nil }
+        let origin = CLLocation(latitude: lat, longitude: lng)
+        let candidates = vm.loreEvents + vm.ghostLoreEvents
+        let nearest = candidates
+            .map { ($0, origin.distance(from: CLLocation(latitude: $0.lat, longitude: $0.lng))) }
+            .min { $0.1 < $1.1 }
+
+        guard let (event, meters) = nearest else { return nil }
+        return .init(title: event.title, meters: meters, badge: event.status.badge)
+    }
+
     func body(content: Content) -> some View {
         content
             .sheet(item: $vm.selectedBuilding) { b in
@@ -3145,7 +3177,8 @@ private struct ExploreSheetsModifier: ViewModifier {
                     matchScore: vm.matchScore(for: b),
                     // components is keyed by the canon row's raw bin (can carry
                     // a ".0"); selectedBuilding.bin is clean. Try both forms.
-                    kitScore: kitScoreComponents[b.bin] ?? kitScoreComponents[b.bin + ".0"]
+                    kitScore: kitScoreComponents[b.bin] ?? kitScoreComponents[b.bin + ".0"],
+                    nearbyLore: nearbyLore(for: b)
                 )
                     .environment(appState)
                     .presentationDetents([.medium, .large])
