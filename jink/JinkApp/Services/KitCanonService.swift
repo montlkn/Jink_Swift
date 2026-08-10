@@ -214,7 +214,9 @@ actor KitCanonService {
                 if let s = style { lines.append("\(s), by \(a).") }
                 if let e = era { lines.append("\(a), \(e).") }
                 if isLandmark { lines.append("\(a), and the LPC agrees.") }
-                if isLandmark, let bo = borough { lines.append("An \(a) landmark, right in \(bo).") }
+                if isLandmark, let bo = borough {
+                    lines.append("\(KitReadFormat.article(before: a, capitalized: true)) \(a) landmark, right in \(bo).")
+                }
                 if highMerit && lowFame { lines.append("\(a). Under-photographed.") }
                 if highSurprise { lines.append("\(a), and it doesn't match the block around it.") }
                 if let bo = borough, let e = era { lines.append("\(a), \(bo), \(e).") }
@@ -450,7 +452,41 @@ actor KitCanonService {
             if working.isEmpty { return nil }
             let cleanedLower = working.lowercased()
             if cleanedLower == "unknown" || cleanedLower == "n/a" { return nil }
+
+            // Step 5: re-case ONLY when the value carries no casing information.
+            //
+            // The column is inconsistent: most rows are properly cased
+            // ("McKim, Mead & White", "Skidmore, Owings & Merrill"), some arrive
+            // entirely lowercase ("sugarman & hess"), which shipped straight
+            // into the most prominent line of the building sheet.
+            //
+            // Running a title-caser over everything is the obvious fix and the
+            // wrong one: `titleCasedFact()` lowercases before capitalising, so
+            // "McKim" becomes "Mckim" — a regression on the majority of rows to
+            // fix the minority. An all-lowercase string is the only case where
+            // the source demonstrably has nothing to preserve.
+            if working == working.lowercased() {
+                working = working.titleCasedFact()
+            }
             return working
+        }
+
+        /// "A" or "An" for the word that follows.
+        ///
+        /// Kit's read used to hardcode "An", producing "An sugarman & hess
+        /// landmark". Decided on the initial letter rather than a word list —
+        /// this codebase's rule is to prefer structural rules over curated
+        /// string tables.
+        ///
+        /// Initial-letter is a heuristic, not a phonetic model: it is right for
+        /// architect names, which is the only place it is used. It would be
+        /// wrong for a leading acronym read letter-by-letter ("an RCA
+        /// building"), so don't extend it to arbitrary nouns without revisiting.
+        static func article(before word: String, capitalized: Bool = false) -> String {
+            let vowels: Set<Character> = ["a", "e", "i", "o", "u"]
+            let isVowel = word.first.map { vowels.contains(Character($0.lowercased())) } ?? false
+            let article = isVowel ? "an" : "a"
+            return capitalized ? article.prefix(1).uppercased() + article.dropFirst() : article
         }
 
         /// Capitalised style label. "art deco" → "Art Deco", "italianate" →

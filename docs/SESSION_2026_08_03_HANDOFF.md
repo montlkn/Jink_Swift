@@ -3,6 +3,11 @@
 Everything a fresh session needs. Read `ROADMAP_2026_08.md` alongside this; that has the plan, this
 has the state and the traps.
 
+> **Not a duplicate of `SESSION_HANDOFF_2026_08_03.md`,** despite the near-identical filename. That
+> one is the 558-line narrative of the same day, including a strategy section this file does not
+> cover. This file is the short operational summary: state, traps, pending order. Keep both — an
+> earlier note proposing they be collapsed was mistaken.
+
 ---
 
 ## 1. What changed today, applied and verified

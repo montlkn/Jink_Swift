@@ -236,13 +236,23 @@ for a meaningful share of users. The coefficient is then read from behaviour, no
 
 - **Revoke the `phx_` PostHog key.** User action, and the only real beta blocker — analytics have
   never transmitted, so there is no funnel and no retention data for anything built today.
+- **Rotate two Supabase `sbp_` personal access tokens**, pasted into a chat transcript on
+  2026-08-10 while wiring up MCP access to MAIN. Full account access, RLS bypassed. `.mcp.json` is
+  gitignored and nothing reached the repo, but the transcript is enough on its own.
 - **Supabase key migration.** Legacy symmetric anon keys are deprecated; the path is asymmetric JWT
   signing keys + a publishable key. Now housekeeping rather than urgent, since the lockdown removed
   what made the leaked key valuable.
 - **`normalized_profile` is still returned** by the map RPCs, so the client holds every building's
   archetype vector and the `SimilarBuildingsView` fallback still ranks locally with it. Closing that
   means not shipping it, which the orb and archetype UI currently render.
-- **Copy bug:** `Kit's read: An sugarman & hess landmark` — hardcoded "An" and a lowercased
-  architect name, on the most prominent line of the building sheet.
-- **Housekeeping:** `SESSION_2026_08_03_HANDOFF.md` and `SESSION_HANDOFF_2026_08_03.md` are two
-  near-identical files. Collapse them.
+- ~~**Copy bug:** `Kit's read: An sugarman & hess landmark`~~ **Fixed 2026-08-10.** Two bugs on one
+  line: a hardcoded "An", and `KitReadFormat.architect` returning the DB value verbatim. The obvious
+  fix — title-case everything — would have been a regression: `titleCasedFact()` lowercases before
+  capitalising, so `McKim, Mead & White` becomes `Mckim`. Re-casing now applies only to values that
+  are entirely lowercase, i.e. that demonstrably carry no casing to preserve. The article is chosen
+  structurally from the initial letter rather than from a word list.
+- ~~**Housekeeping:** collapse the two `SESSION_*2026_08_03*` files.~~ **Do not.** Checked
+  2026-08-10: they are not near-identical. `SESSION_HANDOFF_2026_08_03.md` is a 558-line narrative
+  whose Part A (strategy) exists nowhere else; `SESSION_2026_08_03_HANDOFF.md` is a 164-line
+  operational state/traps summary. Collapsing them would lose content. Both now carry a header
+  explaining the split so the next reader doesn't try again.

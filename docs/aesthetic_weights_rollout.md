@@ -41,38 +41,46 @@ recoverable mistake, which is why the client half was put back.
 
 ### 1. Apply phase 1 (server becomes authoritative) — APPLIED 2026-08-10
 
-Run `supabase/migrations/20260803_aesthetic_server_side_weights_MAIN_DB.sql` by
-hand in the MAIN Supabase SQL editor (Claude has no SQL access to MAIN).
+Run `supabase/migrations/20260803_aesthetic_server_side_weights_MAIN_DB.sql`.
+(As of 2026-08-10 Claude reaches MAIN directly via the `supabase-main` MCP
+server, so this no longer has to be hand-run.)
 
 Safe to run right now, with every current client in the field.
 
 ### 2. Verify phase 1
 
-Processor reads the table and no longer reads the row — expect `(t, f)`:
+Processor sources weights server-side and no longer reads the row — expect
+`(t, f)`. **Updated for 6b:** the table is now `aesthetic_signal_map`, keyed on
+`(entity_type, event_type)`; `aesthetic_event_weights` is superseded and no
+longer read, so the original form of this check now returns false and looks
+like a regression when it is the opposite.
 
 ```sql
 SELECT
-  prosrc LIKE '%aesthetic_event_weights%'        AS reads_table,
+  prosrc LIKE '%aesthetic_signal_map%'           AS reads_table,
   prosrc LIKE '%COALESCE(v_events.final_weight%' AS reads_row
 FROM pg_proc
 WHERE proname = 'process_aesthetic_events_for_user';
 ```
 
-Every event type in the wild has a weight — expect **zero rows** (a missing row
-scores 0, silently):
+Every event type in the wild is mapped — expect **zero rows**. Since 6b there is
+also a FK enforcing this at insert time, so this should be impossible rather
+than merely unlikely:
 
 ```sql
-SELECT DISTINCT e.event_type
+SELECT DISTINCT COALESCE(e.entity_type, 'building') AS entity_type, e.event_type
 FROM public.user_aesthetic_events e
-LEFT JOIN public.aesthetic_event_weights w USING (event_type)
-WHERE w.event_type IS NULL;
+LEFT JOIN public.aesthetic_signal_map m
+  ON m.entity_type = COALESCE(e.entity_type, 'building')
+ AND m.event_type  = e.event_type
+WHERE m.event_type IS NULL;
 ```
 
 The tuning is not client-readable — expect `(f, f)`:
 
 ```sql
-SELECT has_table_privilege('anon',          'public.aesthetic_event_weights', 'SELECT'),
-       has_table_privilege('authenticated', 'public.aesthetic_event_weights', 'SELECT');
+SELECT has_table_privilege('anon',          'public.aesthetic_signal_map', 'SELECT'),
+       has_table_privilege('authenticated', 'public.aesthetic_signal_map', 'SELECT');
 ```
 
 Then replay, so forged weights and anything scored under the old rules get
@@ -101,9 +109,11 @@ FROM public.user_aesthetic_profiles;
 - the `switch subtype` is now only a `subtype -> event_type` mapping;
 - both arguments are gone from the `AestheticEventPayload(...)` construction.
 
-The `event_type` strings are the join key into `aesthetic_event_weights`. A type
-with no row there scores **0**, silently — so a new subtype in that switch means
-a new row on MAIN in the same change.
+The `event_type` strings are the join key into `aesthetic_signal_map` (6b
+superseded `aesthetic_event_weights`). A pair with no row there used to score
+**0 silently**; since 6b a FK rejects the insert outright instead — so a new
+subtype in that switch still means a new row on MAIN in the same change, it just
+fails loudly now rather than quietly mis-scoring.
 
 Now ship it and **wait for old builds to drain.** There is no forced-update
 mechanism, so this is a real wait measured in weeks, not a deploy. Nothing here
@@ -127,6 +137,12 @@ evidence rather than an empty table.
 ### 5. Apply phase 2 (revoke the columns)
 
 Run `supabase/migrations/20260803_aesthetic_weights_PHASE2_MAIN_DB.sql`.
+
+**Re-read its grant list before running.** It revokes every column grant and
+re-grants an explicit list, so any column the client writes that is missing from
+that list starts failing silently. It has already had to be corrected once, on
+2026-08-10, when 6b added `entity_type` / `entity_id` and the list still
+predated them. If the client has gained a column since, add it there first.
 
 Only after steps 1–4. This revokes the client's column grants and nulls the
 historic values. If run early, every insert from an old build fails with
@@ -158,18 +174,21 @@ No stored weights remain — expect `0`:
 ```sql
 SELECT COUNT(*) FROM public.user_aesthetic_events
 WHERE base_weight IS NOT NULL
-   OR contextual_weight IS NOT NULL
    OR final_weight IS NOT NULL;
 ```
+
+`contextual_weight` is deliberately absent: it was dropped on 2026-07-16 and
+naming it raises `ERROR 42703`. A stale trigger referencing it silently rejected
+every insert for ~36 hours before it was found.
 
 Then **smoke-test the real app.** The grant list in phase 2 is an assumption
 about which columns the client touches, and a wrong assumption looks like
 nothing happening. Like a building, then:
 
 ```sql
-SELECT event_type, building_bbl, created_at
+SELECT event_type, entity_type, entity_id, event_timestamp
 FROM public.user_aesthetic_events
-ORDER BY created_at DESC LIMIT 5;
+ORDER BY event_timestamp DESC LIMIT 5;
 ```
 
 The event must be there. If it is not, look for `permission denied for column`

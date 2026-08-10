@@ -60,13 +60,22 @@ begin;
 -- ---------------------------------------------------------
 REVOKE INSERT, UPDATE, SELECT ON TABLE public.user_aesthetic_events FROM anon, authenticated;
 
+-- entity_type / entity_id ARE REQUIRED. Item 6b (2026-08-10) added them and the
+-- shipped client writes both on every insert, and reads them back for its
+-- duplicate guard. This list predated 6b; without them the REVOKE above would
+-- take away grants 6b had added and every insert would fail with
+-- "permission denied for column entity_type" -- silently, because
+-- AestheticService only prints the error. Exactly the trap described above,
+-- which is how it nearly happened.
 GRANT INSERT (
   user_id, event_type, event_subtype, building_bbl,
+  entity_type, entity_id,
   payload, aesthetic_vector, event_timestamp
 ) ON TABLE public.user_aesthetic_events TO authenticated;
 
 GRANT SELECT (
   event_uuid, user_id, event_type, event_subtype, building_bbl,
+  entity_type, entity_id,
   payload, aesthetic_vector, building_aesthetic_profile,
   processed, processed_at, created_at, event_timestamp
 ) ON TABLE public.user_aesthetic_events TO authenticated;

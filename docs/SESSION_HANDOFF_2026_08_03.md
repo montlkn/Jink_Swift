@@ -9,6 +9,10 @@ no prior context. Two threads run through it and they are **deliberately separat
 The engineering was worth doing whether or not Ren ever goes anywhere. That was the test applied to
 every item: *would I still recommend this if Ren did not exist?* If no, it was cut.
 
+> **Not a duplicate of `SESSION_2026_08_03_HANDOFF.md`,** despite the near-identical filename. That
+> one is the short operational summary of the same day (state, traps, pending order). This file is
+> the narrative, and it is the only place Part A (strategy) exists. Keep both.
+
 Companion docs:
 - `docs/ROADMAP_2026_08.md` — the live plan and build logs. **That file is the source of truth for
   status.** This one is the narrative.
