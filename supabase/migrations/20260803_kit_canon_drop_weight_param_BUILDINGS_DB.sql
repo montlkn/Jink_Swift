@@ -1,3 +1,10 @@
+-- ⚠️ SUPERSEDED — DO NOT RUN. Applied instead by
+-- 20260810_kit_canon_drop_weight_param_APPLIED_BUILDINGS_DB.sql on 2026-08-10.
+-- This version recreates kit_canon_near reading the BROKEN contextual_surprise_norm
+-- (reverting 20260806_kit_canon_corrected_surprise) and WITHOUT SECURITY DEFINER,
+-- which after the 2026-08-10 lockdown means the function cannot read the table and
+-- the map renders with no picks. Neither failure shows up in its own verification.
+--
 -- Ranking-input leak cleanup, item 4. Target: BUILDINGS (cglsuoymdcchrxyzofjb).
 --
 -- NOT APPLIED. Written only — run it by hand.
