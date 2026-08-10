@@ -1,3 +1,9 @@
+-- ⚠️ SUPERSEDED — DO NOT RUN. Use 20260806_aesthetic_key_backfill_MAIN_DB_RERUN.sql.
+-- This version builds its mapping as a `create temp table ... on commit drop`, and the
+-- Supabase SQL editor commits between statements, so the table is gone before the next
+-- statement sees it: ERROR 42P01: relation "_bbl_to_bin" does not exist. The failure
+-- lands before the first write, so it changes nothing — it just cannot complete.
+--
 -- STEP 2 of the bbl/bin key fix (roadmap item 2). Target: MAIN (gzzvhmmywaaxljpmoacm).
 -- Run AFTER 20260803_aesthetic_key_audit_MAIN_DB.sql. Read the whole file first:
 -- this rewrites keys and deletes rows, and it is wrapped in an explicit
