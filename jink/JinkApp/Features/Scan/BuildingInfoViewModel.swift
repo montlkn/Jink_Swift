@@ -39,34 +39,22 @@ final class BuildingInfoViewModel {
         )
     }
 
-    func fetchUserPhotoUrl(userId: String, bin: String) async {
-        struct ScanRow: Decodable {
-            let userPhotoUrl: String?
-            enum CodingKeys: String, CodingKey { case userPhotoUrl = "user_photo_url" }
-        }
-        let cleanBin = bin.replacingOccurrences(of: ".0", with: "")
-        let rows: [ScanRow]? = try? await SupabaseService.shared.buildingsClient
-            .from("scans")
-            .select("user_photo_url")
-            .eq("user_id", value: userId)
-            .eq("confirmed_bin", value: cleanBin)
-            .not("user_photo_url", operator: .is, value: "null")
-            // Rows written before the photo upload lands carry an empty string,
-            // not NULL — without this the newest such row wins and the sheet
-            // falls back to the placeholder even though a photo exists.
-            .neq("user_photo_url", value: "")
-            .order("created_at", ascending: false)
-            // A few candidates, not one: many pre-AR rows point at R2 objects
-            // that no longer exist, and an older surviving photo beats none.
-            .limit(5)
-            .execute()
-            .value
-        // Scan photos live under R2's /scans/ prefix. An older guard nil'd
-        // exactly those URLs (back when the bucket 404'd), which silently
-        // discarded every contributed scan photo on revisit. The bucket serves
-        // current photos fine, so resolve to the newest URL that still exists —
-        // an unreachable one would render as a permanent spinner card.
-        let candidates = (rows ?? []).compactMap { $0.userPhotoUrl }.filter { !$0.isEmpty }
+    func fetchUserPhotoUrl(bin: String) async {
+        // A few candidates, not one: many pre-AR rows point at R2 objects that
+        // no longer exist, and an older surviving photo beats none. The RPC
+        // already drops NULL and empty urls (rows written before the photo
+        // upload lands carry an empty string, not NULL) and orders newest-first.
+        // Cross-user: any confirmed scan photo of this building counts, so
+        // better shots from other users surface instead of hiding behind
+        // whichever user happens to be looking.
+        //
+        // An older guard nil'd every URL under R2's `scans/` prefix, silently
+        // discarding all saved photos on revisit. Those photos now upload to
+        // `contributions/` instead — `scans/` carries a 3-day expiry rule, so
+        // anything still pointing there is long gone. Resolve to the newest URL
+        // that actually exists; an unreachable one renders as a stuck spinner.
+        let candidates = await ScanQueryService.shared
+            .photoCandidates(bin: bin, limit: 5)
         var resolved: String? = nil
         for candidate in candidates {
             guard let url = URL(string: candidate) else { continue }
@@ -281,7 +269,7 @@ final class BuildingInfoViewModel {
             do {
                 try await AestheticService.shared.insertScanEvent(
                     userId: userId,
-                    buildingBbl: building.bbl ?? building.bin,
+                    buildingBin: building.bin,
                     aestheticVector: building.aestheticProfile.map { profile in
                         var dict: [String: Double] = [:]
                         for item in profile.all { dict[item.name.lowercased()] = item.score }

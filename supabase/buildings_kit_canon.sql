@@ -1,4 +1,12 @@
 -- Kit canon ranking function.
+--
+-- SUPERSEDED SIGNATURE — DO NOT RUN THIS FILE AS-IS ON A LIVE PROJECT.
+-- `in_archetype_weight` below is a caller-supplied ranking coefficient and was
+-- removed by supabase/migrations/20260803_kit_canon_drop_weight_param_BUILDINGS_DB.sql
+-- (sweeping it against a fixed vector reads out each building's hidden base
+-- score). Running this file re-creates the 6-arg overload and reopens that.
+-- Install the migration instead; it is the current definition.
+--
 -- NOTE: when modifying the RETURNS TABLE shape, you MUST DROP the prior
 -- definition before CREATE OR REPLACE — Postgres rejects in-place changes to
 -- the returned column set. The DROP at the top handles this.

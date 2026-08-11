@@ -290,6 +290,57 @@ struct MapKitView: UIViewRepresentable {
             // User-driven settle: both callbacks fire.
             parent.onCameraChangeLive(region)
             parent.onCameraChangeEnd(region)
+            schedulePinSetLog(on: mapView)
+        }
+
+        // MARK: Choice-set logging
+        //
+        // The pins that were shown and NOT tapped are the label. A tap is ~1 bit;
+        // "one of these 20, at this location" is ~4.3 bits and it is
+        // counterfactual. It also cannot be backfilled — once the map moves, the
+        // set that was on screen is gone. See docs/ROADMAP_2026_08.md item 1.
+        //
+        // Logged on settle rather than in syncBuildingAnnotations, which runs on
+        // every diff as pins stream in and would emit dozens of events per pan.
+        // Debounced so a flick-scroll across the city logs where you stopped, not
+        // every frame it passed over, and deduped so idling on one view does not
+        // repeat the same set.
+        private var pinSetLogTask: Task<Void, Never>?
+        private var lastLoggedPinSet: Set<String> = []
+
+        func schedulePinSetLog(on map: MKMapView) {
+            pinSetLogTask?.cancel()
+            let annotated = Set(buildingAnnotationsByBin.keys)
+            // Ordered by the parent's item order (picks first), NOT by the
+            // dictionary's, so the logged set carries a rank. A Set would make
+            // "which of these was chosen" answerable but "out of what ordering"
+            // not, and the ordering is the label worth having.
+            let orderedBins: [String] = parent.buildingItems.compactMap { item in
+                guard case .single(let b) = item else { return nil }
+                let clean = b.bin.replacingOccurrences(of: ".0", with: "")
+                return annotated.contains(clean) ? clean : nil
+            }
+            let region = map.region
+            pinSetLogTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled, let self else { return }
+                guard !annotated.isEmpty, annotated != self.lastLoggedPinSet else { return }
+                self.lastLoggedPinSet = annotated
+                // Span in metres so density is comparable across zoom levels;
+                // latitude degrees are ~111km everywhere, longitude is not.
+                let spanMeters = region.span.latitudeDelta * 111_000
+                // Single dual-write path: this emits the PostHog event AND
+                // mirrors the row to Postgres. Logging here rather than at the
+                // recompute means the set is what MapKit actually has on screen
+                // after its own diffing, debounced past the pan.
+                ChoiceEventService.shared.recordImpression(
+                    surface: .map,
+                    candidates: orderedBins.enumerated().map { .init(id: $1, rank: $0) },
+                    centerLat: region.center.latitude,
+                    centerLng: region.center.longitude,
+                    spanMeters: spanMeters
+                )
+            }
         }
 
         /// Keep every on-screen pill inside the viewport. Cheap: the pill family
@@ -606,6 +657,13 @@ struct MapKitView: UIViewRepresentable {
             if let cluster = view.annotation as? MKClusterAnnotation {
                 parent.onSelectCluster(cluster)
             } else if let b = view.annotation as? BuildingAnnotation {
+                // Resolves against the set logged above, so the tap carries both
+                // its rank and the full list of pins that were shown and passed
+                // over. Emits the PostHog event and the Postgres row together.
+                ChoiceEventService.shared.recordChoice(
+                    surface: .map,
+                    chosenId: b.building.bin.replacingOccurrences(of: ".0", with: "")
+                )
                 parent.onSelectBuilding(b.building)
             } else if let o = view.annotation as? OverlayAnnotation {
                 switch o.payload {

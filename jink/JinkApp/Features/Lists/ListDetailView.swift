@@ -388,24 +388,11 @@ struct ListBuildingCard: View {
             .frame(width: 56, height: 56)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .task(id: building.bin) {
-                guard let userId = appState.currentUser?.id.uuidString else { return }
-                let cleanBinTask = building.bin.replacingOccurrences(of: ".0", with: "")
-                struct ScanRow: Decodable {
-                    let userPhotoUrl: String?
-                    enum CodingKeys: String, CodingKey { case userPhotoUrl = "user_photo_url" }
-                }
-                let rows: [ScanRow]? = try? await SupabaseService.shared.buildingsClient
-                    .from("scans")
-                    .select("user_photo_url")
-                    .eq("user_id", value: userId)
-                    .eq("confirmed_bin", value: cleanBinTask)
-                    .not("user_photo_url", operator: .is, value: "null")
-                    .order("created_at", ascending: false)
-                    .limit(1)
-                    .execute()
-                    .value
-                let url = rows?.first?.userPhotoUrl
-                userPhotoUrl = url?.contains("/scans/") == true ? nil : url
+                // No prefix filter: saved photos are keepers, and the old guard
+                // here discarded every one of them (see BuildingInfoViewModel).
+                // Cross-user: any confirmed scan photo of this building counts.
+                let url = await ScanQueryService.shared.photo(bin: building.bin)
+                userPhotoUrl = (url?.isEmpty == true) ? nil : url
             }
             // Hydrate the full Building once so the thumbnail has architect /
             // borough / coords for the provider's higher-priority image tiers.

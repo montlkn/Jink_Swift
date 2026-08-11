@@ -712,14 +712,7 @@ final class ExploreViewModel {
             // column on this table (that's an RPC-computed value in
             // `kit_canon_near`), so `landmark` is the best durable proxy.
             guard let rows: [HintRow] = try? await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("bin, building_name, style_family, geocoded_lat, geocoded_lng, colloquial_names, landmark")
-                .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-                .not("building_name", operator: .is, value: AnyJSON.null)
-                .neq("building_name", value: "0")
-                .neq("building_name", value: "")
-                .order("landmark", ascending: false, nullsFirst: false)
-                .limit(3000)
+                .rpc("buildings_map_prefill", params: ["p_limit": AnyJSON.integer(3000)])
                 .execute()
                 .value else { return }
             hintIndex = rows.compactMap { row in
@@ -811,11 +804,11 @@ final class ExploreViewModel {
             // If the index isn't loaded yet, fall back to a single lightweight DB call
             if hintIndex.isEmpty {
                 guard let results: [Building] = try? await SupabaseService.shared.buildingsClient
-                    .from("buildings_full_merge_scanning")
-                    .select("bin, building_name, address, geocoded_lat, geocoded_lng, primary_aesthetic, style")
-                    .ilike("building_name", value: "%\(query)%")
-                    .not("geocoded_lat", operator: .is, value: AnyJSON.null)
-                    .limit(6)
+                    .rpc("buildings_text_search", params: [
+                        "p_query": AnyJSON.string(query),
+                        "p_limit": AnyJSON.integer(6),
+                        "p_require_geo": AnyJSON.bool(true),
+                    ])
                     .execute()
                     .value else { return }
                 guard !Task.isCancelled else { return }
@@ -875,33 +868,12 @@ final class ExploreViewModel {
 
     // MARK: - Batch photo fetch for search result carousel
 
-    func batchFetchPhotos(bins: [String], userId: String) async -> [String: String] {
+    func batchFetchPhotos(bins: [String]) async -> [String: String] {
         guard !bins.isEmpty else { return [:] }
-        let cleanBins = bins.map { $0.replacingOccurrences(of: ".0", with: "") }
-        struct ScanRow: Decodable {
-            let confirmedBin: String?
-            let userPhotoUrl: String?
-            enum CodingKeys: String, CodingKey {
-                case confirmedBin = "confirmed_bin"
-                case userPhotoUrl = "user_photo_url"
-            }
-        }
-        guard let rows: [ScanRow] = try? await SupabaseService.shared.buildingsClient
-            .from("scans")
-            .select("confirmed_bin, user_photo_url")
-            .eq("user_id", value: userId)
-            .in("confirmed_bin", values: cleanBins)
-            .not("user_photo_url", operator: .is, value: "null")
-            .order("created_at", ascending: false)
-            .limit(bins.count * 2)
-            .execute()
-            .value else { return [:] }
-        var result: [String: String] = [:]
-        for row in rows {
-            guard let bin = row.confirmedBin, let url = row.userPhotoUrl, !url.isEmpty else { continue }
-            if result[bin] == nil { result[bin] = url }
-        }
-        return result
+        // RPC returns the newest photo per BIN already, keyed on `.0`-stripped
+        // BINs, and caps the input array at 200. Cross-user: any confirmed
+        // scan photo of a building counts, not just the current viewer's own.
+        return await ScanQueryService.shared.photos(bins: bins)
     }
 
     // MARK: - Search
@@ -1137,6 +1109,30 @@ final class ExploreViewModel {
             searchResults = orderedBuildings
             buildings = orderedBuildings
             for b in orderedBuildings { BuildingCacheService.shared.prime(b) }
+
+            // Logged on the RANKED result, not the provisional first paint, so
+            // `result_ids` is the ordering the user actually chose from. Free
+            // text is the highest-bandwidth taste signal in the app — one query
+            // says more than fifty likes — and pairing it with the full result
+            // list turns every subsequent tap into a ranking label.
+            // ChoiceEventService emits `search_performed` to PostHog AND mirrors
+            // the row to Postgres. Calling PostHogService.searchPerformed here
+            // as well would double every search count.
+            //
+            // Keyed `type:id`, not the bare `hit.id`. A search result list mixes
+            // buildings, venues, lore, plaques and contributions whose id spaces
+            // are unrelated, and for buildings the joinable key is `cleanBin`,
+            // which is a different field from `id`. Matching a tap against the
+            // wrong key would silently record every choice as rank-unknown.
+            ChoiceEventService.shared.recordImpression(
+                surface: .search,
+                candidates: rankedHits.enumerated().map {
+                    .init(id: ChoiceEventService.searchKey(type: $1.type, id: $1.cleanBin ?? $1.id), rank: $0)
+                },
+                query: cleanQuery,
+                centerLat: searchCenter.latitude,
+                centerLng: searchCenter.longitude
+            )
 
             // Venue hits, for VenueDetailSheet / venue rows.
             venueHits = rankedHits.filter { $0.type == "venue" }.map(VenueHit.init)

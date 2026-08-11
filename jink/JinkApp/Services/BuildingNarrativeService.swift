@@ -158,6 +158,29 @@ enum BuildingNarrativeService {
             PostHogService.shared.capture("narrative_rejected", properties: ["bin": bin, "source": "db-cache"])
         }
 
+        // Tiered backend chain BEFORE paying for agentic web search. For the
+        // ~13k buildings whose LPC designation report we hold, the facts are
+        // already on hand and better sourced than an open-web search, and the
+        // answer costs one cheap synthesis call instead of 13–24 searches.
+        //
+        // Only building-SPECIFIC answers are accepted (enforced in
+        // LoreAPIService): district-level text is shared across a whole historic
+        // district, so taking it would give every building on the block the same
+        // lore. When the chain has nothing specific, we fall through to Grok
+        // exactly as before, so no building loses its narrative.
+        if cacheable, let apiResult = await LoreAPIService.fetch(bin: bin) {
+            let withSources = LoreAPIService.withSourcesBlock(apiResult)
+            if isUsable(withSources) {
+                print("[JINKDIAG] narrative bin=\(bin) SOURCE=lore-api tier=\(apiResult.tier) hasSOURCES=\(!NarrativeParser.split(withSources).sources.isEmpty)")
+                PostHogService.shared.capture("narrative_tier", properties: [
+                    "bin": bin, "tier": apiResult.tier
+                ])
+                await cache.set(bin, withSources)
+                persistInBackground(bin: bin, narrative: withSources, building: building)
+                return .narrative(withSources)
+            }
+        }
+
         guard let raw = await GrokService.generateBuildingNarrative(
             for: building, perception: perception, aesthetic: aesthetic
         ) else {

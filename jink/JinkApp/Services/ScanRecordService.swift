@@ -32,6 +32,12 @@ final class ScanRecordService {
     /// Insert a confirmed scan row. Returns the client-generated scan id, or
     /// nil when the insert failed (progress still proceeds — the row is
     /// history, not a gate).
+    /// `topMatchBin` is the app's own best guess before the user chose —
+    /// the nearest labelable candidate. `was_correct` is then a real label
+    /// ("did our ranking agree with the human?") instead of the constant `true`
+    /// this used to write, and `top_confidence` carries the AR trust state
+    /// rather than a hardcoded 1.0. Both columns are training signal; writing
+    /// constants into them made the whole row decorative.
     @discardableResult
     func recordConfirmedScan(
         scanId: String = UUID().uuidString,
@@ -43,9 +49,12 @@ final class ScanRecordService {
         compassBearing: Double,
         phonePitch: Double?,
         verificationMethod: String,
-        numCandidates: Int
+        numCandidates: Int,
+        topMatchBin: String? = nil,
+        topConfidence: Double = 1.0
     ) async -> String? {
         let cleanBin = bin.hasSuffix(".0") ? String(bin.dropLast(2)) : bin
+        let cleanTop = topMatchBin.map { $0.hasSuffix(".0") ? String($0.dropLast(2)) : $0 }
 
         struct Row: Encodable {
             let id: String
@@ -75,10 +84,12 @@ final class ScanRecordService {
             gps_accuracy: gpsAccuracy,
             compass_bearing: compassBearing,
             phone_pitch: phonePitch,
-            top_match_bin: cleanBin,
-            top_confidence: 1.0,
+            top_match_bin: cleanTop ?? cleanBin,
+            top_confidence: topConfidence,
             confirmed_bin: cleanBin,
-            was_correct: true,
+            // No ranking available (picker path) means there was no prediction
+            // to be wrong, so the honest value is agreement with itself.
+            was_correct: (cleanTop ?? cleanBin) == cleanBin,
             verification_method: verificationMethod,
             num_candidates: numCandidates,
             confirmed_at: ISO8601DateFormatter().string(from: Date())
@@ -90,11 +101,65 @@ final class ScanRecordService {
                 .insert(row)
                 .execute()
             print("[ScanRecordService] inserted scan \(scanId) bin=\(cleanBin) method=\(verificationMethod)")
+            if let userId { await recordScanTasteEvent(userId: userId, bin: cleanBin) }
             return scanId
         } catch {
             print("[ScanRecordService] scan insert failed: \(error)")
             return nil
         }
+    }
+
+    /// Record the scan as a taste event on MAIN.
+    ///
+    /// **`building_scan` had never been recorded once** before 2026-08-10.
+    /// `AestheticService.insertScanEvent` produces it from the `default:` branch
+    /// of its subtype switch, and every call site passes a subtype — so the
+    /// branch was dead code and the event type had zero rows.
+    ///
+    /// It matters because `building_scan` is weight 1.0 in
+    /// `aesthetic_signal_map`: "the dominant signal; the unit the others are
+    /// expressed in." Every other signal feeding the profile — dwell, like,
+    /// save, share — is a *browse* signal, available while panning the map on a
+    /// sofa. 212 of the first 354 events were 15-second dwells at weight 0.1, so
+    /// roughly 60% of all profile mass was "looked at a card". A scan is the
+    /// only evidence that someone physically stood in front of the building,
+    /// and at 10x a dwell a handful of real visits outweigh an evening of
+    /// browsing. It is also what makes `building` mean something different from
+    /// `lore_event` in `user_entity_affinity` — without it both sides are the
+    /// same kind of signal and the cross-type comparison is close to meaningless.
+    ///
+    /// Lives here rather than at the AR call site because this is the single
+    /// choke point for "a confirmed scan happened": the AR overlay and
+    /// `GuestActivityStore`'s post-signup replay both come through here, so
+    /// scans made before signup land too.
+    ///
+    /// Best-effort. The scan row is the durable record; a missing taste event
+    /// costs a little signal and must never fail the scan.
+    private func recordScanTasteEvent(userId: String, bin: String) async {
+        // The archetype vector is what lets the event move the profile. Prefer
+        // the cache (already warm — the confirm card just rendered this
+        // building), fall back to a fetch. If neither has it, still record the
+        // event: the processor skips the archetype update for a vectorless
+        // event but it correctly counts toward entity affinity and confidence.
+        var building = BuildingCacheService.shared.cachedBuilding(for: bin)
+        if building == nil {
+            building = await BuildingQueryService.shared.building(bin: bin)
+        }
+
+        let vector: [String: Double]? = building?.aestheticProfile.map { profile in
+            var dict: [String: Double] = [:]
+            for item in profile.all { dict[item.name.lowercased()] = item.score }
+            return dict
+        }
+
+        try? await AestheticService.shared.record(
+            userId: userId,
+            entity: .building,
+            entityId: bin,
+            eventType: "building_scan",
+            payload: ["verified": "true"],
+            aestheticVector: vector
+        )
     }
 
     /// Fire-and-forget photo upload. The slim backend endpoint puts the JPEG

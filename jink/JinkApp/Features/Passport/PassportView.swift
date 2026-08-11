@@ -396,8 +396,9 @@ struct ScannedBuildingCard: View {
     private var thumbnailImage: some View {
         let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
         let userUrl: URL? = {
-            guard let urlStr = building.photoUrl,
-                  !urlStr.contains("/scans/") else { return nil }
+            // Same stale `/scans/` guard as the other surfaces once lived here;
+            // it suppressed every saved photo. Keepers are shown as-is.
+            guard let urlStr = building.photoUrl, !urlStr.isEmpty else { return nil }
             return URL(string: urlStr) ?? URL(string: urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
         }()
         let heroUrl: URL? = building.heroImageUrl.flatMap { URL(string: $0) }

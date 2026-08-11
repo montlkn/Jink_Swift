@@ -1,3 +1,15 @@
+-- ============================================================================
+-- SUPERSEDED — DO NOT RUN. Kept only as history.
+--
+-- Dropped by 20260802_similar_buildings_v3_BUILDINGS_DB.sql. This CLIP path
+-- was never wired up: no Swift caller ever invoked find_similar_buildings, and
+-- reference_embeddings only ever held 6 Street View probe rows, every one with
+-- a null building_id — so the INNER JOIN below could not return a row.
+-- Similar structures ranks on similar_buildings_v2 instead.
+--
+-- Re-running this file resurrects a dead function and an empty table.
+-- ============================================================================
+
 -- Hybrid Similar Buildings: RPC function using existing reference_embeddings table
 -- Uses buildings_full_merge_scanning as the buildings table
 

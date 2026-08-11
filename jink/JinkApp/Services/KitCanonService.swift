@@ -29,6 +29,7 @@ actor KitCanonService {
         let lngCell: Int
         let radiusBucket: Int
         let vectorHash: Int
+        let mood: String
     }
     private var cache: [CacheKey: CanonResult] = [:]
     private var cacheOrder: [CacheKey] = []  // oldest first
@@ -37,12 +38,13 @@ actor KitCanonService {
     /// ~400m grid (half the 800m debounce) so adjacent settles share a cell.
     private static let cacheCellDeg = 0.004
 
-    private func makeCacheKey(lat: Double, lng: Double, radiusMeters: Int, userVector: [Double]?) -> CacheKey {
+    private func makeCacheKey(lat: Double, lng: Double, radiusMeters: Int, userVector: [Double]?, mood: String?) -> CacheKey {
         CacheKey(
             latCell: Int((lat / Self.cacheCellDeg).rounded()),
             lngCell: Int((lng / Self.cacheCellDeg).rounded()),
             radiusBucket: radiusMeters / 500,
-            vectorHash: userVector?.map { ($0 * 1000).rounded() }.hashValue ?? 0
+            vectorHash: userVector?.map { ($0 * 1000).rounded() }.hashValue ?? 0,
+            mood: mood ?? ""
         )
     }
 
@@ -71,9 +73,46 @@ actor KitCanonService {
     /// Values are 0..100 norms from the buildings DB. Optional because the
     /// underlying columns can be null when the building hasn't been scored.
     struct ScoreComponents: Equatable, Sendable {
-        let merit: Double      // architectural_merit_norm
-        let surprise: Double   // contextual_surprise_norm
-        let fame: Double       // fame_score (search_interest + pageview)
+        /// Coarse band, not a number. The RPC used to return the raw 0-100
+        /// merit / surprise / fame norms — the components of its own ranking,
+        /// which is enough to solve the ranking out. `kitReadLine` only ever
+        /// compared them against fixed thresholds (>= 70, < 25), so bands lose
+        /// nothing the client actually used.
+        enum Band: String, Equatable, Sendable {
+            case low, mid, high
+
+            init(_ raw: String?) {
+                switch raw?.lowercased() {
+                case "high": self = .high
+                case "low":  self = .low
+                default:     self = .mid
+                }
+            }
+        }
+
+        let merit: Band        // merit_band
+        let surprise: Band     // surprise_band
+        let fame: Band         // fame_band
+
+        /// A lore event close enough to this building to be worth naming.
+        ///
+        /// Deliberately a plain value rather than a `LoreEvent`: mentioning
+        /// lore is not the same as ranking it, and keeping the type minimal is
+        /// what stops the mention from quietly growing into a score. See
+        /// `kitReadLine(for:nearbyLore:)`.
+        struct NearbyLore: Equatable, Sendable {
+            let title: String
+            let meters: Double
+            /// "DEMOLISHED" / "UNBUILT" / "TRANSFORMED", when the thing is a
+            /// ghost. nil for something still standing.
+            let badge: String?
+
+            init(title: String, meters: Double, badge: String? = nil) {
+                self.title = title
+                self.meters = meters
+                self.badge = badge
+            }
+        }
 
         /// Deterministic one-line read in Kit's voice. No LLM. Every line
         /// names at least one concrete fact (style, era, architect, landmark
@@ -86,7 +125,68 @@ actor KitCanonService {
         /// fields we actually have. The BIN seeds a deterministic variant
         /// inside each bucket so the same building always lands on the same
         /// line.
-        func kitReadLine(for building: Building?) -> String? {
+        ///
+        /// `nearbyLore`, when supplied, appends a second sentence naming a lore
+        /// event close by. This is the cheap half of unifying the map, and the
+        /// restraint is the point: a lore event has no architectural merit and
+        /// no block to be anomalous against, so there is no honest way to score
+        /// one against a building today. **Mentioning costs nothing; ranking
+        /// would cost a hand-set cross-type coefficient** — and that number is
+        /// precisely what determines whether the feature feels right, so
+        /// guessing it now means re-setting it later from data already
+        /// contaminated by the guess.
+        ///
+        /// So this never reorders anything and never gates a pick. It only
+        /// says, after the read is already complete on the building's own
+        /// terms, that something else happened nearby.
+        func kitReadLine(for building: Building?, nearbyLore: NearbyLore? = nil) -> String? {
+            let base = baseReadLine(for: building)
+            guard let lore = nearbyLore, let clause = Self.loreClause(lore, seed: building?.bin) else {
+                return base
+            }
+            // A lore mention is concrete on its own, so it can stand alone for
+            // a building whose file is too thin for a read of its own — the
+            // one case where adding lore rescues a row that would otherwise
+            // hide.
+            guard let base else { return clause }
+            return "\(base) \(clause)"
+        }
+
+        /// Distance-honest phrasing. Anything past ~300m is not "nearby" in a
+        /// way a person walking would recognise, so it returns nil rather than
+        /// stretching.
+        private static func loreClause(_ lore: NearbyLore, seed: String?) -> String? {
+            let title = lore.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty, lore.meters <= 300 else { return nil }
+
+            let proximity: String
+            switch lore.meters {
+            case ..<40:    proximity = "right here"
+            case 40..<120: proximity = "steps away"
+            default:       proximity = "a block off"
+            }
+
+            let s: Int = (seed ?? title).unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+            var options: [String]
+            if let badge = lore.badge {
+                // The badge is load-bearing: "Something happened at the Astor
+                // Hotel" reads as directions unless you say it isn't there.
+                options = [
+                    "Also \(proximity): \(title) — \(badge.lowercased()).",
+                    "\(title) was \(proximity) too, now \(badge.lowercased()).",
+                    "There's \(title) \(proximity) as well, \(badge.lowercased())."
+                ]
+            } else {
+                options = [
+                    "Also \(proximity): \(title).",
+                    "\(title) is \(proximity) too.",
+                    "Something else happened \(proximity): \(title)."
+                ]
+            }
+            return options[abs(s) % options.count]
+        }
+
+        private func baseReadLine(for building: Building?) -> String? {
             guard let b = building else { return nil }
 
             let architect = KitReadFormat.architect(b.architect)
@@ -95,10 +195,10 @@ actor KitCanonService {
             let isLandmark = (b.landmark?.uppercased().contains("LANDMARK") == true)
             let use = KitReadFormat.use(b.use)
             let borough = KitReadFormat.borough(b.borough)
-            let lowFame = fame < 25
-            let highFame = fame >= 70
-            let highSurprise = surprise >= 70
-            let highMerit = merit >= 70
+            let lowFame = (fame == .low)
+            let highFame = (fame == .high)
+            let highSurprise = (surprise == .high)
+            let highMerit = (merit == .high)
 
             let seed: Int = b.bin.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
             func pick(_ options: [String]) -> String? {
@@ -114,7 +214,9 @@ actor KitCanonService {
                 if let s = style { lines.append("\(s), by \(a).") }
                 if let e = era { lines.append("\(a), \(e).") }
                 if isLandmark { lines.append("\(a), and the LPC agrees.") }
-                if isLandmark, let bo = borough { lines.append("An \(a) landmark, right in \(bo).") }
+                if isLandmark, let bo = borough {
+                    lines.append("\(KitReadFormat.article(before: a, capitalized: true)) \(a) landmark, right in \(bo).")
+                }
                 if highMerit && lowFame { lines.append("\(a). Under-photographed.") }
                 if highSurprise { lines.append("\(a), and it doesn't match the block around it.") }
                 if let bo = borough, let e = era { lines.append("\(a), \(bo), \(e).") }
@@ -350,7 +452,41 @@ actor KitCanonService {
             if working.isEmpty { return nil }
             let cleanedLower = working.lowercased()
             if cleanedLower == "unknown" || cleanedLower == "n/a" { return nil }
+
+            // Step 5: re-case ONLY when the value carries no casing information.
+            //
+            // The column is inconsistent: most rows are properly cased
+            // ("McKim, Mead & White", "Skidmore, Owings & Merrill"), some arrive
+            // entirely lowercase ("sugarman & hess"), which shipped straight
+            // into the most prominent line of the building sheet.
+            //
+            // Running a title-caser over everything is the obvious fix and the
+            // wrong one: `titleCasedFact()` lowercases before capitalising, so
+            // "McKim" becomes "Mckim" — a regression on the majority of rows to
+            // fix the minority. An all-lowercase string is the only case where
+            // the source demonstrably has nothing to preserve.
+            if working == working.lowercased() {
+                working = working.titleCasedFact()
+            }
             return working
+        }
+
+        /// "A" or "An" for the word that follows.
+        ///
+        /// Kit's read used to hardcode "An", producing "An sugarman & hess
+        /// landmark". Decided on the initial letter rather than a word list —
+        /// this codebase's rule is to prefer structural rules over curated
+        /// string tables.
+        ///
+        /// Initial-letter is a heuristic, not a phonetic model: it is right for
+        /// architect names, which is the only place it is used. It would be
+        /// wrong for a leading acronym read letter-by-letter ("an RCA
+        /// building"), so don't extend it to arbitrary nouns without revisiting.
+        static func article(before word: String, capitalized: Bool = false) -> String {
+            let vowels: Set<Character> = ["a", "e", "i", "o", "u"]
+            let isVowel = word.first.map { vowels.contains(Character($0.lowercased())) } ?? false
+            let article = isVowel ? "an" : "a"
+            return capitalized ? article.prefix(1).uppercased() + article.dropFirst() : article
         }
 
         /// Capitalised style label. "art deco" → "Art Deco", "italianate" →
@@ -421,9 +557,9 @@ actor KitCanonService {
         let landmark: String?
         let borough: String?
         let jinkScore: Double?
-        let meritScore: Double?
-        let surpriseScore: Double?
-        let fameScore: Double?
+        let meritBand: String?
+        let surpriseBand: String?
+        let fameBand: String?
         let isPick: Bool
         let isGhost: Bool
 
@@ -444,9 +580,9 @@ actor KitCanonService {
             case normalizedProfile = "normalized_profile"
             case landmark, borough
             case jinkScore = "jink_score"
-            case meritScore = "merit_score"
-            case surpriseScore = "surprise_score"
-            case fameScore = "fame_score"
+            case meritBand = "merit_band"
+            case surpriseBand = "surprise_band"
+            case fameBand = "fame_band"
             case isPick = "is_pick"
             case isGhost = "is_ghost"
         }
@@ -495,7 +631,8 @@ actor KitCanonService {
         near coord: (lat: Double, lng: Double),
         radiusMeters: Int = 4000,
         limit: Int = 200,
-        userVector: [Double]? = nil
+        userVector: [Double]? = nil,
+        mood: String? = nil
     ) async -> CanonResult? {
         var params: [String: AnyJSON] = [
             "in_lat": .double(coord.lat),
@@ -504,18 +641,35 @@ actor KitCanonService {
             "in_limit": .integer(limit)
         ]
 
+        // Mood re-ranking happens server-side. It used to be MoodReranker.swift,
+        // which meant a full second ranking model — its weights, its archetype
+        // and use boosts — shipped inside the binary and needed the raw score
+        // components to run. The coefficients now live in `kit_mood_weights` on
+        // BUILDINGS, readable only by the SECURITY DEFINER RPC. An unknown mood
+        // degrades to pure-aesthetic picks rather than erroring.
+        if let mood, !mood.isEmpty {
+            params["in_mood"] = .string(mood)
+        }
+
         // Pass the user's aesthetic vector if available so the RPC biases
         // picks by archetype cosine similarity.
+        //
+        // How MUCH it biases is not ours to say. `in_archetype_weight` used to
+        // be sent from here (always 0.6, never anything else) and it is now a
+        // server-side constant — a caller who can move that coefficient while
+        // holding the vector fixed can watch the ordering shift and solve out
+        // each building's hidden base score from the crossover points. See
+        // 20260803_kit_canon_drop_weight_param_BUILDINGS_DB.sql. Do not add it
+        // back; retune in SQL.
         if let v = userVector, v.count == 9 {
             // Postgres `vector` literal: '[v1,v2,...]'
             let literal = "[" + v.map { String(format: "%.6f", $0) }.joined(separator: ",") + "]"
             params["in_user_vector"] = .string(literal)
-            params["in_archetype_weight"] = .double(0.6)
         }
 
         // Cache lookup — a pan-back to a recently-viewed tile is instant and
         // skips the RPC entirely. Keyed by quantised tile + radius + vector.
-        let cacheKey = makeCacheKey(lat: coord.lat, lng: coord.lng, radiusMeters: radiusMeters, userVector: userVector)
+        let cacheKey = makeCacheKey(lat: coord.lat, lng: coord.lng, radiusMeters: radiusMeters, userVector: userVector, mood: mood)
         if let hit = cachedResult(for: cacheKey) {
             print("[KitCanonService] cache hit (\(hit.buildings.count) buildings) — skipping RPC")
             return hit
@@ -560,8 +714,12 @@ actor KitCanonService {
                     buildings.append(b)
                     if row.isPick { picks.insert(b.bin) }
                     if row.isGhost { ghosts.insert(b.bin) }
-                    if let m = row.meritScore, let s = row.surpriseScore, let f = row.fameScore {
-                        components[b.bin] = ScoreComponents(merit: m, surprise: s, fame: f)
+                    if row.meritBand != nil || row.surpriseBand != nil || row.fameBand != nil {
+                        components[b.bin] = ScoreComponents(
+                            merit: .init(row.meritBand),
+                            surprise: .init(row.surpriseBand),
+                            fame: .init(row.fameBand)
+                        )
                     }
                 } else {
                     rejectedNoCoord += 1

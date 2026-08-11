@@ -597,10 +597,7 @@ final class WalkViewModel {
 
             var pastVisited: Set<String> = []
             if !includeVisited {
-                struct ScanRow: Decodable { let confirmedBin: String?; enum CodingKeys: String, CodingKey { case confirmedBin = "confirmed_bin" } }
-                if let rows = try? await SupabaseService.shared.buildingsClient.from("scans").select("confirmed_bin").eq("user_id", value: userId).not("confirmed_bin", operator: .is, value: "null").execute().value as [ScanRow] {
-                    pastVisited = Set(rows.compactMap(\.confirmedBin).filter { !$0.isEmpty }.map { $0.replacingOccurrences(of: ".0", with: "") })
-                }
+                pastVisited = await ScanQueryService.shared.scannedBins(userId: userId)
             }
 
             // Fetch real buildings by proximity, rank by aesthetic; expand radius if needed
@@ -818,20 +815,9 @@ final class WalkViewModel {
         // Count verified scans during this walk from buildings DB
         var verifiedScanCount = 0
         if let walkStart = walkStartTime {
-            let fmt = ISO8601DateFormatter()
-            struct ScanBin: Decodable { let confirmed_bin: String? }
-            let scanRows: [ScanBin] = (try? await SupabaseService.shared.buildingsClient
-                .from("scans")
-                .select("confirmed_bin")
-                .eq("user_id", value: userId)
-                .gte("created_at", value: fmt.string(from: walkStart))
-                .lte("created_at", value: fmt.string(from: Date()))
-                .not("confirmed_bin", operator: .is, value: "null")
-                .neq("confirmed_bin", value: "")
-                .neq("confirmed_bin", value: "0")
-                .execute()
-                .value) ?? []
-            verifiedScanCount = Set(scanRows.compactMap(\.confirmed_bin)).count
+            verifiedScanCount = await ScanQueryService.shared
+                .scannedBins(userId: userId, from: walkStart, to: Date())
+                .count
         }
 
         // Persist distance and scan_count to the walk record

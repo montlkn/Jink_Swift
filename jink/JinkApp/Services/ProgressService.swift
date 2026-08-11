@@ -139,22 +139,13 @@ final class ProgressService {
 
     /// Check if user already scanned this BIN (queries buildings Supabase)
     private func checkIsNewScan(userId: String, bin: String) async -> Bool {
-        do {
-            let data = try await SupabaseService.shared.buildingsClient
-                .from("scans")
-                .select("id", head: true, count: .exact)
-                .eq("user_id", value: userId)
-                .eq("confirmed_bin", value: bin)
-                .execute()
-            let count = data.count ?? 0
-            // count <= 1 means this is the first (current) scan for this building
-            let isNew = count <= 1
-            print("[ProgressService] checkIsNewScan bin=\(bin) count=\(count) isNew=\(isNew)")
-            return isNew
-        } catch {
-            print("[ProgressService] checkIsNewScan failed — skipping XP award: \(error)")
-            return false
-        }
+        let count = await ScanQueryService.shared.scanCount(userId: userId, bin: bin)
+        // count <= 1 means this is the first (current) scan for this building.
+        // A failed RPC returns 0, which reads as new — same as the old
+        // `head: true` path returning a nil count.
+        let isNew = count <= 1
+        print("[ProgressService] checkIsNewScan bin=\(bin) count=\(count) isNew=\(isNew)")
+        return isNew
     }
 
     /// Public entry point for retroactive achievement check.
@@ -169,18 +160,8 @@ final class ProgressService {
     private func checkAndAwardAchievements(userId: String, triggerBin: String?) async -> [String] {
         var awardedStampSlugs: [String] = []
         do {
-            struct CountRow: Decodable {
-                let confirmedBin: String?
-                enum CodingKeys: String, CodingKey { case confirmedBin = "confirmed_bin" }
-            }
-            let scanRows: [CountRow] = try await SupabaseService.shared.buildingsClient
-                .from("scans")
-                .select("confirmed_bin")
-                .eq("user_id", value: userId)
-                .not("confirmed_bin", operator: .is, value: "null")
-                .execute()
-                .value
-            let scanCount = Set(scanRows.compactMap { $0.confirmedBin }).count
+            // RPC already returns distinct, `.0`-stripped, non-empty BINs.
+            let scanCount = await ScanQueryService.shared.scannedBins(userId: userId).count
             print("[ProgressService] Achievement check: scanCount=\(scanCount)")
 
             let response = try await SupabaseService.shared.client
@@ -366,10 +347,7 @@ final class ProgressService {
                 }
             }
             let rows: [BuildingMeta] = try await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("borough, historic_district, architect, year_built")
-                .eq("bin", value: bin)
-                .limit(1)
+                .rpc("buildings_by_bins", params: ["p_bins": AnyJSON.array([.string(bin.replacingOccurrences(of: ".0", with: ""))])])
                 .execute()
                 .value
             guard let meta = rows.first else { return }
@@ -401,10 +379,7 @@ final class ProgressService {
 
         do {
             let rows: [Building] = try await SupabaseService.shared.buildingsClient
-                .from("buildings_full_merge_scanning")
-                .select("bin")
-                .not("storytelling", operator: .is, value: "null")
-                .limit(50)
+                .rpc("buildings_with_storytelling", params: ["p_limit": AnyJSON.integer(50)])
                 .execute()
                 .value
 

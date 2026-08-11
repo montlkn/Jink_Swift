@@ -22,25 +22,6 @@ enum StampRarity: String {
 
 
 
-// MARK: - Passport List Definitions
-
-struct PassportListBuilding: Identifiable {
-    let id: String
-    let bin: String
-    let name: String
-    let address: String
-    let latitude: Double
-    let longitude: Double
-}
-
-struct PassportListDefinition: Identifiable {
-    let id: String
-    let name: String
-    let tagline: String
-    let mood: String
-    let buildings: [PassportListBuilding]
-}
-
 // MARK: - Static Content
 
 enum PassportContent {
@@ -81,59 +62,5 @@ enum PassportContent {
         StampDefinition(id: "stamp_grand_central",  slug: "stamp_grand_central",  title: "Terminal Pilgrim",     description: "You passed under the constellation ceiling. Grand Central — not a station but a city within a city, built to last forever.", rarity: .epic, series: "quest"),
         StampDefinition(id: "stamp_empire_state",   slug: "stamp_empire_state",   title: "Empire Witness",       description: "You logged the mooring mast. Shreve, Lamb & Harmon's limestone tower, the skyline's fixed point for ninety years.",         rarity: .epic, series: "quest"),
         StampDefinition(id: "stamp_brooklyn_bridge",slug: "stamp_brooklyn_bridge",title: "Bridge Walker",        description: "You documented the towers. John Roebling's gothic granite pylons — the bridge that proved New York could connect anything.",  rarity: .epic, series: "quest"),
-    ]
-
-
-    // MARK: Passport Lists
-    static let passportLists: [PassportListDefinition] = [
-        PassportListDefinition(
-            id: "deco_giants",
-            name: "Deco Giants",
-            tagline: "The gilded peaks of Manhattan",
-            mood: "Opulent",
-            buildings: [
-                PassportListBuilding(id: "chrysler", bin: "1001830", name: "Chrysler Building", address: "405 Lexington Ave", latitude: 40.7516, longitude: -73.9755),
-                PassportListBuilding(id: "empire_state", bin: "1001028", name: "Empire State Building", address: "350 Fifth Ave", latitude: 40.7484, longitude: -73.9857),
-                PassportListBuilding(id: "rockefeller", bin: "1001830", name: "30 Rockefeller Plaza", address: "30 Rockefeller Plaza", latitude: 40.7587, longitude: -73.9787),
-                PassportListBuilding(id: "one_wall_st", bin: "1000484", name: "One Wall Street", address: "1 Wall St", latitude: 40.7071, longitude: -74.0121),
-                PassportListBuilding(id: "woolworth", bin: "1001831", name: "Woolworth Building", address: "233 Broadway", latitude: 40.7128, longitude: -74.0080),
-            ]
-        ),
-        PassportListDefinition(
-            id: "industrial_poetics",
-            name: "Industrial Poetics",
-            tagline: "Where iron meets sky",
-            mood: "Raw",
-            buildings: [
-                PassportListBuilding(id: "high_line_1", bin: "1008882", name: "Standard High Line", address: "848 Washington St", latitude: 40.7393, longitude: -74.0084),
-                PassportListBuilding(id: "chelsea_market", bin: "1008390", name: "Chelsea Market", address: "75 9th Ave", latitude: 40.7424, longitude: -74.0044),
-                PassportListBuilding(id: "domino", bin: "3007685", name: "Domino Sugar Factory", address: "1 S 1st St, Brooklyn", latitude: 40.7140, longitude: -73.9625),
-                PassportListBuilding(id: "brooklyn_navy", bin: "3050000", name: "Brooklyn Navy Yard", address: "63 Flushing Ave, Brooklyn", latitude: 40.6982, longitude: -73.9732),
-            ]
-        ),
-        PassportListDefinition(
-            id: "brutalist_beacons",
-            name: "Brutalist Beacons",
-            tagline: "Concrete poetry in motion",
-            mood: "Bold",
-            buildings: [
-                PassportListBuilding(id: "ford_foundation", bin: "1001893", name: "Ford Foundation Building", address: "320 E 43rd St", latitude: 40.7505, longitude: -73.9739),
-                PassportListBuilding(id: "bobst", bin: "1009847", name: "Bobst Library NYU", address: "70 Washington Square S", latitude: 40.7294, longitude: -73.9977),
-                PassportListBuilding(id: "paul_hall", bin: "1009000", name: "Paul Hall Center", address: "17 Battery Pl", latitude: 40.7032, longitude: -74.0145),
-                PassportListBuilding(id: "breuer", bin: "1001640", name: "Whitney Museum (Breuer)", address: "945 Madison Ave", latitude: 40.7729, longitude: -73.9634),
-            ]
-        ),
-        PassportListDefinition(
-            id: "seaside_escape",
-            name: "Seaside Escape",
-            tagline: "Where the city meets the water",
-            mood: "Serene",
-            buildings: [
-                PassportListBuilding(id: "battery_park_1", bin: "1000001", name: "Castle Clinton", address: "Battery Park", latitude: 40.7034, longitude: -74.0170),
-                PassportListBuilding(id: "pier17", bin: "1000002", name: "Pier 17", address: "89 South St", latitude: 40.7062, longitude: -74.0030),
-                PassportListBuilding(id: "brooklyn_heights", bin: "3000100", name: "Brooklyn Heights Promenade", address: "Columbia Heights, Brooklyn", latitude: 40.6960, longitude: -73.9965),
-                PassportListBuilding(id: "governors_island", bin: "5000100", name: "Fort Jay", address: "Governors Island", latitude: 40.6900, longitude: -74.0166),
-            ]
-        ),
     ]
 }

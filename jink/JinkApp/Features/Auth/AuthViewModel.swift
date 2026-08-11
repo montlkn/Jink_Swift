@@ -57,9 +57,11 @@ final class AuthViewModel {
         errorMessage = nil
         showSignUpSuccess = false
         defer { isLoading = false }
+        PostHogService.shared.signupStarted(method: "email")
         do {
             try await client.auth.signUp(email: email, password: password)
             showSignUpSuccess = true
+            PostHogService.shared.signupCompleted(method: "email")
         } catch {
             errorMessage = error.userMessage
         }
@@ -95,6 +97,7 @@ final class AuthViewModel {
                 throw NSError(domain: "AuthViewModel", code: 0, userInfo: [NSLocalizedDescriptionKey: "Failed to find root view controller"])
             }
 
+            PostHogService.shared.signupStarted(method: "google")
             GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: "164328681699-83thijt0khc7ve5kitloi2q4t653bejn.apps.googleusercontent.com")
             let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: rootVC)
             guard let idToken = result.user.idToken?.tokenString else {
@@ -105,11 +108,15 @@ final class AuthViewModel {
             // claim in the ID token, so we must NOT hand Supabase a nonce to
             // compare against — doing so fails validation. (Apple is different:
             // there we request a hashed nonce up front and pass the raw one here.)
-            try await client.auth.signInWithIdToken(
+            let session = try await client.auth.signInWithIdToken(
                 credentials: .init(
                     provider: .google,
                     idToken: idToken
                 )
+            )
+            PostHogService.shared.signupCompleted(
+                method: "google",
+                isNewUser: Self.isNewAccount(session.user)
             )
         } catch {
             errorMessage = error.userMessage
@@ -119,6 +126,10 @@ final class AuthViewModel {
     /// Called from `SignInWithAppleButton`'s `onRequest` — configures the scopes/nonce for the
     /// single authorization request the button itself presents.
     func prepareAppleRequest(_ request: ASAuthorizationAppleIDRequest) {
+        // Fired here rather than in `signInWithApple`, which only runs once the
+        // system sheet has already succeeded. This is the actual start of the
+        // flow, so drop-off inside Apple's own UI stays visible.
+        PostHogService.shared.signupStarted(method: "apple")
         let rawNonce = String.randomNonce()
         currentAppleNonce = rawNonce
         request.requestedScopes = [.fullName, .email]
@@ -140,16 +151,28 @@ final class AuthViewModel {
                 throw NSError(domain: "AuthViewModel", code: 0, userInfo: [NSLocalizedDescriptionKey: "Failed to get ID token from Apple"])
             }
 
-            try await client.auth.signInWithIdToken(
+            let session = try await client.auth.signInWithIdToken(
                 credentials: .init(
                     provider: .apple,
                     idToken: idToken,
                     nonce: rawNonce
                 )
             )
+            PostHogService.shared.signupCompleted(
+                method: "apple",
+                isNewUser: Self.isNewAccount(session.user)
+            )
         } catch {
             errorMessage = error.userMessage
         }
+    }
+
+    /// OAuth presents one button for both signup and sign-in, so newness has to
+    /// come from the account itself. A minute is comfortably longer than the
+    /// round trip that just created the row and far shorter than any plausible
+    /// return visit, so the two cases don't overlap in practice.
+    private static func isNewAccount(_ user: User) -> Bool {
+        Date().timeIntervalSince(user.createdAt) < 60
     }
 }
 

@@ -325,16 +325,11 @@ struct FeaturedLandmarkView: View {
                     // Check if the featured building was scanned today
                     Task {
                         guard let userId = appState.currentUser?.id.uuidString else { return }
-                        let today = ISO8601DateFormatter().string(from: Calendar.current.startOfDay(for: Date()))
-                        let check: [AnyJSON]? = try? await SupabaseService.shared.buildingsClient
-                            .from("scans")
-                            .select("id")
-                            .eq("user_id", value: userId)
-                            .eq("confirmed_bin", value: building.bin)
-                            .gte("created_at", value: today)
-                            .execute()
-                            .value
-                        if check?.isEmpty == false {
+                        let today = Calendar.current.startOfDay(for: Date())
+                        let count = await ScanQueryService.shared.scanCount(
+                            userId: userId, bin: building.bin, since: today
+                        )
+                        if count > 0 {
                             verified = true
                         }
                     }

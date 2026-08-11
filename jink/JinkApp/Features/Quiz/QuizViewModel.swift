@@ -8,11 +8,12 @@ enum SwipeDirection: String {
 }
 
 /// One image card in a round. Wraps a single question_option.
+/// Carries display fields and the option id only — the scoring vector for an
+/// option stays server-side, and the swipe is scored from `selected_option_id`.
 struct SwipeCard: Identifiable {
     let optionId: String
     let questionId: String
     let imageUrl: String
-    let vector: [String: Double]
     let isJoke: Bool
     var id: String { optionId }
 }
@@ -138,7 +139,7 @@ final class QuizViewModel {
         do {
             let fetched: [QuizQuestion] = try await SupabaseService.shared.client
                 .from("quiz_questions")
-                .select("id, question_text, image_url, question_order, question_options(id, option_text, image_url, aesthetic_scores, is_joke)")
+                .select("id, question_text, image_url, question_order, question_options(id, option_text, image_url, is_joke)")
                 .order("question_order", ascending: true)
                 .execute()
                 .value
@@ -193,7 +194,6 @@ final class QuizViewModel {
                     optionId: opt.id,
                     questionId: q.id,
                     imageUrl: img,
-                    vector: opt.aestheticScores,
                     isJoke: opt.isJoke
                 )
             }

@@ -1,0 +1,112 @@
+-- Roadmap item 4b: archetype label disagrees with archetype scores.  BUILDINGS DB.
+--
+-- 20260318_style_archetype_map.sql defines primary_aesthetic as argmax of the nine
+-- *_score columns. 20260719_aesthetic_complex_inherit_BUILDINGS_DB.sql then wrote
+-- normalized_profile / primary_aesthetic / secondary_aesthetic from each complex's
+-- dominant member, but never touched the *_score columns or aesthetic_vector.
+--
+-- Result (measured 2026-08-03): 5,326 of 35,219 rows (15.1%) display one archetype
+-- and rank as another. All 5,326 are in a complex; zero are outside one. So the
+-- labels are the deliberate values and the SCORES are stale.
+--
+-- Fix: propagate the complex's dominant scores + vector down to every member, using
+-- the same dominant-member selection as the 2026-07-19 migration. Label, profile,
+-- scores and vector then agree. Do NOT recompute argmax; that reverts the inherit.
+--
+-- Idempotent. Safe to re-run.
+
+BEGIN;
+
+-- ── Snapshot for rollback ────────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS archetype_sync_backup_20260803 AS
+SELECT id, bin, complex_id, primary_aesthetic, secondary_aesthetic, normalized_profile,
+       classicist_score, romantic_score, stylist_score, modernist_score,
+       industrialist_score, visionary_score, pop_culturalist_score,
+       vernacularist_score, austerist_score, aesthetic_vector
+FROM buildings_full_merge_scanning
+WHERE complex_id IS NOT NULL AND btrim(complex_id) NOT IN ('', 'nan');
+
+-- ── Dominant member per complex ──────────────────────────────────────────────
+-- Mirrors 20260719's selection: most frequent profile within the complex. Ties broken
+-- deterministically by bin so re-runs pick the same row. Only members whose scores are
+-- self-consistent (label == argmax) can be a donor, otherwise we'd propagate the bug.
+WITH scored AS (
+    SELECT id, bin, complex_id, primary_aesthetic, secondary_aesthetic, normalized_profile,
+           classicist_score, romantic_score, stylist_score, modernist_score,
+           industrialist_score, visionary_score, pop_culturalist_score,
+           vernacularist_score, austerist_score, aesthetic_vector,
+           (ARRAY['classicist','romantic','stylist','modernist','industrialist',
+                  'visionary','pop_culturalist','vernacularist','austerist'])[
+             (SELECT i FROM unnest(ARRAY[
+                classicist_score, romantic_score, stylist_score, modernist_score,
+                industrialist_score, visionary_score, pop_culturalist_score,
+                vernacularist_score, austerist_score]::float[])
+              WITH ORDINALITY AS t(v, i)
+              ORDER BY v DESC NULLS LAST, i LIMIT 1)] AS argmax_score
+    FROM buildings_full_merge_scanning
+    WHERE complex_id IS NOT NULL AND btrim(complex_id) NOT IN ('', 'nan')
+      AND aesthetic_vector IS NOT NULL
+),
+donors AS (
+    SELECT * FROM scored WHERE primary_aesthetic = argmax_score
+),
+freq AS (
+    SELECT complex_id, primary_aesthetic, count(*) AS n
+    FROM donors GROUP BY complex_id, primary_aesthetic
+),
+ranked AS (
+    SELECT d.*, f.n,
+           ROW_NUMBER() OVER (PARTITION BY d.complex_id
+                              ORDER BY f.n DESC, d.bin) AS rn
+    FROM donors d
+    JOIN freq f ON f.complex_id = d.complex_id
+               AND f.primary_aesthetic = d.primary_aesthetic
+),
+dominant AS (
+    SELECT * FROM ranked WHERE rn = 1
+)
+UPDATE buildings_full_merge_scanning b
+SET classicist_score       = dm.classicist_score,
+    romantic_score         = dm.romantic_score,
+    stylist_score          = dm.stylist_score,
+    modernist_score        = dm.modernist_score,
+    industrialist_score    = dm.industrialist_score,
+    visionary_score        = dm.visionary_score,
+    pop_culturalist_score  = dm.pop_culturalist_score,
+    vernacularist_score    = dm.vernacularist_score,
+    austerist_score        = dm.austerist_score,
+    aesthetic_vector       = dm.aesthetic_vector,
+    normalized_profile     = dm.normalized_profile,
+    primary_aesthetic      = dm.primary_aesthetic,
+    secondary_aesthetic    = dm.secondary_aesthetic
+FROM dominant dm
+WHERE b.complex_id = dm.complex_id
+  AND b.id <> dm.id
+  AND (b.primary_aesthetic IS DISTINCT FROM dm.primary_aesthetic
+       OR b.aesthetic_vector IS DISTINCT FROM dm.aesthetic_vector);
+
+COMMIT;
+
+-- ── Verify: this must return 0 ───────────────────────────────────────────────
+-- Any remaining rows are complexes with no self-consistent donor; inspect, don't force.
+WITH s AS (
+  SELECT id, complex_id, primary_aesthetic,
+    (ARRAY['classicist','romantic','stylist','modernist','industrialist',
+           'visionary','pop_culturalist','vernacularist','austerist'])[
+      (SELECT i FROM unnest(ARRAY[classicist_score, romantic_score, stylist_score,
+         modernist_score, industrialist_score, visionary_score, pop_culturalist_score,
+         vernacularist_score, austerist_score]::float[]) WITH ORDINALITY AS t(v, i)
+       ORDER BY v DESC NULLS LAST, i LIMIT 1)] AS argmax_score
+  FROM buildings_full_merge_scanning WHERE aesthetic_vector IS NOT NULL)
+SELECT count(*) AS still_disagreeing FROM s WHERE primary_aesthetic <> argmax_score;
+
+-- ── Rollback if needed ───────────────────────────────────────────────────────
+-- UPDATE buildings_full_merge_scanning b SET
+--   primary_aesthetic = k.primary_aesthetic, secondary_aesthetic = k.secondary_aesthetic,
+--   normalized_profile = k.normalized_profile, aesthetic_vector = k.aesthetic_vector,
+--   classicist_score = k.classicist_score, romantic_score = k.romantic_score,
+--   stylist_score = k.stylist_score, modernist_score = k.modernist_score,
+--   industrialist_score = k.industrialist_score, visionary_score = k.visionary_score,
+--   pop_culturalist_score = k.pop_culturalist_score,
+--   vernacularist_score = k.vernacularist_score, austerist_score = k.austerist_score
+-- FROM archetype_sync_backup_20260803 k WHERE b.id = k.id;

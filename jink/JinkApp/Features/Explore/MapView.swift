@@ -525,7 +525,15 @@ struct MapView: View {
                             Task { await vm.loadHintIndex() }
                             Task { await SearchService.shared.warm() }
                         },
-                        onSelectResult: { building in vm.selectedBuilding = building },
+                        onSelectResult: { building in
+                            // Which rank the user reached for is the ranking
+                            // label the search backend can be trained against.
+                            ChoiceEventService.shared.recordChoice(
+                                surface: .search,
+                                chosenId: ChoiceEventService.searchKey(type: "building", id: building.bin)
+                            )
+                            vm.selectedBuilding = building
+                        },
                         onRecenter: { coord in
                             recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
                         }
@@ -776,6 +784,8 @@ struct MapView: View {
             buildingMeta: buildingMeta,
             selectedBin: vm.selectedBuilding?.bin,
             registerStrength: clusterRegisterStrength,
+            // Choice logging happens in MapKitView's didSelect, next to the
+            // impression it resolves against.
             onSelectBuilding: { vm.selectedBuilding = $0 },
             onSelectCluster: { handleClusterTap($0) },
             onMemoryTap: { openSavedConversation(forBin: $0) },
@@ -938,11 +948,10 @@ struct MapView: View {
             onSearchResultsChange: {
                 recomputeMapItems()
                 let bins = vm.searchResults.map(\.bin)
-                let userId = appState.currentUser?.id.uuidString
                 photoFetchTask?.cancel()
                 photoFetchTask = Task {
-                    guard let uid = userId, !bins.isEmpty else { return }
-                    let fetched = await vm.batchFetchPhotos(bins: bins, userId: uid)
+                    guard !bins.isEmpty else { return }
+                    let fetched = await vm.batchFetchPhotos(bins: bins)
                     guard !Task.isCancelled else { return }
                     photosByBin = fetched
                 }
@@ -1645,6 +1654,9 @@ struct MapView: View {
             }
             buildingMeta = meta
             legendEntries = Self.deriveLegendEntries(from: result.items)
+            // Pin-set impression logging lives in MapKitView.schedulePinSetLog,
+            // against the annotations MapKit actually ended up with rather than
+            // the items proposed here.
         }
     }
 
@@ -2110,7 +2122,8 @@ struct MapView: View {
             near: (lat: center.latitude, lng: center.longitude),
             radiusMeters: radiusMeters,
             limit: 500,
-            userVector: userVector
+            userVector: userVector,
+            mood: appState.activeMood?.rawValue
         ) else {
             // RPC failed. Keep prior picks rather than blanking the map; the
             // service already logged the SQL hint.
@@ -2144,28 +2157,17 @@ struct MapView: View {
         func clean(_ s: String) -> String { s.replacingOccurrences(of: ".0", with: "") }
 
         // Base pick/ghost sets straight from the RPC (aesthetic-first ranking).
-        var pickBuildings = result.buildings.filter { result.picks.contains($0.bin) }
-        var ghostBuildings = result.buildings.filter { result.ghosts.contains($0.bin) }
-        var pickBins = Set(pickBuildings.map { clean($0.bin) })
-        var ghostBins = Set(ghostBuildings.map { clean($0.bin) })
+        let pickBuildings = result.buildings.filter { result.picks.contains($0.bin) }
+        let ghostBuildings = result.buildings.filter { result.ghosts.contains($0.bin) }
+        let pickBins = Set(pickBuildings.map { clean($0.bin) })
+        let ghostBins = Set(ghostBuildings.map { clean($0.bin) })
 
-        // Optional mood pass: re-elect the SAME number of picks from the fresh
-        // pool only (never from prior on-screen state). Demoted picks fall into
-        // ghosts. When no mood is set this is skipped and picks stay pure-aesthetic.
-        if let mood = appState.activeMood, !pickBuildings.isEmpty {
-            let reranked = MoodReranker.rerank(
-                allBuildings: result.buildings,
-                components: result.components,
-                currentPickCount: pickBuildings.count,
-                mood: mood
-            )
-            let newPickBins = reranked.picks
-            let newGhostRaw = result.ghosts.union(reranked.demoted).subtracting(newPickBins)
-            pickBuildings = result.buildings.filter { newPickBins.contains($0.bin) }
-            ghostBuildings = result.buildings.filter { newGhostRaw.contains($0.bin) }
-            pickBins = Set(pickBuildings.map { clean($0.bin) })
-            ghostBins = Set(ghostBuildings.map { clean($0.bin) })
-        }
+        // The mood pass used to happen HERE, in MoodReranker.swift — a second
+        // complete ranking model in the binary, with its own per-mood weights,
+        // archetype boosts and use boosts, running on the raw score components
+        // the RPC handed back. It now runs inside kit_canon_near from the
+        // server-owned `kit_mood_weights` table, so `result.picks` already
+        // reflects the active mood and there is nothing to re-elect here.
 
         // Wrap the swap in a short crossfade so the constellation eases in.
         withAnimation(.easeOut(duration: 0.25)) {
@@ -3130,6 +3132,38 @@ private struct ExploreSheetsModifier: ViewModifier {
     /// Recenter the map camera — used by VenueDetailSheet's "MAP" action.
     var onRecenter: (CLLocationCoordinate2D) -> Void
 
+    /// The lore event nearest `b`, if the lore layer has one worth naming.
+    ///
+    /// This is the cheap way to make the map feel like one place instead of two
+    /// overlays: Kit mentions the lore, and nothing gets ranked against
+    /// anything. A lore event has no architectural merit and no block to be
+    /// anomalous against, so scoring one against a building would mean picking
+    /// the cross-type coefficient by hand — the single number that decides
+    /// whether the feature feels right, and the one worth waiting to fit from
+    /// behaviour rather than guessing and unpicking later.
+    private func nearbyLore(for b: Building) -> KitCanonService.ScoreComponents.NearbyLore? {
+        // Suppress only on evidence. An absent lore_event slice means we have
+        // never recorded lore engagement for this user, not that they dislike
+        // lore — reading absence as dislike would keep the mention permanently
+        // switched off for everyone and make the signal unmeasurable, which is
+        // the failure that had to be avoided in the first place.
+        if let affinity = appState.tasteAffinity, affinity.isFitted,
+           let lore = affinity.entities.first(where: { $0.key == AestheticEntity.loreEvent.rawValue }),
+           lore.band == "low" {
+            return nil
+        }
+
+        guard let lat = b.latitude, let lng = b.longitude else { return nil }
+        let origin = CLLocation(latitude: lat, longitude: lng)
+        let candidates = vm.loreEvents + vm.ghostLoreEvents
+        let nearest = candidates
+            .map { ($0, origin.distance(from: CLLocation(latitude: $0.lat, longitude: $0.lng))) }
+            .min { $0.1 < $1.1 }
+
+        guard let (event, meters) = nearest else { return nil }
+        return .init(title: event.title, meters: meters, badge: event.status.badge)
+    }
+
     func body(content: Content) -> some View {
         content
             .sheet(item: $vm.selectedBuilding) { b in
@@ -3143,7 +3177,8 @@ private struct ExploreSheetsModifier: ViewModifier {
                     matchScore: vm.matchScore(for: b),
                     // components is keyed by the canon row's raw bin (can carry
                     // a ".0"); selectedBuilding.bin is clean. Try both forms.
-                    kitScore: kitScoreComponents[b.bin] ?? kitScoreComponents[b.bin + ".0"]
+                    kitScore: kitScoreComponents[b.bin] ?? kitScoreComponents[b.bin + ".0"],
+                    nearbyLore: nearbyLore(for: b)
                 )
                     .environment(appState)
                     .presentationDetents([.medium, .large])

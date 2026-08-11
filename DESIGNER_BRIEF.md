@@ -27,18 +27,19 @@ The app is live and in beta testing in NYC.
 |---------|-------------|
 | **Scan** | Camera → AI → building ID → XP + lore. Supports ultra-wide lens toggle. |
 | **Walk** | 15–80 min procedurally generated tours. Glass compass navigation, AR proximity scan to verify each stop. |
-| **Passport** | User profile hub. XP level, streak, scanned buildings, stamps, achievements, walk history. |
+| **Passport** | User profile hub. XP level, streak, scanned buildings, stamps, walk history. |
 | **Explore** | Map-based building discovery with archetype filters. Community posts pinned to locations. |
-| **Tours** | Curated guided routes (pre-built, not procedural). Checkpoint-based. |
-| **Lists** | Curated building collections ("Deco Giants", "Brutalist Beacons"). User-saveable. |
+| **Lists** | User-saveable curated building collections, reachable from Passport. |
 | **Quiz** | Onboarding aesthetic quiz that discovers your architectural archetype and seeds initial XP. |
+
+Tours and Achievements were removed from the app (see `chore: remove Tour, Listings and Achievements`) — don't design for them. Note the real-estate "Listings" feature that commit removed is unrelated to the "Lists" (saved collections) feature above, which is still live.
 
 ---
 
 ## Navigation Architecture
 
 ```
-Tab Bar: [Explore] [Scan] [Walk] [Passport]
+Tab Bar: [Map] [Scan] [Passport]
 ```
 
 - Each tab is a `NavigationStack`

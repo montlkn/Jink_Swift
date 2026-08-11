@@ -105,7 +105,7 @@ struct AddToListSheet: View {
                 do {
                     try await AestheticService.shared.insertScanEvent(
                         userId: userId,
-                        buildingBbl: bin,
+                        buildingBin: bin,
                         aestheticVector: aestheticVector,
                         subtype: "save"
                     )
