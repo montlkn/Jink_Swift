@@ -16,6 +16,9 @@ struct ProfileDetailView: View {
     @State private var showSignOutConfirm = false
     @State private var showTuneKit = false
     @State private var showAskKit = false
+    @State private var showDeleteAccountConfirm = false
+    @State private var isDeletingAccount = false
+    @State private var deleteAccountError: String? = nil
 
     var sortedArchetypes: [(name: String, score: Double, color: Color, bio: String)] {
         aestheticProfile.all.sorted { $0.score > $1.score }
@@ -257,6 +260,65 @@ struct ProfileDetailView: View {
                             .confirmationDialog("Sign Out?", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
                                 Button("Sign Out", role: .destructive) { Task { try? await appState.signOut() } }
                                 Button("Cancel", role: .cancel) { }
+                            }
+
+                            Divider()
+
+                            // Apple requires in-app account deletion for any app
+                            // that offers signup. Deliberately quieter than Sign
+                            // out — it is rarer and irreversible, so it should
+                            // not compete for the same glance.
+                            Button {
+                                showDeleteAccountConfirm = true
+                            } label: {
+                                HStack {
+                                    Text(isDeletingAccount ? "Deleting account…" : "Delete account")
+                                        .font(.appSubheadline)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    if isDeletingAccount {
+                                        ProgressView().controlSize(.small)
+                                    } else {
+                                        Image(systemName: "trash")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(.horizontal, AppMetrics.hPad)
+                                .padding(.vertical, AppMetrics.rowGap)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isDeletingAccount)
+                            .confirmationDialog(
+                                "Delete account?",
+                                isPresented: $showDeleteAccountConfirm,
+                                titleVisibility: .visible
+                            ) {
+                                Button("Delete account", role: .destructive) {
+                                    Task {
+                                        isDeletingAccount = true
+                                        defer { isDeletingAccount = false }
+                                        do {
+                                            try await appState.deleteAccount()
+                                        } catch {
+                                            deleteAccountError = error.userMessage
+                                        }
+                                    }
+                                }
+                                Button("Cancel", role: .cancel) { }
+                            } message: {
+                                Text("This permanently deletes your account, your passport, stamps, walks and saved places. It cannot be undone.")
+                            }
+                            .alert(
+                                "Could not delete account",
+                                isPresented: Binding(
+                                    get: { deleteAccountError != nil },
+                                    set: { if !$0 { deleteAccountError = nil } }
+                                )
+                            ) {
+                                Button("OK", role: .cancel) { deleteAccountError = nil }
+                            } message: {
+                                Text(deleteAccountError ?? "")
                             }
                         }
                     }
