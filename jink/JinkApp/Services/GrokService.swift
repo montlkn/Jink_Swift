@@ -4,11 +4,16 @@ import Supabase
 import Auth
 
 enum GrokService {
-    /// Base URL of `jink-grok-proxy`, which holds the xAI key as a Worker secret
-    /// and forwards to api.x.ai after verifying the caller.
+    /// Base URL of the LLM proxy, which holds the OpenAI key as a Worker secret
+    /// and forwards to api.openai.com after verifying the caller.
     ///
     /// The key used to ship inside the app bundle, which meant anyone with the
-    /// IPA had our unmetered, billable xAI key. It now never touches the client.
+    /// IPA had our unmetered, billable key. It now never touches the client.
+    ///
+    /// Still named `jink-grok-proxy` in Cloudflare although it no longer routes
+    /// to xAI: the Worker name IS its hostname, so renaming publishes a second
+    /// Worker and strands every app already installed. The rename has to ship
+    /// WITH a client release, not before one.
     private static var proxyBase: String {
         (Bundle.main.object(forInfoDictionaryKey: "GROK_PROXY_URL") as? String)
             .flatMap { $0.hasPrefix("$(") || $0.isEmpty ? nil : $0 }
@@ -26,24 +31,31 @@ enum GrokService {
         try? await SupabaseService.shared.client.auth.session.accessToken
     }
 
-    /// Single model for every call. grok-4.3 (NON-reasoning behaviour for our
-    /// purpose) was chosen over grok-4.20-*-reasoning after a 7-building bake-off:
-    /// the reasoning variant TIMED OUT (~90 s, silent "couldn't reach Kit") on
-    /// VIA 57 West and 56 Leonard, while 4.3 answered both in 19–24 s AND
-    /// surfaced the architect's own firm page (big.dk, herzogdemeuron.com). All
-    /// xAI 4.x models are the same price, so reliability decides.
-    private static let model = "grok-4.3"
-
-    /// Cheap, fast model for short search-free generations (walk blurbs, pull
-    /// quotes, archetype bios, area briefs). Replaces grok-3-mini: at
-    /// $0.20/$1.20 per 1M it is priced like a mini model but is materially
-    /// smarter, and these calls are all under ~300 output tokens so the cost is
-    /// noise either way.
+    /// Single model for every call, main path and fast path alike.
     ///
-    /// This is also the canary for the OpenAI upstream in jink-grok-proxy. If
-    /// gpt-* routing is broken, it fails HERE — on a blurb — rather than on the
+    /// xAI is gone as of 2026-08-11 and the proxy no longer routes to it, so a
+    /// `grok-*` id here would now be rejected outright with "Model not allowed"
+    /// — this constant and the Worker's allow-list have to move together.
+    ///
+    /// The previous main model was grok-4.3, picked over grok-4.20-*-reasoning
+    /// after a 7-building bake-off: the reasoning variant TIMED OUT (~90 s,
+    /// silent "couldn't reach Kit") on VIA 57 West and 56 Leonard. That result
+    /// is about xAI's reasoning variants and does NOT carry over here; luna is
+    /// run with reasoning off for the same reason, and the timeout behaviour on
+    /// those two buildings is worth re-checking in the field rather than
+    /// assuming it followed the model across vendors.
+    ///
+    /// luna had already been carrying the short generations (walk blurbs, pull
+    /// quotes, archetype bios, area briefs) as the canary for this upstream, so
+    /// the routing is proven; what is newly on it is the long, search-backed
     /// narrative path.
-    private static let fastModel = "gpt-5.6-luna"
+    private static let model = "gpt-5.6-luna"
+
+    /// Retained so the ~40 call sites that distinguish "cheap short call" from
+    /// "main call" keep reading honestly. Both resolve to the same model today;
+    /// splitting them again is a one-line change if the narrative path ever
+    /// needs a bigger model than the blurbs do.
+    private static let fastModel = model
 
     /// The Agent Tools API endpoint. The legacy `/v1/chat/completions` +
     /// `search_enabled`/`search_parameters` flow returns 410 "Live search is
@@ -86,23 +98,28 @@ enum GrokService {
         if webSearch { body["tools"] = webSearchTool }
         if let m = maxOutputTokens { body["max_output_tokens"] = m }
 
-        // Vendor-specific knobs. The two APIs share a dialect but NOT these:
-        // GPT-5.x reasoning models reject `temperature` outright, and their
-        // accepted `reasoning.effort` values differ from xAI's. Rather than
-        // guess at effort levels we haven't verified against the live API, we
-        // send neither for gpt-* and let the defaults stand — these are short
-        // calls where a default reasoning pass costs fractions of a cent.
-        // Revisit once the canary confirms routing works.
-        if (modelOverride ?? model).hasPrefix("gpt-") == false {
-            if let t = temperature { body["temperature"] = t }
-            // We chose grok-4.3 for non-reasoning behaviour (see `model` doc
-            // comment above), but reasoning defaults to "high" unless set — that
-            // silently billed a full reasoning pass on every call. "none" matches
-            // the model choice we already made.
-            body["reasoning"] = ["effort": "none"]
-        }
-        // Stable cache key so xAI auto-caches our (large, static) system-prompt
-        // prefix at the discounted cached-input rate.
+        // `temperature` is deliberately NOT sent: GPT-5.x reasoning models
+        // reject it outright, and every call now runs on one. The parameter is
+        // kept in this function's signature because callers express intent with
+        // it and the split may return; it simply has no effect today.
+        _ = temperature
+
+        // Reasoning OFF, explicitly. Leaving it unset does NOT mean "no
+        // reasoning" — it means the model's default, which is billed at the
+        // output rate AND drawn from `max_output_tokens` BEFORE any prose is.
+        // That is what truncated backend lore mid-sentence ("At 1,454 feet tall
+        // including its"), and here it would truncate a narrative that then
+        // caches. These calls rewrite supplied material; there is nothing to
+        // reason about.
+        //
+        // This branch used to be gated to non-gpt models, so when the last
+        // grok id was removed above it silently stopped applying to anything.
+        body["reasoning"] = ["effort": "none"]
+
+        // Stable cache key so the (large, static) system-prompt prefix bills at
+        // the discounted cached-input rate. Per-label, because the discount
+        // keys on a shared PREFIX — pooling different system prompts under one
+        // key means none of them match and it never applies.
         body["prompt_cache_key"] = "jink-\(label)"
 
         var req = URLRequest(url: responsesURL)

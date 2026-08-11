@@ -1,10 +1,10 @@
 /**
- * jink-grok-proxy
- * ───────────────
- * Authenticated, rate-limited proxy in front of the xAI API.
+ * jink-llm-proxy
+ * ──────────────
+ * Authenticated, rate-limited proxy in front of the OpenAI API.
  *
- * Why this exists: GROK_API_KEY used to ship inside the app bundle. Anyone who
- * downloaded the IPA had our unmetered, billable xAI key, with no way to revoke
+ * Why this exists: the vendor key used to ship inside the app bundle. Anyone
+ * who downloaded the IPA had our unmetered, billable key, with no way to revoke
  * one abuser without rotating for everybody. The key now lives only here, as a
  * Worker secret.
  *
@@ -17,20 +17,19 @@
  * Rate limits are per user id, enforced in a Durable Object so they hold across
  * the whole fleet rather than per isolate.
  *
- * Upstream is chosen per request from the `model` field: `gpt-*` goes to
- * OpenAI, `grok-*` to xAI. Both speak the same Responses API dialect, so the
- * client sends an identical body either way. The model list is also an
- * allow-list — anything unrecognised is rejected rather than forwarded, so a
- * stolen token can't relay to a model we never meant to bill for.
+ * xAI was removed 2026-08-11. This proxy was dual-vendor while the app migrated
+ * off grok-4.3; the client now sends gpt-5.6-luna for every call, so the second
+ * upstream was dead weight holding a live billable key. MODELS stays an
+ * allow-list: an unrecognised model is rejected rather than forwarded, so a
+ * stolen user token can't relay to a model we never meant to bill for.
  *
  * Routes (all POST):
- *   /v1/responses         → {api.openai.com,api.x.ai}/v1/responses   (JSON or SSE)
- *   /v1/chat/completions  → {api.openai.com,api.x.ai}/v1/chat/completions
+ *   /v1/responses         → api.openai.com/v1/responses   (JSON or SSE)
+ *   /v1/chat/completions  → api.openai.com/v1/chat/completions
  *   /health               → GET, no auth
  */
 
 export interface Env {
-  XAI_API_KEY: string;
   OPENAI_API_KEY: string;
   SUPABASE_JWT_SECRET: string;
   RATE_LIMITER: DurableObjectNamespace;
@@ -38,42 +37,19 @@ export interface Env {
 
 const ALLOWED_PATHS = new Set(["/v1/responses", "/v1/chat/completions"]);
 
-/**
- * Model → upstream routing. Both vendors speak the same Responses API dialect
- * (xAI cloned it), so the only thing that changes per request is the host and
- * which key we sign with.
- *
- * This doubles as an allow-list. An unrecognised model is rejected rather than
- * forwarded, so a stolen user token can't turn the proxy into an open relay to
- * an arbitrary expensive model we never intended to bill for.
- */
-const UPSTREAMS: Array<{
-  prefix: string;
-  base: string;
-  key: (env: Env) => string;
-  models: Set<string>;
-}> = [
-  {
-    prefix: "gpt-",
-    base: "https://api.openai.com",
-    key: (env) => env.OPENAI_API_KEY,
-    models: new Set(["gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"]),
-  },
-  {
-    prefix: "grok-",
-    base: "https://api.x.ai",
-    key: (env) => env.XAI_API_KEY,
-    models: new Set(["grok-4.3", "grok-3-mini"]),
-  },
-];
+const UPSTREAM_BASE = "https://api.openai.com";
 
-function routeFor(model: string, env: Env): { base: string; key: string } | null {
-  const up = UPSTREAMS.find((u) => model.startsWith(u.prefix));
-  if (!up || !up.models.has(model)) return null;
-  const key = up.key(env);
-  if (!key) return null; // secret not set for this vendor yet
-  return { base: up.base, key };
-}
+/**
+ * Allow-list of billable models. Deliberately explicit rather than a `gpt-*`
+ * prefix test: a prefix would happily forward to whatever expensive model
+ * OpenAI ships next, on a stolen user token, before we ever heard of it.
+ *
+ * The app sends `gpt-5.6-luna` for everything. The other two stay listed so a
+ * model change is a one-line client edit rather than a Worker deploy, which
+ * matters because the client ships on App Store review time and the Worker
+ * does not.
+ */
+const MODELS = new Set(["gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"]);
 
 // Per-user quotas. Generous for real use, ruinous for a scraper.
 const LIMIT_PER_MINUTE = 20;
@@ -219,7 +195,7 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/health") {
-      return new Response("jink-grok-proxy OK", { status: 200 });
+      return new Response("jink-llm-proxy OK", { status: 200 });
     }
 
     // No CORS allowance. This is called by a native app, which sends no Origin
@@ -227,9 +203,7 @@ export default {
     if (request.method !== "POST") return err(405, "Method not allowed");
     if (!ALLOWED_PATHS.has(url.pathname)) return err(404, "Not found");
 
-    // At least one vendor key must exist. Which one is required is decided
-    // per-request by the model, below.
-    if ((!env.XAI_API_KEY && !env.OPENAI_API_KEY) || !env.SUPABASE_JWT_SECRET) {
+    if (!env.OPENAI_API_KEY || !env.SUPABASE_JWT_SECRET) {
       return err(500, "Proxy is not configured");
     }
 
@@ -252,9 +226,7 @@ export default {
       return err(400, "Body must be JSON");
     }
     if (typeof model !== "string") return err(400, "Missing model");
-
-    const route = routeFor(model, env);
-    if (!route) return err(400, `Model not allowed: ${model}`);
+    if (!MODELS.has(model)) return err(400, `Model not allowed: ${model}`);
 
     const limiter = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(userId));
     const verdict = await limiter.fetch("https://rate-limit/check").then((r) => r.json<{
@@ -270,10 +242,10 @@ export default {
 
     // Forward. Only the method, path and body carry over — the client's
     // Authorization header is replaced with ours and never reaches the vendor.
-    const upstream = await fetch(`${route.base}${url.pathname}`, {
+    const upstream = await fetch(`${UPSTREAM_BASE}${url.pathname}`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${route.key}`,
+        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
         "Content-Type": "application/json",
       },
       body,
