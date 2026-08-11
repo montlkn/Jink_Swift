@@ -585,32 +585,49 @@ enum GrokService {
         aesthetic: AestheticProfile? = nil
     ) async -> String? {
         // Auth is enforced in `responses` (proxy requires a user token).
-        let messages = await narrativeMessages(for: building, perception: perception, aesthetic: aesthetic)
+        var messages = await narrativeMessages(for: building, perception: perception, aesthetic: aesthetic)
+
+        // Web grounding comes from OUR capped Brave fan-out, not a model-side
+        // search tool. The tool let the model choose its own query count, which
+        // is the pattern that reached 13–24 searches on one building. Here the
+        // ceiling is server-side and the snippets we pay for are the only
+        // outside material the model ever sees.
+        //
+        // A miss is not fatal: the model still has the building's own fields and
+        // writes a shorter, ungrounded narrative — the same contract the backend
+        // lore chain uses when its search tier comes back empty.
+        let web = await WebSourceService.fetch(
+            buildingName: building.name,
+            address: building.address,
+            architect: building.architect,
+            yearBuilt: building.yearBuilt
+        )
+        if let web { messages.append(WebSourceService.groundingMessage(web)) }
 
         // 1200 output tokens: enough for 5–8 sentence prose + the FACTS: tail
-        // with margin, below the observed truncation limit. 90 s timeout — the
-        // Agent Tools web_search runs queries before responding.
+        // with margin, below the observed truncation limit. The 90 s timeout can
+        // come down now that no search runs inside the model's turn — left as is
+        // until the field test says what the real distribution looks like.
         guard let result = await responses(
             input: messages,
-            webSearch: true,
+            webSearch: false,
             maxOutputTokens: 1200,
             temperature: 0.2, // grounding-critical: low entropy so the model stays on the supplied building, not the more "interesting" famous one
             timeout: 90,
             label: "narrative"
         ) else { return nil }
 
-        // Diag: how many real citations did the web_search tool actually fetch?
-        // A documented building rendering "nothing yet" (Rouss, 1889) means the
-        // prose came back a short stub — if sources=0 here, the search tool never
-        // fired / returned nothing, which is the root cause to chase (not credits).
-        print("[JINKDIAG] narrative-gen bin=\(building.bin) webSearchSources=\(result.sources.count) proseLen=\(result.text.count)")
+        print("[JINKDIAG] narrative-gen bin=\(building.bin) braveSources=\(web?.sources.count ?? 0) proseLen=\(result.text.count)")
 
-        // The model emits prose + a FACTS: tail; the SOURCES: block is no longer
-        // model-written — we build it from the REAL citation URLs the web_search
-        // tool fetched, firm-domain/primary first, and INSERT it ahead of the
-        // FACTS: tail so NarrativeParser (which strips FACTS: before SOURCES:)
-        // still finds both. firm-page ordering comes for free from sourcesBlock.
-        return spliceSourcesBlock(into: result.text, sources: result.sources, architect: building.architect)
+        // SOURCES: are OURS, from the pages we handed the model — not links it
+        // chose. `result.sources` is now always empty (no tool ran), so passing
+        // the Brave URLs here is what makes citations deterministic: the model
+        // cannot cite a page it was never given. Inserted ahead of the FACTS:
+        // tail so NarrativeParser (which strips FACTS: before SOURCES:) finds
+        // both; firm-page ordering comes for free from sourcesBlock.
+        return spliceSourcesBlock(into: result.text,
+                                  sources: web?.sources ?? [],
+                                  architect: building.architect)
     }
 
     /// Generate a web-grounded narrative for a named place (park / cemetery),
@@ -642,54 +659,69 @@ enum GrokService {
         it. Do not restate the name as a title. Prose only.
         """ + "\n\n" + GrokContext.geographicGroundingInstruction
 
-        // Nudge web_search toward primary, non-encyclopedia sources — the same
-        // idea as the building prompt's firm-site directives above. Wikipedia
-        // is a fine fallback but should not be the only citation available.
+        // Which of the supplied snippets to lean on. These used to be search
+        // DIRECTIVES ("run targeted web searches", "try site:nycgovparks.org")
+        // aimed at a tool the model no longer has — left unchanged they would
+        // instruct it to do something impossible, which invites it to pretend it
+        // did. The queries now run server-side, so this is purely about ranking
+        // material that has already arrived.
         let sourceHint: String
         switch place.kind {
         case .park:
             sourceHint = """
 
-            Run targeted web searches. Prioritise \("nycgovparks.org")'s own page for this \
-            park as a primary source when one exists (try "<name> site:nycgovparks.org" or \
-            "<name> NYC Parks history"), alongside any other authoritative history \
-            (historical society, preservation group, news coverage). Wikipedia is a fine \
-            fallback but should not be your only source.
+            Among the supplied sources, lean hardest on this park's own \
+            nycgovparks.org page when one is present, then any other \
+            authoritative history (historical society, preservation group, news \
+            coverage). Wikipedia is a fine source but prefer a primary one when \
+            both are available.
             """
         case .cemetery:
             sourceHint = """
 
-            Run targeted web searches. Prioritise the cemetery's own website, a cemetery \
-            preservation/historical society page, or Find a Grave ("<name> findagrave.com") \
-            as primary sources when they exist, alongside any other authoritative history. \
-            Wikipedia is a fine fallback but should not be your only source.
+            Among the supplied sources, lean hardest on the cemetery's own \
+            website, a cemetery preservation or historical-society page, or Find \
+            a Grave when present, then any other authoritative history. \
+            Wikipedia is a fine source but prefer a primary one when both are \
+            available.
             """
         case .landmark:
             sourceHint = """
 
-            Run targeted web searches. Prioritise NYC-history and preservation writing \
-            (Forgotten New York, Untapped New York, 6sqft, Daytonian in Manhattan, the \
-            Landmarks Preservation Commission's own designation reports) alongside news \
-            coverage. Wikipedia is a fine fallback but should not be your only source.
+            Among the supplied sources, lean hardest on NYC-history and \
+            preservation writing (Forgotten New York, Untapped New York, 6sqft, \
+            Daytonian in Manhattan, LPC designation reports) and news coverage. \
+            Wikipedia is a fine source but prefer a primary one when both are \
+            available.
             """
         }
 
-        let input: [[String: Any]] = [
+        var input: [[String: Any]] = [
             ["role": "system", "content": system + sourceHint],
             ["role": "user", "content": facts]
         ]
 
+        // Places carry no BIN or address, so the fan-out is keyed on the name
+        // alone — which is exactly why the grounding message insists that
+        // off-subject snippets be discarded rather than adapted. "Washington
+        // Square Park" is unambiguous; plenty of other place names are not.
+        let web = await WebSourceService.fetch(
+            buildingName: place.name,
+            address: place.borough.map { "\(place.name), \($0), New York City" }
+        )
+        if let web { input.append(WebSourceService.groundingMessage(web)) }
+
         guard let result = await responses(
             input: input,
-            webSearch: true,
+            webSearch: false,
             maxOutputTokens: 900,
-            temperature: 0.2, // grounding-critical: low entropy so the model stays on the supplied building, not the more "interesting" famous one
+            temperature: 0.2, // grounding-critical: low entropy so the model stays on the supplied place, not a better-known one with a similar name
             timeout: 90,
             label: "place-narrative"
         ) else { return nil }
 
-        print("[JINKDIAG] place-narrative id=\(place.id) webSearchSources=\(result.sources.count) proseLen=\(result.text.count)")
-        return spliceSourcesBlock(into: result.text, sources: result.sources, architect: nil)
+        print("[JINKDIAG] place-narrative id=\(place.id) braveSources=\(web?.sources.count ?? 0) proseLen=\(result.text.count)")
+        return spliceSourcesBlock(into: result.text, sources: web?.sources ?? [], architect: nil)
     }
 
     /// Streaming variant of `generateBuildingNarrative`. Streams clean prose
@@ -717,14 +749,32 @@ enum GrokService {
         onError: @escaping @Sendable () -> Void
     ) async {
         guard let token = await accessToken() else { onError(); return }
-        let messages = await narrativeMessages(for: building, perception: perception, aesthetic: aesthetic)
+        var messages = await narrativeMessages(for: building, perception: perception, aesthetic: aesthetic)
+
+        // Grounded from the SAME capped Brave fan-out as the non-streaming
+        // sibling. These two paths write the same building and their output is
+        // cached in the same column, so if only one were web-grounded a
+        // building's story would depend on which surface opened it first.
+        onStatus?("Searching sources…")
+        let web = await WebSourceService.fetch(
+            buildingName: building.name,
+            address: building.address,
+            architect: building.architect,
+            yearBuilt: building.yearBuilt
+        )
+        if let web { messages.append(WebSourceService.groundingMessage(web)) }
 
         var body: [String: Any] = [
             "model": model,
             "input": messages,
-            "tools": webSearchTool,
             "max_output_tokens": 1200,
-            "temperature": 0.2, // grounding-critical: keep the stream anchored to the supplied building
+            // Sent for shape-parity with the non-streaming path; GPT-5.x
+            // reasoning models ignore/reject it, so it is inert here.
+            "temperature": 0.2,
+            // Not optional. Unset means the model's DEFAULT effort, which bills
+            // at the output rate and is drawn from max_output_tokens before any
+            // prose — on a streaming narrative that shows up as text cut off
+            // mid-sentence, which then caches.
             "reasoning": ["effort": "none"],
             "stream": true
         ]
@@ -848,18 +898,22 @@ enum GrokService {
             let trimmedRaw = sanitize(raw).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedRaw.isEmpty else { onError(); return }
 
-            // Prefer citations parsed from the completed event's full response
-            // body (parity with the non-streaming path); fall back to the
-            // accumulated delta text with no SOURCES: block if that payload
-            // wasn't present for any reason — the prose itself is unaffected
-            // either way.
+            // Citations are the Brave URLs we supplied, NOT anything parsed out
+            // of the response. No search tool runs any more, so the model's
+            // annotation list is always empty — reading sources from the
+            // payload here would have silently produced citation-free
+            // narratives on every stream while the prose still looked fine.
+            //
+            // The completed payload is still preferred for the TEXT, since it
+            // carries the whole message rather than reassembled deltas.
+            let braveSources = web?.sources ?? []
             let finalText: String
             if let completedPayload, let parsed = parseResponses(completedPayload) {
-                print("[JINKDIAG] narrative-stream bin=\(building.bin) sources=\(parsed.sources.count) — completed-event shape confirmed")
-                finalText = spliceSourcesBlock(into: parsed.text, sources: parsed.sources, architect: building.architect)
+                print("[JINKDIAG] narrative-stream bin=\(building.bin) braveSources=\(braveSources.count) — completed-event shape confirmed")
+                finalText = spliceSourcesBlock(into: parsed.text, sources: braveSources, architect: building.architect)
             } else {
-                print("[JINKDIAG] narrative-stream bin=\(building.bin) NO SOURCES — response.completed payload shape unrecognized, falling back citation-free. Check xAI SSE schema.")
-                finalText = trimmedRaw
+                print("[JINKDIAG] narrative-stream bin=\(building.bin) completed-event payload unrecognized; splicing sources onto delta text")
+                finalText = spliceSourcesBlock(into: trimmedRaw, sources: braveSources, architect: building.architect)
             }
             await MainActor.run { onComplete(finalText) }
         } catch {

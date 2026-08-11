@@ -8,7 +8,7 @@ Pipeline:
   3. Bulk insert to Supabase lore_events table
 
 Usage:
-  pip install httpx python-dotenv google-generativeai
+  pip install httpx python-dotenv
   python3 seed_lore_events.py
 
 Reads Secrets.xcconfig for SUPABASE_URL, SUPABASE_ANON_KEY, GROK_API_KEY.
