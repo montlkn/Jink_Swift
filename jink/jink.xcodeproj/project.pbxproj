@@ -182,6 +182,7 @@
 		NS001001NS001001NS001001 /* NarrativeSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = NS001002NS001002NS001002 /* NarrativeSources.swift */; };
 		P41BF501AA01P41BF501AA01 /* SavedConversationBackfillService.swift in Sources */ = {isa = PBXBuildFile; fileRef = P41BF501BB01P41BF501BB01 /* SavedConversationBackfillService.swift */; };
 		P41PQ501AA01P41PQ501AA01 /* PullQuoteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = P41PQ501BB01P41PQ501BB01 /* PullQuoteService.swift */; };
+		LOREAPI01AA01LOREAPI01AA01 /* LoreAPIService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LOREAPI01BB01LOREAPI01BB01 /* LoreAPIService.swift */; };
 		P42SB501AA01P42SB501AA01 /* SavedConversationBinsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = P42SB501BB01P42SB501BB01 /* SavedConversationBinsService.swift */; };
 		PH001001PH001001PH001001 /* PostHogService.swift in Sources */ = {isa = PBXBuildFile; fileRef = PH001002PH001002PH001002 /* PostHogService.swift */; };
 		RA001001AA001001AA001001 /* RAService.swift in Sources */ = {isa = PBXBuildFile; fileRef = RA001001BB001001BB001001 /* RAService.swift */; };
@@ -410,6 +411,7 @@
 		NS001002NS001002NS001002 /* NarrativeSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NarrativeSources.swift; sourceTree = "<group>"; };
 		P41BF501BB01P41BF501BB01 /* SavedConversationBackfillService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedConversationBackfillService.swift; sourceTree = "<group>"; };
 		P41PQ501BB01P41PQ501BB01 /* PullQuoteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullQuoteService.swift; sourceTree = "<group>"; };
+		LOREAPI01BB01LOREAPI01BB01 /* LoreAPIService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreAPIService.swift; sourceTree = "<group>"; };
 		P42SB501BB01P42SB501BB01 /* SavedConversationBinsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedConversationBinsService.swift; sourceTree = "<group>"; };
 		PH001002PH001002PH001002 /* PostHogService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostHogService.swift; sourceTree = "<group>"; };
 		RA001001BB001001BB001001 /* RAService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RAService.swift; sourceTree = "<group>"; };
@@ -711,6 +713,7 @@
 				K1TBRF01BB01K1TBRF01BB01 /* KitAreaBriefService.swift */,
 				DRSV0001BB01DRSV0001BB01 /* DiscoveryRouteService.swift */,
 				P41PQ501BB01P41PQ501BB01 /* PullQuoteService.swift */,
+				LOREAPI01BB01LOREAPI01BB01 /* LoreAPIService.swift */,
 				P41BF501BB01P41BF501BB01 /* SavedConversationBackfillService.swift */,
 				P42SB501BB01P42SB501BB01 /* SavedConversationBinsService.swift */,
 				W1SH01BB01W1SH01BB01W1SH /* WishlistService.swift */,
@@ -1131,6 +1134,7 @@
 				DRSV0001AA01DRSV0001AA01 /* DiscoveryRouteService.swift in Sources */,
 				DRPC0001AA01DRPC0001AA01 /* RoutePreviewCard.swift in Sources */,
 				P41PQ501AA01P41PQ501AA01 /* PullQuoteService.swift in Sources */,
+				LOREAPI01AA01LOREAPI01AA01 /* LoreAPIService.swift in Sources */,
 				P41BF501AA01P41BF501AA01 /* SavedConversationBackfillService.swift in Sources */,
 				P42SB501AA01P42SB501AA01 /* SavedConversationBinsService.swift in Sources */,
 				W1SH01AA01W1SH01AA01W1SH /* WishlistService.swift in Sources */,
