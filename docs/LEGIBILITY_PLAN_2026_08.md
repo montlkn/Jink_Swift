@@ -78,10 +78,29 @@ These decide the quiz mode list. Two traps found while checking:
   scores stored as text, and 35,002 of them are `0.0`. There is also a near-name collision:
   `mat_primary` is a *different, sparse* column with only 192 rows. Use `mat_prim`.
 
+### `mat_prim` needs cleaning before it is an answer key
+
+- **The tier columns are empty.** `mat_secondary` is NULL on 35,164 of 35,382 rows (99.4%) and
+  `mat_tertiary` has 54. They are not a usable tier system.
+- **Secondary material is encoded as compound strings inside `mat_prim`** instead: `Brick and
+  Terra Cotta` (823), `Limestone and Terra Cotta` (679), `Brick and Stone` (389), `Brick and
+  Limestone` (376), `Glass and Steel` (63) — roughly 2,340 rows carrying two materials in one
+  string. Parse these; do not reach for the tier columns.
+- **Two sentinels, not one:** `unknown` (3,775) and `nd` / `ND` (~39).
+- **Heavy case duplication:** `Concrete` 107 / `concrete` 24, `Brick` 13,585 / `brick` 17,
+  `Terra Cotta` / `terra cotta` / `terracotta`, `Cast Iron` / `cast iron`. The 41 distinct
+  values normalise to roughly 25 real materials.
+- **The case split is a seam, not noise.** The lowercase values are a separate enrichment pass
+  covering modern landmarks (`glass`, `travertine`, `etfe`, `weathering steel`, `metal panel`)
+  and their counts line up with the ~200 rows that have `mat_primary` / `mat_secondary` filled.
+  Two datasets were merged into one column: bulk historic in Title Case, a small modern set in
+  lowercase. Normalising case merges them, which is fine for the quiz, but do not treat
+  `mat_prim` as one coherent source elsewhere.
+
 | Axis | Column | Usable after filtering | Verdict |
 |---|---|---|---|
 | Year | `year_built` | ~35,300 (99.8%) | **Flagship mode.** |
-| Material | `mat_prim` | 31,305 (drop `unknown` 3,775 + null 151) | **Best beginner mode**, with balanced sampling. |
+| Material | `mat_prim` | ~31,270 (drop `unknown`, `nd`/`ND`, null) | **Best beginner mode**, after cleaning. |
 | Style | `style` | 30,514 (803 distinct) | **Good**, needs distractor curation. |
 | Architect | `architect` | 26,620 | **Hard mode.** |
 | Era | `era` | 35,219 | Distractor grouping only. |
@@ -95,9 +114,9 @@ most naturally shareable.
 non-expert — you can see brick versus cast iron without knowing a single style name. But the
 distribution is heavily skewed: Brick 38.4%, Brownstone 28.7%, Limestone 13.9%, so 81% sits in
 three values and naive sampling makes "always guess Brick" a winning strategy. It requires
-**balanced sampling that over-weights the rare tail** (cast iron, wood frame, glass and steel,
-terra cotta), the same approach already used for the balanced 24-card swipe deck. Values also
-need case normalisation (`glass` and `Glass` both occur inside the 41 distinct values).
+**balanced sampling that over-weights the rare tail**, the same approach already used for the
+balanced 24-card swipe deck. After normalisation a balanced deck can carry 8–10 classes before
+the tail thins out; Cast Iron (76) and Wood Frame (84) are small but ample for a daily puzzle.
 
 **Style needs a distractor policy.** 803 distinct values including junk like
 `"simplified colonial revival or art deco"`. Multiple choice needs a curated shortlist and a
