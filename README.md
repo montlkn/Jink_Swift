@@ -46,7 +46,3 @@ Jink_Swift/
 ## Setup
 
 See [CLAUDE.md](CLAUDE.md) for build/run commands and the list of required `Secrets.xcconfig` values.
-
-## License
-
-Licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
