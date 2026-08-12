@@ -42,10 +42,34 @@ actor KitCanonService {
         CacheKey(
             latCell: Int((lat / Self.cacheCellDeg).rounded()),
             lngCell: Int((lng / Self.cacheCellDeg).rounded()),
-            radiusBucket: radiusMeters / 500,
+            radiusBucket: Self.radiusBucket(radiusMeters),
             vectorHash: userVector?.map { ($0 * 1000).rounded() }.hashValue ?? 0,
             mood: mood ?? ""
         )
+    }
+
+    /// Radius is derived from the viewport span, so it moves continuously. A
+    /// linear `radiusMeters / 500` bucket meant a few hundred metres of span
+    /// jitter — including the layout-induced settles the map used to act on —
+    /// flipped the bucket, missed the cache, refetched, and replaced the entire
+    /// pick constellation through a crossfade. That read as the map re-picking
+    /// itself while standing still.
+    ///
+    /// A geometric ladder is stable where it matters: buckets are wide at the
+    /// zoom levels where a small delta is meaningless, and the clamp range
+    /// [800, 4000] spans only a handful of them.
+    private static func radiusBucket(_ radiusMeters: Int) -> Int {
+        guard radiusMeters > 0 else { return 0 }
+        return Int(log2(Double(quantizedRadius(radiusMeters)) / 250.0).rounded())
+    }
+
+    /// Snap a radius UP to the next rung of the ladder. Rounding up (never
+    /// down) guarantees the fetch covers at least what was asked for, so
+    /// sharing one cached result across a bucket can only ever over-fetch.
+    static func quantizedRadius(_ radiusMeters: Int) -> Int {
+        guard radiusMeters > 0 else { return 250 }
+        let rung = (log2(Double(radiusMeters) / 250.0)).rounded(.up)
+        return Int(250.0 * pow(2.0, rung))
     }
 
     private func cachedResult(for key: CacheKey) -> CanonResult? { cache[key] }
@@ -634,6 +658,12 @@ actor KitCanonService {
         userVector: [Double]? = nil,
         mood: String? = nil
     ) async -> CanonResult? {
+        // Snap the requested radius UP onto the same ladder the cache keys on.
+        // Quantising the radius itself rather than only the key is what keeps
+        // this correct: a cached result must never under-cover the viewport it
+        // is reused for, which is exactly what bucketing the key alone would
+        // cause (an 800m fetch served to a 1400m viewport, edges empty).
+        let radiusMeters = Self.quantizedRadius(radiusMeters)
         var params: [String: AnyJSON] = [
             "in_lat": .double(coord.lat),
             "in_lng": .double(coord.lng),

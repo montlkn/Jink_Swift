@@ -80,6 +80,12 @@ struct MapView: View {
     @State private var programmaticMoveToken = 0
     @State private var animateRecenter = true
     @State private var lastLoadCenter: CLLocationCoordinate2D? = nil
+    /// Span at the last committed base-layer load. Paired with `lastLoadCenter`
+    /// so a zoom-out can trigger a refetch that a centre-only test would miss.
+    @State private var lastLoadSpan: Double? = nil
+    /// Region at the last camera settle that was actually acted on. Used to
+    /// reject layout-induced region changes — see `handleCameraChangeEnd`.
+    @State private var lastSettledRegion: MKCoordinateRegion? = nil
     @State private var showSearchHere = false
     @State private var searchText = ""
     @State private var mapItems: [MapItem] = []
@@ -235,6 +241,10 @@ struct MapView: View {
     /// picks while leaving the archive beneath them stale — the map changed, but
     /// not completely. Both now refresh together from `handleCameraChangeEnd`.
     private let mapRefreshMeters: Double = 600
+    /// Below this much centre movement AND span change, a camera settle is
+    /// treated as layout noise rather than a user move.
+    private static let settleDriftMeters: Double = 120
+    private static let settleSpanTolerance: Double = 0.08
 
     // Kit bubble state — ephemeral editorial line floating above the orb.
     // Cleared after a short window. Triggered by first-launch + random
@@ -888,8 +898,38 @@ struct MapView: View {
     }
 
     /// Gesture-end camera handler: the heavy state sync.
+    ///
+    /// MapKit reports `regionDidChangeAnimated` for far more than user gestures:
+    /// the search surface animating in, the layers panel auto-closing, the
+    /// keyboard, a sheet dismissing, and MapKit's own callout auto-pan all
+    /// resize or shift the map frame. Each of those used to run this entire load
+    /// chain — canon, places, lore, base layer — with the user's hands off the
+    /// phone, which is what made the map appear to re-pick itself while
+    /// stationary.
+    ///
+    /// The gate is on the region DELTA, not on trying to identify the source.
+    /// Gesture-recogniser state is unreliable here: it misses momentum and
+    /// inertial settles, so classifying by cause would drop real pans. A
+    /// layout-induced change is by definition a small delta, so measuring the
+    /// delta catches it without needing to know why it happened.
     private func handleCameraChangeEnd(_ endRegion: MKCoordinateRegion) {
+        // `region` is the SwiftUI mirror of the real camera and must stay
+        // truthful even when we skip the loads, or overlays drift out of sync.
         region = endRegion
+
+        if let last = lastSettledRegion {
+            let dLat = (endRegion.center.latitude - last.center.latitude) * 111_000
+            let dLng = (endRegion.center.longitude - last.center.longitude) * 85_000
+            let drift = (dLat * dLat + dLng * dLng).squareRoot()
+            let spanChange = last.span.latitudeDelta > 0
+                ? abs(endRegion.span.latitudeDelta - last.span.latitudeDelta) / last.span.latitudeDelta
+                : 1.0
+            // 120m sits well under the base layer's own 600m `mapRefreshMeters`,
+            // so a genuine small pan still reaches the loads it needs.
+            if drift < Self.settleDriftMeters && spanChange < Self.settleSpanTolerance { return }
+        }
+        lastSettledRegion = endRegion
+
         loadCommunityPosts()
         Task {
             await loadKitCanon()
@@ -1744,14 +1784,23 @@ struct MapView: View {
             // Center drift is not the only way to outrun the loaded data: zoom
             // out without panning and the center never moves, leaving a 2.5km
             // fetch inside a viewport many kilometres wide with empty edges that
-            // read as missing archive. Refetch when the viewport has grown past
-            // what the last load covers.
-            let covered = Self.viewportHalfDiagonalMeters(region.span) <= ExploreViewModel.loadRadiusKm * 1000
-            if distance < mapRefreshMeters && covered { return }
+            // read as missing archive.
+            //
+            // This used to compare the viewport half-diagonal against the 2.5km
+            // load radius absolutely, which on an iPhone is exceeded above
+            // roughly span.latitudeDelta 0.035 — so at wide zoom `covered` was
+            // permanently false and EVERY camera settle refetched with zero
+            // drift, assigning vm.buildings twice and firing two recomputes.
+            // The test is now relative: only refetch for zoom when the viewport
+            // has actually GROWN meaningfully since the last committed load.
+            let grew = lastLoadSpan.map { region.span.latitudeDelta > $0 * 1.5 } ?? false
+            if distance < mapRefreshMeters && !grew { return }
         }
         // Committed only once a load actually assigns rows — see below.
         let previousLoadCenter = lastLoadCenter
+        let previousLoadSpan = lastLoadSpan
         lastLoadCenter = center
+        lastLoadSpan = region.span.latitudeDelta
         withAnimation { showSearchHere = false }
         let userId = appState.currentUser?.id.uuidString
         baseLoadTask?.cancel()
@@ -1764,6 +1813,7 @@ struct MapView: View {
                 // viewport as loaded and strand it empty until the user panned
                 // a further 600m.
                 lastLoadCenter = previousLoadCenter
+                lastLoadSpan = previousLoadSpan
                 return
             }
             recomputeMapItems()
