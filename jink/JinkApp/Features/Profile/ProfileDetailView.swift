@@ -20,6 +20,14 @@ struct ProfileDetailView: View {
     @State private var isDeletingAccount = false
     @State private var deleteAccountError: String? = nil
 
+    private static let legalBaseURL = "https://www.jink.quest/legal/"
+    private static let legalLinks: [(title: String, path: String)] = [
+        ("Privacy policy", "privacy-policy"),
+        ("Terms of service", "terms"),
+        ("Cookie policy", "cookies"),
+        ("Disclaimer", "disclaimer"),
+    ]
+
     var sortedArchetypes: [(name: String, score: Double, color: Color, bio: String)] {
         aestheticProfile.all.sorted { $0.score > $1.score }
     }
@@ -319,6 +327,39 @@ struct ProfileDetailView: View {
                                 Button("OK", role: .cancel) { deleteAccountError = nil }
                             } message: {
                                 Text(deleteAccountError ?? "")
+                            }
+
+                            Divider()
+
+                            // Apple requires the privacy policy to be reachable
+                            // from inside the app, not only from App Store
+                            // metadata. Built from one base URL and one list so
+                            // a domain move is a single edit, not four.
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text("Legal")
+                                    .font(.appLabelSM)
+                                    .foregroundStyle(.tertiary)
+                                    .padding(.horizontal, AppMetrics.hPad)
+                                    .padding(.top, AppMetrics.rowGap)
+
+                                ForEach(Self.legalLinks, id: \.path) { item in
+                                    if let url = URL(string: Self.legalBaseURL + item.path) {
+                                        Link(destination: url) {
+                                            HStack {
+                                                Text(item.title)
+                                                    .font(.appSubheadline)
+                                                    .foregroundStyle(.secondary)
+                                                Spacer()
+                                                Image(systemName: "arrow.up.right")
+                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .foregroundStyle(.tertiary)
+                                            }
+                                            .padding(.horizontal, AppMetrics.hPad)
+                                            .padding(.vertical, AppMetrics.rowGap)
+                                            .contentShape(Rectangle())
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
