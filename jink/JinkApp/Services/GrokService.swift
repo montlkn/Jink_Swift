@@ -1008,9 +1008,10 @@ enum GrokService {
         \(lead.prefix(1200))
         \"\"\"
 
-        Investigate with multiple targeted web searches (the address/building name plus \
-        the specific claim, plus history/scandal/film/tenant/event queries as relevant). \
-        Corroborate before writing.
+        Corroborate the lead against the web sources supplied below before writing. \
+        Those sources are all the outside material you have — you cannot run further \
+        searches, so if they do not support the lead, say so through a low score \
+        rather than filling the gap from memory.
 
         Then output, in this exact order:
 
@@ -1033,23 +1034,41 @@ enum GrokService {
         QUALITY: {"score": 8, "reason": "Confirmed by the LPC designation report and a contemporaneous NYT article.", "category": "history"}
         """
 
+        // Corroboration comes from the capped fan-out, with the user's lead
+        // passed as the CLAIM — the server anchors it to the building so the
+        // queries hunt the specific assertion ("a speakeasy was here") instead
+        // of returning the same architectural summary the identity query gets.
+        //
+        // Without an anchor building we have coordinates only, which the
+        // endpoint cannot turn into a query. That path now gets no outside
+        // corroboration at all, and the scoring rubric below is what keeps it
+        // honest: uncorroborated must score low rather than read as confident.
+        var input: [[String: Any]] = [
+            ["role": "system", "content": system],
+            ["role": "user", "content": user]
+        ]
+        let web = await WebSourceService.fetch(
+            buildingName: anchor?.name,
+            address: anchor?.address,
+            architect: anchor?.architect,
+            claim: lead
+        )
+        if let web { input.append(WebSourceService.groundingMessage(web)) }
+
         guard let result = await responses(
-            input: [
-                ["role": "system", "content": system],
-                ["role": "user", "content": user]
-            ],
-            webSearch: true,
+            input: input,
+            webSearch: false,
             maxOutputTokens: 900,
             temperature: 0.4,
             label: "contribution"
         ) else { return nil }
 
-        // Model emits prose + a QUALITY: tail. The SOURCES: block is no longer
-        // model-written — build it from the real citation URLs the search tool
-        // fetched (no architect context here) and splice it in ahead of QUALITY:
-        // so NarrativeParser (strips QUALITY: before SOURCES:) finds both.
+        // Model emits prose + a QUALITY: tail. The SOURCES: block is built from
+        // the URLs WE supplied (no architect context here) and spliced in ahead
+        // of QUALITY: so NarrativeParser (strips QUALITY: before SOURCES:) finds
+        // both. `result.sources` is always empty now that no tool runs.
         let prose = result.text
-        let block = sourcesBlock(from: result.sources, architect: nil)
+        let block = sourcesBlock(from: web?.sources ?? [], architect: nil)
         guard !block.isEmpty else { return prose }
 
         if let qRange = prose.range(of: "QUALITY:", options: [.caseInsensitive]) {
@@ -1069,6 +1088,19 @@ enum GrokService {
     ///
     /// The verifier uses web search to RETRIEVE the cited pages itself rather
     /// than us shipping HTML on-device (brittle: bot-blocks, JS pages, size).
+    ///
+    /// DELIBERATELY still on the model's own search tool, unlike every other
+    /// path in this file. `/api/search/sources` runs QUERIES; this needs to READ
+    /// two or three SPECIFIC URLs, and snippets about the same subject are not
+    /// evidence about the page someone cited — substituting them would let an
+    /// entry pass verification against sources it was never checked against,
+    /// which is worse than the cost it saves.
+    ///
+    /// The spend is bounded by rarity rather than by a cap: verification runs
+    /// once per user-submitted contribution, behind the app's own gating, not
+    /// on every building view. If it ever stops being rare, the fix is a
+    /// server-side fetch-and-extract endpoint (with SSRF protection, since the
+    /// URLs are user-influenced), NOT pointing this at the query endpoint.
     static func verifyLoreContribution(prose: String, sources: [URL]) async -> String? {
         guard !sources.isEmpty else { return nil }
 
@@ -1120,18 +1152,32 @@ enum GrokService {
         return result.text
     }
 
-    /// Web-search-enabled one-shot call used by the colloquial-name search
-    /// fallback. Returns the raw model output (caller parses).
-    static func colloquialExpansionSearch(prompt: String) async -> String? {
-        return await searchOneShot(prompt: prompt, maxTokens: 160)
+    /// Resolve a colloquial building nickname to its canonical identity.
+    /// Returns the raw model output (caller parses).
+    ///
+    /// `subject` is the user's raw search phrase, passed separately from the
+    /// prompt because it becomes the SEARCH SUBJECT. A nickname is exactly what
+    /// this endpoint is shaped for — "the Jenga building" is a subject term, and
+    /// the server wraps it in its own NYC-building query template.
+    static func colloquialExpansionSearch(prompt: String, subject: String) async -> String? {
+        // Nicknames are the one case where the model's own knowledge is often
+        // enough, so a search miss is not fatal — it answers from memory, and
+        // the caller already discards anything that doesn't parse or resolves
+        // to NONE. The search is here to catch the recent and the local, which
+        // is where that memory is thinnest.
+        let web = await WebSourceService.fetch(buildingName: subject, timeout: 12)
+        var input: [[String: Any]] = [["role": "user", "content": prompt]]
+        if let web { input.append(WebSourceService.groundingMessage(web)) }
+        return await searchOneShot(input: input, maxTokens: 160)
     }
 
-    /// Shared web-search one-shot via the Agent Tools API. Tight timeout,
-    /// deterministic temp. Returns the assistant text or nil.
-    private static func searchOneShot(prompt: String, maxTokens: Int) async -> String? {
+    /// Shared one-shot via the Agent Tools API. Tight timeout, deterministic
+    /// temp. No search tool — callers supply their own grounding. Returns the
+    /// assistant text or nil.
+    private static func searchOneShot(input: [[String: Any]], maxTokens: Int) async -> String? {
         let result = await responses(
-            input: [["role": "user", "content": prompt]],
-            webSearch: true,
+            input: input,
+            webSearch: false,
             maxOutputTokens: maxTokens,
             temperature: 0.0,
             timeout: 20,

@@ -59,6 +59,7 @@ enum WebSourceService {
         architect: String? = nil,
         yearBuilt: String? = nil,
         categories: [String]? = nil,
+        claim: String? = nil,
         timeout: TimeInterval = 20
     ) async -> Result? {
         guard let url = URL(string: "\(baseURLString)/api/search/sources") else { return nil }
@@ -81,6 +82,14 @@ enum WebSourceService {
             payload["year_built"] = v
         }
         if let c = categories, !c.isEmpty { payload["categories"] = c }
+        // A specific assertion to corroborate. The server reduces it to terms
+        // and combines it with the subject, so it narrows the search rather
+        // than replacing it — passing a claim never turns this into an
+        // unanchored query. Truncated to the server's own cap so an
+        // over-long lead is rejected here rather than 422-ing the request.
+        if let cl = claim?.trimmingCharacters(in: .whitespacesAndNewlines), !cl.isEmpty {
+            payload["claim"] = String(cl.prefix(2000))
+        }
 
         // The server refuses a subject with neither name nor address; skip the
         // round trip rather than spend it learning that.

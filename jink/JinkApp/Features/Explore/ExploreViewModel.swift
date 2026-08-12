@@ -1582,7 +1582,8 @@ final class ExploreViewModel {
         let prompt = """
         The user searched for a NYC building: "\(query)". They may have used \
         a colloquial nickname, abbreviation, or tenant name rather than the \
-        building's official name. Use web search to identify the building.
+        building's official name. Identify the building using the web results \
+        supplied below plus what you already know.
 
         Return ONLY a single JSON object on one line, no markdown, no \
         commentary, with these keys:
@@ -1598,7 +1599,7 @@ final class ExploreViewModel {
           a list.
         - Any field you can't verify, omit (don't guess).
         """
-        guard let raw = await GrokService.colloquialExpansionSearch(prompt: prompt) else { return nil }
+        guard let raw = await GrokService.colloquialExpansionSearch(prompt: prompt, subject: query) else { return nil }
 
         // Strip code fences / surrounding noise, then parse the first {…}.
         guard let openIdx = raw.firstIndex(of: "{"),
