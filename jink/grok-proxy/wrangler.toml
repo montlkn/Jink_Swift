@@ -1,11 +1,20 @@
+# NOT renamed to jink-llm-proxy despite the code no longer touching xAI. The
+# name IS the deployed hostname: changing it publishes a SECOND Worker at a new
+# URL and leaves this one serving every app already in users' hands. A rename
+# therefore has to ship with a client release, not before one. The cost of
+# keeping it is a stale word in a URL; the cost of changing it carelessly is a
+# dead assistant for anyone who hasn't updated.
 name = "jink-grok-proxy"
 main = "src/index.ts"
 compatibility_date = "2024-09-23"
 
 # Secrets (never in this file — set with `npx wrangler secret put <NAME>`):
-#   XAI_API_KEY          the xAI key, moved out of the app bundle
-#   OPENAI_API_KEY       used for gpt-* models; xAI stays for grok-*
+#   OPENAI_API_KEY       the only vendor key; all models route to OpenAI
 #   SUPABASE_JWT_SECRET  MAIN project → Settings → API → JWT Secret
+#
+# XAI_API_KEY is no longer read (xAI upstream removed 2026-08-11). Delete it
+# with `npx wrangler secret delete XAI_API_KEY` — an unused secret is still a
+# live billable credential sitting in the Worker.
 
 [[durable_objects.bindings]]
 name = "RATE_LIMITER"

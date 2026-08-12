@@ -30,7 +30,7 @@ threshold knobs, reference-image quality, Grok prompting.
   if upload fails.
 
 - **The Google API key in `.env` was stale** (403 — billing-not-enabled
-  message on the old project). The new key (`AIzaSy…JLx5zHc`) works.
+  message on the old project). The new key (`<redacted — key deleted in GCP 2026-08-11>`) works.
   Updated.
 
 - **Even with correct Google refs, CLIP can't disambig adjacent
@@ -118,7 +118,7 @@ does the last 2% with 100% accuracy.**
       the same cleanup so it doesn't ship if/when we flip CLIP back on.
 
    e. **Remove the stale Google API key reference.** The old key
-      `AIzaSyAyEsjqoa…U7wQ` is dead (403 — billing on the old Cloud
+      `<redacted — key deleted in GCP 2026-08-11>` is dead (403 — billing on the old Cloud
       project). The replacement key lives in the gitignored secrets
       file — never write a key value into a tracked doc. Audit any
       committed code/scripts that reference the old key string and

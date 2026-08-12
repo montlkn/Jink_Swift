@@ -173,6 +173,30 @@ final class AppState {
         try await SupabaseService.shared.client.auth.signOut()
     }
 
+    /// Permanently delete the signed-in account. Apple requires in-app deletion
+    /// for any app that offers signup, so this is not optional.
+    ///
+    /// The RPC takes no user id — it reads `auth.uid()` from the session, which
+    /// makes deleting someone else's account structurally impossible rather
+    /// than merely policed. 25 tables cascade off `auth.users`; six SET NULL so
+    /// contributed lore and community content survive without an author.
+    ///
+    /// `scans` lives on the BUILDINGS project and cannot cascade across
+    /// projects, so the RPC queues that purge server-side. Deleting it from
+    /// here would mean an anon-callable "delete scans for this user id",
+    /// which is a delete-anyone hole.
+    func deleteAccount() async throws {
+        try await SupabaseService.shared.client
+            .rpc("delete_own_account")
+            .execute()
+
+        // The session's user no longer exists; drop local state exactly as a
+        // sign-out would, so nothing keeps querying with a dead uid.
+        WishlistProximityService.shared.stop()
+        WishlistService.shared.clear()
+        try? await SupabaseService.shared.client.auth.signOut()
+    }
+
     func refreshWishlistProximity(userId: String) async {
         await WishlistService.shared.loadAll(userId: userId)
         // Build lore coordinate list from saved lore events

@@ -141,7 +141,15 @@ final class ScanAPIService {
         body.append("--\(boundary)--\r\n".data(using: .utf8)!)
         request.httpBody = body
         do {
-            let (_, _) = try await URLSession.shared.data(for: request)
+            // The response was previously discarded entirely, so a rejected
+            // confirmation logged as a success. Non-2xx is still non-fatal —
+            // the scan row exists either way — but it must not claim otherwise,
+            // because "confirmed" is what the Passport count is read from.
+            let (_, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                print("[ScanAPIService]  Confirm rejected for \(scanId): HTTP \(http.statusCode)")
+                return
+            }
             print("[ScanAPIService]  Confirmed scan \(scanId)  BIN \(confirmedBin)")
         } catch {
             print("[ScanAPIService]  Confirm failed (non-critical): \(error)")

@@ -32,15 +32,13 @@ struct SimilarEntry: Identifiable {
     /// `style`, so 35k buildings share ~3.2k distinct vectors and the term sat
     /// near-constant. Scale and program carry the ranking now.
     let combined: Double?
-    let sameStyle: Bool
-    let sameArchitect: Bool
-    let sameType: Bool
-    let sameMaterial: Bool
     /// `.high` = near-identical height, `.mid` = comparable, `.low` = not.
     let scaleBand: Band?
-    /// The matched building's height in feet, for a concrete "why" clause.
-    let heightFt: Double?
-    let yearGap: Int?
+    /// The single term that contributed most to this row's score, named by the
+    /// server. Replaces the four `same_*` booleans plus height and year gap,
+    /// which together handed a caller 6 of the 8 regressors and made the
+    /// weight vector solvable by least squares.
+    let kinshipReason: String?
 
     var id: String { building.bin }
 
@@ -60,6 +58,22 @@ struct SimilarEntry: Identifiable {
     func whyLine(source: Building) -> String? {
         var clauses: [String] = []
 
+        // These comparisons are recomputed here rather than read off the RPC.
+        // Style, architect, use, materials and year are already on the card as
+        // visible facts, so comparing them client-side discloses nothing the
+        // user is not looking at — while the RPC returning them as booleans
+        // handed over exact ranking regressors. Height is the one term that was
+        // never displayed, and it is now gone entirely; scale survives as a band.
+        let sameArchitect = Self.matches(building.architect, source.architect)
+        let sameStyle     = Self.matches(building.style, source.style)
+        let sameType      = Self.matches(building.use, source.use)
+        let sameMaterial  = Self.matches(building.materials, source.materials)
+        let yearGap: Int? = {
+            guard let a = building.yearBuilt.flatMap({ Int($0.prefix(4)) }),
+                  let b = source.yearBuilt.flatMap({ Int($0.prefix(4)) }) else { return nil }
+            return abs(a - b)
+        }()
+
         if sameArchitect, let hand = Self.cleanValue(building.architect) {
             clauses.append("same hand — \(Self.titleCased(hand))")
         }
@@ -70,18 +84,13 @@ struct SimilarEntry: Identifiable {
         }
 
         // Scale is the heaviest continuous term in the ranking, so it earns a
-        // clause before the categorical ones — and it names a real number,
-        // which no other clause can.
+        // clause before the categorical ones. It can no longer name the height
+        // in feet — that number was the last non-public regressor and its
+        // removal is the point of this change.
         if clauses.count < 2, let scale = scaleBand, scale != .low {
-            if scale == .high, let h = heightFt, h > 0 {
-                clauses.append("matched in height at \(Int(h.rounded())) ft")
-            } else {
-                clauses.append("much the same scale")
-            }
+            clauses.append(scale == .high ? "matched almost exactly in scale" : "much the same scale")
         }
 
-        // sameType / sameMaterial come off the RPC rather than re-comparing
-        // strings here: the server already stripped the "" / "0" junk values.
         if clauses.count < 2, sameType, let use = Self.cleanValue(building.use) {
             let plural = use.lowercased().hasSuffix("s") ? use.lowercased() : use.lowercased() + "s"
             clauses.append("both built as \(plural)")
@@ -112,6 +121,11 @@ struct SimilarEntry: Identifiable {
             clauses.append("its \(b) cousin")
         }
 
+        // Last resort: the server's own verdict on why this row placed.
+        if clauses.isEmpty, let reason = kinshipReason, reason != "kindred profile" {
+            clauses.append(reason)
+        }
+
         if clauses.isEmpty, let band = aestheticBand, band != .low {
             clauses.append(band == .high ? "profiles closely aligned" : "profiles broadly aligned")
         }
@@ -119,6 +133,13 @@ struct SimilarEntry: Identifiable {
         guard !clauses.isEmpty else { return nil }
         let line = clauses.prefix(2).joined(separator: ", ")
         return line.prefix(1).uppercased() + line.dropFirst() + "."
+    }
+
+    /// True when both sides carry a real, equal value. Junk ("", "0",
+    /// "unknown") never counts as a match.
+    private static func matches(_ a: String?, _ b: String?) -> Bool {
+        guard let x = cleanValue(a)?.lowercased(), let y = cleanValue(b)?.lowercased() else { return false }
+        return x == y
     }
 
     /// Non-junk trimmed value, or nil.
@@ -204,23 +225,13 @@ final class SimilarBuildingsViewModel {
     private struct MetaRow: Decodable {
         let similarity: Double?
         let aestheticBand: String?
-        let sameStyle: Bool?
-        let sameArchitect: Bool?
-        let sameType: Bool?
-        let sameMaterial: Bool?
         let scaleBand: String?
-        let heightFt: Double?
-        let yearGap: Int?
+        let kinshipReason: String?
         enum CodingKeys: String, CodingKey {
             case similarity
             case aestheticBand = "aesthetic_band"
-            case sameStyle = "same_style"
-            case sameArchitect = "same_architect"
-            case sameType = "same_type"
-            case sameMaterial = "same_material"
             case scaleBand = "scale_band"
-            case heightFt = "height_ft"
-            case yearGap = "year_gap"
+            case kinshipReason = "kinship_reason"
         }
     }
 
@@ -246,75 +257,29 @@ final class SimilarBuildingsViewModel {
                     building: b,
                     aestheticBand: .init(m.aestheticBand),
                     combined: m.similarity,
-                    sameStyle: m.sameStyle ?? false,
-                    sameArchitect: m.sameArchitect ?? false,
-                    sameType: m.sameType ?? false,
-                    sameMaterial: m.sameMaterial ?? false,
                     scaleBand: .init(m.scaleBand),
-                    heightFt: m.heightFt,
-                    yearGap: m.yearGap
+                    kinshipReason: m.kinshipReason
                 )
             }
             if !joined.isEmpty { return joined }
         } catch {
-            print("[SimilarBuildingsViewModel] v2 RPC failed, falling back: \(error)")
+            print("[SimilarBuildingsViewModel] v2 RPC failed: \(error)")
         }
 
-        // Fallback: category match + client-side cosine sort (source row may
-        // lack an aesthetic_vector, or the RPC may be unreachable).
-        guard let aesthetic = building.primaryAesthetic else { return [] }
-        do {
-            // The source BIN is excluded client-side below rather than in the
-            // RPC — the archetype RPC is shared with the Lists surface, which
-            // has nothing to exclude.
-            var candidates = await BuildingQueryService.shared
-                .buildings(archetypes: [aesthetic], limit: 50)
-                .filter { $0.hasRealName && $0.bin != building.bin }
-            if let sourceVec = building.aestheticProfile?.all.map(\.score) {
-                candidates.sort {
-                    cosineSimilarity(sourceVec, $0.aestheticProfile?.all.map(\.score) ?? []) >
-                    cosineSimilarity(sourceVec, $1.aestheticProfile?.all.map(\.score) ?? [])
-                }
-            }
-            return candidates.prefix(10).map { b in
-                let sim = building.aestheticProfile.map {
-                    cosineSimilarity($0.all.map(\.score), b.aestheticProfile?.all.map(\.score) ?? [])
-                }
-                // Budget cap of 0.27: this path can only verify the cosine
-                // (0.07) and an archetype match standing in for style (0.20).
-                // Scale, hand, program and material go unchecked, so the badge
-                // must not promise the kinship the server path can.
-                return SimilarEntry(
-                    building: b,
-                    // Banded to match the server path's shape. Note this
-                    // fallback still ranks client-side, on `normalized_profile`
-                    // the RPCs already return — so it leaks nothing new, but it
-                    // is a second ranker and should eventually be an RPC.
-                    aestheticBand: .init(sim.map { $0 >= 0.75 ? "high" : ($0 >= 0.5 ? "mid" : "low") }),
-                    combined: sim.map { $0 * 0.27 },
-                    sameStyle: false,
-                    sameArchitect: false,
-                    sameType: false,
-                    sameMaterial: false,
-                    scaleBand: nil,
-                    heightFt: nil,
-                    yearGap: nil
-                )
-            }
-        } catch {
-            print("[SimilarBuildingsViewModel] Error: \(error)")
-            return []
-        }
+        // No client-side fallback. It used to fire whenever the RPC returned
+        // nothing, which was ~89% of buildings -- `similar_candidates` gated on
+        // building_name and covered 3,913 of 35,382 rows, so the "fallback" was
+        // in fact the primary ranking path, serving a 0.27-capped badge that
+        // could only check the cosine and an archetype match.
+        //
+        // The matview now covers 35,219 of 35,382 (99.5%), verified by HTTP as
+        // anon across 12 random real BINs: 10 rows each, ~0.25s. An empty
+        // result is now a genuine absence, not missing coverage, and a second
+        // ranker in the client is exactly what "ship rankings, not features"
+        // exists to prevent.
+        return []
     }
 
-    private static func cosineSimilarity(_ a: [Double], _ b: [Double]) -> Double {
-        guard a.count == b.count, !a.isEmpty else { return 0 }
-        let dot = zip(a, b).reduce(0.0) { $0 + $1.0 * $1.1 }
-        let magA = sqrt(a.reduce(0.0) { $0 + $1 * $1 })
-        let magB = sqrt(b.reduce(0.0) { $0 + $1 * $1 })
-        guard magA > 0, magB > 0 else { return 0 }
-        return dot / (magA * magB)
-    }
 }
 
 // MARK: - Loading register (skeleton rows, no spinner)
