@@ -786,35 +786,60 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         guard band == "high" else {
             ebb.removeAllAnimations()
             ebb.opacity = 0
+            dot.removeAnimation(forKey: "ebbBreath")
             return
         }
         // Already running for this view (reuse pool hands back live views).
         if ebb.animation(forKey: "ebb") != nil { return }
 
-        let maxD = dotDiameter * 2.6
+        let maxD = dotDiameter * 3.4
         ebb.frame = CGRect(x: (44 - maxD) / 2, y: (44 - maxD) / 2, width: maxD, height: maxD)
         ebb.cornerRadius = maxD / 2
-        ebb.borderColor = tint.withAlphaComponent(0.9).cgColor
+        ebb.borderColor = tint.withAlphaComponent(0.95).cgColor
 
         let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 0.45
-        scale.toValue = 1.0
+        scale.fromValue = 0.3
+        scale.toValue = 1.35
 
+        // Double-beat rather than a single fade: the second, smaller pulse is
+        // what makes it read as a heartbeat instead of a slow glow, which is
+        // easy to mistake for a rendering artefact.
         let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [0.0, 0.55, 0.0]
-        fade.keyTimes = [0.0, 0.35, 1.0]
+        fade.values = [0.0, 0.95, 0.15, 0.85, 0.0]
+        fade.keyTimes = [0.0, 0.18, 0.45, 0.60, 1.0]
+
+        // Ring thins as it expands, so the energy reads as travelling outward.
+        let width = CAKeyframeAnimation(keyPath: "borderWidth")
+        width.values = [2.5, 2.0, 1.0]
+        width.keyTimes = [0.0, 0.5, 1.0]
 
         let group = CAAnimationGroup()
-        group.animations = [scale, fade]
-        // Slow and long-cycled: this should read as breathing, not as a
-        // notification badge demanding a tap.
-        group.duration = 2.8
+        group.animations = [scale, fade, width]
+        group.duration = 1.6
         group.repeatCount = .infinity
         group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+
         // Stagger by BIN so a dense block does not pulse in lockstep, which
         // reads as a UI glitch rather than as separate buildings.
-        group.beginTime = CACurrentMediaTime() + Double(abs((annotation as? BuildingAnnotation)?.cleanBin.hashValue ?? 0) % 100) / 100.0 * 2.8
+        //
+        // Derived from the BIN's digits, NOT hashValue: Swift seeds its hasher
+        // per process, so a hash-based offset would put the same building on a
+        // different beat every launch.
+        let binDigits = Int((annotation as? BuildingAnnotation)?.cleanBin ?? "") ?? 0
+        group.beginTime = CACurrentMediaTime() + Double(binDigits % 100) / 100.0 * 1.6
         ebb.add(group, forKey: "ebb")
+
+        // The pin itself breathes with the ring, so the whole mark pulses
+        // rather than just its halo.
+        let breath = CABasicAnimation(keyPath: "shadowOpacity")
+        breath.fromValue = 0.6
+        breath.toValue = 1.0
+        breath.duration = 0.8
+        breath.autoreverses = true
+        breath.repeatCount = .infinity
+        breath.beginTime = group.beginTime
+        breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        dot.add(breath, forKey: "ebbBreath")
     }
 
     override func prepareForReuse() {
@@ -822,6 +847,7 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         clusteringIdentifier = nil
         ebb.removeAllAnimations()
         ebb.opacity = 0
+        dot.removeAnimation(forKey: "ebbBreath")
     }
 }
 

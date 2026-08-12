@@ -86,6 +86,9 @@ struct MapView: View {
     /// Region at the last camera settle that was actually acted on. Used to
     /// reject layout-induced region changes — see `handleCameraChangeEnd`.
     @State private var lastSettledRegion: MKCoordinateRegion? = nil
+    /// Anomaly-band fold-in. Stored so a superseded viewport's fetch cannot
+    /// resume and write into the current one's meta.
+    @State private var anomalyFoldTask: Task<Void, Never>? = nil
     @State private var showSearchHere = false
     @State private var searchText = ""
     @State private var mapItems: [MapItem] = []
@@ -1701,9 +1704,15 @@ struct MapView: View {
             // recompute for anything newly fetched. A decoration must never
             // sit on the map's critical path.
             let visibleBins = meta.keys.map { $0 }
-            Task { @MainActor in
+            anomalyFoldTask?.cancel()
+            anomalyFoldTask = Task { @MainActor in
                 await AnomalyBandService.shared.load(bins: visibleBins)
+                guard !Task.isCancelled else { return }
                 // Fold the newly-arrived bands in without a full recompute.
+                // `band(for:)` returns nil for anything that isn't "high", so
+                // this touches ~4.3% of pins instead of all of them — which is
+                // what keeps the Equatable early-out in the annotation diff
+                // doing its job.
                 var updated = buildingMeta
                 var changed = false
                 for (bin, var m) in updated {
