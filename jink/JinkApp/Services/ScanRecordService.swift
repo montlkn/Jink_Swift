@@ -196,6 +196,17 @@ final class ScanRecordService {
                         print("[ScanRecordService] photo uploaded for \(scanId)")
                         return
                     }
+                    // 429 means the server is already telling us to stop. The
+                    // retry ladder exists for cold starts, and retrying a rate
+                    // limit just spends two more of the day's slots to be told
+                    // the same thing — the daily cap is what actually bounds
+                    // cost, so each wasted attempt is a real scan the user
+                    // cannot upload later.
+                    if let http = response as? HTTPURLResponse, http.statusCode == 429 {
+                        let retryAfter = http.value(forHTTPHeaderField: "Retry-After") ?? "unspecified"
+                        print("[ScanRecordService] photo upload rate-limited for \(scanId), Retry-After: \(retryAfter) — not retrying")
+                        return
+                    }
                 } catch {
                     print("[ScanRecordService] photo upload attempt \(attempt + 1) failed: \(error)")
                 }
