@@ -257,64 +257,23 @@ final class SimilarBuildingsViewModel {
             }
             if !joined.isEmpty { return joined }
         } catch {
-            print("[SimilarBuildingsViewModel] v2 RPC failed, falling back: \(error)")
+            print("[SimilarBuildingsViewModel] v2 RPC failed: \(error)")
         }
 
-        // Fallback: category match + client-side cosine sort (source row may
-        // lack an aesthetic_vector, or the RPC may be unreachable).
-        guard let aesthetic = building.primaryAesthetic else { return [] }
-        do {
-            // The source BIN is excluded client-side below rather than in the
-            // RPC — the archetype RPC is shared with the Lists surface, which
-            // has nothing to exclude.
-            var candidates = await BuildingQueryService.shared
-                .buildings(archetypes: [aesthetic], limit: 50)
-                .filter { $0.hasRealName && $0.bin != building.bin }
-            if let sourceVec = building.aestheticProfile?.all.map(\.score) {
-                candidates.sort {
-                    cosineSimilarity(sourceVec, $0.aestheticProfile?.all.map(\.score) ?? []) >
-                    cosineSimilarity(sourceVec, $1.aestheticProfile?.all.map(\.score) ?? [])
-                }
-            }
-            return candidates.prefix(10).map { b in
-                let sim = building.aestheticProfile.map {
-                    cosineSimilarity($0.all.map(\.score), b.aestheticProfile?.all.map(\.score) ?? [])
-                }
-                // Budget cap of 0.27: this path can only verify the cosine
-                // (0.07) and an archetype match standing in for style (0.20).
-                // Scale, hand, program and material go unchecked, so the badge
-                // must not promise the kinship the server path can.
-                return SimilarEntry(
-                    building: b,
-                    // Banded to match the server path's shape. Note this
-                    // fallback still ranks client-side, on `normalized_profile`
-                    // the RPCs already return — so it leaks nothing new, but it
-                    // is a second ranker and should eventually be an RPC.
-                    aestheticBand: .init(sim.map { $0 >= 0.75 ? "high" : ($0 >= 0.5 ? "mid" : "low") }),
-                    combined: sim.map { $0 * 0.27 },
-                    sameStyle: false,
-                    sameArchitect: false,
-                    sameType: false,
-                    sameMaterial: false,
-                    scaleBand: nil,
-                    heightFt: nil,
-                    yearGap: nil
-                )
-            }
-        } catch {
-            print("[SimilarBuildingsViewModel] Error: \(error)")
-            return []
-        }
+        // No client-side fallback. It used to fire whenever the RPC returned
+        // nothing, which was ~89% of buildings -- `similar_candidates` gated on
+        // building_name and covered 3,913 of 35,382 rows, so the "fallback" was
+        // in fact the primary ranking path, serving a 0.27-capped badge that
+        // could only check the cosine and an archetype match.
+        //
+        // The matview now covers 35,219 of 35,382 (99.5%), verified by HTTP as
+        // anon across 12 random real BINs: 10 rows each, ~0.25s. An empty
+        // result is now a genuine absence, not missing coverage, and a second
+        // ranker in the client is exactly what "ship rankings, not features"
+        // exists to prevent.
+        return []
     }
 
-    private static func cosineSimilarity(_ a: [Double], _ b: [Double]) -> Double {
-        guard a.count == b.count, !a.isEmpty else { return 0 }
-        let dot = zip(a, b).reduce(0.0) { $0 + $1.0 * $1.1 }
-        let magA = sqrt(a.reduce(0.0) { $0 + $1 * $1 })
-        let magB = sqrt(b.reduce(0.0) { $0 + $1 * $1 })
-        guard magA > 0, magB > 0 else { return 0 }
-        return dot / (magA * magB)
-    }
 }
 
 // MARK: - Loading register (skeleton rows, no spinner)
