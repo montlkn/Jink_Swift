@@ -644,16 +644,30 @@ struct MapKitView: UIViewRepresentable {
                 v.displayPriority = .required
                 return v
             case .dot:
-                // All dots: NO clustering (no number-bubbles at city zoom — the
-                // map should read as editorial pills + a sparse colored-dot
-                // texture, not a soup of count circles). `.required` opts out of
-                // MapKit's decluttering so dots never vanish or churn. Density
-                // is bounded upstream by the per-cell default cap in
-                // computeMapItems, so the raw count stays stable and smooth.
+                // NO clustering: the map should read as editorial pills plus a
+                // sparse colored-dot texture, not a soup of count circles.
+                //
+                // Priority is NOT uniform, and that distinction is the whole
+                // point. Demoted picks and ghosts are editorial signal and keep
+                // `.required` so they can never be culled. Ambient
+                // default-landmark dots drop to `.defaultLow`, which re-enables
+                // MapKit's collision culling for that tier only — so overlapping
+                // ambient dots get hidden instead of stacking into the neon
+                // field the map had become. The annotation still exists and its
+                // identity is unchanged; MapKit just declines to draw some.
+                //
+                // Everything used to be `.required`, which disabled culling
+                // globally while a comment upstream in computeMapItems claimed
+                // the renderer was clustering these natively. It never was.
                 let v = mapView.dequeueReusableAnnotationView(withIdentifier: BuildingDotAnnotationView.reuseID, for: b) as! BuildingDotAnnotationView
                 v.configure(annotation: b)
                 v.clusteringIdentifier = nil
-                v.displayPriority = .required
+                switch b.meta.role {
+                case .demotedPick, .ghost:
+                    v.displayPriority = .required
+                default:
+                    v.displayPriority = .defaultLow
+                }
                 return v
             }
         }
@@ -750,8 +764,13 @@ final class BuildingDotAnnotationView: MKAnnotationView {
             diameter = 17; fill = UIColor.black.withAlphaComponent(0.6); ringColor = UIColor.white.withAlphaComponent(0.9); ringWidth = 1.5
             glow = UIColor.black.withAlphaComponent(0.4); glowRadius = 3
         default: // .defaultLandmark
-            diameter = 14; fill = base.withAlphaComponent(0.9); ringColor = UIColor.white.withAlphaComponent(0.85); ringWidth = 1
-            glow = base.withAlphaComponent(0.5); glowRadius = 4
+            // Ambient tier. Everything here used to render at the same full
+            // chroma and shadowOpacity 1.0 as the editorial tiers, and 150-400
+            // of them read as a neon field rather than as texture. The contrast
+            // between "look at this" and "this is context" should come from
+            // weight, not from count alone.
+            diameter = 13; fill = base.withAlphaComponent(0.72); ringColor = UIColor.white.withAlphaComponent(0.6); ringWidth = 0.75
+            glow = base.withAlphaComponent(0.3); glowRadius = 2.5
         }
 
         CATransaction.begin()
@@ -762,7 +781,9 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         dot.borderColor = ringColor.cgColor
         dot.borderWidth = ringWidth
         dot.shadowColor = glow.cgColor
-        dot.shadowOpacity = 1.0
+        // Ambient dots glow at roughly half strength; picks and ghosts stay
+        // full so the editorial tier still carries the eye.
+        dot.shadowOpacity = (role == .defaultLandmark) ? 0.55 : 1.0
         dot.shadowRadius = glowRadius
         dot.shadowOffset = .zero
         // Collected core for scanned buildings.
@@ -966,6 +987,19 @@ final class BuildingPillAnnotationView: MKAnnotationView {
 }
 
 /// Native cluster bubble — hosts the existing `ClusterPin` look.
+/// DELIBERATELY UNREACHABLE. Nothing can produce an `MKClusterAnnotation` here:
+/// every annotation view sets `clusteringIdentifier = nil`, by design.
+///
+/// Native clustering is not wanted. MapKit would replace our annotations with
+/// cluster annotations it owns, at moments it chooses, which breaks the
+/// bin-keyed annotation diff, the pin-set impression log's choice-set
+/// semantics, and callout targeting — and it recomputes cluster membership on
+/// every camera change, which would ADD a churn source to a map whose churn we
+/// just spent a pass removing.
+///
+/// Kept, rather than deleted, because the map does still route
+/// `MKClusterAnnotation` in `didSelect`, and a future lore-side layer may want
+/// it. Do not "fix" the nil assignments to make this fire.
 final class BuildingClusterAnnotationView: MKAnnotationView {
     static let reuseID = "BuildingCluster"
     private var host: UIHostingController<ClusterPin>?

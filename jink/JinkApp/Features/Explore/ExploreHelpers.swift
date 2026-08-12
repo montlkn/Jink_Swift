@@ -238,6 +238,10 @@ nonisolated func computeMapItems(
     // pills — not a wall of dots. Kept low so the annotation count stays small
     // and stable (no churn) for a high-end feel.
     let maxDefaultsPerCell = 5
+    // Ghosts are editorial but not unlimited — a dense cell could otherwise
+    // contribute a dozen, which is how the "wall of dots" reappears from a tier
+    // that was exempted from every cap.
+    let maxGhostsPerCell = 3
 
     // Block-zoom label budget: run a finer ~80m grid and let at most N picks
     // (then demoted picks) carry a caption per cell. Ghosts and defaults
@@ -247,6 +251,8 @@ nonisolated func computeMapItems(
     if isBlockZoom {
         let labelCellSize = cellSize / 6.0  // ≈ 80m given 500m city cell
         let maxLabelsPerCell = 3
+        /// Ambient dots per ~80m cell at block zoom. Editorial tiers are exempt.
+        let maxAmbientPerLabelCell = 4
         var labelCells: [CellKey: [Building]] = [:]
         for b in buildings {
             guard let lat = b.latitude, let lng = b.longitude else { continue }
@@ -274,9 +280,22 @@ nonisolated func computeMapItems(
                 labeled.insert(b.bin)
             }
         }
-        // Every building renders as its own dot/pill — CALayer dots are cheap,
-        // so no per-cell budget or clustering is needed at block zoom either.
+        // Editorial tiers always emit. The ambient tier is capped on the same
+        // ~80m grid the captions use: "CALayer dots are cheap" was true about
+        // rendering cost and false about legibility — an uncapped block in
+        // Midtown emitted every fetched building and read as a wall.
+        var blockAmbientBudget: [CellKey: Int] = [:]
         for b in buildings {
+            let isEditorial = pickBins.contains(b.bin) || ghostBins.contains(b.bin)
+            if isEditorial {
+                items.append(.single(b))
+                continue
+            }
+            guard let lat = b.latitude, let lng = b.longitude else { continue }
+            let key = CellKey(row: Int(floor(lat / labelCellSize)), col: Int(floor(lng / labelCellSize)))
+            let used = blockAmbientBudget[key] ?? 0
+            guard used < maxAmbientPerLabelCell else { continue }
+            blockAmbientBudget[key] = used + 1
             items.append(.single(b))
         }
         return MapItemsResult(items: items, demotedPickBins: demoted, labeledBins: labeled)
@@ -297,13 +316,17 @@ nonisolated func computeMapItems(
             .filter { pickBins.contains($0.bin) }
             .sorted { (pickRank[$0.bin] ?? .max) < (pickRank[$1.bin] ?? .max) }
 
-        // Editorial tiers ALWAYS emit as their own `.single` — picks and
-        // demoted picks must never vanish or get clustered away. Picks/demoted
-        // and ghosts render at `.required` priority in the renderer (no
-        // clustering). Default-landmark dots are ambient texture: capped per
-        // cell here, and the renderer hands the survivors to MapKit-native
-        // clustering so dense blocks collapse into a count bubble instead of a
-        // churning pile.
+        // Editorial tiers emit as their own `.single` — picks and demoted picks
+        // must never vanish. Picks, demoted picks and ghosts render at
+        // `.required` in the renderer so MapKit cannot cull them.
+        //
+        // Default-landmark dots are ambient texture: capped per cell here AND
+        // rendered at `.defaultLow` so MapKit culls whatever still collides.
+        // This comment used to claim the renderer "hands the survivors to
+        // MapKit-native clustering" — it never did. Every annotation view set
+        // `clusteringIdentifier = nil`, so nothing clustered, and the cap below
+        // was sized for a clusterer that does not run. That mistaken assumption
+        // is why the map was oversaturated.
         if !picksInCell.isEmpty {
             // Headliner pills per ~350m cell — the highest jink-score picks
             // win, the rest demote to dots (and return as full pills at block
@@ -318,8 +341,17 @@ nonisolated func computeMapItems(
                 demoted.insert(p.bin)
             }
         }
-        // Ghosts always emit (famous-but-unendorsed — editorial signal).
-        for b in group where ghostBins.contains(b.bin) { items.append(.single(b)) }
+        // Ghosts are editorial signal, but "always emit" was unbounded: a dense
+        // cell could contribute a dozen. Capped and deterministically ordered
+        // for the same reason the ambient tier is.
+        let ghostsInCell = group
+            .filter { ghostBins.contains($0.bin) }
+            .sorted { lhs, rhs in
+                let lm = ambientMerit(lhs), rm = ambientMerit(rhs)
+                if lm != rm { return lm > rm }
+                return lhs.bin < rhs.bin
+            }
+        for b in ghostsInCell.prefix(maxGhostsPerCell) { items.append(.single(b)) }
         // Defaults: cap per cell so a dense block can't emit dozens.
         //
         // This used to take the first N in arrival order, which was Dictionary
