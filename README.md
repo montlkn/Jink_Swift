@@ -17,7 +17,7 @@ Guest mode lets people scan and explore before creating an account; an account i
 - **Swift & SwiftUI**, MVVM, `@Observable` (iOS 17+), pure async/await — no Combine, no UIKit except where a native control has no SwiftUI equivalent.
 - **Supabase** — backend database, auth, split across two projects (buildings data vs. main app data; see CLAUDE.md).
 - **MapKit** — the only map provider. No Mapbox, no Google Maps.
-- **Grok** — the only LLM, used for building lore/narrative generation via a Cloudflare Worker proxy.
+- **GPT Luna** — the only LLM, used for building lore/narrative generation via a Cloudflare Worker proxy.
 - **Vision & CoreML** — on-device building recognition signal.
 
 ## Project Structure
