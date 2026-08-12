@@ -172,7 +172,21 @@ Four dimensions, not a height badge. Height alone is one-dimensional and reads a
       Wide-row page locality, third occurrence.
 - [ ] **Height surprise** — `rel_height_surprise_r300`, real, 786 buildings ≥2σ.
 - [ ] **Date surprise** — `rel_year_surprise_r300`, real, 32,294 rows.
-- [ ] **Lore standout** — CONFIRMED as the fourth dimension. The theatre among the stables:
+- [x] ~~**Lore standout — server side done**~~ — `lore_context_at(lat, lng, at_m, near_m)`
+      on MAIN returns `(at_count, near_count, at_categories, nearest_m)`. **No cross-project
+      copy.** A first attempt moved 1,803 lore points to BUILDINGS to join against building
+      geometry; that solved a problem that does not exist — the caller already knows where
+      the building is, so it is a two-radius count over one table, live, nothing to sync.
+      PostGIS is not on MAIN, so distance is equirectangular (centimetre error at 300m).
+      Counts and categories only, never rows, so it cannot become a lore export.
+      `standout = at_count > 0 AND near_count = at_count`, computed by the caller so
+      thresholds stay tunable without a migration.
+      **CALIBRATION NEEDED before shipping:** the default 40m "on this building" radius
+      **misses the Chelsea Hotel by 2.8m** — lore coordinates are address centroids, not
+      footprints. Tune to ~75m against known cases; do not guess it.
+- [ ] **Lore standout — client side.** Wire `lore_context_at` into the building sheet and
+      the anomaly composite.
+- [ ] ~~Lore was~~ CONFIRMED as the fourth dimension. The theatre among the stables:
       physically identical, narratively singular, and the physical dimensions are blind to
       it. 1,803 lore events on MAIN, all coordinate-anchored, **no BIN** — so linking is a
       spatial match, not a join, and it needs a `bin_lore_summary` table on BUILDINGS
