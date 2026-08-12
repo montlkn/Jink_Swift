@@ -72,11 +72,22 @@ enum LoreAPIService {
     /// discarding an answer the server had already produced and cached. The
     /// field-test log is full of exactly that. Waiting is strictly cheaper than
     /// duplicating the work, and the caller is asynchronous.
-    static func fetch(bin: String, timeout: TimeInterval = 30) async -> Result? {
+    ///
+    /// `generate: false` makes this cache-only: the backend answers from its
+    /// `storytelling` column or returns nothing, and never runs the billed
+    /// chain. That is the contract prefetching needs — warming a tap is worth a
+    /// cache read, never worth paying to generate a building nobody opened.
+    static func fetch(bin: String,
+                      generate: Bool = true,
+                      timeout: TimeInterval = 30) async -> Result? {
         let clean = bin.replacingOccurrences(of: ".0", with: "")
             .trimmingCharacters(in: .whitespaces)
         guard !clean.isEmpty, clean.allSatisfy(\.isNumber) else { return nil }
-        guard let url = URL(string: "\(baseURLString)/api/lore/\(clean)") else { return nil }
+        // Only send the parameter when it changes behaviour, so the common URL
+        // stays byte-identical to what any HTTP cache already holds.
+        let suffix = generate ? "" : "?generate=false"
+        guard let url = URL(string: "\(baseURLString)/api/lore/\(clean)\(suffix)")
+        else { return nil }
 
         var req = URLRequest(url: url)
         req.timeoutInterval = timeout

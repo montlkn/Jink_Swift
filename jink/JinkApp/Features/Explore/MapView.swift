@@ -2303,16 +2303,29 @@ struct MapView: View {
         }
     }
 
-    /// Fire-and-forget narrative warm-up for freshly-loaded picks. Equivalent
-    /// quality to the existing tap path — the same sparse `Building` (no
-    /// description/materials/use, per `KitCanonService.CanonRow.toBuilding()`)
-    /// is what the detail sheet already sends into
-    /// `BuildingNarrativeService` today via `preloadedBuilding`, so warming it
-    /// here ahead of the tap isn't a quality regression.
+    /// Fire-and-forget warm-up for freshly-loaded picks. CACHE-ONLY: it asks
+    /// the backend for lore that already exists and never causes any to be
+    /// generated.
+    ///
+    /// It used to call `BuildingNarrativeService.fetch`, which runs the full
+    /// chain — roughly four billed Brave queries plus an LLM call per building.
+    /// Six of those fired on every canon refresh, and the canon refreshes on
+    /// pan AND zoom, for buildings the user might never tap. One tester
+    /// generated 287 search requests before launch. The comment claiming an
+    /// 800m debounce protected this was wrong: 800m is the canon radius clamp,
+    /// not a guard against repeat fires.
+    ///
+    /// `LoreAPIService.fetch` is called DIRECTLY rather than going through
+    /// `BuildingNarrativeService`, because that service owns the Grok fallback —
+    /// routing through it would restore the same spend by another path on every
+    /// cache miss, which is exactly what a prefetch must not do.
+    ///
+    /// The result is intentionally discarded. The value is the server-side cache
+    /// read confirming warmth; the tap path re-reads it in milliseconds.
     private static func prefetchNarratives(for buildings: [Building]) {
         for building in buildings {
             Task.detached(priority: .utility) {
-                _ = await BuildingNarrativeService.fetch(for: building)
+                _ = await LoreAPIService.fetch(bin: building.bin, generate: false)
             }
         }
     }
