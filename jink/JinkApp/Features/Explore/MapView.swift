@@ -1649,10 +1649,33 @@ struct MapView: View {
                     role: kitRole(for: b.bin),
                     isScanned: freshScanned.contains(b.bin) || freshScanned.contains(clean),
                     hasMemory: hasMemory,
-                    labelAllowed: registerStrength > 0.0 || result.labeledBins.contains(b.bin)
+                    labelAllowed: registerStrength > 0.0 || result.labeledBins.contains(b.bin),
+                    anomalyBand: AnomalyBandService.shared.band(for: clean)
                 )
             }
             buildingMeta = meta
+
+            // Anomaly bands for whatever is now on screen. Deliberately AFTER
+            // the meta assignment above: the map must render immediately from
+            // whatever is already cached, and the ebb appears on the next
+            // recompute for anything newly fetched. A decoration must never
+            // sit on the map's critical path.
+            let visibleBins = meta.keys.map { $0 }
+            Task { @MainActor in
+                await AnomalyBandService.shared.load(bins: visibleBins)
+                // Fold the newly-arrived bands in without a full recompute.
+                var updated = buildingMeta
+                var changed = false
+                for (bin, var m) in updated {
+                    let band = AnomalyBandService.shared.band(for: bin)
+                    if m.anomalyBand != band {
+                        m.anomalyBand = band
+                        updated[bin] = m
+                        changed = true
+                    }
+                }
+                if changed { buildingMeta = updated }
+            }
             legendEntries = Self.deriveLegendEntries(from: result.items)
             // Pin-set impression logging lives in MapKitView.schedulePinSetLog,
             // against the annotations MapKit actually ended up with rather than

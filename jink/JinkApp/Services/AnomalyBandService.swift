@@ -1,4 +1,5 @@
 import Foundation
+import Supabase
 
 /// "Unusual for THIS block" — the map's anomaly layer.
 ///
@@ -49,7 +50,7 @@ final class AnomalyBandService {
 
         for chunk in chunks {
             guard let rows: [Band] = try? await SupabaseService.shared.buildingsClient
-                .rpc("anomaly_bands", params: ["p_bins": chunk])
+                .rpc("anomaly_bands", params: ["p_bins": AnyJSON.array(chunk.map { .string($0) })])
                 .execute()
                 .value
             else { continue }
