@@ -91,10 +91,18 @@ the "deadlock" in the old framing only exists if you mutate RPCs in place.
       regressors) plus `height_ft` and `year_gap`, from which `scale_sim` and the year term
       are closed-form. 6 of 8 regressors + the output ⇒ least squares over ~30 rows recovers
       every coefficient. Replace the six with one `kinship_reason text`.
-- [ ] **Phase 4 — `normalized_profile`** (13 RPCs, 3 client rankers). Defer: it leaks an
-      *input*, not the coefficients, and `primary_aesthetic` already discloses its argmax.
-      Only phase needing `_v2` names + a drain — removing it in place renders a confident
-      **"0% MATCH"** on installed builds rather than a missing element.
+- [x] ~~**Phase 4 — `normalized_profile`**~~ — **recommend NOT doing it.** Measured
+      2026-08-11: the profile is a fixed-weight lookup over five columns (style .35,
+      architect .25, type .15, era .15, scale .05) — 3,143 distinct (style, profile) pairs
+      across 803 styles. **Four of the five inputs are columns the card must show**, so a
+      harvester reconstructs the mapping whether or not the output ships. Hiding it costs a
+      visible feature (`% MATCH`) or an extra round trip per map pan to protect something
+      derivable from data we cannot withhold. Replacing it with `primary_aesthetic` loses
+      real signal too: r = 0.808, **r² = 0.65**, so a third of the variance goes.
+      **The actual exposure was `buildings_map_prefill(p_limit)` — caller-supplied and
+      uncapped**, so one anonymous call asking for 35000 returned everything. Now clamped to
+      3000 (and PostgREST caps responses at 1000 regardless). That was the whole extraction
+      primitive, fixed in one line, with no feature cost.
 - [x] ~~`MoodReranker.swift`~~ — deleted in `ea2899b`; mood runs server-side off
       `kit_mood_weights`, which has no client grants.
 - [x] ~~`kitReadLine` blocker~~ — already banded. `ScoreComponents` holds three `Band` enums,
@@ -149,6 +157,32 @@ the "deadlock" in the old framing only exists if you mutate RPCs in place.
       **RE-READ the phase 2 grant list before running** — it revokes all column grants and
       re-grants an explicit list, and was wrong once already when 6b added
       `entity_type` / `entity_id`.
+
+## Feature A — anomaly composite (CONFIRMED, in progress)
+
+Four dimensions, not a height badge. Height alone is one-dimensional and reads as trivia.
+
+- [x] ~~**Style contrast repaired**~~ — `rel_style_contrast_r300` / `rel_style_nbrs_r300`,
+      computed 2026-08-11. Was **25 distinct values** across 35,219 rows (a
+      k-nearest-20-over-the-curated-CSV number); now **20,176 distinct** across 34,843,
+      median 0.814. Honest scope: computed over the curated 35k, because style exists
+      nowhere else — a correct statistic over a biased sample, versus a wrong one.
+      **How it was computed matters:** the wide-table self-join timed out repeatedly; a
+      narrow `(bin, geog, style_l)` staging table did the whole city in one statement.
+      Wide-row page locality, third occurrence.
+- [ ] **Height surprise** — `rel_height_surprise_r300`, real, 786 buildings ≥2σ.
+- [ ] **Date surprise** — `rel_year_surprise_r300`, real, 32,294 rows.
+- [ ] **Lore standout** — CONFIRMED as the fourth dimension. The theatre among the stables:
+      physically identical, narratively singular, and the physical dimensions are blind to
+      it. 1,803 lore events on MAIN, all coordinate-anchored, **no BIN** — so linking is a
+      spatial match, not a join, and it needs a `bin_lore_summary` table on BUILDINGS
+      refreshed from MAIN (same manual-drain pattern as account deletion). Sparse coverage
+      (~5% of buildings at most) is what makes "the one building here with a story"
+      meaningful — but absence must render as nothing, never as "no story here".
+- [ ] Compose the four into an `anomaly_band` (never the raw σ). Threshold ≥2σ ≈ 786
+      buildings (2.3%) on height alone; recompute once the composite exists.
+- [ ] **1,360 of 35,382 have no neighbour data** — must render as absent, not "not unusual".
+- [ ] Needs from user: the map treatment for a flagged building.
 
 ## Item 6a — parked, with reasons
 
@@ -205,6 +239,12 @@ All three dimensions are blocked. Evidence verified 2026-08-11 against the live 
   must be timed by a real client request.
 - Revoking `EXECUTE` on MAIN means revoking from **both `PUBLIC` and `anon`**; either alone
   still grants access.
-- Three matviews — `buildings_geo`, `kit_canon_candidates`, `similar_candidates` — do not track
-  writes. `REFRESH` after writes.
+- **Four** matviews — `buildings_geo`, `kit_canon_candidates`, `similar_candidates`, and now
+  `map_prefill_rows` — do not track writes. `REFRESH` after writes. `map_prefill_rows` has a
+  NON-unique index (BIN 5000000 is a shared placeholder), so its refresh cannot be CONCURRENT.
+- **Wide-row page locality is the recurring performance bug in this database, not an
+  anomaly.** It has now caused three separate incidents: three map RPCs timing out for real
+  users, `buildings_map_prefill` at 3.85s past the 3s anon limit, and the style-contrast
+  self-join timing out until it was moved to a narrow staging table. Any query touching many
+  rows of `buildings_full_merge_scanning` (187 columns) should read a narrow projection.
 - `user_aesthetic_events` on BUILDINGS is an empty stub; the real table is on MAIN.
