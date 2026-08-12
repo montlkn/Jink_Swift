@@ -451,12 +451,24 @@ struct MapView: View {
                 let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
                 recenter(to: coord)
                 lastLoadCenter = coord
+                lastLoadSpan = region.span.latitudeDelta
                 let userId = appState.currentUser?.id.uuidString
 
                 // Paint instantly from the disk-hydrated cache before any network
                 // round-trip, so a cold start shows the last-seen constellation
                 // rather than a blank map.
-                let cached = GPSGridCacheService.shared.allBuildings
+                //
+                // Scoped to the load radius, not `allBuildings`. The citywide
+                // set is the documented churn anti-pattern (GPSGridCacheService
+                // line ~108) — up to 2,000 persisted buildings pushed through
+                // dedup and clustering on the cold path, painting a dense map
+                // that then visibly settles down to ~400 once the real fetch
+                // lands. 962cae3 fixed this in ExploreViewModel.load and missed
+                // this site.
+                let cached = GPSGridCacheService.shared.buildings(
+                    near: coord,
+                    radiusKm: ExploreViewModel.loadRadiusKm
+                )
                 if vm.buildings.isEmpty && !cached.isEmpty {
                     vm.buildings = cached
                     recomputeMapItems()
