@@ -11,16 +11,50 @@ The single live list. Full narrative and rationale live in `docs/archive/`:
 
 - [ ] **Revoke two Supabase `sbp_` personal access tokens**, regenerate, update `.mcp.json`.
       URGENT — full-account, RLS-bypassing, leaked into a chat transcript 2026-08-10.
-- [ ] **Create a publishable key on MAIN** (`gzzvhmmywaaxljpmoacm`). BUILDINGS already has
-      `sb_publishable_s6LC…`.
+- [ ] **Rotate the hCaptcha secret** (`ES_…`), pasted into a transcript 2026-08-11.
+- [ ] **Keep Supabase Auth CAPTCHA OFF.** Turning it on took auth down entirely on
+      2026-08-11: every endpoint returned `400 captcha_failed — no captcha_token found`,
+      because the iOS client sends no token. hCaptcha on native iOS needs a webview flow
+      minting a token passed as `captchaToken`; it is **not** a dashboard-only switch. Auth
+      rate limits (30 sign-ups / 5 min / IP) already cover the abuse case.
 - [ ] **After the publishable-key build ships AND drains:** disable legacy anon keys on both
       projects, then migrate JWT signing keys via the standby flow. **ORDER TRAP:** reversed,
       this bricks every installed build, because legacy anon and `service_role` share one JWT
       secret.
-- [ ] **Supabase Auth:** enable CAPTCHA, verify rate-limit + confirm-email settings.
-- [ ] **Privacy policy** (audit M1). App Store blocker — the app collects location and photos.
 - [ ] **Field test on device:** AR scan → row in `scans` → Passport count → Kit narrative.
-      `building_scan` has never fired from a real AR confirm.
+      `building_scan` has never fired from a real AR confirm. Also covers the LLM proxy path,
+      which cannot be tested headlessly while email confirmation is on.
+- [x] ~~Create a publishable key on MAIN~~ — done 2026-08-11, both projects swapped, build
+      verified, live RPCs confirmed under the 3s anon timeout.
+- [x] ~~Privacy policy~~ — exists at jink.quest/legal/privacy-policy and its subprocessor
+      list was corrected 2026-08-11 (`Jink_Website@f9a4ce1`) to what the code actually calls.
+- [x] ~~Auth rate limits~~ / ~~confirm-email~~ — set 2026-08-11.
+- [x] ~~PostHog `phx_` key~~ — revoked; config now carries a `phc_` project token.
+- [x] ~~Edge functions undeployed~~, ~~spend caps~~, ~~Google APIs disabled~~, ~~xAI key
+      rotated~~ — all done 2026-08-11.
+
+## Account deletion — operational note
+
+In-app deletion ships under Profile → Delete account (`delete_own_account()` on MAIN).
+25 tables cascade, 6 SET NULL. `scans` is on BUILDINGS and **cannot** cascade across
+projects, so deletion queues the id in `public.account_deletion_requests` on MAIN.
+
+**Drain it periodically** (the policy commits to 30 days). No cron is installed; at 19
+users this is deliberately a manual step rather than pg_cron + a service-role key stored
+in MAIN's vault:
+
+```sql
+-- 1. MAIN: who is pending?
+SELECT user_id FROM public.account_deletion_requests WHERE NOT scans_purged;
+-- 2. BUILDINGS: anonymize (service_role/operator only; anon+authenticated revoked)
+SELECT public.anonymize_scans_for_users(ARRAY['<uuid>', ...]);
+-- 3. MAIN: mark done
+UPDATE public.account_deletion_requests SET scans_purged = true WHERE user_id = ANY(...);
+```
+
+Anonymize, not delete: the scan corpus is the one genuinely proprietary asset, and the
+policy commits to "delete **or anonymize**". Dropping `user_id` severs the person, keeps
+the observation.
 
 ## Engineering, unblocked
 
@@ -35,9 +69,14 @@ The single live list. Full narrative and rationale live in `docs/archive/`:
       spread > 0.3.
 - [ ] Rate limiting on the scan endpoint (audit H4 — no auth at all today).
 
+## Engineering, cannot be done from this repo
+
+- [ ] **Map run-collapse merit term.** `03_runs.sql` lives on **Railway**, which is not
+      reachable from here — this needs a session with Railway access, not a subagent.
+
 ## Engineering, blocked on a wait
 
-- [ ] Config swap to publishable keys (needs the MAIN key).
+- [x] ~~Config swap to publishable keys~~ — done 2026-08-11.
 - [ ] Weights rollout steps 4–6: drain check, then phase 2.
       **RE-READ the phase 2 grant list before running** — it revokes all column grants and
       re-grants an explicit list, and was wrong once already when 6b added
