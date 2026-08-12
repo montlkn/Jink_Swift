@@ -21,6 +21,14 @@ The single live list. Full narrative and rationale live in `docs/archive/`:
       projects, then migrate JWT signing keys via the standby flow. **ORDER TRAP:** reversed,
       this bricks every installed build, because legacy anon and `service_role` share one JWT
       secret.
+- [ ] **Decide on a legal entity, then name a controller in the privacy policy.** The policy
+      names **no company, no controller, no jurisdiction** — GDPR Art. 13 requires the
+      controller's identity. With no LLC, *you personally* are the data controller for an app
+      collecting precise location and photos, including personal liability for an incident.
+      The policy text depends on this decision, so it is blocked on it. Worth an actual
+      lawyer; copyright already exists automatically and needs no entity, so this is about
+      liability, not IP.
+- [ ] **Deploy the rate-limited API** to Railway (see engineering section for env vars).
 - [ ] **Field test on device:** AR scan → row in `scans` → Passport count → Kit narrative.
       `building_scan` has never fired from a real AR confirm. Also covers the LLM proxy path,
       which cannot be tested headlessly while email confirmation is on.
@@ -95,16 +103,44 @@ the "deadlock" in the old framing only exists if you mutate RPCs in place.
       Kit's copy into a SQL CASE ladder would make every wording change a migration.
 - [x] ~~`WalkViewModel` ranker~~ — **not a leak.** Reads three public string attributes and
       the user's *own* taste vector. Nothing to protect; dropped from the list.
-- [ ] Wire item 5's relational columns into map and walks.
-- [ ] Map run-collapse: add a merit-delta term to `03_runs.sql`; treat runs as zoom-level
-      aggregation, not filtering. 46% of multi-building runs mix styles, 80% have merit
-      spread > 0.3.
-- [ ] Rate limiting on the scan endpoint (audit H4 — no auth at all today).
+- [ ] **Wire item 5's relational columns into map and walks.** *Stalled on product intent,
+      not difficulty.* Verified 2026-08-11: **zero references to `run_id` or any `rel_*`
+      column anywhere in the app** — the whole 867k-building rebuild is computed and unread.
+      Decide what it should *do* (run-based zoom aggregation? anomaly as a ranking input? a
+      "this block is unusual" surface?) before anyone writes code.
+- [ ] **Client 429 handling.** `ScanRecordService.uploadPhoto` retries at 0/5/30s on any
+      non-2xx, so a 429 burns three daily-bucket slots per photo and ignores `Retry-After`.
+      Bounded (3 attempts, no infinite loop) but wrong. `confirmScan` discards the response
+      entirely, so a rate-limited confirmation is lost silently.
+- [ ] **Sentry noise:** a 429 on a decorated route propagates through the `get_db` session
+      generator and logs an ERROR traceback ("Database session error: 429"). Harmless,
+      will pollute Sentry.
+- [x] ~~Rate limiting on the scan endpoint~~ (audit H4) — shipped `nyc_scan@78f8bfb`,
+      **not deployed**. Billed routes 20/min + 300/day; the daily cap is the real bound,
+      since the key is an IP and carrier NAT puts a crowd in one bucket. `X-Forwarded-For`
+      read **rightmost-but-N** — the leftmost entry is attacker-controlled and would let
+      anyone mint a fresh bucket per request. `/` and `/health` exempt. 212 tests pass.
+      **To deploy:** `slowapi` is a new dep (Railway picks it up); set `REDIS_URL` before
+      scaling past one instance or the effective limit is N×; `RATE_LIMIT_ENABLED=false`
+      is the kill switch.
+      *Note:* identification is on-device now, so this API is bookkeeping + lore + search;
+      the billed exposure is lore/search, not scan matching.
+- [x] ~~In-app account deletion~~ — Profile → Delete account, `309e1e4` / `d048e29`.
+- [x] ~~Legal links in-app~~ — Profile → Legal, all four targets verified 200.
 
 ## Engineering, cannot be done from this repo
 
-- [ ] **Map run-collapse merit term.** `03_runs.sql` lives on **Railway**, which is not
-      reachable from here — this needs a session with Railway access, not a subagent.
+- [ ] **Map run-collapse merit term.** `03_runs.sql` lives on **Railway**, unreachable from
+      here — needs a session with Railway access. 46% of multi-building runs mix styles,
+      80% have merit spread > 0.3.
+      **Do not start this yet.** Nothing consumes runs (see the `rel_*` item above), so it
+      tunes a table no query reads. There is also an unmade decision inside it: merit exists
+      for the curated ~34k, but the run graph spans 867k, so a merit-delta break test is
+      undefined on ~96% of the graph. Correct order is: wire `rel_*` into the map → see runs
+      render → then tune the break test against something observable.
+- [ ] **LPC `landmark_chunks` facade extraction** (91,458 rows on Railway, never attempted).
+      This is the unblock for item 6a's Anomaly dimension — the ~832k neighbour buildings
+      have geometry only, and the designation reports describe facades in text.
 
 ## Engineering, blocked on a wait
 
