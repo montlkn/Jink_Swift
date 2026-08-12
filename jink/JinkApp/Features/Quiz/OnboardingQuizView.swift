@@ -99,7 +99,10 @@ struct OnboardingQuizView: View {
                 return
             }
             await vm.submit(userId: userId)
-            if vm.isDone { showResults = true }
+            if vm.isDone {
+                RevealStore.shared.recordQuizPlayed()
+                showResults = true
+            }
         }
     }
 
