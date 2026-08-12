@@ -118,10 +118,17 @@ final class GPSGridCacheService {
     func buildings(near coordinate: CLLocationCoordinate2D, radiusKm: Double) -> [Building] {
         let center = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
         let radiusM = radiusKm * 1000
+        // `.sorted` is not cosmetic. `cache` is a Dictionary, so `.values` comes
+        // back in hash order, which changes on any rehash — and `mergeBuildings`
+        // inserts on every fetch. That unordered array becomes `vm.buildings`
+        // and feeds an order-sensitive per-cell cap in `computeMapItems`, which
+        // takes the first N. Same region, same data, a different set of dots
+        // every load: the "map re-picks itself while standing still" bug.
         return cache.values.filter { b in
             guard let lat = b.latitude, let lng = b.longitude else { return false }
             return center.distance(from: CLLocation(latitude: lat, longitude: lng)) <= radiusM
         }
+        .sorted { $0.bin < $1.bin }
     }
 
     func findByBIN(_ bin: String?) -> Building? {

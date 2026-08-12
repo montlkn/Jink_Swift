@@ -262,7 +262,13 @@ nonisolated func computeMapItems(
                 let lp = pickBins.contains(lhs.bin)
                 let rp = pickBins.contains(rhs.bin)
                 if lp != rp { return lp }  // picks first
-                return (pickRank[lhs.bin] ?? .max) < (pickRank[rhs.bin] ?? .max)
+                let lr = pickRank[lhs.bin] ?? .max
+                let rr = pickRank[rhs.bin] ?? .max
+                if lr != rr { return lr < rr }
+                // Total order. Without this, equal-rank buildings tie and the
+                // sort falls back on arrival order, so which of them earns the
+                // caption changed between identical recomputes.
+                return lhs.bin < rhs.bin
             }
             for b in sorted.prefix(maxLabelsPerCell) where pickBins.contains(b.bin) {
                 labeled.insert(b.bin)
@@ -281,7 +287,12 @@ nonisolated func computeMapItems(
     // demoted to dot-style. Non-pick buildings in a cell that contains a
     // pick get rendered as dots. Cells with no pick get their highest-
     // priority building rendered as a single — ghost beats default.
-    for group in cells.values {
+    // Iterate cells in a fixed order. `cells` is a Dictionary, so `.values` is
+    // hash-ordered; that leaked into `items` order, and from there into
+    // `deriveLegendEntries` and the pin-set impression log, both of which then
+    // drifted between identical recomputes.
+    for key in cells.keys.sorted(by: { ($0.row, $0.col) < ($1.row, $1.col) }) {
+        let group = cells[key] ?? []
         let picksInCell = group
             .filter { pickBins.contains($0.bin) }
             .sorted { (pickRank[$0.bin] ?? .max) < (pickRank[$1.bin] ?? .max) }
@@ -309,17 +320,45 @@ nonisolated func computeMapItems(
         }
         // Ghosts always emit (famous-but-unendorsed — editorial signal).
         for b in group where ghostBins.contains(b.bin) { items.append(.single(b)) }
-        // Defaults: cap per cell so a dense block can't emit dozens. The
-        // renderer clusters these natively; the cap just bounds the raw count
-        // feeding the clusterer.
-        var defaultBudget = maxDefaultsPerCell
-        for b in group where !pickBins.contains(b.bin) && !ghostBins.contains(b.bin) {
-            guard defaultBudget > 0 else { break }
-            items.append(.single(b)); defaultBudget -= 1
-        }
+        // Defaults: cap per cell so a dense block can't emit dozens.
+        //
+        // This used to take the first N in arrival order, which was Dictionary
+        // order all the way up from GPSGridCacheService — so the same cell kept
+        // a different five buildings on each load. Sorting first makes the
+        // survivors a deterministic function of the data: canon rank, then a
+        // merit proxy derived from the row itself, then BIN as a total order.
+        //
+        // BIN, never `hashValue`: Swift seeds its hasher per process, so a hash
+        // tiebreak is stable within a session and different across launches —
+        // the same bug wearing a disguise.
+        let ambient = group
+            .filter { !pickBins.contains($0.bin) && !ghostBins.contains($0.bin) }
+            .sorted { lhs, rhs in
+                let lr = pickRank[lhs.bin] ?? .max
+                let rr = pickRank[rhs.bin] ?? .max
+                if lr != rr { return lr < rr }
+                let lm = ambientMerit(lhs), rm = ambientMerit(rhs)
+                if lm != rm { return lm > rm }
+                return lhs.bin < rhs.bin
+            }
+        for b in ambient.prefix(maxDefaultsPerCell) { items.append(.single(b)) }
     }
 
     return MapItemsResult(items: items, demotedPickBins: demoted, labeledBins: labeled)
+}
+
+/// Ambient-tier ranking proxy, derived entirely from the row — no curated list,
+/// no hardcoded names. Used only to decide which default dots survive a
+/// per-cell cap, so it needs to be stable and roughly meritocratic, not
+/// precise. Deliberately NOT the real ranking: that lives server-side and is
+/// never shipped to the client.
+private func ambientMerit(_ b: Building) -> Int {
+    var score = 0
+    if let l = b.landmark, !l.isEmpty, l != "0" { score += 4 }
+    if let d = b.description, !d.isEmpty { score += 2 }
+    if let h = b.heroImageUrl, !h.isEmpty { score += 1 }
+    if let n = b.name, !n.isEmpty, n != "0" { score += 1 }
+    return score
 }
 
 private struct CellKey: Hashable, Sendable {
