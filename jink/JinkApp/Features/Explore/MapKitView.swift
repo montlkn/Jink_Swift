@@ -9,6 +9,12 @@ struct BuildingPinMeta: Equatable {
     var isScanned: Bool
     var hasMemory: Bool
     var labelAllowed: Bool
+    /// "Unusual for THIS block" — server-banded, never a raw sigma. Nil means
+    /// not measured yet (or no neighbours to measure against), which must read
+    /// as unknown rather than as ordinary: 1,360 buildings have no neighbour
+    /// data at all, and treating absence as "not unusual" is how the old
+    /// neighbour_count column became a constant nobody questioned.
+    var anomalyBand: String? = nil
 }
 
 /// Reference-type annotation MapKit can manage in its reuse pool. Carries the
@@ -697,6 +703,11 @@ final class BuildingDotAnnotationView: MKAnnotationView {
     /// mark. Scanned places read as filled-in; unexplored picks keep their
     /// solid glow, so the map doubles as a record of your coverage.
     private let core = CALayer()
+    /// Slow ring that breathes outward under the dot when this building is
+    /// locally anomalous. Sits BELOW the dot so it never fights the pin's
+    /// colour or its tap target, and it is the only animated thing on the map
+    /// — which is the whole point: motion is what the eye finds unprompted.
+    private let ebb = CALayer()
 
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
@@ -705,6 +716,11 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         backgroundColor = .clear
         // masksToBounds MUST be false so the colored glow (layer shadow) shows.
         dot.masksToBounds = false
+        ebb.masksToBounds = false
+        ebb.borderWidth = 1.5
+        ebb.backgroundColor = UIColor.clear.cgColor
+        ebb.opacity = 0
+        layer.addSublayer(ebb)
         layer.addSublayer(dot)
         core.backgroundColor = UIColor.white.withAlphaComponent(0.9).cgColor
         dot.addSublayer(core)
@@ -755,11 +771,57 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         core.frame = CGRect(x: (diameter - coreD) / 2, y: (diameter - coreD) / 2, width: coreD, height: coreD)
         core.cornerRadius = coreD / 2
         CATransaction.commit()
+
+        applyEbb(band: annotation.meta.anomalyBand, tint: base, dotDiameter: diameter)
+    }
+
+    /// Only 'high' animates. 'mid' and 'low' stay still, and nil (unmeasured)
+    /// is treated exactly like low — an absent measurement is not evidence of
+    /// ordinariness, but it is also not a claim worth animating.
+    ///
+    /// ~4.3% of buildings band 'high' (1,539 of 35,382), roughly one pin in
+    /// twenty-three. At the 2-sigma threshold it was 14.6%, common enough that
+    /// a moving pin would have stopped meaning anything.
+    private func applyEbb(band: String?, tint: UIColor, dotDiameter: CGFloat) {
+        guard band == "high" else {
+            ebb.removeAllAnimations()
+            ebb.opacity = 0
+            return
+        }
+        // Already running for this view (reuse pool hands back live views).
+        if ebb.animation(forKey: "ebb") != nil { return }
+
+        let maxD = dotDiameter * 2.6
+        ebb.frame = CGRect(x: (44 - maxD) / 2, y: (44 - maxD) / 2, width: maxD, height: maxD)
+        ebb.cornerRadius = maxD / 2
+        ebb.borderColor = tint.withAlphaComponent(0.9).cgColor
+
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 0.45
+        scale.toValue = 1.0
+
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = [0.0, 0.55, 0.0]
+        fade.keyTimes = [0.0, 0.35, 1.0]
+
+        let group = CAAnimationGroup()
+        group.animations = [scale, fade]
+        // Slow and long-cycled: this should read as breathing, not as a
+        // notification badge demanding a tap.
+        group.duration = 2.8
+        group.repeatCount = .infinity
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        // Stagger by BIN so a dense block does not pulse in lockstep, which
+        // reads as a UI glitch rather than as separate buildings.
+        group.beginTime = CACurrentMediaTime() + Double(abs((annotation as? BuildingAnnotation)?.cleanBin.hashValue ?? 0) % 100) / 100.0 * 2.8
+        ebb.add(group, forKey: "ebb")
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         clusteringIdentifier = nil
+        ebb.removeAllAnimations()
+        ebb.opacity = 0
     }
 }
 

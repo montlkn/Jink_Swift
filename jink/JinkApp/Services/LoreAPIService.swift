@@ -37,6 +37,11 @@ enum LoreAPIService {
         let specificity: String?
         /// The designation report URL, when the answer came from one.
         let source: String?
+        /// Every citation the chain produced, primary first. Carries the
+        /// architect's own project page, which the tier that answered cannot
+        /// supply on its own — the chain short-circuits before the search tier,
+        /// so the backend fetches it separately.
+        let sources: [String]
     }
 
     private struct Response: Decodable {
@@ -44,6 +49,9 @@ enum LoreAPIService {
         let tier: String?
         let specificity: String?
         let source: String?
+        /// Absent on older backends, hence optional — decoding must not fail
+        /// against a deploy that predates it.
+        let sources: [String]?
     }
 
     /// Fetch lore for a BIN. Returns nil on any failure, on an empty answer, or
@@ -90,22 +98,35 @@ enum LoreAPIService {
         }
 
         print("[LoreAPI] bin=\(clean) tier=\(tier) specificity=\(decoded.specificity ?? "-") len=\(lore.count)")
+        // Fall back to the single `source` so a backend without the field still
+        // yields a citation rather than none.
+        let all = decoded.sources ?? [decoded.source].compactMap { $0 }
         return Result(lore: lore, tier: tier,
-                      specificity: decoded.specificity, source: decoded.source)
+                      specificity: decoded.specificity, source: decoded.source,
+                      sources: all)
     }
 
-    /// Append a `SOURCES:` block naming the designation report the text came
-    /// from, in the format `NarrativeParser.split` already expects.
+    /// Append a `SOURCES:` block, in the format `NarrativeParser.split` expects.
     ///
-    /// These citations are deterministic in a way the Grok ones never were:
-    /// the URL is the document the prose was actually synthesized from, held by
-    /// us, rather than a link the model chose to attach. The whole class of
-    /// missing, dead, and wrong-building citations cannot occur here.
+    /// These citations are deterministic in a way the model-chosen ones never
+    /// were: each URL is a document the prose was actually synthesized from, or
+    /// the architect's own page for this building, held by us rather than
+    /// attached by a model. The whole class of missing, dead, and wrong-building
+    /// citations cannot occur here.
+    ///
+    /// Renders ALL sources, not just the primary. The Wikipedia tier answers a
+    /// large share of well-known buildings, and until the backend started
+    /// returning its article URL those shipped with no citation at all —
+    /// rendering only `source` would have kept most of that gap open even after
+    /// the fix, since the architect page arrives in the list rather than as the
+    /// primary.
     static func withSourcesBlock(_ result: Result) -> String {
-        guard let source = result.source,
-              let url = URL(string: source), url.host != nil else {
-            return result.lore
+        let valid = result.sources.filter {
+            guard let url = URL(string: $0) else { return false }
+            return url.host != nil
         }
-        return result.lore + "\n\nSOURCES:\n- \(source)"
+        guard !valid.isEmpty else { return result.lore }
+        let lines = valid.map { "- \($0)" }.joined(separator: "\n")
+        return result.lore + "\n\nSOURCES:\n" + lines
     }
 }
