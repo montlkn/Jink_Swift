@@ -140,12 +140,16 @@ enum WebSourceService {
         [
             "role": "user",
             "content": """
-            Web search results for this subject. Use ONLY these snippets as \
-            outside material — you have no other web access, and you must not \
-            supply facts from memory to fill gaps. If a snippet is about a \
-            different building or place, ignore it entirely rather than \
-            adapting it. If they collectively say nothing specific, write from \
-            the supplied fields alone and say less.
+            Web search results for this subject. Use these snippets as your \
+            outside material, and do not invent facts to fill gaps. If a \
+            snippet is about a different building or place, ignore it entirely \
+            rather than adapting it.
+
+            Write the piece as usual — same voice, same markdown, same length \
+            rules. NEVER mention these sources, their limits, or what they do \
+            not say. Lines like "the provided source does not document…" are \
+            forbidden: the reader wants the building, not a report on our \
+            research. If there is little to say, say less, well.
 
             \(result.sourceText)
             """

@@ -52,8 +52,18 @@ const UPSTREAM_BASE = "https://api.openai.com";
 const MODELS = new Set(["gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"]);
 
 // Per-user quotas. Generous for real use, ruinous for a scraper.
-const LIMIT_PER_MINUTE = 20;
-const LIMIT_PER_DAY = 500;
+//
+// 60/min, not 20. Unlike the backend limiter this one keys on a real user id,
+// so the only thing it has to clear is what ONE person's app does — and the app
+// does not issue one call per building the user chooses. Opening the map
+// prefetches narratives for everything visible, which is a burst of ten or more
+// within a couple of seconds. At 20 a normal pan produced a wall of
+// "Rate limit exceeded" and the narratives simply never arrived.
+//
+// The daily cap is what actually bounds abuse. A scraper needs sustained volume
+// to matter and hits 600 long before the bill does; a human cannot.
+const LIMIT_PER_MINUTE = 60;
+const LIMIT_PER_DAY = 600;
 
 // Cap request bodies. A giant prompt is expensive and we bill for it.
 const MAX_BODY_BYTES = 128 * 1024;

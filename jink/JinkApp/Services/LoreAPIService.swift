@@ -63,7 +63,16 @@ enum LoreAPIService {
     /// than the Grok narrative it would be replacing, and the exact failure the
     /// backend's specificity flag exists to expose. When that's all there is, we
     /// return nil and let the caller fall through to Grok.
-    static func fetch(bin: String, timeout: TimeInterval = 12) async -> Result? {
+    /// `timeout` is 30, not 12. A CACHED answer returns in ~0.1-0.4s, so this
+    /// budget is only ever spent on a building nobody has generated yet — where
+    /// the chain takes 10-20s (Wikipedia/LPC fetch, then synthesis).
+    ///
+    /// At 12 the client gave up on essentially every cold building, logged a
+    /// timeout, and regenerated the whole narrative itself — paying twice and
+    /// discarding an answer the server had already produced and cached. The
+    /// field-test log is full of exactly that. Waiting is strictly cheaper than
+    /// duplicating the work, and the caller is asynchronous.
+    static func fetch(bin: String, timeout: TimeInterval = 30) async -> Result? {
         let clean = bin.replacingOccurrences(of: ".0", with: "")
             .trimmingCharacters(in: .whitespaces)
         guard !clean.isEmpty, clean.allSatisfy(\.isNumber) else { return nil }
