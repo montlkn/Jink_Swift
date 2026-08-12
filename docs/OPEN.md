@@ -58,11 +58,43 @@ the observation.
 
 ## Engineering, unblocked
 
-- [ ] Move client-side rankers server-side: `MoodReranker.swift`, `ListsViewModel`,
-      `ExploreViewModel`, `SimilarBuildingsView` fallback, `WalkViewModel`. Blocker is
-      `kitReadLine`, which composes Kit's copy from merit/surprise/fame client-side.
-- [ ] Narrow return shapes: `kit_canon_near` returns composite **and** all three components;
-      map RPCs still return `normalized_profile`.
+### Ranking leaks — re-audited 2026-08-11 against live state
+
+The 2026-07-27 list was **wrong in both directions**. `ea2899b` already deleted
+`MoodReranker.swift` and banded `kit_canon_near`, so two listed items were done; and the
+two worst leaks were never on the list at all. Phases 1–3 are independently shippable —
+the "deadlock" in the old framing only exists if you mutate RPCs in place.
+
+- [ ] **Phase 1 — band `buildings_by_archetype.fit`.** ⭐ Do first. Verified: anon-executable
+      and returns the **raw composite** `fit = archetype_score*0.40 + margin*0.10 +
+      merit_norm*0.25 + final_score*0.25`, alongside `normalized_profile` — from which two
+      of the four terms are computable. **Two rows solve for `architectural_merit_norm` and
+      `final_score`**, the private merit signals this whole exercise protects. One function,
+      one caller (`FilteredBuildingsView:215` → `badgePct`), no coupling.
+      Compute band cut points from the live distribution; DROP+CREATE in one transaction and
+      **re-grant EXECUTE inside it** — DROP discards the ACL.
+- [ ] **Phase 2 — fix `similar_candidates` coverage (3,913 of 35,382 = 11%).** Verified: not
+      staleness. The gate is `building_name`, not `aesthetic_vector` (35,219 rows have a
+      vector). So `similar_buildings_v2` returns nothing for ~89% of buildings and the
+      client cosine "fallback" is a **primary path**. Widen the matview, verify, *then*
+      delete the client ranker — that order, or most buildings show an empty section.
+- [ ] **Phase 3 — close the `similar_buildings_v2` inversion.** Banding `aesthetic`/`scale`
+      did **not** close it: the RPC still returns `same_style/architect/type/material` (exact
+      regressors) plus `height_ft` and `year_gap`, from which `scale_sim` and the year term
+      are closed-form. 6 of 8 regressors + the output ⇒ least squares over ~30 rows recovers
+      every coefficient. Replace the six with one `kinship_reason text`.
+- [ ] **Phase 4 — `normalized_profile`** (13 RPCs, 3 client rankers). Defer: it leaks an
+      *input*, not the coefficients, and `primary_aesthetic` already discloses its argmax.
+      Only phase needing `_v2` names + a drain — removing it in place renders a confident
+      **"0% MATCH"** on installed builds rather than a missing element.
+- [x] ~~`MoodReranker.swift`~~ — deleted in `ea2899b`; mood runs server-side off
+      `kit_mood_weights`, which has no client grants.
+- [x] ~~`kitReadLine` blocker~~ — already banded. `ScoreComponents` holds three `Band` enums,
+      not numbers, and the banding was lossless (it only ever threshold-tested at ≥70 / <25).
+      ~4.75 bits/building cannot invert a continuous weight vector. **Keep bands** — moving
+      Kit's copy into a SQL CASE ladder would make every wording change a migration.
+- [x] ~~`WalkViewModel` ranker~~ — **not a leak.** Reads three public string attributes and
+      the user's *own* taste vector. Nothing to protect; dropped from the list.
 - [ ] Wire item 5's relational columns into map and walks.
 - [ ] Map run-collapse: add a merit-delta term to `03_runs.sql`; treat runs as zoom-level
       aggregation, not filtering. 46% of multi-building runs mix styles, 80% have merit
@@ -124,8 +156,15 @@ All three dimensions are blocked. Evidence verified 2026-08-11 against the live 
 - **Do not re-run `20260719_aesthetic_complex_inherit_BUILDINGS_DB.sql`** — it writes
   `normalized_profile` without `aesthetic_vector`.
 - **Never run `DRAFT_INVALID_20260803_archetype_label_score_sync_*.sql.bak`.**
-- `supabase/buildings_kit_canon.sql` recreates the 6-arg `kit_canon_near` overload and reopens
-  the closed ranking-weight probe.
+- **`supabase/buildings_kit_canon.sql` is now more dangerous than its own header says.**
+  It creates a 6-arg `kit_canon_near` whose last param is `in_archetype_weight`; live is
+  *also* 6-arg but ends in `in_mood text`. They no longer collide, so running the file adds a
+  **second overload** — reopening the caller-supplied-weight probe while the safe function
+  survives and everything looks fine. Arity no longer protects you. Delete the file; keep its
+  `DROP FUNCTION` line as a one-line guard. Live overload count is **1** (checked 2026-08-11);
+  assert it stays 1 after anything touching that function.
+- `kit_canon_candidates` is **29 rows stale** (3,837 vs 3,866) — evidence the REFRESH
+  discipline has already slipped once.
 - `anon` has `statement_timeout = 3s`, and `SET ROLE anon` does **not** apply it — new RPCs
   must be timed by a real client request.
 - Revoking `EXECUTE` on MAIN means revoking from **both `PUBLIC` and `anon`**; either alone
