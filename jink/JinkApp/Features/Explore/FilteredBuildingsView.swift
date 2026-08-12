@@ -8,7 +8,6 @@ import CoreLocation
 /// picked it by (archetype lists only — nil for plain column filters).
 struct FilteredRow: Identifiable {
     let building: Building
-    let fit: Double?
     let distanceM: Double?
     var id: String { building.bin }
 }
@@ -55,7 +54,7 @@ final class FilteredBuildingsViewModel {
             // are substring, same as before.
             rows = try await BuildingQueryService.shared
                 .buildings(facet: column, value: value, exact: column == "year_built", limit: 100)
-                .map { FilteredRow(building: $0, fit: nil, distanceM: nil) }
+                .map { FilteredRow(building: $0, distanceM: nil) }
         } catch {
             errorMessage = error.userMessage
             print("[FilteredBuildingsViewModel] Error: \(error)")
@@ -65,10 +64,8 @@ final class FilteredBuildingsViewModel {
     /// Fit / distance columns riding alongside the Building fields in each
     /// `buildings_by_archetype` row.
     private struct ArchetypeMeta: Decodable {
-        let fit: Double?
         let distanceM: Double?
         enum CodingKeys: String, CodingKey {
-            case fit
             case distanceM = "distance_m"
         }
     }
@@ -96,7 +93,7 @@ final class FilteredBuildingsViewModel {
         let buildings = try decoder.decode([Building].self, from: data)
         let metas = try decoder.decode([ArchetypeMeta].self, from: data)
         rows = zip(buildings, metas).map { b, m in
-            FilteredRow(building: b, fit: m.fit, distanceM: m.distanceM)
+            FilteredRow(building: b, distanceM: m.distanceM)
         }
     }
 
@@ -211,9 +208,7 @@ struct FilteredBuildingsView: View {
                             } label: {
                                 DossierBuildingRow(
                                     building: row.building,
-                                    distanceM: row.distanceM,
-                                    badgePct: row.fit.map { min(99, Int($0.rounded())) },
-                                    badgeLabel: "FIT"
+                                    distanceM: row.distanceM
                                 )
                             }
                             .buttonStyle(.plain)
