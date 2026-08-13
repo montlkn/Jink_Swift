@@ -2822,16 +2822,21 @@ struct BuildingCallout: View {
                 .padding(.vertical, 3)
                 .background(
                     ZStack {
-                        color
+                        AppColors.paper.card
                         if isScanned {
                             DiagonalHatchPattern()
-                                .stroke(Color.white.opacity(0.3), lineWidth: 1)
+                                .stroke(color.opacity(0.35), lineWidth: 1)
                                 .clipShape(RoundedRectangle(cornerRadius: 6))
                         }
                     }
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white, lineWidth: isSelected ? 1.5 : 0))
+                // Archetype rides the EDGE, not the fill. One material across
+                // the map; hue is an accent for whoever reads the legend.
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(color, lineWidth: isSelected ? 2.5 : 1.75)
+                )
                 .overlay(alignment: .topTrailing) {
                     if hasMemory {
                         DogEar(tint: dogEarTint, onTap: onMemoryTap)
@@ -2839,7 +2844,7 @@ struct BuildingCallout: View {
                     }
                 }
                 .scaleEffect(isSelected ? 1.08 : 1.0)
-            Triangle().fill(color).frame(width: 8, height: 6)
+            Triangle().fill(AppColors.paper.card).frame(width: 8, height: 6)
         }
         .scaleEffect(scale)
         .shadow(color: .black.opacity(0.25), radius: 1.5, x: 0, y: 1)
@@ -2857,9 +2862,9 @@ struct BuildingCallout: View {
         let staggerY = CGFloat((abs(building.bin.hashValue) % 3)) * 4.0
         return VStack(spacing: 1) {
             Circle()
-                .fill(color)
+                .fill(AppColors.paper.card)
                 .frame(width: 16, height: 16)
-                .overlay(Circle().stroke(.white, lineWidth: 2))
+                .overlay(Circle().stroke(color, lineWidth: 3))
                 .overlay(alignment: .topTrailing) {
                     if hasMemory {
                         DogEar(tint: dogEarTint, onTap: onMemoryTap)
@@ -2892,9 +2897,9 @@ struct BuildingCallout: View {
     // bold white ring so the user can tell it apart from ghosts and defaults.
     private var demotedPickDot: some View {
         Circle()
-            .fill(color)
+            .fill(AppColors.paper.card)
             .frame(width: 16, height: 16)
-            .overlay(Circle().stroke(.white, lineWidth: 2))
+            .overlay(Circle().stroke(color, lineWidth: 3))
             .overlay(alignment: .topTrailing) {
                 if hasMemory {
                     DogEar(tint: dogEarTint, onTap: onMemoryTap)

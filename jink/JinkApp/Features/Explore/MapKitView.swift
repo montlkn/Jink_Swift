@@ -743,7 +743,9 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         ebb.opacity = 0
         layer.addSublayer(ebb)
         layer.addSublayer(dot)
-        core.backgroundColor = UIColor.white.withAlphaComponent(0.9).cgColor
+        // Scanned core reads dark now that the body is white — "collected"
+        // should be a mark ON the pin, and white-on-white is invisible.
+        core.backgroundColor = UIColor(white: 0.10, alpha: 0.85).cgColor
         dot.addSublayer(core)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -763,21 +765,32 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         let ringWidth: CGFloat
         let glow: UIColor
         let glowRadius: CGFloat
+        // ONE material, not nine.
+        //
+        // Every pin used to be FILLED with its archetype colour, so the map was
+        // a field of competing hues and the first thing anyone asked was "what
+        // do all the colours mean?" — which is the clearest possible sign that
+        // hue was carrying more than it could. Archetype now lives in the RING
+        // only: present for anyone reading the legend, silent for everyone
+        // else. Tier is carried by size and stroke weight instead, and the
+        // shared white body is what makes the map read as one system.
         switch role {
         case .demotedPick:
-            diameter = 20; fill = base; ringColor = .white; ringWidth = 2.5
-            glow = base.withAlphaComponent(0.55); glowRadius = 5
+            diameter = 19; fill = .white; ringColor = base; ringWidth = 3
+            glow = UIColor.black.withAlphaComponent(0.30); glowRadius = 3
         case .ghost:
-            diameter = 17; fill = UIColor.black.withAlphaComponent(0.6); ringColor = UIColor.white.withAlphaComponent(0.9); ringWidth = 1.5
-            glow = UIColor.black.withAlphaComponent(0.4); glowRadius = 3
+            // Hollow: famous but unendorsed. The absence of a body is the
+            // point — it reads as an outline of a thing rather than the thing.
+            diameter = 16; fill = UIColor.white.withAlphaComponent(0.35); ringColor = base.withAlphaComponent(0.85); ringWidth = 1.5
+            glow = UIColor.black.withAlphaComponent(0.22); glowRadius = 2
         default: // .defaultLandmark
             // Ambient tier. Everything here used to render at the same full
             // chroma and shadowOpacity 1.0 as the editorial tiers, and 150-400
             // of them read as a neon field rather than as texture. The contrast
             // between "look at this" and "this is context" should come from
             // weight, not from count alone.
-            diameter = 13; fill = base.withAlphaComponent(0.72); ringColor = UIColor.white.withAlphaComponent(0.6); ringWidth = 0.75
-            glow = base.withAlphaComponent(0.3); glowRadius = 2.5
+            diameter = 11; fill = .white; ringColor = base.withAlphaComponent(0.75); ringWidth = 1.5
+            glow = UIColor.black.withAlphaComponent(0.18); glowRadius = 1.5
         }
 
         CATransaction.begin()
@@ -788,9 +801,11 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         dot.borderColor = ringColor.cgColor
         dot.borderWidth = ringWidth
         dot.shadowColor = glow.cgColor
-        // Ambient dots glow at roughly half strength; picks and ghosts stay
-        // full so the editorial tier still carries the eye.
-        dot.shadowOpacity = (role == .defaultLandmark) ? 0.55 : 1.0
+        // The glow is now a neutral drop shadow, not a coloured halo: a white
+        // body on a pale map needs separation from the ground, and a coloured
+        // bloom around every pin was half of the saturation problem.
+        dot.shadowOpacity = (role == .defaultLandmark) ? 0.5 : 0.85
+        dot.shadowOffset = CGSize(width: 0, height: 0.5)
         dot.shadowRadius = glowRadius
         dot.shadowOffset = .zero
         // Collected core for scanned buildings.
