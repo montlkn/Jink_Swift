@@ -271,6 +271,37 @@ enum BuildingNarrativeService {
                 onComplete(.narrative(cached))
                 return
             }
+
+            // Tiered backend chain, BEFORE generating anything here.
+            //
+            // This path used to go straight from the cache miss to the model,
+            // so tapping a building never consulted the backend at all — while
+            // the non-streaming `fetch(for:)` did. The LPC designation reports
+            // we hold for ~13k buildings, the whole reason that chain exists,
+            // were reachable from Passport and prefetch but NOT from the one
+            // surface a user actually taps.
+            //
+            // The difference is not subtle. For 10 Clifford Place the backend
+            // returns the original owner, the build years and the façade
+            // detail, straight out of the designation report; this path,
+            // finding no web sources, wrote three paragraphs of atmosphere
+            // instead ("its romantic force lies in the way the narrow
+            // residence preserves the scale of an earlier Brooklyn"). Same
+            // building, same model — one had the report and one had nothing.
+            //
+            // Delivered whole rather than streamed: it is already written, so
+            // there is nothing to reveal progressively. Instant beats a fake
+            // typing animation.
+            if let apiResult = await LoreAPIService.fetch(bin: bin) {
+                let withSources = LoreAPIService.withSourcesBlock(apiResult)
+                if isUsable(withSources) {
+                    print("[JINKDIAG] narrative-stream bin=\(bin) SOURCE=lore-api tier=\(apiResult.tier) sources=\(apiResult.sources.count)")
+                    await cache.set(bin, withSources)
+                    persistInBackground(bin: bin, narrative: withSources, building: building)
+                    onComplete(.narrative(withSources))
+                    return
+                }
+            }
         }
 
         // Genuine cold path. Run the stream; only a real BIN caches/persists.
