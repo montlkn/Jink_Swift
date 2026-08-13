@@ -9,12 +9,17 @@ struct DailyQuizQuestion: Codable, Identifiable, Equatable {
         case year
         case material
         case style
+        /// Which of these four things happened at this place. Sourced from
+        /// `lore_events` on MAIN rather than the buildings table, so it arrives
+        /// via its own RPC and is merged in as the last question.
+        case lore
 
         var prompt: String {
             switch self {
             case .year:     return "When did it go up?"
             case .material: return "What's it made of?"
             case .style:    return "What style is this?"
+            case .lore:     return "What happened here?"
             }
         }
     }
@@ -37,6 +42,8 @@ struct DailyQuizQuestion: Codable, Identifiable, Equatable {
     /// too — re-running a provider chain per client would show different people
     /// different photographs of the same question.
     let imageUrl: String?
+    /// Lore only: the summary, held back until after the guess.
+    var detail: String? = nil
 
     var id: Int { qIndex }
 
@@ -44,8 +51,15 @@ struct DailyQuizQuestion: Codable, Identifiable, Equatable {
     /// vocabulary the player is meant to walk away with, so they get capitals.
     var revealedAnswer: String {
         guard let a = choiceAnswer else { return "" }
-        return mode == .year ? a : a.capitalized
+        switch mode {
+        case .year, .lore: return a          // a year, or an already-cased title
+        case .material, .style: return a.capitalized
+        }
     }
+
+    /// Shown under the answer once revealed. Lore is the one mode where the
+    /// payoff is the story, not the label.
+    var revealDetail: String? { mode == .lore ? detail : nil }
 
     enum CodingKeys: String, CodingKey {
         case qIndex = "q_index"

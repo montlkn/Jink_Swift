@@ -98,13 +98,25 @@ struct DailyPuzzleView: View {
 
                 // The name is the reward, not the prompt.
                 if revealed {
-                    VStack(spacing: 4) {
-                        Text(q.buildingName)
-                            .font(.appTitle4)
-                            .multilineTextAlignment(.center)
+                    VStack(spacing: 8) {
+                        // Lore already names itself in the answer, so repeating
+                        // the title above it would just be the same line twice.
+                        if q.mode != .lore {
+                            Text(q.buildingName)
+                                .font(.appTitle4)
+                                .multilineTextAlignment(.center)
+                        }
                         Text(q.revealedAnswer)
                             .font(.appHeadline)
                             .foregroundStyle(AppColors.accent)
+                            .multilineTextAlignment(.center)
+                        if let detail = q.revealDetail {
+                            Text(detail)
+                                .font(.appSubheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.leading)
+                                .lineSpacing(3)
+                        }
                     }
                     .padding(.horizontal, 24)
                     .transition(.opacity)
@@ -141,8 +153,10 @@ struct DailyPuzzleView: View {
                     if !revealed { chosenChoice = choice }
                 } label: {
                     HStack {
-                        Text(choice.capitalized)
+                        Text(q.mode == .lore ? choice : choice.capitalized)
                             .font(.appBodySemibold)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         if revealed && isAnswer {
                             Image(systemName: "checkmark.circle.fill")

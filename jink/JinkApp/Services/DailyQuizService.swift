@@ -52,12 +52,64 @@ final class DailyQuizService {
                                             "p_size": AnyJSON.integer(size)])
                 .execute()
             let rows = try JSONDecoder().decode([DailyQuizQuestion].self, from: response.data)
-            questions = rows.sorted { $0.qIndex < $1.qIndex }
+            var merged = rows.sorted { $0.qIndex < $1.qIndex }
+            if let lore = await loadLoreQuestion(day: day, index: (merged.last?.qIndex ?? 5) + 1) {
+                merged.append(lore)
+            }
+            questions = merged
             return questions
         } catch {
             print("[DailyQuizService] load failed: \(error)")
             errorMessage = "Couldn't load today's puzzle."
             return []
+        }
+    }
+
+    /// The lore question, which lives on MAIN rather than BUILDINGS.
+    ///
+    /// Fetched separately because the two datasets are different Supabase
+    /// projects and cannot be joined in one RPC. Deliberately non-fatal: a lore
+    /// outage shortens the day to five questions rather than killing the
+    /// puzzle, and the score is "out of however many you were asked".
+    private func loadLoreQuestion(day: String, index: Int) async -> DailyQuizQuestion? {
+        struct LoreRow: Decodable {
+            let eventId: String
+            let title: String
+            let summary: String?
+            let lat: Double?
+            let lng: Double?
+            let imageUrl: String?
+            let choices: [String]
+            enum CodingKeys: String, CodingKey {
+                case eventId = "event_id", title, summary, lat, lng
+                case imageUrl = "image_url", choices
+            }
+        }
+        do {
+            let response = try await SupabaseService.shared.client
+                .rpc("daily_lore_question", params: ["p_date": AnyJSON.string(day)])
+                .execute()
+            guard let row = try JSONDecoder().decode([LoreRow].self, from: response.data).first,
+                  row.choices.count == 4 else { return nil }
+            return DailyQuizQuestion(
+                qIndex: index,
+                mode: .lore,
+                bin: row.eventId,
+                // The place is NOT named in the prompt — the address is often
+                // the answer ("Munitions Ship Explosion at Pier 8"), so naming
+                // it would hand the question away.
+                buildingName: row.title,
+                latitude: row.lat,
+                longitude: row.lng,
+                yearAnswer: nil,
+                choiceAnswer: row.title,
+                choices: row.choices,
+                imageUrl: row.imageUrl,
+                detail: row.summary
+            )
+        } catch {
+            print("[DailyQuizService] lore question unavailable: \(error)")
+            return nil
         }
     }
 

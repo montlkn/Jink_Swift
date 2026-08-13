@@ -73,9 +73,16 @@ struct DailyPuzzleCard: View {
 
     // MARK: Slots
 
+    /// Derived, never hardcoded — the day gained a sixth question when lore
+    /// landed, and a fixed five would have silently dropped a slot.
+    private var slotCount: Int {
+        if let result { return result.total }
+        return service.questions.isEmpty ? 6 : service.questions.count
+    }
+
     private var slots: some View {
-        HStack(spacing: 10) {
-            ForEach(0..<5, id: \.self) { i in
+        HStack(spacing: 8) {
+            ForEach(0..<slotCount, id: \.self) { i in
                 slot(at: i)
             }
             Spacer(minLength: 0)
@@ -90,11 +97,11 @@ struct DailyPuzzleCard: View {
         ZStack {
             RoundedRectangle(cornerRadius: 5)
                 .fill(fill(for: answer))
-                .frame(width: 30, height: 34)
+                .frame(width: 28, height: 32)
             RoundedRectangle(cornerRadius: 5)
                 .stroke(answer == nil ? AppColors.ink.hairline.opacity(0.7) : .clear,
                         style: StrokeStyle(lineWidth: 1, dash: answer == nil ? [3, 3] : []))
-                .frame(width: 30, height: 34)
+                .frame(width: 28, height: 32)
         }
     }
 
@@ -120,8 +127,8 @@ struct DailyPuzzleCard: View {
                         .foregroundStyle(.secondary)
 
                     Text(result.xpEarned > 0
-                         ? "+\(result.xpEarned) XP · back tomorrow for five more."
-                         : "Back tomorrow for five more.")
+                         ? "+\(result.xpEarned) XP · back tomorrow."
+                         : "Back tomorrow for six more.")
                         .font(.appCaption)
                         .foregroundStyle(.secondary)
                 }
@@ -134,7 +141,7 @@ struct DailyPuzzleCard: View {
         } else {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Five buildings. Year, material, style.")
+                    Text("Six questions. Five buildings, one story.")
                         .font(.appTitle5)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("Same five for everyone today.")
