@@ -11,6 +11,7 @@
 		059DB92D68544D0DE4FDC605 /* AppleSearchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 543F438987ACCD0D79CAE4B3 /* AppleSearchService.swift */; };
 		09320C32DD4843298B3D7FC8 /* ShimmerInstructionText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 079AF752EA9466924A492FDA /* ShimmerInstructionText.swift */; };
 		0E920807927094FD8D096A3C /* ArchetypeCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14B368B2F574E69799F0CE89 /* ArchetypeCards.swift */; };
+		A0A20F00000000000000ED05 /* BuildingGlyph.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F00000000000000ED06 /* BuildingGlyph.swift */; };
 		103F19B1C4C240D79B649675 /* BuildingCacheService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF97CE1946B049F7B06A2640 /* BuildingCacheService.swift */; };
 		12CF9F4D9A7EE003C7CC9DDA /* WorkSans-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = DCF6AE473C5B4C5B5EC9A472 /* WorkSans-Italic.ttf */; };
 		13BAE712B6B3ED1C5BA635E4 /* ExploreHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8317F8498BF4E7FD1EF2F9C8 /* ExploreHelpers.swift */; };
@@ -238,6 +239,7 @@
 		0BDDCF181E43FF2D8109D942 /* WalkBuildingCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkBuildingCard.swift; sourceTree = "<group>"; };
 		13B1B7829F5C4516CC4B396F /* SavedConversation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SavedConversation.swift; sourceTree = "<group>"; };
 		14B368B2F574E69799F0CE89 /* ArchetypeCards.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ArchetypeCards.swift; sourceTree = "<group>"; };
+		A0A20F00000000000000ED06 /* BuildingGlyph.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingGlyph.swift; sourceTree = "<group>"; };
 		19C74FDFCD4B0DCC1EB56075 /* WalkARProximityView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkARProximityView.swift; sourceTree = "<group>"; };
 		2733A6CB2AFC7915038AAE98 /* PlacePin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlacePin.swift; sourceTree = "<group>"; };
 		2A85AC39E9824D7AA6FDF993 /* PerforatedStampShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerforatedStampShape.swift; sourceTree = "<group>"; };
@@ -554,6 +556,7 @@
 				481827E6343741BF9106F345 /* XPLevels.swift */,
 				9310BE7A1251AAB2E1ED1AD3 /* FlowLayout.swift */,
 				14B368B2F574E69799F0CE89 /* ArchetypeCards.swift */,
+				A0A20F00000000000000ED06 /* BuildingGlyph.swift */,
 				511F1AE07AB7885D56AC64BF /* ArcTimeSlider.swift */,
 				079AF752EA9466924A492FDA /* ShimmerInstructionText.swift */,
 				57150843F40A3A7EAAD085D4 /* AppFonts.swift */,
@@ -1140,6 +1143,7 @@
 				LL001009AA001009AA001009 /* LoreStackSheet.swift in Sources */,
 				D2992D19FCBDB07588CC3EDB /* FlowLayout.swift in Sources */,
 				0E920807927094FD8D096A3C /* ArchetypeCards.swift in Sources */,
+				A0A20F00000000000000ED05 /* BuildingGlyph.swift in Sources */,
 				3A5001234C2EC19624891D71 /* ArcTimeSlider.swift in Sources */,
 				09320C32DD4843298B3D7FC8 /* ShimmerInstructionText.swift in Sources */,
 				A1B2C3D4E5F6A1B2C3D4E5F6 /* ShareSheet.swift in Sources */,

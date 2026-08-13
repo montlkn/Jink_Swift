@@ -760,51 +760,54 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         // frame is still the full tap target; the visible dot just fills more
         // of it. Glow is a colored layer shadow, matching the old SwiftUI look.
         let diameter: CGFloat
-        let fill: UIColor
-        let ringColor: UIColor
-        let ringWidth: CGFloat
+        let glyphColor: UIColor
         let glow: UIColor
         let glowRadius: CGFloat
-        // ONE material, not nine.
+        // ONE mark, not nine coloured discs.
         //
         // Every pin used to be FILLED with its archetype colour, so the map was
         // a field of competing hues and the first thing anyone asked was "what
-        // do all the colours mean?" — which is the clearest possible sign that
-        // hue was carrying more than it could. Archetype now lives in the RING
-        // only: present for anyone reading the legend, silent for everyone
-        // else. Tier is carried by size and stroke weight instead, and the
-        // shared white body is what makes the map read as one system.
+        // do all the colours mean?" — the clearest possible sign that hue was
+        // carrying more than it could. The mark is now the building glyph
+        // itself, tinted; tier is carried by SIZE and weight alone.
+        //
+        // Sizes are deliberately small. These are texture — the thing the eye
+        // sweeps past on the way to a pick — and a dense block of 16pt marks
+        // was the wall the map kept becoming.
         switch role {
         case .demotedPick:
-            diameter = 19; fill = .white; ringColor = base; ringWidth = 3
-            glow = UIColor.black.withAlphaComponent(0.30); glowRadius = 3
+            diameter = 15; glyphColor = base
+            glow = UIColor.black.withAlphaComponent(0.28); glowRadius = 2.5
         case .ghost:
-            // Hollow: famous but unendorsed. The absence of a body is the
-            // point — it reads as an outline of a thing rather than the thing.
-            diameter = 16; fill = UIColor.white.withAlphaComponent(0.35); ringColor = base.withAlphaComponent(0.85); ringWidth = 1.5
-            glow = UIColor.black.withAlphaComponent(0.22); glowRadius = 2
+            // Famous but unendorsed: the same mark, drawn faint. Presence
+            // without endorsement.
+            diameter = 13; glyphColor = base.withAlphaComponent(0.5)
+            glow = UIColor.black.withAlphaComponent(0.16); glowRadius = 1.5
         default: // .defaultLandmark
-            // Ambient tier. Everything here used to render at the same full
-            // chroma and shadowOpacity 1.0 as the editorial tiers, and 150-400
-            // of them read as a neon field rather than as texture. The contrast
-            // between "look at this" and "this is context" should come from
-            // weight, not from count alone.
-            diameter = 11; fill = .white; ringColor = base.withAlphaComponent(0.75); ringWidth = 1.5
-            glow = UIColor.black.withAlphaComponent(0.18); glowRadius = 1.5
+            // Ambient tier — smallest and quietest. Contrast between "look at
+            // this" and "this is context" comes from weight, not from count.
+            diameter = 10; glyphColor = base.withAlphaComponent(0.8)
+            glow = UIColor.black.withAlphaComponent(0.14); glowRadius = 1
         }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dot.frame = CGRect(x: (44 - diameter) / 2, y: (44 - diameter) / 2, width: diameter, height: diameter)
+        // The building glyph replaces the geometric body entirely. A square read
+        // as a placeholder and a circle as a generic map dot; the drawn
+        // silhouette says "building" without spending colour on it. The mark is
+        // the ARCHETYPE colour now, on no body at all — at this size a body plus
+        // a ring plus a glyph is three shapes competing inside 11 points.
+        dot.contents = BuildingGlyph.image(size: diameter, color: glyphColor)?.cgImage
+        dot.contentsGravity = .resizeAspect
         // A building is a square, not a circle. Circles read as generic map
         // dots — the same mark every map app uses for "a thing is here" — and
         // they gave the archive no identity of its own. A square with a barely
         // rounded corner reads as a footprint, and it separates buildings from
         // the round lore marks at a glance without needing colour to do it.
-        dot.cornerRadius = 2
-        dot.backgroundColor = fill.cgColor
-        dot.borderColor = ringColor.cgColor
-        dot.borderWidth = ringWidth
+        dot.cornerRadius = 0
+        dot.backgroundColor = UIColor.clear.cgColor
+        dot.borderWidth = 0
         dot.shadowColor = glow.cgColor
         // The glow is now a neutral drop shadow, not a coloured halo: a white
         // body on a pale map needs separation from the ground, and a coloured

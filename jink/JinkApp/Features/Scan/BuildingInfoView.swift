@@ -281,7 +281,15 @@ struct BuildingInfoView: View {
             async let priorTask: () = {
                 if let uid = userId { await vm.fetchPriorConversation(userId: uid) }
             }()
-            async let narrativeTask: () = vm.fetchGrokNarrative(aesthetic: appState.aestheticProfile)
+            // Debounce the (paid) narrative generation: if the user taps
+            // through and backs out within this window, `.task` cancels and
+            // `Task.sleep` throws before `fetchGrokNarrative` ever runs —
+            // no wasted Grok call for an accidental tap.
+            async let narrativeTask: () = {
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                guard !Task.isCancelled else { return }
+                await vm.fetchGrokNarrative(aesthetic: appState.aestheticProfile)
+            }()
             _ = await (priorTask, narrativeTask, photoTask)
         }
         .onAppear {
