@@ -36,10 +36,22 @@ final class AppState {
     @discardableResult
     func requireAccount(toDo action: String) -> Bool {
         if isLoggedIn { return true }
+        // The ask converts on work the user already did, so it has to name all
+        // of it. Counting scans alone under-sold a guest who had been building
+        // lists and never scanned — they were shown a bare "create an account"
+        // while holding the most convertible thing in the app. Both migrate on
+        // sign-in (GuestActivityStore replays scans, ListStorageService pushes
+        // local-only lists up), so this promises nothing it can't keep.
         let found = GuestActivityStore.shared.distinctBuildingCount
-        authPromptReason = found > 0
-            ? "Create an account to \(action). The \(found) building\(found == 1 ? "" : "s") you've found will come with you."
-            : "Create an account to \(action)."
+        let saved = ListStorageService.shared.getAllLists()
+            .reduce(0) { $0 + ListStorageService.shared.getBuildings(for: $1.id).count
+                            + ListStorageService.shared.getLore(for: $1.id).count }
+        var kept: [String] = []
+        if found > 0 { kept.append("\(found) building\(found == 1 ? "" : "s") you've found") }
+        if saved > 0 { kept.append("\(saved) thing\(saved == 1 ? "" : "s") you've saved") }
+        authPromptReason = kept.isEmpty
+            ? "Create an account to \(action)."
+            : "Create an account to \(action). The \(kept.joined(separator: " and ")) will come with you."
         return false
     }
     var aestheticProfile: AestheticProfile? = nil
