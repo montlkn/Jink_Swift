@@ -7,10 +7,14 @@ import SwiftUI
 /// knowing a style name. The building's *name* is withheld until after the
 /// answer, because naming it turns an observation into a trivia lookup.
 ///
-/// The imagery has to be resolved at runtime: `buildings_full_merge_scanning`
-/// carries no photo at all (`hero_image_url` is empty on every one of its
-/// 35,382 rows), so `LookAroundThumb` runs the provider chain — architect page
-/// → Wikipedia → Apple Look Around → R2.
+/// The photograph is resolved server-side by `quiz_image_gate` and travels with
+/// the question. `buildings_full_merge_scanning` carries no imagery at all
+/// (`hero_image_url` is empty on every one of its 35,382 rows), and the runtime
+/// provider chain ends in Apple Look Around — a street-level drive-by that is
+/// fine for orienting someone standing outside and useless as the subject of a
+/// guess. Resolving on device would also hand different players different
+/// pictures of the same question, which is the one thing a shared daily cannot
+/// do.
 struct DailyPuzzleView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var service = DailyQuizService.shared
@@ -18,7 +22,7 @@ struct DailyPuzzleView: View {
     @State private var index = 0
     @State private var answers: [DailyQuizAnswer] = []
     @State private var yearGuess: Double = 1900
-    @State private var chosenMaterial: String? = nil
+    @State private var chosenChoice: String? = nil
     @State private var revealed = false
     @State private var finished = false
 
@@ -107,13 +111,13 @@ struct DailyPuzzleView: View {
                         .transition(.opacity)
                 }
 
-                Text(q.mode == .year ? "When did it go up?" : "What's it made of?")
+                Text(q.mode.prompt)
                     .font(.appTitle5)
 
                 if q.mode == .year {
                     yearControls(q)
                 } else {
-                    materialControls(q)
+                    choiceControls(q)
                 }
             }
             .padding(.vertical, 16)
@@ -161,13 +165,13 @@ struct DailyPuzzleView: View {
     }
 
     @ViewBuilder
-    private func materialControls(_ q: DailyQuizQuestion) -> some View {
+    private func choiceControls(_ q: DailyQuizQuestion) -> some View {
         VStack(spacing: 10) {
             ForEach(q.choices ?? [], id: \.self) { choice in
-                let isAnswer = choice.caseInsensitiveCompare(q.materialAnswer ?? "") == .orderedSame
-                let isChosen = choice == chosenMaterial
+                let isAnswer = choice.caseInsensitiveCompare(q.choiceAnswer ?? "") == .orderedSame
+                let isChosen = choice == chosenChoice
                 Button {
-                    if !revealed { chosenMaterial = choice }
+                    if !revealed { chosenChoice = choice }
                 } label: {
                     HStack {
                         Text(choice.capitalized)
@@ -196,7 +200,7 @@ struct DailyPuzzleView: View {
             }
             .padding(.horizontal, 20)
 
-            primaryButton(enabled: chosenMaterial != nil) { submitOrAdvance(q) }
+            primaryButton(enabled: chosenChoice != nil) { submitOrAdvance(q) }
         }
     }
 
@@ -294,21 +298,21 @@ struct DailyPuzzleView: View {
         case .year:
             let guess = Int(yearGuess)
             return DailyQuizAnswer(
-                qIndex: q.qIndex, yearGuess: guess, materialGuess: nil,
+                qIndex: q.qIndex, yearGuess: guess, choiceGuess: nil,
                 points: DailyQuizScoring.yearPoints(guess: guess, answer: q.yearAnswer ?? guess)
             )
-        case .material:
-            let guess = chosenMaterial ?? ""
+        case .material, .style:
+            let guess = chosenChoice ?? ""
             return DailyQuizAnswer(
-                qIndex: q.qIndex, yearGuess: nil, materialGuess: guess,
-                points: DailyQuizScoring.materialPoints(guess: guess, answer: q.materialAnswer ?? "")
+                qIndex: q.qIndex, yearGuess: nil, choiceGuess: guess,
+                points: DailyQuizScoring.choicePoints(guess: guess, answer: q.choiceAnswer ?? "")
             )
         }
     }
 
     private func resetForCurrentQuestion() {
         revealed = false
-        chosenMaterial = nil
+        chosenChoice = nil
         // Start the dial at the middle of the city's actual building stock
         // rather than the middle of the slider — the median year built is 1892,
         // so a centred 1830s default would bias every first nudge upward.
