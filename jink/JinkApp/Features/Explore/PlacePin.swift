@@ -39,23 +39,24 @@ struct PlacePin: View {
                 // Same treatment as the building pills, with a little more room:
                 // a place pin also carries a glyph, and a place has no dot form
                 // to fall back to, so the label has to fit here.
+                // Paper body, ink text, kind on the edge — same as every other
+                // pin on the map.
                 Text(shortMapLabel(place.name))
                     .font(.appNanoBold)
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.35), radius: 0.5, x: 0, y: 0.5)
+                    .foregroundStyle(AppColors.ink.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
             .frame(maxWidth: 150)
             .padding(.horizontal, 7)
             .padding(.vertical, 3.5)
-            .background(color)
+            .background(AppColors.paper.card)
             .clipShape(RoundedRectangle(cornerRadius: 7))
             .overlay(
                 RoundedRectangle(cornerRadius: 7)
-                    .stroke(.white.opacity(0.3), lineWidth: 1)
+                    .stroke(color, lineWidth: 1.75)
             )
-            Triangle().fill(color).frame(width: 8, height: 6)
+            Triangle().fill(AppColors.paper.card).frame(width: 8, height: 6)
         }
         .shadow(color: .black.opacity(0.25), radius: 1.5, x: 0, y: 1)
     }

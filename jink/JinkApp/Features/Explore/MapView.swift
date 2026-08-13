@@ -2861,10 +2861,10 @@ struct BuildingCallout: View {
         // still reads as belonging to its dot rather than floating away.
         let staggerY = CGFloat((abs(building.bin.hashValue) % 3)) * 4.0
         return VStack(spacing: 1) {
-            Circle()
+            RoundedRectangle(cornerRadius: 2.5)
                 .fill(AppColors.paper.card)
-                .frame(width: 16, height: 16)
-                .overlay(Circle().stroke(color, lineWidth: 3))
+                .frame(width: 15, height: 15)
+                .overlay(RoundedRectangle(cornerRadius: 2.5).stroke(color, lineWidth: 3))
                 .overlay(alignment: .topTrailing) {
                     if hasMemory {
                         DogEar(tint: dogEarTint, onTap: onMemoryTap)
@@ -2896,10 +2896,10 @@ struct BuildingCallout: View {
     // it reads as part of the same family as the headliner pill) and gets a
     // bold white ring so the user can tell it apart from ghosts and defaults.
     private var demotedPickDot: some View {
-        Circle()
+        RoundedRectangle(cornerRadius: 2.5)
             .fill(AppColors.paper.card)
-            .frame(width: 16, height: 16)
-            .overlay(Circle().stroke(color, lineWidth: 3))
+            .frame(width: 15, height: 15)
+            .overlay(RoundedRectangle(cornerRadius: 2.5).stroke(color, lineWidth: 3))
             .overlay(alignment: .topTrailing) {
                 if hasMemory {
                     DogEar(tint: dogEarTint, onTap: onMemoryTap)

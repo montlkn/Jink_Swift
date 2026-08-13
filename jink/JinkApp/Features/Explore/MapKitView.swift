@@ -796,7 +796,12 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dot.frame = CGRect(x: (44 - diameter) / 2, y: (44 - diameter) / 2, width: diameter, height: diameter)
-        dot.cornerRadius = diameter / 2
+        // A building is a square, not a circle. Circles read as generic map
+        // dots — the same mark every map app uses for "a thing is here" — and
+        // they gave the archive no identity of its own. A square with a barely
+        // rounded corner reads as a footprint, and it separates buildings from
+        // the round lore marks at a glance without needing colour to do it.
+        dot.cornerRadius = 2
         dot.backgroundColor = fill.cgColor
         dot.borderColor = ringColor.cgColor
         dot.borderWidth = ringWidth
@@ -812,7 +817,7 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         core.isHidden = !annotation.meta.isScanned
         let coreD = diameter * 0.35
         core.frame = CGRect(x: (diameter - coreD) / 2, y: (diameter - coreD) / 2, width: coreD, height: coreD)
-        core.cornerRadius = coreD / 2
+        core.cornerRadius = 1
         CATransaction.commit()
 
         applyEbb(band: annotation.meta.anomalyBand, tint: base, dotDiameter: diameter)
