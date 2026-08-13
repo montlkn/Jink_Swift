@@ -1,4 +1,5 @@
 import SwiftUI
+import Auth
 
 /// The day's five questions, one at a time, then the score.
 ///
@@ -17,11 +18,11 @@ import SwiftUI
 /// do.
 struct DailyPuzzleView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppState.self) private var appState
     @State private var service = DailyQuizService.shared
 
     @State private var index = 0
     @State private var answers: [DailyQuizAnswer] = []
-    @State private var yearGuess: Double = 1900
     @State private var chosenChoice: String? = nil
     @State private var revealed = false
     @State private var finished = false
@@ -29,13 +30,6 @@ struct DailyPuzzleView: View {
     private var questions: [DailyQuizQuestion] { service.questions }
     private var question: DailyQuizQuestion? {
         index < questions.count ? questions[index] : nil
-    }
-
-    /// The guessable span. Upper bound comes off the clock so it cannot rot,
-    /// lower bound is the oldest structure the dataset actually holds.
-    private let earliestYear = 1650.0
-    private var latestYear: Double {
-        Double(Calendar.current.component(.year, from: Date()))
     }
 
     var body: some View {
@@ -104,21 +98,22 @@ struct DailyPuzzleView: View {
 
                 // The name is the reward, not the prompt.
                 if revealed {
-                    Text(q.buildingName)
-                        .font(.appTitle4)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
-                        .transition(.opacity)
+                    VStack(spacing: 4) {
+                        Text(q.buildingName)
+                            .font(.appTitle4)
+                            .multilineTextAlignment(.center)
+                        Text(q.revealedAnswer)
+                            .font(.appHeadline)
+                            .foregroundStyle(AppColors.accent)
+                    }
+                    .padding(.horizontal, 24)
+                    .transition(.opacity)
                 }
 
                 Text(q.mode.prompt)
                     .font(.appTitle5)
 
-                if q.mode == .year {
-                    yearControls(q)
-                } else {
-                    choiceControls(q)
-                }
+                choiceControls(q)
             }
             .padding(.vertical, 16)
         }
@@ -134,34 +129,6 @@ struct DailyPuzzleView: View {
             }
         }
         .animation(.spring(duration: 0.3), value: index)
-    }
-
-    @ViewBuilder
-    private func yearControls(_ q: DailyQuizQuestion) -> some View {
-        VStack(spacing: 14) {
-            ArcYearDial(
-                year: $yearGuess,
-                minYear: earliestYear,
-                maxYear: latestYear,
-                answerYear: revealed ? q.yearAnswer : nil
-            )
-
-            if revealed, let answer = q.yearAnswer {
-                let off = abs(Int(yearGuess) - answer)
-                VStack(spacing: 4) {
-                    Text("Built \(String(answer))")
-                        .font(.appHeadline)
-                        .foregroundStyle(AppColors.accent)
-                    Text(off == 0 ? "Exactly right."
-                         : "\(off) year\(off == 1 ? "" : "s") off.")
-                        .font(.appSubheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .transition(.opacity)
-            }
-
-            primaryButton(enabled: true) { submitOrAdvance(q) }
-        }
     }
 
     @ViewBuilder
@@ -229,18 +196,14 @@ struct DailyPuzzleView: View {
     // MARK: - Result
 
     private var resultBody: some View {
-        let shown = service.result() ?? DailyQuizResult(
-            day: DailyQuizService.dayKey(),
-            answers: answers,
-            total: answers.reduce(0) { $0 + $1.points },
-            maxTotal: questions.count * DailyQuizScoring.maxPointsPerQuestion
-        )
+        let shown = service.result()
+            ?? DailyQuizResult(day: DailyQuizService.dayKey(), answers: answers)
         return VStack(spacing: 22) {
             Spacer()
             Text(shown.answers.sorted { $0.qIndex < $1.qIndex }
                     .map(\.shareSquare).joined(separator: " "))
                 .font(.system(size: 30))
-            Text("\(shown.total) of \(shown.maxTotal)")
+            Text("\(shown.correct) of \(shown.total)")
                 .font(.appDisplaySM)
             if service.streak > 1 {
                 Text("\(service.streak) days running")
@@ -279,13 +242,8 @@ struct DailyPuzzleView: View {
             return
         }
         if index == questions.count - 1 {
-            let result = DailyQuizResult(
-                day: DailyQuizService.dayKey(),
-                answers: answers,
-                total: answers.reduce(0) { $0 + $1.points },
-                maxTotal: questions.count * DailyQuizScoring.maxPointsPerQuestion
-            )
-            service.save(result)
+            let result = DailyQuizResult(day: DailyQuizService.dayKey(), answers: answers)
+            Task { await service.save(result, userId: appState.currentUser?.id.uuidString) }
             withAnimation { finished = true }
         } else {
             index += 1
@@ -294,28 +252,22 @@ struct DailyPuzzleView: View {
     }
 
     private func score(_ q: DailyQuizQuestion) -> DailyQuizAnswer {
-        switch q.mode {
-        case .year:
-            let guess = Int(yearGuess)
-            return DailyQuizAnswer(
-                qIndex: q.qIndex, yearGuess: guess, choiceGuess: nil,
-                points: DailyQuizScoring.yearPoints(guess: guess, answer: q.yearAnswer ?? guess)
-            )
-        case .material, .style:
-            let guess = chosenChoice ?? ""
-            return DailyQuizAnswer(
-                qIndex: q.qIndex, yearGuess: nil, choiceGuess: guess,
-                points: DailyQuizScoring.choicePoints(guess: guess, answer: q.choiceAnswer ?? "")
-            )
-        }
+        let guess = chosenChoice ?? ""
+        return DailyQuizAnswer(
+            qIndex: q.qIndex,
+            guess: guess,
+            correct: DailyQuizScoring.isCorrect(guess: guess, answer: q.choiceAnswer ?? ""),
+            bin: q.bin,
+            buildingName: q.buildingName,
+            latitude: q.latitude,
+            longitude: q.longitude,
+            answerText: q.revealedAnswer,
+            prompt: q.mode.prompt
+        )
     }
 
     private func resetForCurrentQuestion() {
         revealed = false
         chosenChoice = nil
-        // Start the dial at the middle of the city's actual building stock
-        // rather than the middle of the slider — the median year built is 1892,
-        // so a centred 1830s default would bias every first nudge upward.
-        yearGuess = 1892
     }
 }

@@ -98,15 +98,11 @@ struct DailyPuzzleCard: View {
         }
     }
 
-    /// Full marks, partial, miss — the same three states the share squares use,
-    /// so the card and the posted result cannot disagree.
+    /// Hit or miss — the same two states the share squares use, so the card and
+    /// the posted result can never disagree.
     private func fill(for answer: DailyQuizAnswer?) -> Color {
         guard let answer else { return .clear }
-        switch answer.points {
-        case DailyQuizScoring.maxPointsPerQuestion: return AppColors.accent
-        case 1...:                                  return AppColors.accent.opacity(0.38)
-        default:                                    return AppColors.ink.hairline.opacity(0.5)
-        }
+        return answer.correct ? AppColors.accent : AppColors.ink.hairline.opacity(0.5)
     }
 
     // MARK: Body
@@ -116,14 +112,16 @@ struct DailyPuzzleCard: View {
         if let result {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("\(result.total)")
+                    Text("\(result.correct)")
                         .font(.appTitle3)
                         .monospacedDigit()
-                    + Text(" / \(result.maxTotal)")
+                    + Text(" / \(result.total)")
                         .font(.appSubheadline)
                         .foregroundStyle(.secondary)
 
-                    Text("Back tomorrow for five more.")
+                    Text(result.xpEarned > 0
+                         ? "+\(result.xpEarned) XP · back tomorrow for five more."
+                         : "Back tomorrow for five more.")
                         .font(.appCaption)
                         .foregroundStyle(.secondary)
                 }
@@ -136,7 +134,7 @@ struct DailyPuzzleCard: View {
         } else {
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("When did they go up?")
+                    Text("Five buildings. Year, material, style.")
                         .font(.appTitle5)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("Same five for everyone today.")

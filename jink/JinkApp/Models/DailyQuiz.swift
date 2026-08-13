@@ -6,12 +6,8 @@ import Foundation
 /// point is that everyone already has the same five buildings.
 struct DailyQuizQuestion: Codable, Identifiable, Equatable {
     enum Mode: String, Codable {
-        /// Guess the year. Scored on proximity — no multiple choice and no
-        /// distractor curation needed, which is why it is the spine of the day.
         case year
-        /// Guess the primary material from four options.
         case material
-        /// Guess the architectural style from four options.
         case style
 
         var prompt: String {
@@ -29,10 +25,11 @@ struct DailyQuizQuestion: Codable, Identifiable, Equatable {
     let buildingName: String
     let latitude: Double?
     let longitude: Double?
+    /// Kept for the ping and for display; the graded answer is `choiceAnswer`.
     let yearAnswer: Int?
-    /// The answer for every multiple-choice mode. Generic on purpose: a fourth
-    /// axis should be a deck and a slot in SQL, not another nullable field here
-    /// and another branch in the view.
+    /// The answer for every mode — year included, now that a year is picked
+    /// from four options rather than dialled in. One interaction model for the
+    /// whole day is faster to play and makes one square mean one thing.
     let choiceAnswer: String?
     let choices: [String]?
     /// Resolved server-side by `quiz_image_gate`, never on device. The daily is
@@ -42,6 +39,13 @@ struct DailyQuizQuestion: Codable, Identifiable, Equatable {
     let imageUrl: String?
 
     var id: Int { qIndex }
+
+    /// How the answer reads once revealed. Years stay bare; the rest are
+    /// vocabulary the player is meant to walk away with, so they get capitals.
+    var revealedAnswer: String {
+        guard let a = choiceAnswer else { return "" }
+        return mode == .year ? a : a.capitalized
+    }
 
     enum CodingKeys: String, CodingKey {
         case qIndex = "q_index"
@@ -57,40 +61,32 @@ struct DailyQuizQuestion: Codable, Identifiable, Equatable {
     }
 }
 
-/// What the player did on one question, and what it was worth.
+/// What the player did on one question.
 struct DailyQuizAnswer: Codable, Equatable {
     let qIndex: Int
-    /// The year guessed, or the option chosen. One is always nil.
-    let yearGuess: Int?
-    let choiceGuess: String?
-    let points: Int
+    let guess: String
+    let correct: Bool
+    /// Kept so a miss can be redeemed in person later — the ping needs to know
+    /// which building the player owes a second look, where it is, and what the
+    /// right answer was.
+    let bin: String
+    let buildingName: String
+    let latitude: Double?
+    let longitude: Double?
+    let answerText: String
+    let prompt: String
 
-    /// Wordle-style square for the share card. The whole point of a shared
-    /// daily is that the result is postable without spoiling the answer.
-    var shareSquare: String {
-        switch points {
-        case DailyQuizScoring.maxPointsPerQuestion: return "🟩"
-        case 1...: return "🟨"
-        default: return "⬜️"
-        }
-    }
+    var shareSquare: String { correct ? "🟩" : "⬜️" }
 }
 
 enum DailyQuizScoring {
-    static let maxPointsPerQuestion = 100
+    /// XP for each correct answer. Small on purpose: the daily is meant to be a
+    /// habit, and a habit that pays more than a scan would quietly turn the
+    /// game into the fastest way to farm a passport you never left home for.
+    static let xpPerCorrect = 10
 
-    /// Within two years is a bullseye — nobody dates a façade to the exact
-    /// year, and demanding it would make the flagship mode feel arbitrary.
-    /// After that it decays 3 points a year, so a 1920s guess on an 1890s
-    /// building still scores something and a century out scores nothing.
-    static func yearPoints(guess: Int, answer: Int) -> Int {
-        let off = abs(guess - answer)
-        if off <= 2 { return maxPointsPerQuestion }
-        return max(0, maxPointsPerQuestion - (off - 2) * 3)
-    }
-
-    static func choicePoints(guess: String, answer: String) -> Int {
-        guess.caseInsensitiveCompare(answer) == .orderedSame ? maxPointsPerQuestion : 0
+    static func isCorrect(guess: String, answer: String) -> Bool {
+        guess.caseInsensitiveCompare(answer) == .orderedSame
     }
 }
 
@@ -99,11 +95,17 @@ enum DailyQuizScoring {
 struct DailyQuizResult: Codable, Equatable {
     let day: String          // ISO yyyy-MM-dd, the same key the RPC is asked for
     let answers: [DailyQuizAnswer]
-    let total: Int
-    let maxTotal: Int
+
+    var correct: Int { answers.filter(\.correct).count }
+    var total: Int { answers.count }
+    var xpEarned: Int { correct * DailyQuizScoring.xpPerCorrect }
+
+    /// Buildings the player got wrong. These are the debts the proximity ping
+    /// redeems — a callback to something they did, never a cold offer.
+    var missedBins: [String] { answers.filter { !$0.correct }.map(\.bin) }
 
     var shareText: String {
         let squares = answers.sorted { $0.qIndex < $1.qIndex }.map(\.shareSquare).joined()
-        return "Jink \(day)\n\(squares) \(total)/\(maxTotal)"
+        return "Jink \(day)\n\(squares) \(correct)/\(total)"
     }
 }

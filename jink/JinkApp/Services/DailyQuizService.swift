@@ -70,17 +70,50 @@ final class DailyQuizService {
 
     var hasPlayedToday: Bool { result() != nil }
 
-    /// Store the finished day. Written once — a puzzle everyone shares only
-    /// means something if it cannot be replayed for a better number.
-    func save(_ result: DailyQuizResult) {
+    /// Store the finished day, bank the XP, and queue the misses for the ping.
+    ///
+    /// Written once — a puzzle everyone shares only means something if it
+    /// cannot be replayed for a better number, and the XP must not be
+    /// farmable by reopening the sheet.
+    func save(_ result: DailyQuizResult, userId: String?) async {
         guard self.result(for: result.day) == nil else { return }
         guard let data = try? JSONEncoder().encode(result) else { return }
         defaults.set(data, forKey: resultPrefix + result.day)
+
+        // A wrong answer is a debt the player created themselves. Queue the
+        // building so walking past it later can settle it — the one
+        // self-triggering offer the plan allows, precisely because it is a
+        // callback rather than a cold suggestion.
+        QuizMissStore.shared.record(result.answers.filter { !$0.correct })
+
         PostHogService.shared.capture("daily_quiz_completed", properties: [
             "day": result.day,
-            "score": result.total,
-            "max": result.maxTotal
+            "correct": result.correct,
+            "total": result.total,
+            "xp": result.xpEarned
         ])
+
+        // Guests keep the squares and the streak but not the XP: there is no
+        // profile to bank it against. That is the honest version of the
+        // signup prompt rather than a promise the app cannot keep.
+        guard let userId, result.xpEarned > 0 else { return }
+        await ProgressService.shared.awardXP(
+            userId: userId,
+            amount: result.xpEarned,
+            reason: "daily_quiz"
+        )
+    }
+
+    /// XP a guest has run up but cannot bank yet. Drives the signup ask.
+    var unbankedXP: Int {
+        var total = 0
+        var date = Date()
+        for _ in 0..<30 {
+            if let r = result(for: Self.dayKey(for: date)) { total += r.xpEarned }
+            guard let prev = Calendar.current.date(byAdding: .day, value: -1, to: date) else { break }
+            date = prev
+        }
+        return total
     }
 
     /// Consecutive days played, counting back from today. Cheap because it
