@@ -5,12 +5,10 @@ import SwiftUI
 struct LorePin: View {
     let item: LoreItem
 
-    private var pinColor: Color {
-        switch item.source {
-        case .wikipedia:    return .white
-        case .atlasobscura: return Color(hex: "#1A1A1A")
-        }
-    }
+    /// Both sources share the paper body; the source shows on the edge. Atlas
+    /// Obscura used to be a near-black disc, which made two pin systems on one
+    /// map for no reason a user could name.
+    private var pinColor: Color { AppColors.paper.card }
 
     private var borderColor: Color {
         switch item.source {
