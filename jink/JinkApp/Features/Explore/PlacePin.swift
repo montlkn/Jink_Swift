@@ -47,7 +47,7 @@ struct PlacePin: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
-            .frame(maxWidth: 150)
+            .frame(maxWidth: 104)
             .padding(.horizontal, 7)
             .padding(.vertical, 3.5)
             .background(AppColors.paper.card)

@@ -2521,8 +2521,10 @@ struct ClusterPin: View {
     private var color: Color { archetypeColor(for: dominantAesthetic) }
     var body: some View {
         ZStack {
-            Circle().fill(color).frame(width: 32, height: 32).overlay(Circle().stroke(.white, lineWidth: 1.5)).shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
-            Text("\(count)").font(.appFootnoteBold).foregroundStyle(.white)
+            Circle().fill(AppColors.paper.card).frame(width: 32, height: 32)
+                .overlay(Circle().stroke(color, lineWidth: 2))
+                .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
+            Text("\(count)").font(.appFootnoteBold).foregroundStyle(AppColors.ink.primary)
         }
     }
 }
@@ -2618,7 +2620,13 @@ struct BuildingCallout: View {
     /// its dot form instead (see `tierBody`). A truncated label costs the full
     /// pixel budget and delivers half the information; an ellipsis on the map
     /// reads as a layout bug.
-    private static let maxLabelWidth: CGFloat = 130
+    /// Pills were stretching most of the way across the map. A label is an
+    /// identifier, not a headline: past roughly a dozen characters it stops
+    /// being scannable and starts crowding its neighbours off the screen.
+    /// `Building.mapLabel` already shortens names, and `labelMinScale` earns
+    /// back a few characters, so a tighter budget drops fewer names than it
+    /// looks like it should.
+    private static let maxLabelWidth: CGFloat = 88
 
     /// How far the label may shrink to fit its pill. This is what earns back the
     /// long names, in place of a hand-maintained abbreviation table: scaling to
@@ -2638,7 +2646,7 @@ struct BuildingCallout: View {
 
     /// Caption width under the block-zoom dot form. Narrower than the pill, so
     /// a name can fit the pill and still be dropped from the caption.
-    private static let maxCaptionWidth: CGFloat = 96
+    private static let maxCaptionWidth: CGFloat = 72
 
     // Pick label nearly always full strength — only a tiny fade as we zoom
     // into block range where the archive's labels take over.
@@ -2811,10 +2819,10 @@ struct BuildingCallout: View {
         return VStack(spacing: 0) {
             Text(label)
                 .font(.appNanoBold)
-                .foregroundStyle(.white)
-                // Subtle dark shadow lifts white text off the lighter archetype
-                // fills (olive/gold) where it otherwise washed out.
-                .shadow(color: .black.opacity(0.35), radius: 0.5, x: 0, y: 0.5)
+                // Fixed ink, NOT `.primary`. The pill body is a fixed paper
+                // white, so an adaptive text colour turns white-on-white in
+                // dark mode — which is exactly what shipped.
+                .foregroundStyle(AppColors.ink.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(Self.labelMinScale)
                 .frame(maxWidth: Self.maxLabelWidth)
@@ -3113,13 +3121,13 @@ struct CommunityPostPin: View {
             ZStack(alignment: .topTrailing) {
                 ZStack {
                     Circle()
-                        .fill(Color.yellow)
+                        .fill(AppColors.paper.card)
                         .frame(width: 28, height: 28)
-                        .overlay(Circle().stroke(.white, lineWidth: 1.5))
-                        .shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
+                        .overlay(Circle().stroke(Color.yellow, lineWidth: 2))
+                        .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
                     Image(systemName: "lightbulb.fill")
                         .font(.appFootnoteBold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppColors.ink.primary)
                 }
                 if post.likeCount > 0 {
                     Text("\(post.likeCount)")

@@ -50,7 +50,7 @@ struct LorePickPill: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
-            .frame(maxWidth: 150)
+            .frame(maxWidth: 104)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .background(AppColors.paper.card)
