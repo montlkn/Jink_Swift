@@ -52,16 +52,11 @@ struct RootView: View {
                     stage: pending,
                     onAccept: {
                         reveal.narrationShown()
-                        switch pending {
-                        case .guess:
-                            // The quiz needs an account to score against, so this
-                            // is also the first moment signing up buys something.
-                            if appState.requireAccount(toDo: "play") { showQuiz = true }
-                        case .full:
-                            selectedTab = .passport
-                        case .cold:
-                            break
-                        }
+                        // The quiz needs an account to score against, so this is
+                        // also the first moment signing up visibly buys
+                        // something. `.guess` is the only stage that shows a
+                        // card — see RevealStore.refresh.
+                        if appState.requireAccount(toDo: "play") { showQuiz = true }
                     },
                     onDismiss: { reveal.narrationShown() }
                 )
@@ -81,6 +76,12 @@ struct RootView: View {
         .fullScreenCover(isPresented: $showQuiz) {
             OnboardingQuizView(isPresented: $showQuiz)
                 .environment(appState)
+        }
+        // Playing the quiz is what puts Passport in the tab bar, so land the
+        // user in it. This is the whole stage-2 reveal: no card, no "a new tab
+        // appeared" announcement — the tab is simply the screen they are on.
+        .onChange(of: showQuiz) { wasShowing, isShowing in
+            if wasShowing, !isShowing, reveal.stage == .full { selectedTab = .passport }
         }
         // The guest's route to an account. Any surface can raise this by calling
         // appState.requireAccount(toDo:), so no screen needs its own sign-in

@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// One reusable, version-keyed, dismissible coach overlay. Same visual language
-/// as OnboardingCarouselView's tooltip card. Pages through `steps`; on finish it
+/// One reusable, version-keyed, dismissible coach overlay. Unlike the deleted
+/// onboarding carousel it never runs before the user has arrived somewhere: it
+/// annotates a surface that is already on screen and already being used, which
+/// is why it survived the cut. Pages through `steps`; on finish it
 /// stamps `surfaceKey` with OnboardingVersion.current so it won't show again until
 /// the onboarding version bumps. Derive `steps` dynamically at the call site so
 /// labels never drift from what the surface actually renders.

@@ -92,10 +92,21 @@ final class RevealStore {
     }
 
     /// Recompute and, if the stage moved forward, queue Kit's line for it.
+    ///
+    /// Only `.guess` gets a card. It is an *offer* — it asks for something and
+    /// the user can accept it — which is the one shape that survives being
+    /// modal. `.full` deliberately gets none: it lands immediately after the
+    /// quiz results screen, which is already the payoff and already Kit-voiced,
+    /// so a card there would be a slide congratulating the user on finishing a
+    /// slide. That is exactly the failure the carousel was deleted for, and a
+    /// reveal system that quietly regrows one is worse than no reveal system.
+    /// The results screen carries the Passport line instead and drops the user
+    /// straight into the tab.
     private func refresh() {
         let next = computedStage()
         guard next > stage else { return }
         stage = next
+        guard next == .guess else { return }
         pendingNarration = next
         defaults.set(next.rawValue, forKey: narrationKey)
     }

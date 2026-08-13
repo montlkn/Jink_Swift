@@ -76,7 +76,13 @@ struct QuizResultsView: View {
 
                         if showCTA {
                             Button(action: handleEnter) {
-                                Text("ENTER JINK")
+                                // First submission is what reveals the Passport
+                                // tab, so the CTA names where it is sending
+                                // them. That sentence is the entire stage-2
+                                // narration — it rides a screen the user is
+                                // already reading rather than a card in front
+                                // of it.
+                                Text(isFirstTime ? "OPEN MY PASSPORT" : "ENTER JINK")
                                     .font(.appHeadline.bold())
                                     .kerning(1.5)
                                     .frame(maxWidth: .infinity)

@@ -1,12 +1,18 @@
 import SwiftUI
 
-/// Kit narrating a staged reveal.
+/// Kit making the offer that a stage advance has earned.
 ///
-/// The reveal is behavioural — a tab or an offer appears because of something
-/// the user just did. Left silent that reads as a glitch, so every advance in
-/// `RevealStage` comes out of Kit's mouth with the reason attached. Same orb and
-/// register as `KitManifestoView`, sized down: this interrupts a session rather
-/// than opening one.
+/// The bar for showing this is deliberately high, because it is the same shape
+/// as the deleted onboarding carousel — modal, dimmed, prose — and the carousel
+/// was skipped 100% of the time. What separates the two is that a carousel slide
+/// only ever *told*, and arrived before the user had done anything. This card
+/// only appears after a specific action, and always asks for something the user
+/// can accept or decline.
+///
+/// Anything that fails that test does not belong here; see the note in
+/// `RevealStore.refresh` on why `.full` shows no card at all. Both buttons are
+/// instrumented, so "is this being skipped like the carousel was" is a question
+/// with an answer rather than an argument.
 struct KitRevealCard: View {
     let stage: RevealStage
     /// Primary action label and handler. For `.guess` this is the quiz
@@ -21,49 +27,20 @@ struct KitRevealCard: View {
 
     private var aesthetic: AestheticProfile { appState.aestheticProfile ?? .default }
 
-    private var eyebrow: String {
-        switch stage {
-        case .cold: return ""
-        case .guess: return "KIT"
-        case .full: return "PASSPORT OPEN"
-        }
-    }
-
-    private var headline: String {
-        switch stage {
-        case .cold: return ""
-        case .guess: return "You've met your first one."
-        case .full: return "I know enough about you now."
-        }
-    }
-
-    private var body_: String {
-        switch stage {
-        case .cold: return ""
-        case .guess:
-            return "Here's the game. I show you a building, you guess when it went up. You'll be wrong, and then you'll walk past it and remember."
-        case .full:
-            return "Your passport is in the tab bar now. Everything you find lands there — buildings, stamps, the lot. Go look."
-        }
-    }
-
-    private var acceptTitle: String {
-        switch stage {
-        case .cold: return ""
-        case .guess: return "Try one"
-        case .full: return "Show me"
-        }
-    }
-
-    private var dismissTitle: String {
-        stage == .guess ? "Not now" : "Later"
-    }
+    // Copy for the one stage that shows a card. Written flat rather than as a
+    // switch over every stage: an empty arm sitting there waiting to be filled
+    // in is how a two-card reveal becomes a seven-slide carousel again.
+    private let eyebrow = "KIT"
+    private let headline = "You've met your first one."
+    private let body_ = "Here's the game. I show you a building, you guess when it went up. You'll be wrong, and then you'll walk past it and remember."
+    private let acceptTitle = "Try one"
+    private let dismissTitle = "Not now"
 
     var body: some View {
         ZStack {
             Color.black.opacity(0.55)
                 .ignoresSafeArea()
-                .onTapGesture { dismiss(onDismiss) }
+                .onTapGesture { record("dismissed_backdrop"); dismiss(onDismiss) }
 
             VStack(spacing: 18) {
                 ArchetypeOrb(aesthetic: aesthetic, size: 88, animatedGlow: false)
@@ -87,7 +64,7 @@ struct KitRevealCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 VStack(spacing: 8) {
-                    Button { dismiss(onAccept) } label: {
+                    Button { record("accepted"); dismiss(onAccept) } label: {
                         Text(acceptTitle)
                             .font(.appSubheadlineBold)
                             .frame(maxWidth: .infinity)
@@ -95,7 +72,7 @@ struct KitRevealCard: View {
                             .background(AppColors.accent, in: Capsule())
                             .foregroundStyle(.white)
                     }
-                    Button { dismiss(onDismiss) } label: {
+                    Button { record("declined"); dismiss(onDismiss) } label: {
                         Text(dismissTitle)
                             .font(.appSubheadline)
                             .foregroundStyle(.secondary)
@@ -112,11 +89,21 @@ struct KitRevealCard: View {
             .offset(y: offset)
         }
         .onAppear {
+            PostHogService.shared.capture("reveal_card_shown", properties: ["stage": stage.rawValue])
             withAnimation(.spring(response: 0.5, dampingFraction: 0.78)) {
                 opacity = 1
                 offset = 0
             }
         }
+    }
+
+    /// The carousel's 100% skip rate was only knowable because someone asked
+    /// users directly. This makes the same question answerable from data.
+    private func record(_ outcome: String) {
+        PostHogService.shared.capture(
+            "reveal_card_resolved",
+            properties: ["stage": stage.rawValue, "outcome": outcome]
+        )
     }
 
     private func dismiss(_ then: @escaping () -> Void) {
