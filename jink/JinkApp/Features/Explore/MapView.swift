@@ -83,6 +83,9 @@ struct MapView: View {
     /// Span at the last committed base-layer load. Paired with `lastLoadCenter`
     /// so a zoom-out can trigger a refetch that a centre-only test would miss.
     @State private var lastLoadSpan: Double? = nil
+    /// Grid-snapped centre of the last base fetch. Small pans that resolve to
+    /// the same cell reuse the same fetch instead of re-sampling.
+    @State private var lastSnappedLoadCenter: CLLocationCoordinate2D? = nil
     /// Region at the last camera settle that was actually acted on. Used to
     /// reject layout-induced region changes — see `handleCameraChangeEnd`.
     @State private var lastSettledRegion: MKCoordinateRegion? = nil
@@ -1839,6 +1842,39 @@ struct MapView: View {
             let grew = lastLoadSpan.map { region.span.latitudeDelta > $0 * 1.5 } ?? false
             if distance < mapRefreshMeters && !grew { return }
         }
+        // Snap the fetch centre to a fixed ~1.1km grid.
+        //
+        // This is the fix for "a slight move refetches the entire map". The
+        // fetch used to be a circle centred on wherever the user happened to
+        // stop, so crossing the drift threshold re-sampled a DIFFERENT 400
+        // buildings — and everything downstream re-picked. Anchored to a grid,
+        // a small pan resolves to the same cell, so the same fetch is reused
+        // and the constellation simply does not move.
+        let snapDeg = 0.01   // ~1.1km
+        let snapped = CLLocationCoordinate2D(
+            latitude: (region.center.latitude / snapDeg).rounded() * snapDeg,
+            longitude: (region.center.longitude / snapDeg).rounded() * snapDeg
+        )
+        if let lastSnapped = lastSnappedLoadCenter,
+           abs(lastSnapped.latitude - snapped.latitude) < 1e-9,
+           abs(lastSnapped.longitude - snapped.longitude) < 1e-9,
+           !(lastLoadSpan.map { region.span.latitudeDelta > $0 * 1.5 } ?? false) {
+            return
+        }
+        lastSnappedLoadCenter = snapped
+
+        // Cover the viewport, don't assume 2.5km reaches it. A fixed radius
+        // smaller than the visible map is why wide zooms had large empty
+        // swathes: the fetch never reached the edges.
+        let neededKm = max(
+            ExploreViewModel.loadRadiusKm,
+            Self.viewportHalfDiagonalMeters(region.span) / 1000.0 * 1.15
+        )
+        // PostgREST caps a response at 1000 rows regardless of what we ask for,
+        // so scale toward that ceiling with area rather than pretending 400
+        // covers a viewport four times the size.
+        let areaRatio = (neededKm / ExploreViewModel.loadRadiusKm) * (neededKm / ExploreViewModel.loadRadiusKm)
+        let neededResults = min(1000, max(400, Int(400.0 * areaRatio)))
         // Committed only once a load actually assigns rows — see below.
         let previousLoadCenter = lastLoadCenter
         let previousLoadSpan = lastLoadSpan
@@ -1848,7 +1884,10 @@ struct MapView: View {
         let userId = appState.currentUser?.id.uuidString
         baseLoadTask?.cancel()
         baseLoadTask = Task {
-            let loaded = await vm.load(near: center, userId: userId)
+            let loaded = await vm.load(
+                near: snapped, userId: userId,
+                radiusKm: neededKm, maxResults: neededResults
+            )
             guard !Task.isCancelled else { return }
             guard loaded else {
                 // The fetch failed. Restoring the previous center means the next
@@ -2168,10 +2207,15 @@ struct MapView: View {
     /// last bubble + with a low probability per call site. Keeps Kit's
     /// commentary ephemeral and surprising rather than constant.
     private func maybeShowIdleBubble() {
-        // Throttle: never more than one bubble per 30s.
-        guard Date().timeIntervalSince(lastBubbleTime) > 30 else { return }
-        // ~40% chance per eligible trigger (was 25%).
-        guard Double.random(in: 0..<1) < 0.40 else { return }
+        // Throttle: never more than one bubble per 3 minutes.
+        //
+        // Was 30s at a 40% chance, which fired on every camera settle — and
+        // settles are frequent while browsing, so Kit was pointing at something
+        // almost continuously. Constant nudging reads as nagging and, worse,
+        // devalues the pick: if Kit always has something to say, nothing it
+        // says is notable. Rarer and quieter is the whole point of the voice.
+        guard Date().timeIntervalSince(lastBubbleTime) > 180 else { return }
+        guard Double.random(in: 0..<1) < 0.18 else { return }
 
         // Kit only speaks when there's a real Kit pick visible on the map.
         // The vibe-lines below are paired with that pick — tapping the bubble

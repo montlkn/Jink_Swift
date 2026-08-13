@@ -452,8 +452,17 @@ final class ExploreViewModel {
     /// newer pan cancelled this load — so callers must not record the coordinate
     /// as loaded, otherwise the area stays permanently empty until the user pans
     /// past the drift threshold again.
+    /// `radiusKm` defaults to the historic fixed 2.5km, but callers that know
+    /// the viewport should pass one that covers it. A fixed radius smaller than
+    /// the visible map is why wide zooms showed large empty swathes: the fetch
+    /// simply never reached the edges of what the user could see.
     @discardableResult
-    func load(near coordinate: CLLocationCoordinate2D, userId: String? = nil) async -> Bool {
+    func load(
+        near coordinate: CLLocationCoordinate2D,
+        userId: String? = nil,
+        radiusKm: Double = ExploreViewModel.loadRadiusKm,
+        maxResults: Int = 400
+    ) async -> Bool {
         isLoading = true
         defer { isLoading = false }
         loadCenter = coordinate
@@ -464,7 +473,7 @@ final class ExploreViewModel {
         // anywhere across sessions, and painting all of it citywide was the
         // pin-count churn (see GPSGridCacheService.buildings(near:radiusKm:)).
         let cached = GPSGridCacheService.shared.buildings(
-            near: coordinate, radiusKm: Self.loadRadiusKm
+            near: coordinate, radiusKm: radiusKm
         )
         if !cached.isEmpty {
             buildings = cached
@@ -479,8 +488,8 @@ final class ExploreViewModel {
             let params: [String: AnyJSON] = [
                 "lat": .double(coordinate.latitude),
                 "lng": .double(coordinate.longitude),
-                "radius_km": .double(Self.loadRadiusKm),
-                "max_results": .integer(400)
+                "radius_km": .double(radiusKm),
+                "max_results": .integer(maxResults)
             ]
 
             struct BuildingRow: Decodable {

@@ -717,11 +717,15 @@ final class BuildingDotAnnotationView: MKAnnotationView {
     /// mark. Scanned places read as filled-in; unexplored picks keep their
     /// solid glow, so the map doubles as a record of your coverage.
     private let core = CALayer()
-    /// Slow ring that breathes outward under the dot when this building is
-    /// locally anomalous. Sits BELOW the dot so it never fights the pin's
-    /// colour or its tap target, and it is the only animated thing on the map
-    /// — which is the whole point: motion is what the eye finds unprompted.
-    private let ebb = CALayer()
+    /// Soft radial bloom that breathes outward under the dot when this
+    /// building is locally anomalous. Sits BELOW the dot so it never fights the
+    /// pin's colour or its tap target.
+    ///
+    /// A gradient, not a stroked ring: an expanding outline reads as a UI
+    /// affordance (a selection halo, a hit target) rather than as light coming
+    /// off the building. The bloom is atmospheric, which is what "this one is
+    /// unusual" should feel like.
+    private let ebb = CAGradientLayer()
 
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
@@ -731,8 +735,11 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         // masksToBounds MUST be false so the colored glow (layer shadow) shows.
         dot.masksToBounds = false
         ebb.masksToBounds = false
-        ebb.borderWidth = 1.5
-        ebb.backgroundColor = UIColor.clear.cgColor
+        ebb.type = .radial
+        // Radial gradients need both start and end points expressed in unit
+        // space, centre-out.
+        ebb.startPoint = CGPoint(x: 0.5, y: 0.5)
+        ebb.endPoint = CGPoint(x: 1.0, y: 1.0)
         ebb.opacity = 0
         layer.addSublayer(ebb)
         layer.addSublayer(dot)
@@ -813,29 +820,31 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         // Already running for this view (reuse pool hands back live views).
         if ebb.animation(forKey: "ebb") != nil { return }
 
-        let maxD = dotDiameter * 3.4
+        let maxD = dotDiameter * 3.6
         ebb.frame = CGRect(x: (44 - maxD) / 2, y: (44 - maxD) / 2, width: maxD, height: maxD)
         ebb.cornerRadius = maxD / 2
-        ebb.borderColor = tint.withAlphaComponent(0.95).cgColor
+        // Dense in the middle, gone by the rim — light falling off, not a ring.
+        // The mid stop is what keeps it from looking like a flat disc.
+        ebb.colors = [
+            tint.withAlphaComponent(0.55).cgColor,
+            tint.withAlphaComponent(0.22).cgColor,
+            tint.withAlphaComponent(0.0).cgColor
+        ]
+        ebb.locations = [0.0, 0.45, 1.0]
 
         let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 0.3
-        scale.toValue = 1.35
+        scale.fromValue = 0.35
+        scale.toValue = 1.4
 
         // Double-beat rather than a single fade: the second, smaller pulse is
         // what makes it read as a heartbeat instead of a slow glow, which is
         // easy to mistake for a rendering artefact.
         let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [0.0, 0.95, 0.15, 0.85, 0.0]
+        fade.values = [0.0, 1.0, 0.25, 0.9, 0.0]
         fade.keyTimes = [0.0, 0.18, 0.45, 0.60, 1.0]
 
-        // Ring thins as it expands, so the energy reads as travelling outward.
-        let width = CAKeyframeAnimation(keyPath: "borderWidth")
-        width.values = [2.5, 2.0, 1.0]
-        width.keyTimes = [0.0, 0.5, 1.0]
-
         let group = CAAnimationGroup()
-        group.animations = [scale, fade, width]
+        group.animations = [scale, fade]
         group.duration = 1.6
         group.repeatCount = .infinity
         group.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -850,10 +859,10 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         group.beginTime = CACurrentMediaTime() + Double(binDigits % 100) / 100.0 * 1.6
         ebb.add(group, forKey: "ebb")
 
-        // The pin itself breathes with the ring, so the whole mark pulses
-        // rather than just its halo.
+        // The pin itself breathes with the bloom, so the whole mark pulses
+        // rather than just the light around it.
         let breath = CABasicAnimation(keyPath: "shadowOpacity")
-        breath.fromValue = 0.6
+        breath.fromValue = 0.55
         breath.toValue = 1.0
         breath.duration = 0.8
         breath.autoreverses = true
