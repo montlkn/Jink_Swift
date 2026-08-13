@@ -21,10 +21,21 @@ struct LocalBuildingPickerView: View {
     let onPick: (OverlayCandidate) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var selectedIndex: Int = 0
+    /// Selection is keyed by the stable building id (BIN), not a list index —
+    /// the ordering below would otherwise reshuffle under a positional index and
+    /// make a tap appear to select neighbouring buildings on a loop.
+    @State private var selectedBin: String?
     /// false = forward sector (facing-aligned); true = everything nearby.
     @State private var showAllDirections = false
     @State private var camera: MapCameraPosition = .automatic
+    /// Heading/location are snapshotted ONCE when the sheet opens. The live
+    /// values tick many times per second (ARKit frame + GPS), and feeding them
+    /// into the ranking made the whole picker re-sort and re-render every frame
+    /// ("constantly refetching / glitching"). Freezing them makes `ranked`/
+    /// `shown` a pure, stable function.
+    @State private var frozenUser: CLLocationCoordinate2D?
+    @State private var frozenHeading: Double?
+    @State private var didFreeze = false
 
     private static let forwardSectorDegrees = 70.0
     private static let forwardCount = 6
@@ -50,8 +61,19 @@ struct LocalBuildingPickerView: View {
             actionRow
         }
         .background(Color(uiColor: .systemBackground))
-        .onAppear { fitCamera() }
-        .onChange(of: showAllDirections) { selectedIndex = 0; fitCamera() }
+        .onAppear {
+            if !didFreeze {
+                frozenUser = userLocation
+                frozenHeading = headingDegrees
+                didFreeze = true
+            }
+            if selectedBin == nil { selectedBin = shown.first?.candidate.bin }
+            fitCamera()
+        }
+        .onChange(of: showAllDirections) {
+            selectedBin = shown.first?.candidate.bin
+            fitCamera()
+        }
     }
 
     // MARK: - Candidate ordering
@@ -69,7 +91,7 @@ struct LocalBuildingPickerView: View {
     }
 
     private var ranked: [Ranked] {
-        guard let user = userLocation else {
+        guard let user = frozenUser else {
             return candidates.prefix(Self.allCount).map {
                 Ranked(candidate: $0, distanceM: 0, bearing: 0, offFacing: nil, occluded: false)
             }
@@ -89,7 +111,7 @@ struct LocalBuildingPickerView: View {
             guard d <= Self.maxDistanceM else { return nil }
             let bearing = user.bearing(to: target)
             var off: Double? = nil
-            if let heading = headingDegrees {
+            if let heading = frozenHeading {
                 var v = bearing - heading
                 if v > 180 { v -= 360 }
                 if v < -180 { v += 360 }
@@ -107,7 +129,7 @@ struct LocalBuildingPickerView: View {
     /// pads with nearest others so there are NEVER fewer than four options.
     private var shown: [Ranked] {
         let all = ranked
-        if showAllDirections || headingDegrees == nil {
+        if showAllDirections || frozenHeading == nil {
             // Nearest first, but a building hidden behind a nearer one drops
             // below visible ones so the obvious pick still leads.
             return Array(all.sorted {
@@ -141,7 +163,7 @@ struct LocalBuildingPickerView: View {
     }
 
     private var statusText: String {
-        if let heading = headingDegrees, !showAllDirections {
+        if let heading = frozenHeading, !showAllDirections {
             return "FACING \(cardinal(heading))"
         }
         return "NEAREST FIRST"
@@ -153,7 +175,7 @@ struct LocalBuildingPickerView: View {
         Map(position: $camera, interactionModes: [.pan, .zoom]) {
             UserAnnotation()
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
-                let isSelected = index == selectedIndex
+                let isSelected = item.candidate.bin == selectedBin
                 let color = AppColors.archetypeColor(for: item.candidate.aesthetic ?? "")
                 ForEach(Array(item.candidate.footprint.rings.enumerated()), id: \.offset) { _, ring in
                     MapPolygon(coordinates: ring)
@@ -173,7 +195,7 @@ struct LocalBuildingPickerView: View {
                         )
                         .overlay(Circle().stroke(isSelected ? .white : color, lineWidth: 2))
                         .onTapGesture {
-                            withAnimation { selectedIndex = index }
+                            withAnimation { selectedBin = item.candidate.bin }
                         }
                 }
             }
@@ -183,7 +205,7 @@ struct LocalBuildingPickerView: View {
 
     private func fitCamera() {
         var coords = shown.map { $0.candidate.footprint.centroid }
-        if let user = userLocation { coords.append(user) }
+        if let user = frozenUser { coords.append(user) }
         guard !coords.isEmpty else { return }
         let lats = coords.map(\.latitude), lngs = coords.map(\.longitude)
         let center = CLLocationCoordinate2D(
@@ -200,10 +222,10 @@ struct LocalBuildingPickerView: View {
     // MARK: - Cards
 
     private var cards: some View {
-        TabView(selection: $selectedIndex) {
+        TabView(selection: $selectedBin) {
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
                 card(for: item, index: index)
-                    .tag(index)
+                    .tag(item.candidate.bin as String?)
                     .padding(.horizontal, 16)
             }
         }
@@ -261,7 +283,7 @@ struct LocalBuildingPickerView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14)
-                .stroke(index == selectedIndex ? AppColors.accent : .clear, lineWidth: 2)
+                .stroke(c.bin == selectedBin ? AppColors.accent : .clear, lineWidth: 2)
         )
     }
 
@@ -302,8 +324,9 @@ struct LocalBuildingPickerView: View {
     }
 
     private func confirm() {
-        guard shown.indices.contains(selectedIndex) else { return }
-        onPick(shown[selectedIndex].candidate)
+        guard let bin = selectedBin,
+              let pick = shown.first(where: { $0.candidate.bin == bin }) else { return }
+        onPick(pick.candidate)
     }
 
     // MARK: - Direction helpers

@@ -593,37 +593,63 @@ enum LoreMapItem: Identifiable {
     }
 }
 
-/// Two events whose coords are within this distance are treated as the same
-/// physical address and stacked. ~50m matches the previous geo_dup threshold.
-private let STACK_GRID_DEG: Double = 0.0005  // ~55 m at NYC latitude
+/// Grid used for stack IDENTITY only, not for membership. ~55m at NYC latitude.
+private let STACK_GRID_DEG: Double = 0.0005
 
 nonisolated func computeLoreMapItems(events: [LoreEvent], span: MKCoordinateSpan) -> [LoreMapItem] {
-    // ── Pass 1: stack genuinely co-located events (≤55m apart) ───────────
+    // ── Pass 1: stack genuinely co-located events ────────────────────────
     // Co-location is *zoom-independent* — Hotel Chelsea has 50+ notable
     // residents whether you're zoomed to the city or the building. We
     // collapse them into a single .stack pin that opens an expandable list.
-    var stackGroups: [CellKey: [LoreEvent]] = [:]
-    for e in events {
-        let key = CellKey(
-            row: Int(floor(e.lat / STACK_GRID_DEG)),
-            col: Int(floor(e.lng / STACK_GRID_DEG))
-        )
-        stackGroups[key, default: []].append(e)
+    //
+    // Membership is by DISTANCE, not by grid cell. A grid snap got this wrong
+    // in both directions: two events 10m apart either side of a cell boundary
+    // did not stack, while two events ~78m apart inside one cell did. The cell
+    // was also ~55m north-south but only ~42m east-west, so the threshold
+    // depended on which way the addresses happened to run.
+    //
+    // Radius comes from LoreProximity.coincidentMeters, the same calibrated
+    // number the "right here" phrasing and the lore_context_at RPC use, so the
+    // three cannot drift apart again.
+    let sortedEvents = events.sorted { $0.id < $1.id }   // deterministic anchors
+    var groups: [[LoreEvent]] = []
+    var anchors: [CLLocationCoordinate2D] = []
+    for e in sortedEvents {
+        var placed = false
+        for (i, anchor) in anchors.enumerated() {
+            let dLat = (e.lat - anchor.latitude) * 111_320
+            let dLng = (e.lng - anchor.longitude) * 111_320 * cos(anchor.latitude * .pi / 180)
+            if (dLat * dLat + dLng * dLng).squareRoot() <= LoreProximity.coincidentMeters {
+                groups[i].append(e)
+                placed = true
+                break
+            }
+        }
+        if !placed {
+            groups.append([e])
+            anchors.append(e.coordinate)
+        }
     }
 
     // Singles after stacking — these proceed to the zoom-level cluster pass.
     var stackedItems: [LoreMapItem] = []
     var unstackedSingles: [LoreEvent] = []
-    for (key, group) in stackGroups {
+    for (i, group) in groups.enumerated() {
         if group.count == 1 {
             unstackedSingles.append(group[0])
         } else {
             let lat = group.map { $0.lat }.reduce(0, +) / Double(group.count)
             let lng = group.map { $0.lng }.reduce(0, +) / Double(group.count)
+            // Identity is keyed on the ANCHOR's grid cell, not the centroid.
+            // The centroid moves as members join or leave the viewport, which
+            // caused remove/add flicker; the anchor's cell does not.
+            let anchor = anchors[i]
+            let row = Int(floor(anchor.latitude / STACK_GRID_DEG))
+            let col = Int(floor(anchor.longitude / STACK_GRID_DEG))
             stackedItems.append(.stack(
                 events: group.sorted { ($0.year ?? 0) < ($1.year ?? 0) },
                 coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng),
-                stackKey: "\(key.row)_\(key.col)"
+                stackKey: "\(row)_\(col)"
             ))
         }
     }

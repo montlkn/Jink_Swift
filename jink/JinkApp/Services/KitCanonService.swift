@@ -183,11 +183,19 @@ actor KitCanonService {
             let title = lore.title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !title.isEmpty, lore.meters <= 300 else { return nil }
 
+            // 60m, not 40m, for "right here". Lore coordinates are address
+            // centroids rather than building footprints, so the distance from a
+            // building to its OWN story is nonzero and varies with geocoding.
+            // Measured over 8 buildings with known lore, the worst case is the
+            // Chrysler Building at 33.8m; 60m clears all of them with headroom
+            // and is still comfortably inside one block face. Matches the
+            // `p_at_m` default on `lore_context_at`, which is calibrated from
+            // the same measurement — these two must not drift apart.
             let proximity: String
             switch lore.meters {
-            case ..<40:    proximity = "right here"
-            case 40..<120: proximity = "steps away"
-            default:       proximity = "a block off"
+            case ..<LoreProximity.atMeters:    proximity = "right here"
+            case LoreProximity.atMeters..<120: proximity = "steps away"
+            default:                           proximity = "a block off"
             }
 
             let s: Int = (seed ?? title).unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }

@@ -311,14 +311,13 @@ final class ARBuildingOverlayController: NSObject {
         running = true
         session.delegate = self
         resetHeadingEstimation()
-        if geoModeEnabled {
-            startGeoSession()
-        } else {
-            let cfg = ARWorldTrackingConfiguration()
-            cfg.planeDetection = []
-            cfg.worldAlignment = .gravityAndHeading
-            session.run(cfg, options: [.removeExistingAnchors, .resetTracking])
-        }
+        // Geo (VPS) is the default and we retry it on every entry; a prior
+        // session may have fallen back to world tracking, so re-arm geo here.
+        // `startGeoSession` auto-falls-back when VPS is unsupported/unavailable.
+        geoModeEnabled = true
+        geoLocalized = false
+        geoSessionStartedAt = nil
+        startGeoSession()
     }
 
     func stop() {
@@ -424,6 +423,11 @@ final class ARBuildingOverlayController: NSObject {
         cachedLocalOffset = [:]
         cachedFacades = [:]
         clearAllNodes()
+        // Geo mode: drop the placed ARGeoAnchors too so the new candidate set
+        // (late first load, or a new block after walking) is re-anchored on the
+        // next localized tick. Without this, geo labels are missing after a late
+        // load and stale after walking. No-op when not in geo mode.
+        clearGeoAnchors()
     }
 
     // MARK: - Trust
@@ -500,18 +504,22 @@ final class ARBuildingOverlayController: NSObject {
     // MARK: - Placement
 
     private func refreshPlacement(frame: ARFrame) {
-        // Geo mode: VPS owns placement via ARGeoAnchors — none of the
-        // GPS/heading math below applies. Trust mirrors localization state.
-        if geoModeEnabled {
-            if geoLocalized {
-                placeGeoAnchorsIfNeeded()
-                trust = .confident
-            } else {
-                trust = .calibrating("GEO — \(geoStatusText)")
-            }
+        // Geo mode, LOCALIZED: VPS owns placement via ARGeoAnchors — drift-free.
+        // The first time we localize, clear the bridge world-tracking nodes so we
+        // don't render both. None of the GPS/heading math below applies.
+        if geoModeEnabled && geoLocalized {
+            if !geoAnchorsPlaced { clearAllNodes() }
+            placeGeoAnchorsIfNeeded()
+            trust = .confident
             visibleLabelCount = geoNodes.count
             return
         }
+        // Geo mode, NOT yet localized: VPS localization takes a few seconds, and
+        // making the user wait for it is the "nothing shows up" complaint. The
+        // geo config runs ordinary world tracking meanwhile, so fall through to
+        // the GPS/heading placement engine and show pins near-instantly. Once
+        // `geoLocalized` flips (branch above), we hand off to the drift-free geo
+        // anchors. No early return here — this is the bridge.
         guard let ls = locationService else { return }
         let gps = ls.smoothedLocation ?? ls.location
 
@@ -860,12 +868,18 @@ final class ARBuildingOverlayController: NSObject {
     // an experiment — no coaching UI, no fallback polish. Toggled from the
     // debug HUD; restarts the session.
 
-    private(set) var geoModeEnabled = false
+    private(set) var geoModeEnabled = true
     private(set) var geoStatusText = "OFF"
     private(set) var geoLocalized = false
     private var geoAnchorBins: [UUID: String] = [:]
     private var geoNodes: [String: SCNNode] = [:]
     private var geoAnchorsPlaced = false
+    /// First frame timestamp (ARKit clock) after the geo session started. Drives
+    /// the localization-timeout auto-fallback so a session that never localizes
+    /// (indoors, poor coverage) drops to world tracking instead of stranding the
+    /// user on "LOCALIZING".
+    private var geoSessionStartedAt: TimeInterval? = nil
+    private let geoLocalizeTimeoutSeconds: TimeInterval = 15.0
 
     var geoTrackingSupported: Bool { ARGeoTrackingConfiguration.isSupported }
 
@@ -896,22 +910,47 @@ final class ARBuildingOverlayController: NSObject {
 
     private func startGeoSession() {
         guard ARGeoTrackingConfiguration.isSupported else {
-            geoStatusText = "UNSUPPORTED DEVICE"
-            geoModeEnabled = false
-            let cfg = ARWorldTrackingConfiguration()
-            cfg.planeDetection = []
-            cfg.worldAlignment = .gravityAndHeading
-            session.run(cfg, options: [.removeExistingAnchors, .resetTracking])
+            fallbackToWorldTracking(status: "UNSUPPORTED DEVICE")
             return
         }
         geoStatusText = "CHECKING COVERAGE"
+        geoSessionStartedAt = nil   // stamped off the first frame in the delegate
         session.run(ARGeoTrackingConfiguration(), options: [.removeExistingAnchors, .resetTracking])
+        // Informational only: even with no VPS coverage the geo config still
+        // runs ordinary world tracking, and the bridge below shows pins from the
+        // GPS/heading engine immediately. We only hard-switch configs when the
+        // device can't run geo at all (isSupported == false), above.
         ARGeoTrackingConfiguration.checkAvailability { [weak self] available, _ in
             Task { @MainActor in
                 guard let self, self.geoModeEnabled else { return }
-                if !available { self.geoStatusText = "NO VPS COVERAGE HERE" }
+                if !available { self.geoStatusText = "NO VPS COVERAGE" }
             }
         }
+    }
+
+    /// Downgrade from geo (VPS) to the world-tracking fusion engine. Geo is the
+    /// default, but on unsupported devices, no VPS coverage, or a localization
+    /// that never completes we silently fall back so the user still gets pins.
+    /// The existing trust/placement engine takes over unchanged from here.
+    private func fallbackToWorldTracking(status: String) {
+        guard geoModeEnabled, running else { return }
+        print("[AROverlay] geo → world-tracking fallback: \(status)")
+        geoModeEnabled = false
+        geoLocalized = false
+        geoStatusText = status
+        geoSessionStartedAt = nil
+        clearGeoAnchors()
+        clearAllNodes()
+        anchorGPS = nil
+        cachedLocalOffset = [:]
+        cachedFacades = [:]
+        trackingNormalSince = nil
+        trackingLimitedSince = nil
+        resetHeadingEstimation()
+        let cfg = ARWorldTrackingConfiguration()
+        cfg.planeDetection = []
+        cfg.worldAlignment = .gravityAndHeading
+        session.run(cfg, options: [.removeExistingAnchors, .resetTracking])
     }
 
     private func clearGeoAnchors() {
@@ -1002,6 +1041,20 @@ extension ARBuildingOverlayController: ARSessionDelegate {
         let timestamp = frame.timestamp
         Task { @MainActor [headingDeg, normal, timestamp] in
             self.arHeadingDegrees = headingDeg
+            // Geo localization safety net: the bridge (world placement while VPS
+            // localizes) should paint pins within ~1s. If we're STILL not
+            // localized AND still showing nothing after the timeout, geo's own
+            // tracking isn't producing a trustworthy heading here — hard-switch
+            // to a dedicated world-tracking config as a last resort. Never fires
+            // during normal VPS localization, since that shows bridge pins.
+            if self.geoModeEnabled {
+                if self.geoSessionStartedAt == nil { self.geoSessionStartedAt = timestamp }
+                if !self.geoLocalized, !self.trust.showsLabels,
+                   let s = self.geoSessionStartedAt,
+                   timestamp - s > self.geoLocalizeTimeoutSeconds {
+                    self.fallbackToWorldTracking(status: "GEO TIMEOUT")
+                }
+            }
             // Tracking-dip debounce: a brief `.limited` blip (fast pan, momentary
             // relocalize) no longer nils the settle clock or blanks labels — that
             // re-armed the full settle every dip and read as "wait forever /

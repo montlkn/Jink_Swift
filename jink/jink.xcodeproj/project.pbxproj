@@ -77,6 +77,7 @@
 		A0A20F0000000000000000C1 /* LocalBuildingPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000C0 /* LocalBuildingPickerView.swift */; };
 		A0A20F0000000000000000D1 /* SearchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000D0 /* SearchService.swift */; };
 		A0A20F00000000000000ED01 /* AnomalyBandService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F00000000000000ED02 /* AnomalyBandService.swift */; };
+		A0A20F00000000000000ED03 /* LoreProximity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F00000000000000ED04 /* LoreProximity.swift */; };
 		A1B2C3D4E5F6A1B2C3D4E5F6 /* ShareSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F6A1B2C3D4E5F6A1 /* ShareSheet.swift */; };
 		A1B2C3D4E5F6A7B8C9D0E1F2 /* KitSearchSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2E1D0C9B8A7B6A5D4C3B2A1 /* KitSearchSheet.swift */; };
 		A34A564CF72049FCB4F6F572 /* WrongBuildingPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACF54F34DAF5460C8393A089 /* WrongBuildingPickerView.swift */; };
@@ -307,6 +308,7 @@
 		A0A20F0000000000000000C0 /* LocalBuildingPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBuildingPickerView.swift; sourceTree = "<group>"; };
 		A0A20F0000000000000000D0 /* SearchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchService.swift; sourceTree = "<group>"; };
 		A0A20F00000000000000ED02 /* AnomalyBandService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnomalyBandService.swift; sourceTree = "<group>"; };
+		A0A20F00000000000000ED04 /* LoreProximity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreProximity.swift; sourceTree = "<group>"; };
 		A31079B51DA2B47BEAB65E9C /* TerminalHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TerminalHeader.swift; sourceTree = "<group>"; };
 		A56D290BD1252160D9C96864 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		A6F7682737484F42D31BA903 /* ARKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ARKit.framework; path = System/Library/Frameworks/ARKit.framework; sourceTree = SDKROOT; };
@@ -683,6 +685,7 @@
 				A0A20F0000000000000000B6 /* ScanFootprintService.swift */,
 				A0A20F0000000000000000BE /* ScanRecordService.swift */,
 				A0A20F00000000000000ED02 /* AnomalyBandService.swift */,
+				A0A20F00000000000000ED04 /* LoreProximity.swift */,
 				C7B8A9D0E1F2334455667789 /* GuestActivityStore.swift */,
 				A0A20F0000000000000000D0 /* SearchService.swift */,
 				BB22CC33DD44EE55FF66AA78 /* GrokService.swift */,
@@ -1034,6 +1037,7 @@
 				A0A20F0000000000000000B7 /* ScanFootprintService.swift in Sources */,
 				A0A20F0000000000000000BF /* ScanRecordService.swift in Sources */,
 				A0A20F00000000000000ED01 /* AnomalyBandService.swift in Sources */,
+				A0A20F00000000000000ED03 /* LoreProximity.swift in Sources */,
 				C7B8A9D0E1F2334455667788 /* GuestActivityStore.swift in Sources */,
 				A0A20F0000000000000000D1 /* SearchService.swift in Sources */,
 				5592A8402F4D4ADF006AD44E /* Building.swift in Sources */,
