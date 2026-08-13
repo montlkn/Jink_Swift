@@ -180,6 +180,13 @@ struct QuizResultsView: View {
 
     private func handleEnter() {
         if isFirstTime {
+            // A first submission is what reveals the Passport tab, so send them
+            // into it. Routed through `requestedTab` rather than the presenting
+            // view's own state because the quiz is raised from two places (Kit's
+            // reveal card and the standing map offer) and both should land the
+            // same way. RootView ignores the request unless the tab is actually
+            // in the bar.
+            appState.requestedTab = "passport"
             showXPFlash = true
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {

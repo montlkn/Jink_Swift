@@ -30,10 +30,14 @@ struct KitRevealCard: View {
     // Copy for the one stage that shows a card. Written flat rather than as a
     // switch over every stage: an empty arm sitting there waiting to be filled
     // in is how a two-card reveal becomes a seven-slide carousel again.
+    //
+    // This offers the *archetype quiz* — the swipe deck that fits a taste
+    // vector — not the guessing game. Plain language at the surface: "which of
+    // these you'd stop for", never "seed your aesthetic vector".
     private let eyebrow = "KIT"
-    private let headline = "You've met your first one."
-    private let body_ = "Here's the game. I show you a building, you guess when it went up. You'll be wrong, and then you'll walk past it and remember."
-    private let acceptTitle = "Try one"
+    private let headline = "Three in. I'm starting to see it."
+    private let body_ = "Show me which buildings you'd stop for and which you'd walk past. Takes a minute, and after it I stop guessing what to point you at."
+    private let acceptTitle = "Show me buildings"
     private let dismissTitle = "Not now"
 
     var body: some View {

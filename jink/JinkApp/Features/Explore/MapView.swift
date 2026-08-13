@@ -277,6 +277,12 @@ struct MapView: View {
     /// True while the current Kit bubble is the discovery-route offer —
     /// tapping it enters preview mode instead of opening a building.
     @State private var kitBubbleIsRoute = false
+    /// True while the current Kit bubble is the standing invitation to fit the
+    /// lens (the archetype quiz). Declining the reveal card must not be
+    /// terminal — Passport is hidden at that stage, so the card is otherwise
+    /// the only door and "not now" would strand the user permanently.
+    @State private var kitBubbleIsLensOffer = false
+    @State private var reveal = RevealStore.shared
     /// The walk vm for an in-flight discovery walk. Owned here (not
     /// WalkStartView) because the route bypasses the duration/mood flow.
     @State private var discoveryWalkVM: WalkViewModel? = nil
@@ -440,6 +446,16 @@ struct MapView: View {
             .sheet(isPresented: $showQuiz) {
                 OnboardingQuizView(isPresented: $showQuiz)
                     .environment(appState)
+            }
+            .onAppear { refreshLensOffer() }
+            .onChange(of: reveal.pendingNarration) { _, _ in refreshLensOffer() }
+            .onChange(of: showQuiz) { _, isShowing in
+                // Played it — the offer is spent. Clear it rather than leaving
+                // a stale invitation parked over the map.
+                if !isShowing, !reveal.canOfferLens, kitBubbleIsLensOffer {
+                    kitBubbleText = nil
+                    kitBubbleIsLensOffer = false
+                }
             }
             .fullScreenCover(item: $pendingJinkMood) { mood in
                 WalkStartView(seededMood: mood)
@@ -609,8 +625,10 @@ struct MapView: View {
                 bubbleText: kitBubbleText,
                 onBubbleTap: kitBubbleIsRoute
                     ? { enterRoutePreview() }
-                    : kitBubbleBin.map { bin in { openBuilding(forBin: bin) } },
-                bubbleEmphasized: kitBubbleIsRoute,
+                    : kitBubbleIsLensOffer
+                        ? { if appState.requireAccount(toDo: "play") { showQuiz = true } }
+                        : kitBubbleBin.map { bin in { openBuilding(forBin: bin) } },
+                bubbleEmphasized: kitBubbleIsRoute || kitBubbleIsLensOffer,
                 onBubbleDismiss: {
                     // Cancel the auto-clear too, otherwise a queued timer from
                     // this bubble fires later and wipes whatever Kit says next.
@@ -621,6 +639,10 @@ struct MapView: View {
                     kitBubbleBin = nil
                     kitBubbleIsBrief = false
                     kitBubbleIsRoute = false
+                    // Deliberately not persisted. Dismissing clears it for now;
+                    // it comes back next time the map appears, because the
+                    // alternative is a permanently closed door.
+                    kitBubbleIsLensOffer = false
                 },
                 areaBrief: kitBubbleIsBrief ? kitAreaBrief : nil,
                 onBriefExpanded: { MapFunnel.log("brief_expanded") },
@@ -1914,15 +1936,16 @@ struct MapView: View {
     /// Display a Kit bubble for ~5s, then clear. Calls cancel any pending
     /// clear task so back-to-back bubbles don't dismiss each other early.
     /// Provisional copy throughout — final voice pass in Phase 5.
-    private func showKitBubble(_ text: String, bin: String? = nil, duration: TimeInterval = 5.0, isBrief: Bool = false, persistent: Bool = false) {
+    private func showKitBubble(_ text: String, bin: String? = nil, duration: TimeInterval = 5.0, isBrief: Bool = false, persistent: Bool = false, isLensOffer: Bool = false) {
         // Never let passing commentary (idle lines, zoom crossings, brief
-        // hooks) stomp a live route offer — it stays until acted on.
-        if kitBubbleIsRoute && !persistent { return }
+        // hooks) stomp a live offer — route or lens. Both stay until acted on.
+        if (kitBubbleIsRoute || kitBubbleIsLensOffer) && !persistent { return }
         kitBubbleClearTask?.cancel()
         kitBubbleText = text
         kitBubbleBin = bin
         kitBubbleIsBrief = isBrief
         kitBubbleIsRoute = false
+        kitBubbleIsLensOffer = isLensOffer
         lastBubbleTime = Date()
         // Persistent bubbles (the route offer) stay until acted on or
         // manually dismissed — no auto-clear.
@@ -1937,7 +1960,26 @@ struct MapView: View {
             kitBubbleBin = nil
             kitBubbleIsBrief = false
             kitBubbleIsRoute = false
+            kitBubbleIsLensOffer = false
         }
+    }
+
+    /// Put the standing lens invitation back on the map.
+    ///
+    /// Called when the map appears and when Kit's reveal card is resolved, so a
+    /// "not now" costs the user this session's card and nothing else. Yields to
+    /// a live route offer rather than fighting it, and never re-fires once the
+    /// quiz has been played (`canOfferLens` goes false the moment it is).
+    private func refreshLensOffer() {
+        guard reveal.canOfferLens,
+              reveal.pendingNarration == nil,   // the card is still up; let it speak first
+              !kitBubbleIsRoute,
+              !kitBubbleIsLensOffer else { return }
+        showKitBubble(
+            "Still up for showing me what you like? A minute of buildings and I'll stop guessing.",
+            persistent: true,
+            isLensOffer: true
+        )
     }
 
     // MARK: - Discovery route (Kit's login offer + preview takeover)

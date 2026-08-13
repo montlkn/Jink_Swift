@@ -251,8 +251,9 @@ struct BuildingInfoView: View {
                 )
                 // This view is the single dossier behind every entry point, so
                 // it is also the only honest place to record "the user has
-                // opened a building" for the staged reveal.
-                RevealStore.shared.recordBuildingOpened()
+                // opened a building" for the staged reveal. A confirmed scan
+                // lands here too, so scans and map taps both count.
+                RevealStore.shared.recordBuildingOpened(bin: bin)
             }
             if let match = scanMatch { vm.loadFromMatch(match) }
             let lat = latitude ?? preloadedBuilding?.latitude
