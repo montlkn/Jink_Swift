@@ -25,6 +25,7 @@
 		2DB996DEABCA63E3254A5822 /* ExploreSearchResultsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40F597144848943C730AF87 /* ExploreSearchResultsView.swift */; };
 		3A5001234C2EC19624891D71 /* ArcTimeSlider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 511F1AE07AB7885D56AC64BF /* ArcTimeSlider.swift */; };
 		3D5DC10E957C40A0897A2B0A /* PassagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3F80A51BC641499F180A66 /* PassagesView.swift */; };
+		44004878A551E8BB868CEEB3 /* ArcYearDial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 949C2A2886DE9FA4CF25DC95 /* ArcYearDial.swift */; };
 		4769EBFFB47EC73B2950D75E /* WalkGlassCompass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D3467F162102267EEF5E11B /* WalkGlassCompass.swift */; };
 		47772115CA5F4FB330CF0A0D /* AppFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57150843F40A3A7EAAD085D4 /* AppFonts.swift */; };
 		4CEF2790D14087591A9FBC02 /* BuildingInfoViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A4098B6BFFB7DBD2FB75CE /* BuildingInfoViewModel.swift */; };
@@ -304,6 +305,7 @@
 		9310BE7A1251AAB2E1ED1AD3 /* FlowLayout.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FlowLayout.swift; sourceTree = "<group>"; };
 		93F5CF53DDAE765A86EEEAC7 /* SimilarBuildingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SimilarBuildingsView.swift; sourceTree = "<group>"; };
 		9474831631295B336492E563 /* PlacesService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlacesService.swift; sourceTree = "<group>"; };
+		949C2A2886DE9FA4CF25DC95 /* ArcYearDial.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ArcYearDial.swift; sourceTree = "<group>"; };
 		960096019696DC4F40FA27C2 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		985FBFBC3C906DD60CE69BA1 /* RevealStage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RevealStage.swift; sourceTree = "<group>"; };
 		9F7B732A2957D92CF9083340 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
@@ -564,6 +566,7 @@
 				A31079B51DA2B47BEAB65E9C /* TerminalHeader.swift */,
 				AA11BB22CC33DD44EE55FF67 /* AskMoreSheet.swift */,
 				BCF63BDF1364C05A8F058708 /* KitRevealCard.swift */,
+				949C2A2886DE9FA4CF25DC95 /* ArcYearDial.swift */,
 			);
 			path = DesignSystem;
 			sourceTree = "<group>";
@@ -1192,6 +1195,7 @@
 				C8C211AEB1176EC4B1D905DA /* DailyQuizService.swift in Sources */,
 				CEE4833B7E0C724343A88EE7 /* DailyPuzzleCard.swift in Sources */,
 				BBA044C6E9253A0535376F9A /* DailyPuzzleView.swift in Sources */,
+				44004878A551E8BB868CEEB3 /* ArcYearDial.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

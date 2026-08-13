@@ -22,6 +22,11 @@ struct DailyQuizQuestion: Codable, Identifiable, Equatable {
     let yearAnswer: Int?
     let materialAnswer: String?
     let choices: [String]?
+    /// Resolved server-side by `quiz_image_gate`, never on device. The daily is
+    /// the same five buildings for everyone, so the *picture* has to be the same
+    /// too — re-running a provider chain per client would show different people
+    /// different photographs of the same question.
+    let imageUrl: String?
 
     var id: Int { qIndex }
 
@@ -35,6 +40,7 @@ struct DailyQuizQuestion: Codable, Identifiable, Equatable {
         case yearAnswer = "year_answer"
         case materialAnswer = "material_answer"
         case choices
+        case imageUrl = "image_url"
     }
 }
 

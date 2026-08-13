@@ -84,26 +84,19 @@ struct DailyPuzzleView: View {
             VStack(spacing: 20) {
                 progressRow
 
-                LookAroundThumb(
-                    bin: q.bin,
-                    name: q.buildingName,
-                    address: nil,
-                    borough: nil,
-                    lat: q.latitude,
-                    lng: q.longitude
-                ) {
-                    ZStack {
-                        Color(.secondarySystemGroupedBackground)
-                        Image(systemName: "building.columns")
-                            .font(.system(size: 44, weight: .light))
-                            .foregroundStyle(.tertiary)
+                // The gate resolved this URL when the pool was built. Do NOT
+                // fall back to BuildingImageProvider here: its chain ends in
+                // Apple Look Around, and a client quietly showing a different
+                // photograph would break the one promise the daily makes.
+                Color.clear
+                    .frame(height: 280)
+                    .overlay {
+                        CachedAsyncImage(url: q.imageUrl.flatMap(URL.init(string:)))
                     }
-                }
-                .frame(height: 260)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16)
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 1))
-                .padding(.horizontal, 20)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16)
+                        .stroke(AppColors.ink.hairline.opacity(0.6), lineWidth: 1))
+                    .padding(.horizontal, 20)
 
                 // The name is the reward, not the prompt.
                 if revealed {
@@ -142,25 +135,25 @@ struct DailyPuzzleView: View {
     @ViewBuilder
     private func yearControls(_ q: DailyQuizQuestion) -> some View {
         VStack(spacing: 14) {
-            Text(String(Int(yearGuess)))
-                .font(.appDisplaySM)
-                .contentTransition(.numericText())
+            ArcYearDial(
+                year: $yearGuess,
+                minYear: earliestYear,
+                maxYear: latestYear,
+                answerYear: revealed ? q.yearAnswer : nil
+            )
 
-            if !revealed {
-                Slider(value: $yearGuess, in: earliestYear...latestYear, step: 1)
-                    .tint(AppColors.accent)
-                    .padding(.horizontal, 28)
-            } else if let answer = q.yearAnswer {
+            if revealed, let answer = q.yearAnswer {
+                let off = abs(Int(yearGuess) - answer)
                 VStack(spacing: 4) {
                     Text("Built \(String(answer))")
                         .font(.appHeadline)
                         .foregroundStyle(AppColors.accent)
-                    let off = abs(Int(yearGuess) - answer)
                     Text(off == 0 ? "Exactly right."
                          : "\(off) year\(off == 1 ? "" : "s") off.")
                         .font(.appSubheadline)
                         .foregroundStyle(.secondary)
                 }
+                .transition(.opacity)
             }
 
             primaryButton(enabled: true) { submitOrAdvance(q) }
