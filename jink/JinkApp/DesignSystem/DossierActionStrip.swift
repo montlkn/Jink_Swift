@@ -141,7 +141,20 @@ struct DossierActionStrip: View {
                     // A guest gets the prompt here rather than a dead button.
                     guard appState.requireAccount(toDo: "save places"),
                           let userId = appState.currentUser?.id.uuidString else { return }
-                    Task { await WishlistService.shared.toggle(savedRef, userId: userId) }
+                    Task {
+                        let wasWanted = WishlistService.shared.contains(savedRef)
+                        await WishlistService.shared.toggle(savedRef, userId: userId)
+                        // Only the save direction is a taste signal, and only if
+                        // it actually persisted — `toggle` rolls back its
+                        // optimistic insert on a failed write, so re-reading
+                        // membership afterwards is what distinguishes a save
+                        // from a save that silently didn't happen.
+                        guard !wasWanted, WishlistService.shared.contains(savedRef) else { return }
+                        await AestheticService.shared.recordAction(
+                            userId: userId, kind: kind, entityId: lore.loreEventId,
+                            eventType: kind.saveEventType, category: lore.category
+                        )
+                    }
                 }
 
                 divider
@@ -235,5 +248,16 @@ struct DossierActionStrip: View {
         guard let img = renderer.uiImage else { return }
         shareImage = img
         showShare = true
+
+        // Recorded when the share sheet is raised, not when the system reports
+        // a completed share. iOS gives no reliable completion for every target,
+        // and the intent is the signal we want: choosing to hand this to
+        // someone is a statement about it either way.
+        if let userId = appState.currentUser?.id.uuidString {
+            await AestheticService.shared.recordAction(
+                userId: userId, kind: kind, entityId: lore.loreEventId,
+                eventType: kind.shareEventType, category: lore.category
+            )
+        }
     }
 }

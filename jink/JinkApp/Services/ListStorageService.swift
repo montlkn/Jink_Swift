@@ -236,7 +236,12 @@ final class ListStorageService {
 
     // MARK: - Lore
 
-    func addLore(_ lore: StoredLore, to listId: String) {
+    /// - Parameter recordTaste: false when the "save" is a replay of one that
+    ///   already happened (the `user_saved_lore` migration). The affinity decays
+    ///   on a 90-day half-life, so replaying a two-year-old bookmark with
+    ///   today's timestamp doesn't recover history — it manufactures a burst of
+    ///   fresh enthusiasm the user never expressed.
+    func addLore(_ lore: StoredLore, to listId: String, recordTaste: Bool = true) {
         var items = loreByListId[listId] ?? []
         guard !items.contains(where: { $0.loreEventId == lore.loreEventId }) else { return }
         items.append(lore)
@@ -244,6 +249,19 @@ final class ListStorageService {
         saveToDisk()
         pushLore(lore, to: listId, position: items.count - 1)
         PostHogService.shared.loreSaved(id: lore.loreEventId, category: lore.category)
+
+        // Saving to a list is the strongest lore signal the app has: it is
+        // effortful, named, and revisited. The dedup guard above means this
+        // fires once per item, never once per list it lands in.
+        if recordTaste, let userId {
+            let kind = lore.kind
+            Task {
+                await AestheticService.shared.recordAction(
+                    userId: userId, kind: kind, entityId: lore.loreEventId,
+                    eventType: kind.saveEventType, category: lore.category
+                )
+            }
+        }
     }
 
     func removeLore(loreId: String, from listId: String) {
@@ -277,9 +295,9 @@ final class ListStorageService {
         return list
     }
 
-    func saveLoreToDefault(_ lore: StoredLore) {
+    func saveLoreToDefault(_ lore: StoredLore, recordTaste: Bool = true) {
         let list = defaultLoreList()
-        addLore(lore, to: list.id)
+        addLore(lore, to: list.id, recordTaste: recordTaste)
     }
 
     /// One-time fold of legacy `user_saved_lore` bookmarks into the default list.
@@ -320,7 +338,8 @@ final class ListStorageService {
                     saveLoreToDefault(StoredLore(loreEventId: e.id, title: e.title, summary: e.summary,
                                                  category: e.category, address: e.address,
                                                  latitude: e.lat, longitude: e.lng,
-                                                 sourceURL: e.source_url, imageURL: e.image_url))
+                                                 sourceURL: e.source_url, imageURL: e.image_url),
+                                     recordTaste: false)
                 }
             }
             UserDefaults.standard.set(true, forKey: flag)

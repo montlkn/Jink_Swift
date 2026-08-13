@@ -23,6 +23,58 @@ enum AestheticEntity: String, Encodable, Sendable {
     case loreTheme = "lore_theme"
 }
 
+/// What a *deliberate act* on a saveable thing is worth, per kind.
+///
+/// Reads are deliberately not modelled here. Opening a card is ambiguous — you
+/// opened it because it was the only pin nearby, or because the layer happened
+/// to be on — whereas saving and sharing are statements. The one read event
+/// that existed (`lore_open`) has been retired for that reason.
+///
+/// This mapping is the whole contract, in one place, because the alternative is
+/// four sheets each inventing an event name. A pair missing from
+/// `aesthetic_signal_map` is rejected by a foreign key, and every call site
+/// swallows the throw, so an invented name is a *silent* no-op — the exact
+/// failure that left `lore_open` at zero rows for three days.
+///
+/// `venue` and `raEvent` return nil on purpose: they have no entity identity on
+/// MAIN, and folding them into `lore_event` would put nightlife listings into
+/// the lore-category affinity that decides which history someone is shown.
+extension SavedRef.Kind {
+    var aestheticEntity: AestheticEntity? {
+        switch self {
+        case .building: return .building
+        case .lore, .wiki: return .loreEvent
+        case .plaque: return .plaque
+        case .place: return .place
+        case .venue, .raEvent: return nil
+        }
+    }
+
+    /// Event name for a save ("want") on this kind.
+    var saveEventType: String? {
+        guard let e = aestheticEntity else { return nil }
+        switch e {
+        case .building: return "building_save"
+        case .loreEvent: return "lore_save"
+        case .plaque: return "plaque_save"
+        case .place: return "place_save"
+        default: return nil
+        }
+    }
+
+    /// Event name for a share on this kind.
+    var shareEventType: String? {
+        guard let e = aestheticEntity else { return nil }
+        switch e {
+        case .building: return "building_share"
+        case .loreEvent: return "lore_share"
+        case .plaque: return "plaque_share"
+        case .place: return "place_share"
+        default: return nil
+        }
+    }
+}
+
 struct AestheticEventPayload: Encodable, Sendable {
     let userId: String
     let eventType: String
@@ -347,6 +399,36 @@ final class AestheticService {
             print("[AestheticService] ✗ Insert failed: \(error)")
             throw error
         }
+    }
+
+    /// Record a deliberate act — a save or a share — on any saveable thing.
+    ///
+    /// `category` is not decoration. `user_lore_category_affinity` is built by
+    /// grouping on `payload->>'category'` and skips any row where it is empty,
+    /// so a lore save that arrives without one lands on the events table,
+    /// counts toward the entity mix, and contributes **nothing** to the lore
+    /// taste it was collected for. Kinds with no lore category (buildings,
+    /// places) pass nil and are excluded by that same filter, which is correct.
+    ///
+    /// Silent on failure and on unmapped kinds: no save should ever fail
+    /// because the taste ledger was unreachable.
+    func recordAction(
+        userId: String,
+        kind: SavedRef.Kind,
+        entityId: String,
+        eventType: String?,
+        category: String? = nil
+    ) async {
+        guard let entity = kind.aestheticEntity, let eventType, !entityId.isEmpty else { return }
+        var payload: [String: String] = [:]
+        if let category, !category.isEmpty { payload["category"] = category }
+        try? await record(
+            userId: userId,
+            entity: entity,
+            entityId: entityId,
+            eventType: eventType,
+            payload: payload
+        )
     }
 
     /// True when this exact (entity, event type) pair is already on record.
