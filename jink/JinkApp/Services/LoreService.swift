@@ -38,6 +38,85 @@ final class LoreService {
 
     // MARK: - Lore Events (Supabase curated table)
 
+    // MARK: - Whole-city archive
+
+    /// Every visible lore event in the city, fetched once per session.
+    ///
+    /// This layer used to be fetched as a moving 8km box around the map centre
+    /// and then pruned client-side to whatever was nearest that centre. Both
+    /// halves are circles pretending to be a viewport: the corners of a wide
+    /// screen fall outside the box, and the distance prune drops corner pins
+    /// before it drops off-screen ones. The result was an archive that was
+    /// never quite all there and rearranged itself as you panned.
+    ///
+    /// The whole table is **1,803 rows / 952 kB**. At that size the moving
+    /// window is not an optimisation, it is the entire bug: one fetch holds the
+    /// city, and "what is on screen" becomes a filter rather than a request.
+    /// Revisit only if this grows past roughly 20k rows.
+    private var allEvents: [LoreEvent]? = nil
+    private var allEventsTask: Task<[LoreEvent], Never>? = nil
+
+    func fetchAllLoreEvents() async -> [LoreEvent] {
+        if let allEvents { return allEvents }
+        // Coalesce: several layers switch on at once and would otherwise each
+        // pull the same megabyte.
+        if let allEventsTask { return await allEventsTask.value }
+        let task = Task { () -> [LoreEvent] in
+            do {
+                let events: [LoreEvent] = try await SupabaseService.shared.client
+                    .from("lore_events")
+                    .select("id,title,summary,category,lat,lng,address,year,source_url,image_url,status,contributed_by")
+                    .is("hidden_at", value: nil)
+                    // PostgREST caps responses at 1000 rows unless asked
+                    // otherwise, and 1,803 rows silently truncated is exactly
+                    // the "half the map is missing" symptom this replaces.
+                    .limit(20000)
+                    .execute()
+                    .value
+                return events
+            } catch {
+                print("[LoreService] All lore events fetch failed: \(error)")
+                return []
+            }
+        }
+        allEventsTask = task
+        let result = await task.value
+        // Only keep a non-empty result: caching a failed fetch would leave the
+        // archive layer permanently empty for the rest of the session.
+        if !result.isEmpty { allEvents = result }
+        allEventsTask = nil
+        return result
+    }
+
+    /// Every plaque in the city (105 rows). Same reasoning as above; the old
+    /// 2km radius covered a fraction of a city-zoom screen.
+    private var allPlaques: [PlaqueMark]? = nil
+    private var allPlaquesTask: Task<[PlaqueMark], Never>? = nil
+
+    func fetchAllPlaques() async -> [PlaqueMark] {
+        if let allPlaques { return allPlaques }
+        if let allPlaquesTask { return await allPlaquesTask.value }
+        let task = Task { () -> [PlaqueMark] in
+            do {
+                let plaques: [PlaqueMark] = try await SupabaseService.shared.client
+                    .from("plaques")
+                    .select("id,title,inscription,lat,lng,address,subject,year,series,source_url,image_url")
+                    .limit(20000)
+                    .execute()
+                    .value
+                return plaques
+            } catch {
+                print("[LoreService] All plaques fetch failed: \(error)")
+                return []
+            }
+        }
+        allPlaquesTask = task
+        let result = await task.value
+        if !result.isEmpty { allPlaques = result }
+        allPlaquesTask = nil
+        return result
+    }
+
     func fetchLoreEvents(near coord: CLLocationCoordinate2D, radiusKm: Double = 8.0) async -> [LoreEvent] {
         let key = cacheKey(for: coord)
         if let cached = eventCache[key] { return cached }

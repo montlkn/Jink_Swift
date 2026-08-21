@@ -337,9 +337,18 @@ final class ExploreViewModel {
         }()
 
         async let wikipedia = LoreService.shared.fetchLoreItems(near: coord, radiusMeters: wikiRadius)
-        async let events   = LoreService.shared.fetchLoreEvents(near: coord)
-        async let plaquesFetch = LoreService.shared.fetchPlaques(near: coord)
+        // The archive layers are held whole and filtered to the viewport (see
+        // `visibleBox` below). Wiki and RA stay request-per-viewport: they are
+        // external APIs over unbounded corpora, not a table we can hold.
+        async let events   = LoreService.shared.fetchAllLoreEvents()
+        async let plaquesFetch = LoreService.shared.fetchAllPlaques()
         async let raFetch = RAService.shared.fetchEvents(near: coord)
+
+        // What the screen actually covers, plus a margin so a pin is already
+        // placed by the time it slides into view rather than popping in at the
+        // edge. Nil span (a programmatic recentre with no camera yet) falls
+        // back to a city-sized box rather than to nothing.
+        let box = Self.visibleBox(center: coord, span: span)
 
         if showWikipedia {
             // MERGE, don't replace. A fresh fetch at a new pan should ADD new
@@ -374,33 +383,30 @@ final class ExploreViewModel {
         // we populate each bucket only when its own flag is on — the buckets are
         // separate accumulators with separate caps and never compete. Fetch once
         // when EITHER layer is on, then partition.
+        // Assignment, not merge. The set on screen is a pure function of the
+        // box: everything inside is shown, everything outside is dropped, and
+        // anything that stays inside across a pan is byte-identical — so the
+        // annotation diff leaves it alone instead of tearing it down and
+        // rebuilding it. That is what makes panning stop feeling like a
+        // re-render of the whole map.
         if showLoreEvents || showGhosts {
             let fetched = await events
             if showLoreEvents {
-                let fetchedExtant = fetched.filter { !$0.status.isGhost }
-                loreEvents = mergeAndPrune(
-                    existing: loreEvents, fetched: fetchedExtant,
-                    id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
-                    center: coord, cap: Self.loreEventAccumulationCap
-                )
+                loreEvents = fetched.filter {
+                    !$0.status.isGhost && box.contains(lat: $0.lat, lng: $0.lng)
+                }
             }
             if showGhosts {
-                let fetchedGhosts = fetched.filter { $0.status.isGhost }
-                ghostLoreEvents = mergeAndPrune(
-                    existing: ghostLoreEvents, fetched: fetchedGhosts,
-                    id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
-                    center: coord, cap: Self.ghostEventAccumulationCap
-                )
+                ghostLoreEvents = fetched.filter {
+                    $0.status.isGhost && box.contains(lat: $0.lat, lng: $0.lng)
+                }
             }
         } else { _ = await events }
 
         if showPlaques {
-            let fetched = await plaquesFetch
-            plaques = mergeAndPrune(
-                existing: plaques, fetched: fetched,
-                id: \.id, coord: { $0.coordinate },
-                center: coord, cap: Self.plaqueAccumulationCap
-            )
+            plaques = await plaquesFetch.filter {
+                box.contains(lat: $0.coordinate.latitude, lng: $0.coordinate.longitude)
+            }
         } else { _ = await plaquesFetch }
 
         if showResidentAdvisor {
@@ -414,6 +420,35 @@ final class ExploreViewModel {
                 center: coord, cap: Self.raEventAccumulationCap
             )
         } else { _ = await raFetch }
+    }
+
+    /// The rectangle the archive layers render into.
+    ///
+    /// A rectangle rather than a radius on purpose: a circle inscribed in a
+    /// 16:9 viewport leaves the four corners uncovered, which is why the old
+    /// centre-distance prune emptied the corners of the screen first.
+    struct VisibleBox {
+        let minLat: Double, maxLat: Double, minLng: Double, maxLng: Double
+        func contains(lat: Double, lng: Double) -> Bool {
+            lat >= minLat && lat <= maxLat && lng >= minLng && lng <= maxLng
+        }
+    }
+
+    /// Margin beyond the screen edge. Small enough that the set is still
+    /// recognisably "the viewport", large enough that pins are placed before
+    /// they scroll into view.
+    private static let viewportMargin = 1.25
+
+    static func visibleBox(center: CLLocationCoordinate2D, span: MKCoordinateSpan?) -> VisibleBox {
+        // A missing span means no camera has reported yet. Falling back to a
+        // point would render an empty archive on the first frame, so fall back
+        // to a city-sized box instead.
+        let latDelta = (span?.latitudeDelta ?? 0.12) * viewportMargin / 2.0
+        let lngDelta = (span?.longitudeDelta ?? 0.12) * viewportMargin / 2.0
+        return VisibleBox(
+            minLat: center.latitude - latDelta, maxLat: center.latitude + latDelta,
+            minLng: center.longitude - lngDelta, maxLng: center.longitude + lngDelta
+        )
     }
 
     /// Generic merge-and-prune for layer arrays. Dedupes incoming items by id
