@@ -137,7 +137,11 @@ actor AppleSearchService {
             lat: coord.latitude,
             lng: coord.longitude,
             distM: distM,
-            snippet: formattedAddress(placemark)
+            snippet: formattedAddress(placemark),
+            appleId: {
+                if #available(iOS 18.0, *) { return item.identifier?.rawValue }
+                return nil
+            }()
         )
     }
 

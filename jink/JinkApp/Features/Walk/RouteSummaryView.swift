@@ -129,8 +129,10 @@ struct RouteSummaryView: View {
                 // venue the user cannot open is a claim they have to take on
                 // trust; the arrow says this is checkable.
                 HStack(spacing: 6) {
-                    // Apple's own category, not a claim about hours.
-                    Text((stop.venueCategory ?? stop.source.badgeLabel).uppercased())
+                    // OPEN NOW is earned, not assumed: it appears only when
+                    // the server actually returned Apple's verdict. Everything
+                    // else shows the category, which is a fact we hold.
+                    Text(badgeText(for: stop))
                         .font(.appMonospacedCaption(size: 8, weight: .black))
                         .tracking(1)
                         .foregroundStyle(.secondary)
@@ -220,6 +222,14 @@ struct RouteSummaryView: View {
 
             Spacer(minLength: 0)
         }
+    }
+
+    private func badgeText(for stop: RouteStop) -> String {
+        if stop.openNow == true {
+            if let p = stop.hoursPhrase, !p.isEmpty { return "OPEN NOW · \(p)".uppercased() }
+            return "OPEN NOW"
+        }
+        return (stop.venueCategory ?? stop.source.badgeLabel).uppercased()
     }
 
     private var footer: some View {

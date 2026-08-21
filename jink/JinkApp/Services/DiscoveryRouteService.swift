@@ -200,6 +200,8 @@ final class DiscoveryRouteService {
             let anchors = candidates.filter { $0.stop.source == .building }
             var consumedAnchors = Set<String>()
             var seenVenues = Set<String>()
+            var venueHits: [UnifiedHit] = []
+            var venueAppleIdByStopId: [String: String] = [:]
             for v in venues {
                 guard let vc = v.coordinate else { continue }
                 guard seenVenues.insert(v.id).inserted else { continue }
@@ -211,10 +213,10 @@ final class DiscoveryRouteService {
                 }), anchor.stop.coordinate.distance(to: vc) <= venueAnchorRadius else { continue }
                 // One venue per building, or a busy corner floods the route.
                 guard consumedAnchors.insert(anchor.stop.id).inserted else { continue }
-                candidates.append(Candidate(
-                    stop: RouteStop(venue: v, anchoredTo: anchor.stop),
-                    priority: 0
-                ))
+                let stop = RouteStop(venue: v, anchoredTo: anchor.stop)
+                if let appleId = v.appleId { venueAppleIdByStopId[stop.id] = appleId }
+                venueHits.append(v)
+                candidates.append(Candidate(stop: stop, priority: 0))
             }
             // The venue REPLACES its anchor. It sits in that building, so both
             // are the same point on the map — and dedupe (25m) was quietly
@@ -227,6 +229,30 @@ final class DiscoveryRouteService {
                     $0.stop.source == .building && consumedAnchors.contains($0.stop.id)
                 }
             }
+            // Real opening hours, one request for every venue at once. Only a
+            // definite "closed" removes a stop: an unknown answer keeps it,
+            // because the whole point of asking Apple was to stop excluding
+            // 24h diners on a clock-and-category guess.
+            let venueIds = venueHits.compactMap(\.appleId).filter { !$0.isEmpty }
+            if !venueIds.isEmpty {
+                await say("Checking who is actually open.")
+                let hours = await VenueHoursService.shared.hours(forAppleIds: venueIds)
+                if !hours.isEmpty {
+                    var closed = 0
+                    candidates = candidates.compactMap { c in
+                        guard c.stop.source == .venue,
+                              let appleId = venueAppleIdByStopId[c.stop.id],
+                              let h = hours[appleId] else { return c }
+                        if h.openNow == false { closed += 1; return nil }
+                        var stop = c.stop
+                        stop.openNow = h.openNow
+                        stop.hoursPhrase = h.phrase
+                        return Candidate(stop: stop, priority: c.priority)
+                    }
+                    print("[DiscoveryRoute] hours known for \(hours.count)/\(venueIds.count), dropped \(closed) closed")
+                }
+            }
+
             let kept = candidates.filter { $0.stop.source == .venue }.count
             print("[DiscoveryRoute] apple=\(venues.count) raw, \(kept) passed the \(intent.rawValue) category filter")
             await say(consumedAnchors.isEmpty

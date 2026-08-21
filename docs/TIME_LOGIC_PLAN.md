@@ -48,13 +48,46 @@ keeps paying for (`OPEN NOW` was one, three commits ago).
 Apple already returns to the client, so hours will agree with the place card the
 user opens from the summary. One Worker route, cached per POI id per day.
 
-### Until hours exist
+**Decided 2026-08-21: Apple Maps Server API through the Worker.** Client side is
+built and shipped; the Worker route is the remaining piece.
 
-Rank down, do not hide, and never claim open. This is deliberately NOT the hard
-filter the user chose, because the chosen behaviour depends on data the app does
-not have yet; hard-filtering on a proxy would exclude the diner they were right
-to ask about. The category filter already shipped (nightlife for drink,
-restaurant/cafe/bakery for food) does the heavy lifting without asserting hours.
+### Worker contract — `POST /v1/place-hours`
+
+The one route the client needs. It exists in `VenueHoursService` already and
+returns "no answer" until the Worker implements it, so the app behaves today
+exactly as it did before.
+
+```
+POST /v1/place-hours
+  { "ids": ["<apple place id>", ...] }
+
+200 { "hours": {
+        "<apple place id>": { "open_now": true, "phrase": "closes 2am" }
+      } }
+```
+
+- **Omit ids Apple has no hours for.** A missing key means "nobody knows" and
+  the client keeps the stop. Returning `open_now: false` for an unknown place
+  would delete exactly the 24h diner this whole exercise is about.
+- `phrase` is display-only and never parsed client-side.
+- Batch: the client sends every venue on a route in one request.
+- The MapKit private key (.p8 + Team ID + Key ID) lives **only** in Worker
+  secrets. Shipping it in the app would be the `service_role` mistake in a new
+  costume, and MapKit keys sign tokens for the whole team account.
+- Cache server-side per place id. Hours change on an hour boundary at worst; the
+  client also holds a 30-minute TTL.
+
+**Apple place ids come from `MKMapItem.identifier`** (iOS 18+), now carried
+through `UnifiedHit.appleId`. It is nil for a fair share of POIs, so the Worker
+should fall back to Apple's `/v1/search` by name and coordinate when the id is
+absent, or simply return nothing for those — the client treats both the same.
+
+### Behaviour until the route ships
+
+Three states, never two: `true` open, `false` closed, `nil` unknown. Only `true`
+may render OPEN NOW, and only `false` may drop a stop. The category filter
+already shipped (nightlife for drink, restaurant/cafe/bakery for food) does the
+heavy lifting meanwhile, without asserting anything about hours.
 
 ## Where TimeContext plugs in once hours land
 

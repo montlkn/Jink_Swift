@@ -59,6 +59,7 @@
 		559B6B562F5A1146004117CF /* JinkWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 559B6B452F5A1145004117CF /* JinkWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		63A0DD98888CD2BC786B7988 /* WalkBuildingCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BDDCF181E43FF2D8109D942 /* WalkBuildingCard.swift */; };
 		65644DC2228148499A37188F /* PlaqueSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AD37AA3CECF41F68D0F45AF /* PlaqueSheet.swift */; };
+		65C0064D0FE8F99E18799FD6 /* VenueHoursService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5941C4F6FCDEF28D49513657 /* VenueHoursService.swift */; };
 		6B9E620B436F4970B49C130E /* PlaqueMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0C562FC43C34D40A6010787 /* PlaqueMark.swift */; };
 		6FB6AD5C05B50F71D735EEAA /* KitAIContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6239C9BFFB0C3EB01929CEAC /* KitAIContext.swift */; };
 		7026D44E55D24C24A5B13764 /* MetalOrbView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B87067BA19B54B16B37B128B /* MetalOrbView.swift */; };
@@ -289,6 +290,7 @@
 		559B6B462F5A1145004117CF /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		559B6B482F5A1145004117CF /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		57150843F40A3A7EAAD085D4 /* AppFonts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppFonts.swift; sourceTree = "<group>"; };
+		5941C4F6FCDEF28D49513657 /* VenueHoursService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VenueHoursService.swift; sourceTree = "<group>"; };
 		59753354450AEAB0807A3215 /* BuildingAddToListSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingAddToListSheet.swift; sourceTree = "<group>"; };
 		5AD37AA3CECF41F68D0F45AF /* PlaqueSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaqueSheet.swift; sourceTree = "<group>"; };
 		5B70D4F93859453E50FAE8F1 /* SavedConversationDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SavedConversationDetailView.swift; sourceTree = "<group>"; };
@@ -764,6 +766,7 @@
 				801BC75CFBE971B3B07FC31D /* DailyQuizService.swift */,
 				73B69A784D8CDC0F65F37269 /* QuizMissStore.swift */,
 				8692F8BDB9AA3F13E0FC69FD /* RouteVibeService.swift */,
+				5941C4F6FCDEF28D49513657 /* VenueHoursService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -1216,6 +1219,7 @@
 				F09C967F0233611D9F53832F /* RouteVibeService.swift in Sources */,
 				93D4F621F099C74D566BFF49 /* TypewriterText.swift in Sources */,
 				3749AAA600353237CEBB4A0F /* TimeContext.swift in Sources */,
+				65C0064D0FE8F99E18799FD6 /* VenueHoursService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

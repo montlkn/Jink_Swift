@@ -1103,9 +1103,21 @@ final class OverlayAnnotationView: MKAnnotationView {
             addSubview(h.view)
             host = h
         }
-        let fitted = h.sizeThatFits(in: CGSize(width: 200, height: 200))
-        let w = max(fitted.width, 24)
-        let hgt = max(fitted.height, 24)
+        // Fixed sizes for pins with a known, non-negotiable layout — sizeThatFits
+        // right after a reused UIHostingController's rootView swap can read the
+        // SwiftUI tree before it re-lays-out, silently shrinking the view to the
+        // 24pt floor below (seen as pins shrinking on zoom/pan as views recycle).
+        let w: CGFloat
+        let hgt: CGFloat
+        switch annotation.payload {
+        case .community:
+            w = 28
+            hgt = 34
+        default:
+            let fitted = h.sizeThatFits(in: CGSize(width: 200, height: 200))
+            w = max(fitted.width, 24)
+            hgt = max(fitted.height, 24)
+        }
         h.view.frame = CGRect(x: 0, y: 0, width: w, height: hgt)
         frame = CGRect(x: 0, y: 0, width: w, height: hgt)
         centerOffset = .zero

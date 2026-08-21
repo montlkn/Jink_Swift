@@ -47,6 +47,12 @@ struct RouteStop: Identifiable, Codable, Sendable {
     /// Shown as the badge, because the badge used to read OPEN NOW and the app
     /// has never once looked at opening hours.
     var venueCategory: String? = nil
+    /// Apple's opening-hours verdict, when the server had one. Three states on
+    /// purpose: true (open), false (closed), nil (nobody knows). Only `true`
+    /// may be shown as OPEN NOW, and only `false` may drop a stop.
+    var openNow: Bool? = nil
+    /// "closes 2am". Display only, never parsed.
+    var hoursPhrase: String? = nil
 
     var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
 }

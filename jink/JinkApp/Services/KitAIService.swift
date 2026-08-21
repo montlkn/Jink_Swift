@@ -20,7 +20,9 @@ enum KitAIService {
             ?? "https://jink-grok-proxy.archivalimages.workers.dev"
     }
 
-    private static func proxyURL(_ path: String) -> URL {
+    /// Shared with other services that proxy through the same Worker, so the
+    /// host is configured in exactly one place.
+    static func proxyURL(_ path: String) -> URL {
         URL(string: proxyBase + path)!
     }
 

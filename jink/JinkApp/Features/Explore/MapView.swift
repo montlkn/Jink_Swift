@@ -3118,13 +3118,10 @@ struct CommunityPostPin: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
-                Text("POST")
-                    .font(.appMicroSemi)
-                    .foregroundStyle(AppColors.ink.primary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(AppColors.paper.card, in: Capsule())
-                    .overlay(Capsule().stroke(Color.yellow, lineWidth: 2))
+                CachedAsyncImage(url: URL(string: post.imageUrl), contentMode: .fill)
+                    .frame(width: 28, height: 28)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(Color.yellow, lineWidth: 2))
                     .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
                 if post.likeCount > 0 {
                     Text("\(post.likeCount)")

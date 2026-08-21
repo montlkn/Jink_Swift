@@ -43,12 +43,18 @@ struct UnifiedHit: Decodable, Identifiable {
     /// nil when the key is missing) so the client picks it up for free the
     /// moment the backend adds it, without a schema bump.
     let matchPct: Int?
+    /// Apple's stable place identifier, when it gave one. iOS 18+, and nil for
+    /// a good share of items, so it can never be the primary key — but when it
+    /// IS present it is what lets the server look the same place up and get its
+    /// opening hours.
+    var appleId: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case type, id, score, name, why, year, style, category, lat, lng
         case distM = "dist_m", photoUrl = "photo_url", bin, bbl
         case loreStatus = "lore_status", snippet
         case matchPct = "match_pct"
+        case appleId = "apple_id"
     }
 
     var coordinate: CLLocationCoordinate2D? {
@@ -83,7 +89,8 @@ struct UnifiedHit: Decodable, Identifiable {
         bbl: String? = nil,
         loreStatus: String? = nil,
         snippet: String? = nil,
-        matchPct: Int? = nil
+        matchPct: Int? = nil,
+        appleId: String? = nil
     ) {
         self.type = type
         self.id = id
@@ -102,6 +109,7 @@ struct UnifiedHit: Decodable, Identifiable {
         self.loreStatus = loreStatus
         self.snippet = snippet
         self.matchPct = matchPct
+        self.appleId = appleId
     }
 
     /// Hit type for an Apple Maps result. Kept as a `type` string rather than a
