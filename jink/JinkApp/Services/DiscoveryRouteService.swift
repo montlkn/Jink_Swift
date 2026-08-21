@@ -184,6 +184,14 @@ final class DiscoveryRouteService {
             let queries = intent == .drink
                 ? ["bar", "cocktail bar", "wine bar", "pub"]
                 : ["restaurant", "cafe", "bakery", "diner"]
+            // MKLocalSearch takes natural language loosely: querying "bar"
+            // returned a bakery, which is how a patisserie ended up on a route
+            // asked for at 7:42pm. Apple's own POI category is the only
+            // trustworthy filter, so anything that is not the right KIND of
+            // place is dropped regardless of how well its name matched.
+            let allowed: Set<String> = intent == .drink
+                ? ["nightlife", "brewery", "winery"]
+                : ["restaurant", "cafe", "bakery", "food market"]
             await say(intent == .drink ? "Asking who is open." : "Looking for somewhere to eat.")
             var venues: [UnifiedHit] = []
             for q in queries {
@@ -195,6 +203,8 @@ final class DiscoveryRouteService {
             for v in venues {
                 guard let vc = v.coordinate else { continue }
                 guard seenVenues.insert(v.id).inserted else { continue }
+                let cat = (v.category ?? "").lowercased()
+                guard allowed.contains(cat) else { continue }
                 // Must sit within a block of something the canon vouches for.
                 guard let anchor = anchors.min(by: {
                     $0.stop.coordinate.distance(to: vc) < $1.stop.coordinate.distance(to: vc)
@@ -217,6 +227,8 @@ final class DiscoveryRouteService {
                     $0.stop.source == .building && consumedAnchors.contains($0.stop.id)
                 }
             }
+            let kept = candidates.filter { $0.stop.source == .venue }.count
+            print("[DiscoveryRoute] apple=\(venues.count) raw, \(kept) passed the \(intent.rawValue) category filter")
             await say(consumedAnchors.isEmpty
                       ? "None of them are in a building worth the trip."
                       : "\(consumedAnchors.count) of them sit in something worth the trip.")

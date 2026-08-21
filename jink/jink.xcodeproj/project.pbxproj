@@ -64,6 +64,7 @@
 		7892A495E2716D3D6A2FDDBF /* RevealStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 985FBFBC3C906DD60CE69BA1 /* RevealStage.swift */; };
 		79FB55DDF480C8D2FDBEDD30 /* IntentWheel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B07DAB47BBE5CEB441D4DE3 /* IntentWheel.swift */; };
 		8BC62AE20C164941B340D78E /* PlaquePin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B489FD96BC042F1840456F0 /* PlaquePin.swift */; };
+		93D4F621F099C74D566BFF49 /* TypewriterText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F4A181E9FEF9104BD7F177D /* TypewriterText.swift */; };
 		96DDCE7ACAE2497FBE9B5FB0 /* GyroParallaxHeroView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE32846B67614A8FB3975816 /* GyroParallaxHeroView.swift */; };
 		96FAC4A22B88415EA1D5154A /* VintageStampCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D520B2B31EE242C6A7F8D16B /* VintageStampCard.swift */; };
 		972CCA7187F8420226F27FD7 /* SavedConversationDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B70D4F93859453E50FAE8F1 /* SavedConversationDetailView.swift */; };
@@ -291,6 +292,7 @@
 		5AD37AA3CECF41F68D0F45AF /* PlaqueSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaqueSheet.swift; sourceTree = "<group>"; };
 		5B70D4F93859453E50FAE8F1 /* SavedConversationDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SavedConversationDetailView.swift; sourceTree = "<group>"; };
 		5F3E5BEDDE02F4C825F9B4D5 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
+		5F4A181E9FEF9104BD7F177D /* TypewriterText.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TypewriterText.swift; sourceTree = "<group>"; };
 		6239C9BFFB0C3EB01929CEAC /* KitAIContext.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitAIContext.swift; sourceTree = "<group>"; };
 		671D22F6EDD07978EDAFC71B /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		72A7C56D57A3AC4EA1BE6D3B /* Place.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Place.swift; sourceTree = "<group>"; };
@@ -573,6 +575,7 @@
 				AA11BB22CC33DD44EE55FF67 /* AskMoreSheet.swift */,
 				BCF63BDF1364C05A8F058708 /* KitRevealCard.swift */,
 				2B07DAB47BBE5CEB441D4DE3 /* IntentWheel.swift */,
+				5F4A181E9FEF9104BD7F177D /* TypewriterText.swift */,
 			);
 			path = DesignSystem;
 			sourceTree = "<group>";
@@ -1208,6 +1211,7 @@
 				3E4AC6E3D6230285989C6002 /* RouteSummaryView.swift in Sources */,
 				0D2FEBDEFE26BF93520F2A59 /* JinkWheelView.swift in Sources */,
 				F09C967F0233611D9F53832F /* RouteVibeService.swift in Sources */,
+				93D4F621F099C74D566BFF49 /* TypewriterText.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

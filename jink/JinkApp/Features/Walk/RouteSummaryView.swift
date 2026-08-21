@@ -74,9 +74,14 @@ struct RouteSummaryView: View {
         let lines = await RouteVibeService.lines(for: route.stops, intent: intent)
         guard !lines.isEmpty else { return }
         vibes = lines
-        for stop in route.stops where lines[stop.id] != nil {
-            withAnimation(.easeOut(duration: 0.28)) { _ = revealed.insert(stop.id) }
-            try? await Task.sleep(nanoseconds: 140_000_000)
+        // Paced off the line's own length so stops type one after another
+        // rather than all at once. Four lines typing in parallel reads as a
+        // glitch, not as Kit working down the list.
+        for stop in route.stops {
+            guard let line = lines[stop.id] else { continue }
+            _ = revealed.insert(stop.id)
+            let typing = Double(line.count) * 0.012 + 0.25
+            try? await Task.sleep(nanoseconds: UInt64(typing * 1_000_000_000))
         }
     }
 
@@ -124,21 +129,43 @@ struct RouteSummaryView: View {
                 // venue the user cannot open is a claim they have to take on
                 // trust; the arrow says this is checkable.
                 HStack(spacing: 6) {
-                    Text(stop.source.badgeLabel)
+                    // Apple's own category, not a claim about hours.
+                    Text((stop.venueCategory ?? stop.source.badgeLabel).uppercased())
                         .font(.appMonospacedCaption(size: 8, weight: .black))
                         .tracking(1)
                         .foregroundStyle(.secondary)
 
-                    if let url = stop.sourceURL {
+                    if stop.source == .venue {
                         Text("|")
                             .font(.appMonospacedCaption(size: 8, weight: .black))
                             .foregroundStyle(.tertiary)
-                        Link(destination: url) {
+                        Button {
+                            // Open the exact point Apple returned. A
+                            // maps.apple.com/?q=<name> link is a SEARCH, and it
+                            // resolved to a different business on a different
+                            // block often enough to be useless.
+                            stop.openInAppleMaps()
+                        } label: {
                             HStack(spacing: 2) {
                                 Text(stop.title)
                                     .font(.appMonospacedCaption(size: 8, weight: .black))
                                     .tracking(1)
                                     .lineLimit(1)
+                                Image(systemName: "arrow.up.forward")
+                                    .font(.system(size: 7, weight: .black))
+                            }
+                            .foregroundStyle(AppColors.accent)
+                        }
+                        .buttonStyle(.plain)
+                    } else if let url = stop.sourceURL {
+                        Text("|")
+                            .font(.appMonospacedCaption(size: 8, weight: .black))
+                            .foregroundStyle(.tertiary)
+                        Link(destination: url) {
+                            HStack(spacing: 2) {
+                                Text("source")
+                                    .font(.appMonospacedCaption(size: 8, weight: .black))
+                                    .tracking(1)
                                 Image(systemName: "arrow.up.forward")
                                     .font(.system(size: 7, weight: .black))
                             }
@@ -150,12 +177,11 @@ struct RouteSummaryView: View {
                 // Kit's read, when it has landed. Sits above the factual line
                 // because it is the reason to go; the facts are the backup.
                 if let vibe = vibes[stop.id], revealed.contains(stop.id) {
-                    Text(vibe)
+                    TypewriterText(text: vibe)
                         .font(.appSubheadline)
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                         .lineSpacing(2)
-                        .transition(.opacity.combined(with: .move(edge: .leading)))
                 }
 
                 // The factual line. For a venue this names the anchor building,

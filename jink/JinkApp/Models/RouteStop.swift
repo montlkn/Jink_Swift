@@ -1,5 +1,6 @@
 import Foundation
 import CoreLocation
+import MapKit
 
 // MARK: - RouteStop
 
@@ -17,7 +18,10 @@ enum RouteStopSource: String, Codable, Sendable, CaseIterable {
         case .building: return "BUILDING"
         case .lore: return "LORE"
         case .wiki: return "WIKI"
-        case .venue: return "OPEN NOW"
+        // Not "OPEN NOW". MKLocalSearch returns no opening hours and the app
+        // never asked for any, so that badge was asserting something nobody
+        // had checked. A venue overrides this with its real category anyway.
+        case .venue: return "VENUE"
         }
     }
 }
@@ -39,6 +43,10 @@ struct RouteStop: Identifiable, Codable, Sendable {
     let primaryAesthetic: String?  // building only — drives pin/badge tint
     let address: String?           // building only — feeds BuildingImageProvider
     let architect: String?         // building only — feeds BuildingImageProvider
+    /// Venue only: Apple's point-of-interest category ("Bar", "Bakery").
+    /// Shown as the badge, because the badge used to read OPEN NOW and the app
+    /// has never once looked at opening hours.
+    var venueCategory: String? = nil
 
     var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
 }
@@ -152,6 +160,22 @@ struct DiscoveryRoute: Codable, Sendable, Identifiable {
     }
 }
 
+extension RouteStop {
+    /// Open this exact point in Apple Maps.
+    ///
+    /// Built from the coordinate Apple itself returned rather than a
+    /// `maps.apple.com/?q=<name>` link, which is a text SEARCH and resolves to
+    /// whatever best matches that string nearby. That regularly landed on a
+    /// different business on a different block.
+    func openInAppleMaps() {
+        let item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
+        item.name = title
+        item.openInMaps(launchOptions: [
+            MKLaunchOptionsMapCenterKey: NSValue(mkCoordinate: coordinate)
+        ])
+    }
+}
+
 extension String {
     var capitalizedFirst: String {
         guard let f = first else { return self }
@@ -160,15 +184,6 @@ extension String {
 }
 
 extension RouteStop {
-    static func appleMapsURL(name: String, lat: Double, lng: Double) -> URL? {
-        var c = URLComponents(string: "https://maps.apple.com/")
-        c?.queryItems = [
-            .init(name: "q", value: name),
-            .init(name: "ll", value: "\(lat),\(lng)"),
-        ]
-        return c?.url
-    }
-
     /// A venue, named by the building it is in.
     ///
     /// The writeup deliberately leads with the anchor rather than the venue:
@@ -193,13 +208,17 @@ extension RouteStop {
             longitude: hit.lng ?? anchor.longitude,
             bin: anchor.bin,
             bbl: anchor.bbl,
-            // Apple Maps deep link, so the venue is checkable. A stop the user
-            // cannot open is a claim they have to take on trust.
-            sourceURL: Self.appleMapsURL(name: hit.name, lat: hit.lat ?? anchor.latitude,
-                                         lng: hit.lng ?? anchor.longitude),
+            // No URL. A maps.apple.com/?q=<name> link is a SEARCH, and Apple
+            // resolves it to whatever best matches that string nearby, which
+            // is regularly a different business on a different block. The stop
+            // already knows the exact coordinate Apple returned, so the summary
+            // opens that point directly as a map item instead of asking Apple
+            // to find it again by name.
+            sourceURL: nil,
             primaryAesthetic: anchor.primaryAesthetic,
             address: anchor.address,
-            architect: anchor.architect
+            architect: anchor.architect,
+            venueCategory: hit.category
         )
     }
 }
