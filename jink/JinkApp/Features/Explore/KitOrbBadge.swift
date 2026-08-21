@@ -240,6 +240,19 @@ enum JinkIntent: String, CaseIterable, Identifiable {
         case .lore:      return "text.book.closed"
         }
     }
+
+    /// The stop source this intent is actually asking for.
+    ///
+    /// The route selector seats this source first and gives it a wider
+    /// allowance, which is the difference between a route that *contains* what
+    /// you asked for and one that merely permits it.
+    var preferredSource: RouteStopSource {
+        switch self {
+        case .drink, .food: return .venue
+        case .buildings:    return .building
+        case .lore:         return .lore
+        }
+    }
 }
 
 // MARK: - IntentInterpreter

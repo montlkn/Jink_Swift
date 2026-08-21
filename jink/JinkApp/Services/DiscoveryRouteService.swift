@@ -25,6 +25,10 @@ final class DiscoveryRouteService {
     private let maxTourMinutes = 12
     private let walkMetersPerMinute = 80.0
     private let dedupeRadius: Double = 25
+    /// Seats reserved for the source the user actually asked for.
+    private let preferredSeats = 3
+    /// Seats each remaining source may claim before the open fill.
+    private let perSourceSeats = 2
     /// How close an Apple POI must sit to a canon building to inherit its
     /// story. A block. Beyond that the venue is just a venue, and ranking
     /// venues is not what this dataset is for.
@@ -221,7 +225,10 @@ final class DiscoveryRouteService {
                 case (.drink, .building), (.food, .building): p -= 1
                 default: break
                 }
-                return Candidate(stop: c.stop, priority: max(0, p))
+                // Not clamped at zero. Canon picks already arrive at priority
+                // 0, so clamping meant a boosted venue tied with every pick
+                // instead of outranking it — the boost existed but did nothing.
+                return Candidate(stop: c.stop, priority: p)
             }
         }
 
@@ -234,14 +241,14 @@ final class DiscoveryRouteService {
         let chosen: [RouteStop]
         let isLocal: Bool
         if local.count >= targetStops {
-            chosen = selectBest(from: local, near: coord)
+            chosen = selectBest(from: local, near: coord, intent: intent)
             isLocal = true
-        } else if let cluster = densestCluster(in: candidates, near: coord) {
+        } else if let cluster = densestCluster(in: candidates, near: coord, intent: intent) {
             chosen = cluster
             isLocal = false
         } else if local.count >= minStops {
             // Thin but workable right here — better than nothing remote.
-            chosen = selectBest(from: local, near: coord)
+            chosen = selectBest(from: local, near: coord, intent: intent)
             isLocal = true
         } else {
             return nil
@@ -291,19 +298,45 @@ final class DiscoveryRouteService {
     /// that has candidates gets up to 2 seats first, so a pick-dense block
     /// doesn't produce an all-building route. Remaining seats fill by global
     /// rank.
-    private func selectBest(from candidates: [Candidate], near anchor: CLLocationCoordinate2D) -> [RouteStop] {
+    private func selectBest(
+        from candidates: [Candidate],
+        near anchor: CLLocationCoordinate2D,
+        intent: JinkIntent? = nil
+    ) -> [RouteStop] {
         func ranked(_ list: [Candidate]) -> [Candidate] {
             list.sorted {
                 if $0.priority != $1.priority { return $0.priority < $1.priority }
                 return $0.stop.coordinate.distance(to: anchor) < $1.stop.coordinate.distance(to: anchor)
             }
         }
-        let perSourceSeats = 2
+
+        // Seat allocation, derived — NOT a hardcoded source list.
+        //
+        // This loop used to read `[.building, .lore, .wiki]`. When `.venue` was
+        // added it was silently excluded: two seats each for three sources
+        // already filled the six-stop target, so every bar the anchoring step
+        // had just found was structurally unreachable. Asking for a drink
+        // returned five theatres because the selector could not see venues at
+        // all. Enumerate the cases instead, so a new source is a compile-time
+        // concern rather than a silent omission.
+        //
+        // The intent's own source is seated FIRST and gets a wider allowance,
+        // which is what makes "a drink" a route with drinks in it rather than a
+        // route that merely permits them.
+        let preferred = intent?.preferredSource
+        let others = RouteStopSource.allCases.filter { $0 != preferred }
         var chosen: [Candidate] = []
         var chosenIds = Set<String>()
-        for source in [RouteStopSource.building, .lore, .wiki] {
-            for c in ranked(candidates.filter { $0.stop.source == source }).prefix(perSourceSeats)
+
+        if let preferred {
+            for c in ranked(candidates.filter { $0.stop.source == preferred }).prefix(preferredSeats)
             where chosenIds.insert(c.stop.id).inserted {
+                chosen.append(c)
+            }
+        }
+        for source in others {
+            for c in ranked(candidates.filter { $0.stop.source == source }).prefix(perSourceSeats)
+            where chosen.count < targetStops && chosenIds.insert(c.stop.id).inserted {
                 chosen.append(c)
             }
         }
@@ -316,7 +349,7 @@ final class DiscoveryRouteService {
     /// Sparse fallback: grid the candidates into cells, score each cell
     /// centroid by how much sits within the cluster radius, and take the
     /// qualifying cluster nearest the user.
-    private func densestCluster(in candidates: [Candidate], near coord: CLLocationCoordinate2D) -> [RouteStop]? {
+    private func densestCluster(in candidates: [Candidate], near coord: CLLocationCoordinate2D, intent: JinkIntent? = nil) -> [RouteStop]? {
         let latPerMeter = 1.0 / 111_000.0
         let lngPerMeter = 1.0 / (111_000.0 * cos(coord.latitude * .pi / 180))
 
@@ -346,7 +379,7 @@ final class DiscoveryRouteService {
             return $0.centroid.distance(to: coord) < $1.centroid.distance(to: coord)
         }
         guard let pick else { return nil }
-        return selectBest(from: pick.members, near: pick.centroid)
+        return selectBest(from: pick.members, near: pick.centroid, intent: intent)
     }
 
     // MARK: - Ordering & trimming

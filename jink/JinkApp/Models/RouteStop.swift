@@ -5,7 +5,7 @@ import CoreLocation
 
 /// Where a discovery-route stop came from. Buildings keep the camera-verify
 /// walk path; lore/wiki stops complete on proximity alone.
-enum RouteStopSource: String, Codable, Sendable {
+enum RouteStopSource: String, Codable, Sendable, CaseIterable {
     case building, lore, wiki
     /// An Apple POI — a bar, a restaurant — admitted only when it sits beside a
     /// building the canon already vouches for. Apple supplies existence, not

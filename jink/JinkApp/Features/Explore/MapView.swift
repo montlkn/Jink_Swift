@@ -627,10 +627,8 @@ struct MapView: View {
             if routePreviewActive { EmptyView() } else {
             KitOrbPanel(
                 aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
-                activeIntent: appState.activeIntent,
                 vm: vm,
                 onOpenWheel: { showWheel = true },
-                onClearMood: { appState.clearIntent() },
                 onNeedsProfile: { showKitNudgeSheet = true },
                 onCloseResults: { closeSearch() },
                 bubbleText: kitBubbleText,

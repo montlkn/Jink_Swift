@@ -153,7 +153,6 @@ struct KitAskBar: View {
 
 struct KitOrbPanel: View {
     let aesthetic: AestheticProfile
-    let activeIntent: JinkIntent?
 
     /// The search / explore view-model — read only to know whether the results
     /// surface currently owns the bottom of the screen.
@@ -165,7 +164,6 @@ struct KitOrbPanel: View {
     /// Opens the dial screen. The orb is the only way in now.
     let onOpenWheel: () -> Void
     /// Active mood cleared.
-    let onClearMood: () -> Void
     /// Orb tapped with no aesthetic profile yet (nudge to quiz).
     let onNeedsProfile: () -> Void
     /// Orb tapped while KitSearchSurface is showing results — closes it
@@ -283,10 +281,6 @@ struct KitOrbPanel: View {
             }
 
             HStack(spacing: 10) {
-                if let mood = activeIntent {
-                    moodPill(mood)
-                        .transition(.opacity.combined(with: .move(edge: .trailing)))
-                }
                 orbButton
             }
             .padding(.trailing, 16)
@@ -304,7 +298,6 @@ struct KitOrbPanel: View {
         // 28pt of buffer per side, then pulls 16 back with negative padding, so
         // it still occupies 12pt beyond the circle — the number this assumes.)
         .padding(.bottom, 12)
-        .animation(.easeOut(duration: 0.25), value: activeIntent)
     }
 
     // MARK: orb
@@ -348,30 +341,6 @@ struct KitOrbPanel: View {
 
     // MARK: collapsed mood pill
 
-    /// The active-intent chip. Not a picker — the dial is the only picker now.
-    /// This says what the map is currently tuned to and gives one tap to undo
-    /// it, which is the whole reason a tinted map does not read as a bug.
-    private func moodPill(_ mood: JinkIntent) -> some View {
-        Button(action: onClearMood) {
-            HStack(spacing: 6) {
-                Text("TUNED")
-                    .font(.appMonospacedCaption(size: 10, weight: .bold))
-                    .foregroundStyle(.secondary)
-                Text(mood.label)
-                    .font(.appFootnote)
-                    .foregroundStyle(.primary)
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.primary, Color.primary.opacity(0.12))
-            }
-            .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 7)
-            .background(.regularMaterial, in: Capsule())
-            .overlay(Capsule().stroke(Color.primary.opacity(0.18), lineWidth: 1))
-            .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Stop tuning the map to \(mood.label)")
-    }
 }
 // MARK: - KitSearchSurface
 //
