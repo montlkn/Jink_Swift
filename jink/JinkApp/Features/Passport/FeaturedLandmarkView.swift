@@ -11,7 +11,7 @@ struct FeaturedLandmarkView: View {
     @State private var loadingArchival = true
     @State private var showScanVerify = false
     @State private var verified = false
-    @State private var grokNarrative: String? = nil
+    @State private var kitNarrative: String? = nil
     @State private var loadingNarrative = false
 
     private var accentColor: Color {
@@ -212,7 +212,7 @@ struct FeaturedLandmarkView: View {
                                     }
                                 }
                                 .redacted(reason: .placeholder)
-                            } else if let narrative = grokNarrative {
+                            } else if let narrative = kitNarrative {
                                 let parts = NarrativeParser.split(narrative)
                                 VStack(alignment: .leading, spacing: 14) {
                                     ForEach(Array(narrativeParagraphs(parts.prose).enumerated()), id: \.offset) { _, para in
@@ -311,7 +311,7 @@ struct FeaturedLandmarkView: View {
         }
         .task(id: building.bin) {
             loadingNarrative = true
-            grokNarrative = await BuildingNarrativeService.fetch(
+            kitNarrative = await BuildingNarrativeService.fetch(
                 for: building,
                 aesthetic: appState.aestheticProfile
             )

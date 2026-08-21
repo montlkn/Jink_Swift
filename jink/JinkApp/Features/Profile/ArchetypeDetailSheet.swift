@@ -251,7 +251,7 @@ struct ArchetypeDetailSheet: View {
             for \(info.name) architecture. Be personal and specific. Mention the \(info.vibes.prefix(3).joined(separator: ", ")) qualities \
             they're drawn to. Speak directly to them ("You are drawn to..."). Never use em dashes or en dashes; use commas or periods instead.
             """
-            let generated = await GrokService.generate(prompt: prompt, maxTokens: 100, temperature: 0.75)
+            let generated = await KitAIService.generate(prompt: prompt, maxTokens: 100, temperature: 0.75)
             personalBio = generated
             loadingBio = false
 

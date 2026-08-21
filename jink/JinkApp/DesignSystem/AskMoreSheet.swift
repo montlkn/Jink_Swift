@@ -10,7 +10,7 @@ enum AskMoreContext {
     /// Full-fidelity building context — used from scan and map detail paths where a Building
     /// model is available. Carries borough, coordinates, and optional CLIP perception so
     /// Grok cannot hallucinate the wrong borough or neighborhood.
-    case fullBuilding(building: Building, perception: GrokContext.PerceptionAttributes?)
+    case fullBuilding(building: Building, perception: KitAIContext.PerceptionAttributes?)
     case lore(title: String, summary: String, source: String?,
               coordinate: CLLocationCoordinate2D?)
     case loreEvent(title: String, summary: String, year: String?, address: String?)
@@ -105,10 +105,10 @@ enum AskMoreContext {
     /// All other cases return synchronously.
     func resolvedSystemContext() async -> String {
         if case .fullBuilding(let building, let perception) = self {
-            let neighborhood = await GrokContext.reverseGeocodeNeighborhood(
+            let neighborhood = await KitAIContext.reverseGeocodeNeighborhood(
                 lat: building.latitude ?? 0, lng: building.longitude ?? 0
             )
-            return GrokContext.buildingContext(building, perception: perception, neighborhood: neighborhood)
+            return KitAIContext.buildingContext(building, perception: perception, neighborhood: neighborhood)
         }
         return systemContext
     }
@@ -116,11 +116,11 @@ enum AskMoreContext {
     var systemContext: String {
         switch self {
         case .fullBuilding(let building, let perception):
-            return GrokContext.buildingContext(building, perception: perception)
+            return KitAIContext.buildingContext(building, perception: perception)
         case .building(let name, let address, let year, let architect, let style, let desc):
             // Note: borough/coords are not in this enum case because AskMoreContext.building
             // is called from non-scan paths (map, passport) that only have the shallow fields.
-            // For scan-path building opens, GrokContext.buildingContext(_ building:) is used directly.
+            // For scan-path building opens, KitAIContext.buildingContext(_ building:) is used directly.
             var parts = ["Building: \(name), \(address)."]
             if let y = year { parts.append("Built \(y).") }
             if let a = architect { parts.append("Architect: \(a).") }
@@ -631,7 +631,7 @@ struct AskMoreSheet: View {
             // compact system message when there's something to recall.
             if let bin = context.bin,
                let userId = appState.currentUser?.id.uuidString {
-                cachedMemory = await GrokContext.priorConversations(forBin: bin, userId: userId)
+                cachedMemory = await KitAIContext.priorConversations(forBin: bin, userId: userId)
             }
         }
         .sheet(isPresented: $showContribute) {
@@ -688,7 +688,7 @@ struct AskMoreSheet: View {
 
         Task {
             let ctx = await context.resolvedSystemContext()
-            await GrokService.streamResponse(
+            await KitAIService.streamResponse(
                 messages: history,
                 contextMessage: ctx,
                 memoryMessage: cachedMemory,
@@ -753,7 +753,7 @@ struct AskMoreSheet: View {
             async let quoteTask = PullQuoteService.extract(from: assistantAnswer)
             async let neighborhoodTask: String? = {
                 if let coord = capturedContext.coordinate {
-                    return await GrokContext.reverseGeocodeNeighborhood(lat: coord.latitude, lng: coord.longitude)
+                    return await KitAIContext.reverseGeocodeNeighborhood(lat: coord.latitude, lng: coord.longitude)
                 }
                 return nil
             }()

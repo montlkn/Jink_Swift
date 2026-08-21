@@ -34,9 +34,6 @@ struct DailyPuzzleCard: View {
                     .background(AppColors.ink.primary.opacity(0.5))
                     .padding(.top, 8)
 
-                slots
-                    .padding(.top, 16)
-
                 body_
                     .padding(.top, 16)
             }
@@ -69,47 +66,6 @@ struct DailyPuzzleCard: View {
                 .foregroundStyle(.tertiary)
                 .tracking(0.8)
         }
-    }
-
-    // MARK: Slots
-
-    /// Derived, never hardcoded — the day gained a sixth question when lore
-    /// landed, and a fixed five would have silently dropped a slot.
-    private var slotCount: Int {
-        if let result { return result.total }
-        return service.questions.isEmpty ? 6 : service.questions.count
-    }
-
-    private var slots: some View {
-        HStack(spacing: 8) {
-            ForEach(0..<slotCount, id: \.self) { i in
-                slot(at: i)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    @ViewBuilder
-    private func slot(at i: Int) -> some View {
-        let answers = (result?.answers ?? []).sorted { $0.qIndex < $1.qIndex }
-        let answer = i < answers.count ? answers[i] : nil
-
-        ZStack {
-            RoundedRectangle(cornerRadius: 5)
-                .fill(fill(for: answer))
-                .frame(width: 28, height: 32)
-            RoundedRectangle(cornerRadius: 5)
-                .stroke(answer == nil ? AppColors.ink.hairline.opacity(0.7) : .clear,
-                        style: StrokeStyle(lineWidth: 1, dash: answer == nil ? [3, 3] : []))
-                .frame(width: 28, height: 32)
-        }
-    }
-
-    /// Hit or miss — the same two states the share squares use, so the card and
-    /// the posted result can never disagree.
-    private func fill(for answer: DailyQuizAnswer?) -> Color {
-        guard let answer else { return .clear }
-        return answer.correct ? AppColors.accent : AppColors.ink.hairline.opacity(0.5)
     }
 
     // MARK: Body

@@ -148,11 +148,27 @@ struct DiscoveryRoute: Codable, Sendable, Identifiable {
         if isLocal {
             return "Found \(stops.count) things worth a look within a short wander. Want the route?"
         }
-        return "Not much right here — but \(walkMinutesFromUser) min away I found \(stops.count) things. Want the route?"
+        return "Not much right here. \(walkMinutesFromUser) min away I found \(stops.count) things. Want the route?"
+    }
+}
+
+extension String {
+    var capitalizedFirst: String {
+        guard let f = first else { return self }
+        return String(f).uppercased() + dropFirst()
     }
 }
 
 extension RouteStop {
+    static func appleMapsURL(name: String, lat: Double, lng: Double) -> URL? {
+        var c = URLComponents(string: "https://maps.apple.com/")
+        c?.queryItems = [
+            .init(name: "q", value: name),
+            .init(name: "ll", value: "\(lat),\(lng)"),
+        ]
+        return c?.url
+    }
+
     /// A venue, named by the building it is in.
     ///
     /// The writeup deliberately leads with the anchor rather than the venue:
@@ -164,7 +180,9 @@ extension RouteStop {
             let first = w.split(separator: "\u{00B7}").first.map(String.init) ?? w
             return first.trimmingCharacters(in: .whitespaces)
         }
-        let detail = anchorLine.map { "in \(anchor.title) — \($0)" } ?? "in \(anchor.title)"
+        // No em dash. Kit does not punctuate like a press release, and the
+        // dash is the single loudest tell that a line was machine-written.
+        let detail = anchorLine.map { "in \(anchor.title). \($0.capitalizedFirst)." } ?? "in \(anchor.title)."
         self.init(
             id: "v:\(hit.id)",
             source: .venue,
@@ -175,7 +193,10 @@ extension RouteStop {
             longitude: hit.lng ?? anchor.longitude,
             bin: anchor.bin,
             bbl: anchor.bbl,
-            sourceURL: nil,
+            // Apple Maps deep link, so the venue is checkable. A stop the user
+            // cannot open is a claim they have to take on trust.
+            sourceURL: Self.appleMapsURL(name: hit.name, lat: hit.lat ?? anchor.latitude,
+                                         lng: hit.lng ?? anchor.longitude),
             primaryAesthetic: anchor.primaryAesthetic,
             address: anchor.address,
             architect: anchor.architect

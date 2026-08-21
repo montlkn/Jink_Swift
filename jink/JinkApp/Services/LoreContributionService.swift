@@ -10,7 +10,7 @@ import Supabase
 // corroborate, format, quality-gate — mirroring the offline `lore_insert.py`
 // pipeline but inline on-device for the v1 contribution flow.
 //
-// Pipeline: GrokService.generateLoreContribution (web-search + format) →
+// Pipeline: KitAIService.generateLoreContribution (web-search + format) →
 // NarrativeParser.split (prose + SOURCES + QUALITY trailers) → eligibility gate
 // (≥1 LIVE source, quality.score ≥ MIN, non-refusal prose). A draft that fails
 // the gate is rejected here and never reaches `lore_submissions`.
@@ -77,7 +77,7 @@ enum LoreContributionService {
     ) async throws -> LoreDraft {
         let lead = buildLead(question: seedQuestion, answer: seedAnswer)
 
-        guard let raw = await GrokService.generateLoreContribution(
+        guard let raw = await KitAIService.generateLoreContribution(
             lead: lead, anchor: anchor, coordinate: coordinate
         ) else {
             throw DraftFailure.generationFailed
@@ -117,7 +117,7 @@ enum LoreContributionService {
     /// an outage degrades safely to "stage as pending", never to auto-publish.
     static func verify(draft: LoreDraft) async -> VerifierVerdict {
         let urls = draft.sources.map { $0.url }
-        guard let raw = await GrokService.verifyLoreContribution(prose: draft.narrative, sources: urls) else {
+        guard let raw = await KitAIService.verifyLoreContribution(prose: draft.narrative, sources: urls) else {
             return .unreachable
         }
         guard let range = raw.range(of: "VERDICT:", options: [.caseInsensitive]) else {

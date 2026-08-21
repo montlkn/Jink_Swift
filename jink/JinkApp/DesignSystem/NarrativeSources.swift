@@ -2,17 +2,17 @@ import SwiftUI
 
 // MARK: - Narrative parser + sources disclosure
 //
-// Grok narratives end with a trailing `SOURCES:` block (see the narrative
-// prompt in GrokService). We split it off so the prose renders clean and
+// Kit narratives end with a trailing `SOURCES:` block (see the narrative
+// prompt in KitAIService). We split it off so the prose renders clean and
 // the URLs surface as a small disclosure. Reused across every surface that
-// renders a Grok narrative: BuildingDetailSheet (map flow), BuildingInfoView
+// renders a Kit narrative: BuildingDetailSheet (map flow), BuildingInfoView
 // (post-scan flow), FeaturedLandmarkView (Passport "Today" card). Narratives
 // cached before the SOURCES envelope existed simply produce an empty
 // `sources` array and the disclosure stays hidden.
 
 /// Parse a prose string as inline markdown, falling back to plain text.
 ///
-/// Every Grok-authored string in the app renders through here (or through a
+/// Every Kit-authored string in the app renders through here (or through a
 /// caller that pre-cleans with `InlineCitations`), so this is where the two
 /// classes of raw-markup leakage are killed globally:
 /// - xAI's web_search tool injects inline `[[n]](url)` citation tokens into
@@ -33,7 +33,7 @@ func narrativeAttributed(_ string: String) -> AttributedString {
 /// dashes, then cleans up any doubled punctuation or spacing left behind
 /// by the substitution (e.g. a dash sitting right next to an existing
 /// comma or period). Runs on every narrative rendered through
-/// `narrativeAttributed` — building prose, place prose, and all Grok
+/// `narrativeAttributed` — building prose, place prose, and all Kit
 /// output — so this single scrub covers every surface at once.
 func scrubEmDashes(_ text: String) -> String {
     guard text.contains("\u{2014}") else { return text }
@@ -108,7 +108,7 @@ enum InlineCitations {
 
 /// Split prose into non-empty paragraph strings.
 ///
-/// Grok is told to write "flowing paragraphs only" but frequently returns the
+/// Kit is told to write "flowing paragraphs only" but frequently returns the
 /// whole narrative as one unbroken block (no blank lines), which renders as a
 /// wall of text. Many rows were also cached before any formatting existed. So
 /// we can't rely on author-supplied breaks: when the prose has no paragraph
@@ -171,7 +171,7 @@ private func countSentences(_ text: String) -> Int {
 
 enum NarrativeParser {
     /// Self-reported quality assessment emitted in a lore-contribution's
-    /// QUALITY: trailer (see GrokService.generateLoreContribution). Drives the
+    /// QUALITY: trailer (see KitAIService.generateLoreContribution). Drives the
     /// client-side eligibility gate before a contribution may be staged.
     struct Quality {
         let score: Int
@@ -279,7 +279,7 @@ enum NarrativeParser {
 
 // MARK: - Liveness cache
 //
-// Grok occasionally hallucinates citation URLs despite the prompt's
+// Kit occasionally hallucinates citation URLs despite the prompt's
 // "do not invent URLs" instruction. We HEAD-probe each URL once and cache
 // the result for the session so dead links never render. Live URLs render
 // normally; unverified URLs stay hidden until the probe finishes, dead URLs
@@ -301,7 +301,7 @@ actor SourceLivenessCache {
     }
 
     private func probe(_ url: URL) async -> Bool {
-        // The probe exists to cull URLs Grok *hallucinated* — links to pages
+        // The probe exists to cull URLs Kit *hallucinated* — links to pages
         // that don't exist. It must NOT cull links that are real but simply
         // hostile to bots: major publishers (NYTimes, WSJ) and many firm sites
         // reliably answer 403/405/429 to an automated HEAD even though the page
@@ -415,14 +415,14 @@ actor SourceLivenessCache {
 
 struct SourcesDisclosure: View {
     let sources: [(label: String, url: URL)]
-    /// When the narrative carried no usable sources (legacy rows, or Grok
+    /// When the narrative carried no usable sources (legacy rows, or Kit
     /// emitted only dead URLs that the liveness probe culled), fall back to the
     /// architect's own verified project page discovered by the `/facade` Worker.
     /// The Worker only returns a `page_url` it successfully fetched, so it's
     /// guaranteed live — no probe needed. nil disables the fallback.
     var facadeHint: (architect: String, subject: String)? = nil
-    /// Building subject (name or address) used to *repair* dead Grok citation
-    /// slugs via the `/resolve-source` Worker. Grok reliably knows which outlet
+    /// Building subject (name or address) used to *repair* dead Kit citation
+    /// slugs via the `/resolve-source` Worker. Kit reliably knows which outlet
     /// carries a source (LPC report, NYTimes, Forgotten-NY) but often guesses
     /// the wrong path; the Worker re-searches that same host for this subject
     /// and substitutes the real live URL. Empty disables repair (verify only).
@@ -446,7 +446,7 @@ struct SourcesDisclosure: View {
     }
 
     /// A citation is renderable only if it points at real content, not a site
-    /// front page. Mirrors GrokService.sourcesBlock's homepage rejection so both
+    /// front page. Mirrors KitAIService.sourcesBlock's homepage rejection so both
     /// ends agree.
     static func isRenderableCitation(_ url: URL) -> Bool {
         let host = (url.host ?? "").replacingOccurrences(of: "www.", with: "").lowercased()

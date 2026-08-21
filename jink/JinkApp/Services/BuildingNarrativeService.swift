@@ -50,7 +50,7 @@ enum BuildingNarrativeService {
 
     private static let cache = Cache()
 
-    /// Returns a Grok narrative for `building` — cached if available, otherwise
+    /// Returns a Kit narrative for `building` — cached if available, otherwise
     /// generated fresh and cached. Returns nil only if generation fails AND no
     /// cache row exists. Callers must NOT fall back to `building.description` —
     /// the stale `storytelling` column is no longer ground truth.
@@ -64,7 +64,7 @@ enum BuildingNarrativeService {
     /// lives on the Kit chat surface (`AskMoreSheet`), not the static lore.
     static func fetch(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes? = nil,
+        perception: KitAIContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil
     ) async -> String? {
         if case .narrative(let s) = await fetchOutcome(
@@ -80,7 +80,7 @@ enum BuildingNarrativeService {
     /// keep the `String?` `fetch` wrapper above.
     static func fetchOutcome(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes? = nil,
+        perception: KitAIContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil
     ) async -> Outcome {
         let bin = building.bin
@@ -125,7 +125,7 @@ enum BuildingNarrativeService {
 
     private static func generate(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes?,
+        perception: KitAIContext.PerceptionAttributes?,
         aesthetic: AestheticProfile?,
         bin: String,
         cacheable: Bool
@@ -181,7 +181,7 @@ enum BuildingNarrativeService {
             }
         }
 
-        guard let raw = await GrokService.generateBuildingNarrative(
+        guard let raw = await KitAIService.generateBuildingNarrative(
             for: building, perception: perception, aesthetic: aesthetic
         ) else {
             // No usable cache and the Grok call came back nil. For a real NYC
@@ -231,7 +231,7 @@ enum BuildingNarrativeService {
     /// call streams `onChunk`.
     static func fetchOutcomeStreaming(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes? = nil,
+        perception: KitAIContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil,
         onStatus: (@Sendable (String) -> Void)? = nil,
         onChunk: @escaping @Sendable (String) -> Void,
@@ -308,7 +308,7 @@ enum BuildingNarrativeService {
         let runStream: @Sendable () async -> Outcome = {
             var streamedAny = false
             var result: Outcome = .failed
-            await GrokService.streamBuildingNarrative(
+            await KitAIService.streamBuildingNarrative(
                 for: building, perception: perception, aesthetic: aesthetic,
                 onStatus: onStatus,
                 onChunk: { chunk in
@@ -412,27 +412,27 @@ enum BuildingNarrativeService {
         // Building uses `materials` in Swift, `mat_prim` in DB.
         let matGap = (building.materials ?? "").trimmingCharacters(in: .whitespaces).isEmpty
 
-        let architectFromGrok = architectGap ? (facts["architect"] ?? "") : ""
-        let yearFromGrok = yearGap ? (facts["year_built"] ?? "") : ""
+        let architectFromAI = architectGap ? (facts["architect"] ?? "") : ""
+        let yearFromAI = yearGap ? (facts["year_built"] ?? "") : ""
         let matFromGrok = matGap ? (facts["mat_prim"] ?? "") : ""
 
-        // Nothing to forward — every gap is already covered locally or Grok
+        // Nothing to forward — every gap is already covered locally or Kit
         // didn't have it.
-        if architectFromGrok.isEmpty && yearFromGrok.isEmpty && matFromGrok.isEmpty {
+        if architectFromAI.isEmpty && yearFromAI.isEmpty && matFromGrok.isEmpty {
             return
         }
 
         var params: [String: AnyJSON] = [
             "in_bin": .string(building.bin)
         ]
-        if !architectFromGrok.isEmpty { params["in_architect"] = .string(architectFromGrok) }
-        if !yearFromGrok.isEmpty { params["in_year_built"] = .string(yearFromGrok) }
+        if !architectFromAI.isEmpty { params["in_architect"] = .string(architectFromAI) }
+        if !yearFromAI.isEmpty { params["in_year_built"] = .string(yearFromAI) }
         if !matFromGrok.isEmpty { params["in_mat_prim"] = .string(matFromGrok) }
         do {
             _ = try await SupabaseService.shared.buildingsClient
                 .rpc("enrich_building_facts", params: params)
                 .execute()
-            print("[BuildingNarrativeService] enriched bin=\(building.bin) architect=\(architectFromGrok.isEmpty ? "-" : "y") year=\(yearFromGrok.isEmpty ? "-" : "y") mat=\(matFromGrok.isEmpty ? "-" : "y")")
+            print("[BuildingNarrativeService] enriched bin=\(building.bin) architect=\(architectFromAI.isEmpty ? "-" : "y") year=\(yearFromAI.isEmpty ? "-" : "y") mat=\(matFromGrok.isEmpty ? "-" : "y")")
         } catch {
             print("[BuildingNarrativeService] enrich_building_facts failed: \(error). Run supabase/buildings_enrich_facts.sql.")
         }

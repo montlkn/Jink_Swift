@@ -2,10 +2,10 @@ import Foundation
 import CoreLocation
 import Supabase
 
-/// Unified building context passed to all Grok calls.
+/// Unified building context passed to all Kit calls.
 /// Both narrative generation and AskMore use this — they diverged because
 /// they were built separately, causing borough/coord hallucinations.
-struct GrokContext {
+struct KitAIContext {
 
     /// Visual attributes extracted by CLIP on the scan photo.
     /// Nil when the building was opened from the map or passport (no scan photo available).
@@ -32,7 +32,7 @@ struct GrokContext {
         }
     }
 
-    /// Build the context string for Grok from a Building model + optional perception.
+    /// Build the context string for Kit from a Building model + optional perception.
     /// Pass `neighborhood` from a prior `reverseGeocodeNeighborhood` call — callers
     /// that don't have it can pass nil and the field is simply omitted.
     static func buildingContext(

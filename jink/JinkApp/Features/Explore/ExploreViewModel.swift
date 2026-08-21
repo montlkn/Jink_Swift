@@ -205,8 +205,8 @@ final class ExploreViewModel {
         }
     }
 
-    var grokLiveText: String = ""
-    var grokLiveStreaming: Bool = false
+    var kitLiveText: String = ""
+    var kitLiveStreaming: Bool = false
     var loreSearchResults: [LoreItem] = []
     // POI-only results when MapKit found venues but none matched a DB building
     var poiOnlyItems: [MKMapItem] = []
@@ -1293,8 +1293,8 @@ final class ExploreViewModel {
             if !appleHits.isEmpty {
                 unifiedHits = appleHits
             }
-            grokLiveText = ""
-            grokLiveStreaming = false
+            kitLiveText = ""
+            kitLiveStreaming = false
         }
     }
 
@@ -1477,16 +1477,16 @@ final class ExploreViewModel {
         // (a typo'd "Bemelmans" → "not familiar"). The panel must never speak
         // without real cards behind it — an honest empty state is correct here.
         guard !lines.isEmpty else {
-            grokLiveText = ""
-            grokLiveStreaming = false
+            kitLiveText = ""
+            kitLiveStreaming = false
             return
         }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
             guard self.currentToken == token else { return }
-            self.grokLiveText = ""
-            self.grokLiveStreaming = true
+            self.kitLiveText = ""
+            self.kitLiveStreaming = true
 
             let loreBlock = loreTitles.isEmpty ? "" : """
 
@@ -1506,7 +1506,7 @@ final class ExploreViewModel {
             speculate about places not in the list. Be concise and specific.
             """
 
-            await GrokService.streamResponse(
+            await KitAIService.streamResponse(
                 messages: [["role": "user", "content": prompt]],
                 maxTokens: 220,
                 // Low temperature: this is a grounded summary of a fixed list,
@@ -1515,10 +1515,10 @@ final class ExploreViewModel {
                 temperature: 0.3,
                 onChunk: { @MainActor [weak self] chunk in
                     guard let self, self.currentToken == token else { return }
-                    self.grokLiveText += chunk
+                    self.kitLiveText += chunk
                 },
-                onComplete: { @MainActor [weak self] in self?.grokLiveStreaming = false },
-                onError: { @MainActor [weak self] _ in self?.grokLiveStreaming = false }
+                onComplete: { @MainActor [weak self] in self?.kitLiveStreaming = false },
+                onError: { @MainActor [weak self] _ in self?.kitLiveStreaming = false }
             )
         }
     }
@@ -1539,8 +1539,8 @@ final class ExploreViewModel {
         venueHits = []
         searchedRAEvents = []
         poiOnlyItems = []
-        grokLiveText = ""
-        grokLiveStreaming = false
+        kitLiveText = ""
+        kitLiveStreaming = false
         matchedLoreIds = []
         matchedPlaqueIds = []
         matchedContributionIds = []
@@ -1619,7 +1619,7 @@ final class ExploreViewModel {
         return min(max(rawScore, 0), 1)
     }
 
-    // Reverse geocode to a human-readable neighborhood string for Grok prompts
+    // Reverse geocode to a human-readable neighborhood string for Kit prompts
     nonisolated private func resolveNeighborhood(_ coord: CLLocationCoordinate2D) async -> String {
         let location = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
         let placemarks = try? await CLGeocoder().reverseGeocodeLocation(location)
@@ -1672,7 +1672,7 @@ final class ExploreViewModel {
           a list.
         - Any field you can't verify, omit (don't guess).
         """
-        guard let raw = await GrokService.colloquialExpansionSearch(prompt: prompt, subject: query) else { return nil }
+        guard let raw = await KitAIService.colloquialExpansionSearch(prompt: prompt, subject: query) else { return nil }
 
         // Strip code fences / surrounding noise, then parse the first {…}.
         guard let openIdx = raw.firstIndex(of: "{"),

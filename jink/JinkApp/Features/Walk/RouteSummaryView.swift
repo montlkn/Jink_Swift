@@ -64,7 +64,7 @@ struct RouteSummaryView: View {
                 .tracking(1)
             Text(route.isLocal
                  ? "All of this is within a few blocks."
-                 : "Nothing much right here — this starts \(route.walkMinutesFromUser) min away.")
+                 : "Nothing much right here. This starts \(route.walkMinutesFromUser) min away.")
                 .font(.appTitle5)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -96,10 +96,32 @@ struct RouteSummaryView: View {
                     .font(.appHeadlineSM)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text(stop.source.badgeLabel)
-                    .font(.appMonospacedCaption(size: 8, weight: .black))
-                    .tracking(1)
-                    .foregroundStyle(.secondary)
+                // Badge, then the way out to Apple Maps when there is one. A
+                // venue the user cannot open is a claim they have to take on
+                // trust; the arrow says this is checkable.
+                HStack(spacing: 6) {
+                    Text(stop.source.badgeLabel)
+                        .font(.appMonospacedCaption(size: 8, weight: .black))
+                        .tracking(1)
+                        .foregroundStyle(.secondary)
+
+                    if let url = stop.sourceURL {
+                        Text("|")
+                            .font(.appMonospacedCaption(size: 8, weight: .black))
+                            .foregroundStyle(.tertiary)
+                        Link(destination: url) {
+                            HStack(spacing: 2) {
+                                Text(stop.title)
+                                    .font(.appMonospacedCaption(size: 8, weight: .black))
+                                    .tracking(1)
+                                    .lineLimit(1)
+                                Image(systemName: "arrow.up.forward")
+                                    .font(.system(size: 7, weight: .black))
+                            }
+                            .foregroundStyle(AppColors.accent)
+                        }
+                    }
+                }
 
                 // Why this one, in Kit's words. For a venue this is the anchor
                 // building — the part no other app can say.

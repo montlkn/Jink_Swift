@@ -170,7 +170,7 @@ actor KitAreaBriefService {
         LOOK FOR: <max 60 characters, one detail on ONE pick, ending with its tag like [BIN:1234567]; omit this line entirely if nothing earns it>
         """
 
-        guard let raw = await GrokService.generate(
+        guard let raw = await KitAIService.generate(
             prompt: prompt, maxTokens: 180, temperature: 0.5, timeout: 8
         ) else { return nil }
         guard let parsed = Self.parse(raw) else { return nil }

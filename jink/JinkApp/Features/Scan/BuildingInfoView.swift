@@ -20,7 +20,7 @@ struct BuildingInfoView: View {
     var confirmedBin: String? = nil
     var detectedPOI: String? = nil
     var allScanMatches: [ScanMatch] = []
-    var scanPerception: GrokContext.PerceptionAttributes? = nil
+    var scanPerception: KitAIContext.PerceptionAttributes? = nil
     /// Map-origin extras. When `matchScore` is non-nil the view was opened from
     /// the Explore map (replacing the old BuildingDetailSheet), so it renders
     /// the "% MATCH" datum, Kit's deterministic "read" line, and the
@@ -283,12 +283,12 @@ struct BuildingInfoView: View {
             }()
             // Debounce the (paid) narrative generation: if the user taps
             // through and backs out within this window, `.task` cancels and
-            // `Task.sleep` throws before `fetchGrokNarrative` ever runs —
+            // `Task.sleep` throws before `fetchKitNarrative` ever runs —
             // no wasted Grok call for an accidental tap.
             async let narrativeTask: () = {
                 try? await Task.sleep(nanoseconds: 600_000_000)
                 guard !Task.isCancelled else { return }
-                await vm.fetchGrokNarrative(aesthetic: appState.aestheticProfile)
+                await vm.fetchKitNarrative(aesthetic: appState.aestheticProfile)
             }()
             _ = await (priorTask, narrativeTask, photoTask)
         }
@@ -967,7 +967,7 @@ struct BuildingInfoView: View {
     private func loreSection(_ building: Building) -> some View {
         // Grok is the single source of truth — no fallback to the stale
         // `building.description` / `storytelling` column.
-        let displayText: String? = vm.grokNarrative
+        let displayText: String? = vm.kitNarrative
 
         return VStack(alignment: .leading, spacing: 10) {
             loreEyebrow(canToggle: !vm.isGeneratingNarrative && displayText != nil)
@@ -1015,7 +1015,7 @@ struct BuildingInfoView: View {
                         .font(.appBody)
                         .foregroundStyle(.secondary)
                     Button {
-                        Task { await vm.fetchGrokNarrative(aesthetic: appState.aestheticProfile) }
+                        Task { await vm.fetchKitNarrative(aesthetic: appState.aestheticProfile) }
                     } label: {
                         Text("[ RETRY ]")
                             .font(.appMonospacedCaption(size: 11, weight: .bold))
@@ -1121,7 +1121,7 @@ struct BuildingInfoView: View {
 
         // Render an image share card — name, metadata, one-line bio, CTA —
         // matching the Lore/Stamp share pattern instead of a bare link preview.
-        let narrativeProse = vm.grokNarrative.map { NarrativeParser.split($0).prose }
+        let narrativeProse = vm.kitNarrative.map { NarrativeParser.split($0).prose }
         let card = BuildingShareCard(building: building, heroImage: heroImage, narrative: narrativeProse)
         let renderer = ImageRenderer(content: card)
         renderer.scale = UIScreen.main.scale

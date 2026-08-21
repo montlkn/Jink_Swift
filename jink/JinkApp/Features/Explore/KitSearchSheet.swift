@@ -382,7 +382,7 @@ struct KitSearchSurface: View {
     /// grounded writeup actually has something to say — the unified backend's
     /// deterministic header covers the normal case, so JINK AI never appears
     /// alongside a healthy results list.
-    private var hasGrok: Bool { !vm.grokLiveText.isEmpty || vm.grokLiveStreaming }
+    private var hasKitLive: Bool { !vm.kitLiveText.isEmpty || vm.kitLiveStreaming }
     private var resultCount: Int {
         if !vm.unifiedHits.isEmpty { return vm.unifiedHits.count }
         if !vm.searchResults.isEmpty { return vm.searchResults.count }
@@ -424,7 +424,7 @@ struct KitSearchSurface: View {
                                     .font(.appCaption)
                                     .foregroundStyle(.secondary)
                             }
-                            if hasGrok {
+                            if hasKitLive {
                                 aiBlock
                             }
                             SearchFacetChips(vm: vm, center: vm.loadCenter)
@@ -518,7 +518,7 @@ struct KitSearchSurface: View {
                         .foregroundStyle(AppColors.accent)
                         .kerning(1.5)
                     Spacer()
-                    if vm.grokLiveStreaming {
+                    if vm.kitLiveStreaming {
                         ProgressView().scaleEffect(0.6).tint(.secondary)
                     } else {
                         Image(systemName: aiExpanded ? "chevron.up" : "chevron.down")
@@ -530,7 +530,7 @@ struct KitSearchSurface: View {
             .buttonStyle(.plain)
 
             if aiExpanded {
-                GrokLivePanel(text: vm.grokLiveText, isStreaming: vm.grokLiveStreaming)
+                KitLivePanel(text: vm.kitLiveText, isStreaming: vm.kitLiveStreaming)
                     .padding(.top, 8)
                     .transition(.opacity)
             }

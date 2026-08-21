@@ -71,7 +71,7 @@ enum PlaceNarrativeService {
             return .narrative(cached)
         }
 
-        guard let raw = await GrokService.generatePlaceNarrative(for: place) else {
+        guard let raw = await KitAIService.generatePlaceNarrative(for: place) else {
             return .failed
         }
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)

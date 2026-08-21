@@ -137,8 +137,15 @@ final class DiscoveryRouteService {
     func buildRoute(
         near coord: CLLocationCoordinate2D,
         intent: JinkIntent? = nil,
-        userVector: [Double]? = nil
+        userVector: [Double]? = nil,
+        /// Narrates each stage as it happens. The build takes seconds and does
+        /// several distinct things; a single frozen "Looking around…" makes the
+        /// wait feel like a hang and tells the user nothing about what they are
+        /// waiting for.
+        progress: (@MainActor (String) -> Void)? = nil
     ) async -> DiscoveryRoute? {
+        @MainActor func say(_ line: String) { progress?(line) }
+        await say("Reading the block.")
         async let canonFetch = KitCanonService.shared.fetchCanon(
             near: (lat: coord.latitude, lng: coord.longitude),
             radiusMeters: fetchRadiusMeters,
@@ -147,6 +154,7 @@ final class DiscoveryRouteService {
         async let eventsFetch = LoreService.shared.fetchLoreEvents(near: coord, radiusKm: Double(fetchRadiusMeters) / 1000.0)
         async let itemsFetch = LoreService.shared.fetchLoreItems(near: coord, radiusMeters: fetchRadiusMeters)
         let (canon, events, items) = await (canonFetch, eventsFetch, itemsFetch)
+        await say("\(candidateCountLine(canon: canon?.buildings.count ?? 0, lore: events.count + items.count))")
 
         var candidates: [Candidate] = []
         if let canon {
@@ -176,6 +184,7 @@ final class DiscoveryRouteService {
             let queries = intent == .drink
                 ? ["bar", "cocktail bar", "wine bar", "pub"]
                 : ["restaurant", "cafe", "bakery", "diner"]
+            await say(intent == .drink ? "Asking who is open." : "Looking for somewhere to eat.")
             var venues: [UnifiedHit] = []
             for q in queries {
                 venues += await AppleSearchService.shared.search(query: q, center: coord, limit: 8)
@@ -208,6 +217,9 @@ final class DiscoveryRouteService {
                     $0.stop.source == .building && consumedAnchors.contains($0.stop.id)
                 }
             }
+            await say(consumedAnchors.isEmpty
+                      ? "None of them are in a building worth the trip."
+                      : "\(consumedAnchors.count) of them sit in something worth the trip.")
             print("[DiscoveryRoute] intent=\(intent.rawValue) apple=\(venues.count) hits, anchored=\(consumedAnchors.count) within \(Int(venueAnchorRadius))m of a canon building")
         }
 
@@ -255,6 +267,7 @@ final class DiscoveryRouteService {
         }
         guard chosen.count >= minStops else { return nil }
 
+        await say("Putting them in order.")
         // Order into a chain and trim to the time cap.
         var ordered = nearestNeighborOrder(chosen, from: coord)
         while tourMinutes(of: ordered) > maxTourMinutes && ordered.count > minStops {
@@ -276,6 +289,14 @@ final class DiscoveryRouteService {
             tourMinutes: max(1, tourMinutes(of: ordered)),
             tourMeters: chainDistance(of: ordered)
         )
+    }
+
+    /// Kit's line for what the sweep turned up. Plain counts, no adjectives:
+    /// the user is waiting, not reading marketing.
+    private func candidateCountLine(canon: Int, lore: Int) -> String {
+        if canon == 0 && lore == 0 { return "Quiet here." }
+        if lore == 0 { return "\(canon) buildings on file." }
+        return "\(canon) buildings, \(lore) things that happened."
     }
 
     // MARK: - Selection helpers

@@ -180,8 +180,19 @@ struct MapView: View {
     /// The wheel and what it produced. Replaces the mood-pill -> WalkStartView
     /// path: the route now exists before the user is asked to commit to it.
     @State private var showWheel = false
-    @State private var wheelIntent: JinkIntent = .buildings
-    @State private var wheelRoute: DiscoveryRoute? = nil
+    /// The route and the question that produced it, together.
+    ///
+    /// These were two separate @State values, and the summary read the intent
+    /// from the parent while the route came through the cover's item binding.
+    /// The presented content captured a stale intent, so a route full of bars
+    /// rendered under the header BUILDINGS. Carrying both in one item removes
+    /// the ordering question rather than papering over it.
+    struct WheelResult: Identifiable {
+        let route: DiscoveryRoute
+        let intent: JinkIntent
+        var id: String { route.id }
+    }
+    @State private var wheelResult: WheelResult? = nil
     /// In-flight semantic search. Stored here (the View owns the Task that runs
     /// the VM's async `search`) so a new search cancels the prior one — without
     /// this, rapid submits each held an 8s backend timeout open and stale
@@ -469,24 +480,23 @@ struct MapView: View {
             // have, so nothing is priced before it is seen.
             .fullScreenCover(isPresented: $showWheel) {
                 JinkWheelView(seededIntent: nil) { route, intent in
-                    wheelIntent = intent
                     showWheel = false
-                    wheelRoute = route
+                    wheelResult = WheelResult(route: route, intent: intent)
                     MapFunnel.log("wheel_route_built")
                 }
                 .environment(locationService)
                 .environment(appState)
             }
-            .fullScreenCover(item: $wheelRoute) { route in
+            .fullScreenCover(item: $wheelResult) { result in
                 RouteSummaryView(
-                    route: route,
-                    intent: wheelIntent,
+                    route: result.route,
+                    intent: result.intent,
                     onStart: {
-                        appState.discoveryRoute = route
-                        wheelRoute = nil
-                        startWheelWalk(route)
+                        appState.discoveryRoute = result.route
+                        wheelResult = nil
+                        startWheelWalk(result.route)
                     },
-                    onDismiss: { wheelRoute = nil }
+                    onDismiss: { wheelResult = nil }
                 )
                 .environment(locationService)
                 .environment(appState)
@@ -1022,7 +1032,6 @@ struct MapView: View {
             searchResultsCount: vm.searchResults.count,
             loreEventsCount: vm.loreEvents.count,
             activeLoreCategories: vm.activeLoreCategories,
-            activeIntent: appState.activeIntent,
             passportRefreshTrigger: appState.passportRefreshTrigger,
             currentUserId: appState.currentUser?.id,
             showWishlist: showWishlist,
@@ -1044,12 +1053,6 @@ struct MapView: View {
             },
             onLoreEventsChange: { recomputeLoreMapItems() },
             onLoreCategoriesChange: { recomputeLoreMapItems() },
-            onMoodChange: {
-                // Mood re-ranks picks, so cached results are now stale. Clear
-                // the canon cache and force a refetch from the current center.
-                kitCanonCenter = nil
-                Task { await KitCanonService.shared.invalidateCache(); await loadKitCanon() }
-            },
             onPassportRefresh: { Task { await refreshSavedBins() } },
             onUserChange: {
                 // A different user has a different aesthetic vector → picks
@@ -2289,27 +2292,22 @@ struct MapView: View {
         // typical default zoom (~5km wide viewport) this lands around 2.5 km.
         let radiusMeters = max(800, min(4000, Int(Self.viewportHalfDiagonalMeters(span))))
 
-        // Picks are AESTHETIC-FIRST: the RPC ranks by the user's durable
-        // archetype vector via cosine distance. An active mood is an OPTIONAL,
-        // CLEARABLE bias blended on top (alpha 0.4) — when no mood is set (the
-        // default), ranking is purely the aesthetic profile. Clearing a stuck
-        // mood via `clearIntent()` therefore restores pure-aesthetic picks with
-        // no extra logic. No SQL change required — the intent is just a
-        // synthetic point in the same archetype basis fed through
-        // `in_user_vector`. The RPC parameter is still called `in_mood` and the
-        // weights table still has a `mood` column; only the keys changed
-        // (drink / food / buildings / lore). Renaming the column is a riskier
-        // change for no user-visible gain.
-        let userVector = IntentInterpreter.blend(
-            userVector: appState.aestheticProfile?.normalizedVector,
-            intent: appState.activeIntent
-        )
+        // Picks are AESTHETIC-FIRST and nothing else. The RPC ranks by the
+        // user's durable archetype vector via cosine distance.
+        //
+        // The dial deliberately does NOT reach this call. It used to: picking
+        // an intent re-tinted the whole map and left it that way after the
+        // sheet closed, so backing out of a question you never finished
+        // silently rewrote the city behind it. The dial is a one-shot request
+        // that produces a route — it is not a mode the map sits in. Intent
+        // biasing still happens, scoped to the route being built, in
+        // JinkWheelView.
+        let userVector = appState.aestheticProfile?.normalizedVector
         guard let result = await KitCanonService.shared.fetchCanon(
             near: (lat: center.latitude, lng: center.longitude),
             radiusMeters: radiusMeters,
             limit: 500,
-            userVector: userVector,
-            mood: appState.activeIntent?.rawValue
+            userVector: userVector
         ) else {
             // RPC failed. Keep prior picks rather than blanking the map; the
             // service already logged the SQL hint.
@@ -2551,7 +2549,6 @@ private struct MapReactiveModifier: ViewModifier {
     let searchResultsCount: Int
     let loreEventsCount: Int
     let activeLoreCategories: Set<LoreEvent.Category>
-    let activeIntent: JinkIntent?
     let passportRefreshTrigger: Int
     let currentUserId: UUID?
     let showWishlist: Bool
@@ -2566,7 +2563,6 @@ private struct MapReactiveModifier: ViewModifier {
     let onSearchResultsChange: () -> Void
     let onLoreEventsChange: () -> Void
     let onLoreCategoriesChange: () -> Void
-    let onMoodChange: () -> Void
     let onPassportRefresh: () -> Void
     let onUserChange: () -> Void
     let onWishlistChange: () -> Void
@@ -2581,7 +2577,6 @@ private struct MapReactiveModifier: ViewModifier {
             .onChange(of: searchResultsCount) { _, _ in onSearchResultsChange() }
             .onChange(of: loreEventsCount) { _, _ in onLoreEventsChange() }
             .onChange(of: activeLoreCategories) { _, _ in onLoreCategoriesChange() }
-            .onChange(of: activeIntent) { _, _ in onMoodChange() }
             .onChange(of: passportRefreshTrigger) { _, _ in onPassportRefresh() }
             .onChange(of: currentUserId) { _, _ in onUserChange() }
             .onChange(of: showWishlist) { _, _ in onWishlistChange() }
@@ -3123,16 +3118,14 @@ struct CommunityPostPin: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
-                ZStack {
-                    Circle()
-                        .fill(AppColors.paper.card)
-                        .frame(width: 28, height: 28)
-                        .overlay(Circle().stroke(Color.yellow, lineWidth: 2))
-                        .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
-                    Image(systemName: "lightbulb.fill")
-                        .font(.appFootnoteBold)
-                        .foregroundStyle(AppColors.ink.primary)
-                }
+                Text("POST")
+                    .font(.appMicroSemi)
+                    .foregroundStyle(AppColors.ink.primary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(AppColors.paper.card, in: Capsule())
+                    .overlay(Capsule().stroke(Color.yellow, lineWidth: 2))
+                    .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
                 if post.likeCount > 0 {
                     Text("\(post.likeCount)")
                         .font(.system(size: 9, weight: .bold))

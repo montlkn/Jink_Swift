@@ -3,7 +3,7 @@ import CoreLocation
 import Supabase
 import Auth
 
-enum GrokService {
+enum KitAIService {
     /// Base URL of the LLM proxy, which holds the OpenAI key as a Worker secret
     /// and forwards to api.openai.com after verifying the caller.
     ///
@@ -135,13 +135,13 @@ enum GrokService {
         do {
             (respData, response) = try await URLSession.shared.data(for: req)
         } catch {
-            print("[GrokService] \(label) network error: \(error)")
+            print("[KitAIService] \(label) network error: \(error)")
             return nil
         }
         guard let http = response as? HTTPURLResponse else { return nil }
         guard http.statusCode == 200 else {
             let preview = String(data: respData.prefix(300), encoding: .utf8) ?? "<unreadable>"
-            print("[GrokService] \(label) API error status=\(http.statusCode) body=\(preview)")
+            print("[KitAIService] \(label) API error status=\(http.statusCode) body=\(preview)")
             return nil
         }
         guard let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any] else {
@@ -154,7 +154,7 @@ enum GrokService {
         print(String(format: "[KITPERF] label=%@ total=%.1fs searches=%d (non-streaming)",
                      label, Date().timeIntervalSince(t0), searches))
         // Aggregable counterpart to the KITPERF console line — lets us verify
-        // whether the prompt-level search caps (GrokService narrativeMessages,
+        // whether the prompt-level search caps (KitAIService narrativeMessages,
         // generatePlaceNarrative, generateLoreContribution) are actually being
         // honored, instead of hoping a console grep catches it.
         if webSearch {
@@ -346,7 +346,7 @@ enum GrokService {
     // Some models / proxied endpoints occasionally leak raw special tokens into
     // assistant text — `<|eos|>`, `<|endoftext|>`, `<|im_end|>`, etc. These must
     // never reach the UI. Defensive iOS-layer guard applied to EVERY string that
-    // leaves GrokService (non-streaming returns AND each streamed chunk), so it
+    // leaves KitAIService (non-streaming returns AND each streamed chunk), so it
     // covers lore, scan narratives, AskMore chat, pull quotes, and search blurbs
     // without each caller having to remember.
 
@@ -419,7 +419,7 @@ enum GrokService {
     /// narrative-generation entry points, so the two can never drift.
     private static func narrativeMessages(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes?,
+        perception: KitAIContext.PerceptionAttributes?,
         aesthetic: AestheticProfile?
     ) async -> [[String: Any]] {
         // Only geocode when we have real coordinates — a nil lat/lng defaulting
@@ -428,11 +428,11 @@ enum GrokService {
         // carries a geographic anchor (the anti-wrong-building guard).
         let place: (neighborhood: String?, borough: String?)?
         if let lat = building.latitude, let lng = building.longitude {
-            place = await GrokContext.reverseGeocodePlace(lat: lat, lng: lng)
+            place = await KitAIContext.reverseGeocodePlace(lat: lat, lng: lng)
         } else {
             place = nil
         }
-        let context = GrokContext.buildingContext(
+        let context = KitAIContext.buildingContext(
             building,
             perception: perception,
             neighborhood: place?.neighborhood,
@@ -501,7 +501,7 @@ enum GrokService {
             """
 
         return [
-            ["role": "system", "content": narrativeSystemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction + aestheticSuffix],
+            ["role": "system", "content": narrativeSystemPrompt + "\n\n" + KitAIContext.geographicGroundingInstruction + aestheticSuffix],
             ["role": "system", "content": "Building context:\n\(context)"],
             ["role": "user", "content": """
             Write a 5 to 8 sentence lore narrative for this building. \(searchInstruction)
@@ -581,7 +581,7 @@ enum GrokService {
     /// building read differently across surfaces.)
     static func generateBuildingNarrative(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes? = nil,
+        perception: KitAIContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil
     ) async -> String? {
         // Auth is enforced in `responses` (proxy requires a user token).
@@ -657,7 +657,7 @@ enum GrokService {
         built it, key dates, notable features, or events that happened here — not \
         generic description. Never invent names, dates, or events; if unsure, omit \
         it. Do not restate the name as a title. Prose only.
-        """ + "\n\n" + GrokContext.geographicGroundingInstruction
+        """ + "\n\n" + KitAIContext.geographicGroundingInstruction
 
         // Which of the supplied snippets to lean on. These used to be search
         // DIRECTIVES ("run targeted web searches", "try site:nycgovparks.org")
@@ -741,7 +741,7 @@ enum GrokService {
     /// long pre-prose search phase instead of a blank skeleton.
     static func streamBuildingNarrative(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes? = nil,
+        perception: KitAIContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil,
         onStatus: (@Sendable (String) -> Void)? = nil,
         onChunk: @escaping @Sendable (String) -> Void,
@@ -1146,7 +1146,7 @@ enum GrokService {
             timeout: 45,
             label: "verify"
         ) else {
-            print("[GrokService] lore verifier failed/unavailable")
+            print("[KitAIService] lore verifier failed/unavailable")
             return nil
         }
         return result.text
@@ -1212,7 +1212,7 @@ enum GrokService {
         }
 
         let basePrompt = injectGeographicGrounding
-            ? systemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction
+            ? systemPrompt + "\n\n" + KitAIContext.geographicGroundingInstruction
             : systemPrompt
 
         var systemMessages: [[String: String]] = [
@@ -1262,7 +1262,7 @@ enum GrokService {
             let (bytes, response) = try await URLSession.shared.bytes(for: req)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                await MainActor.run { onError("Grok API error (\(code)).") }
+                await MainActor.run { onError("Kit AI error (\(code)).") }
                 return
             }
 

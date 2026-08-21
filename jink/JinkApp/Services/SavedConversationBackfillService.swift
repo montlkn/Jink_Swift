@@ -39,7 +39,7 @@ enum SavedConversationBackfillService {
 
             var neighborhood: String? = nil
             if let bin = row.bin, let coord = await fetchCoord(forBin: bin) {
-                neighborhood = await GrokContext.reverseGeocodeNeighborhood(
+                neighborhood = await KitAIContext.reverseGeocodeNeighborhood(
                     lat: coord.lat, lng: coord.lng
                 )
             }

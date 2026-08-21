@@ -385,7 +385,7 @@ final class WalkViewModel {
         Be precise and factual. No superlatives, no informal language, no exclamation marks. End with a period.
         """
 
-        if let aiResponse = await GrokService.generate(prompt: prompt, maxTokens: 40, temperature: 0.4) {
+        if let aiResponse = await KitAIService.generate(prompt: prompt, maxTokens: 40, temperature: 0.4) {
             await MainActor.run {
                 self.insightCache[stop.id] = aiResponse
                 self.currentStopInsight = aiResponse

@@ -14,7 +14,7 @@ final class BuildingInfoViewModel {
     var contributedMaterials: String? = nil
     var userPhotoUrl: String? = nil
     var carouselPage: Int = 0
-    var grokNarrative: String? = nil
+    var kitNarrative: String? = nil
     var isGeneratingNarrative = false
     /// Live web-search status while a cold narrative generates. nil = no
     /// search activity yet; "" = searching, query unknown; else the query
@@ -128,7 +128,7 @@ final class BuildingInfoViewModel {
     /// when opening straight from a fresh scan); a cache hit still resolves
     /// instantly and whole via `onComplete` — `BuildingNarrativeService`
     /// itself decides which happens, never fake-streaming already-cached text.
-    func fetchGrokNarrative(aesthetic: AestheticProfile? = nil) async {
+    func fetchKitNarrative(aesthetic: AestheticProfile? = nil) async {
         guard let building else { return }
         isGeneratingNarrative = true
         narrativeFailed = false
@@ -156,7 +156,7 @@ final class BuildingInfoViewModel {
                 // arriving, not wait for the whole stream to finish.
                 self.isGeneratingNarrative = false
                 self.narrativeSearchStatus = nil
-                self.grokNarrative = (self.grokNarrative ?? "") + chunk
+                self.kitNarrative = (self.kitNarrative ?? "") + chunk
             },
             onComplete: { [weak self] outcome in
                 guard let self else { return }
@@ -165,15 +165,15 @@ final class BuildingInfoViewModel {
                     // Final text supersedes the streamed-in prefix — it's
                     // the fully re-parsed version with real citations
                     // spliced in, not just the raw concatenated chunks.
-                    self.grokNarrative = s
+                    self.kitNarrative = s
                 case .empty:
-                    self.grokNarrative = nil
+                    self.kitNarrative = nil
                 case .failed:
                     // Keep whatever prose streamed in if any did — a
                     // transport hiccup after partial text arrived is
                     // still more useful than discarding it. Only show the
                     // RETRY affordance when nothing streamed at all.
-                    if self.grokNarrative == nil { self.narrativeFailed = true }
+                    if self.kitNarrative == nil { self.narrativeFailed = true }
                 }
             }
         )

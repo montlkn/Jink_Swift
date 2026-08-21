@@ -24,6 +24,10 @@ struct JinkWheelView: View {
     @State private var selection: JinkIntent = .buildings
     @State private var isBuilding = false
     @State private var failure: String? = nil
+    /// What Kit is doing right now. Replaces a frozen "Looking around…" that
+    /// sat there for seconds and said nothing about which of several stages
+    /// the user was waiting on.
+    @State private var status: String? = nil
 
     var body: some View {
         ZStack {
@@ -71,24 +75,30 @@ struct JinkWheelView: View {
                 ZStack {
                     IntentWheel(selection: $selection)
 
+                    // No spinner. The orb already animates, and stacking a
+                    // system throbber on top of the app's one signature object
+                    // reads as a stall pasted over it. The line underneath
+                    // carries the progress instead.
                     ArchetypeOrb(
                         aesthetic: appState.aestheticProfile ?? .default,
                         tapAction: { Task { await spin() } }
                     )
                     .scaleEffect(0.72)
-                    .opacity(isBuilding ? 0.45 : 1)
-                    .overlay { if isBuilding { ProgressView().scaleEffect(1.2) } }
                     .allowsHitTesting(!isBuilding)
                 }
                 .frame(width: 310, height: 310)
 
                 ShimmerInstructionText(
-                    text: failure ?? (isBuilding ? "Looking around…" : "Press orb to start")
+                    text: failure ?? status ?? "Press orb to start"
                 )
                 .contentTransition(.opacity)
+                .id(failure ?? status ?? "idle")
+                .transition(.opacity)
+                .animation(.easeInOut(duration: 0.2), value: status)
                 .padding(.top, 22)
                 .padding(.horizontal, 32)
                 .multilineTextAlignment(.center)
+                .frame(minHeight: 40)
 
                 Spacer(minLength: 0)
             }
@@ -102,9 +112,9 @@ struct JinkWheelView: View {
         guard !isBuilding else { return }
         isBuilding = true
         failure = nil
-        defer { isBuilding = false }
+        status = nil
+        defer { isBuilding = false; status = nil }
 
-        appState.activeIntent = selection
         let coord = locationService.location?.coordinate
         guard let coord else {
             failure = "I need your location to find anything."
@@ -115,7 +125,8 @@ struct JinkWheelView: View {
             intent: selection
         )
         let route = await DiscoveryRouteService.shared.buildRoute(
-            near: coord, intent: selection, userVector: userVector
+            near: coord, intent: selection, userVector: userVector,
+            progress: { line in status = line }
         )
         guard let route else {
             // Spoken, not silent. An empty result with no explanation is how a
