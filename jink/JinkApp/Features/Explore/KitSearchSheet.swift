@@ -153,7 +153,7 @@ struct KitAskBar: View {
 
 struct KitOrbPanel: View {
     let aesthetic: AestheticProfile
-    let activeMood: JinkMood?
+    let activeIntent: JinkIntent?
 
     /// The search / explore view-model — read only to know whether the results
     /// surface currently owns the bottom of the screen.
@@ -163,7 +163,7 @@ struct KitOrbPanel: View {
     /// the map's tap-to-dismiss scrim and the pre-quiz nudge can drive it too.
     @Binding var moodArcOpen: Bool
     /// A mood pill was tapped.
-    let onPickMood: (JinkMood) -> Void
+    let onPickMood: (JinkIntent) -> Void
     /// Active mood cleared.
     let onClearMood: () -> Void
     /// Orb tapped with no aesthetic profile yet (nudge to quiz).
@@ -283,7 +283,7 @@ struct KitOrbPanel: View {
             }
 
             HStack(spacing: 10) {
-                if let mood = activeMood {
+                if let mood = activeIntent {
                     moodPill(mood)
                         .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
@@ -305,7 +305,7 @@ struct KitOrbPanel: View {
         // 28pt of buffer per side, then pulls 16 back with negative padding, so
         // it still occupies 12pt beyond the circle — the number this assumes.)
         .padding(.bottom, 12)
-        .animation(.easeOut(duration: 0.25), value: activeMood)
+        .animation(.easeOut(duration: 0.25), value: activeIntent)
     }
 
     // MARK: orb
@@ -353,7 +353,7 @@ struct KitOrbPanel: View {
 
     // MARK: collapsed mood pill
 
-    private func moodPill(_ mood: JinkMood) -> some View {
+    private func moodPill(_ mood: JinkIntent) -> some View {
         Button(action: onClearMood) {
             HStack(spacing: 6) {
                 Text("MOOD")

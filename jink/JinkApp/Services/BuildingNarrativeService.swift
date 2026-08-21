@@ -57,7 +57,7 @@ enum BuildingNarrativeService {
     ///
     /// The narrative is a STABLE, cacheable function of the building plus the
     /// user's durable aesthetic profile. It deliberately does NOT take the
-    /// transient `activeMood` or live conversation memory: those skip the cache
+    /// transient `activeIntent` or live conversation memory: those skip the cache
     /// and re-generate non-deterministically on every open, which made the same
     /// building read differently across surfaces (scan vs map popup) and on
     /// re-open. Mood remains a map-ranking signal only; conversation memory

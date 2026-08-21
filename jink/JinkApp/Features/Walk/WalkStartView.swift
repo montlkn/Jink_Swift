@@ -9,7 +9,7 @@ import Combine
 // MARK: - Walk Start View
 
 struct WalkStartView: View {
-    let seededMood: JinkMood?
+    let seededIntent: JinkIntent?
 
     @Environment(AppState.self) private var appState
     @Environment(LocationService.self) private var locationService
@@ -23,8 +23,8 @@ struct WalkStartView: View {
     @State private var showAbandonConfirm = false
     private let instructionTimer = Timer.publish(every: 3.0, on: .main, in: .common).autoconnect()
 
-    init(seededMood: JinkMood? = nil) {
-        self.seededMood = seededMood
+    init(seededIntent: JinkIntent? = nil) {
+        self.seededIntent = seededIntent
         _vm = State(initialValue: WalkViewModel(locationService: LocationService()))
     }
 
@@ -67,7 +67,7 @@ struct WalkStartView: View {
                     .padding(.top, 8)
 
                     // Seeded mood chip (when arriving from Kit orb)
-                    if let mood = seededMood {
+                    if let mood = seededIntent {
                         Text(mood.label.lowercased())
                             .font(.appMonospacedCaption(size: 11, weight: .bold))
                             .foregroundStyle(AppColors.accent)
@@ -179,7 +179,7 @@ struct WalkStartView: View {
                 if !vm.isWalkActive {
                     vm = WalkViewModel(locationService: locationService)
                 }
-                vm.seededMood = seededMood
+                vm.seededIntent = seededIntent
                 loadProfile()
             }
             .alert("Error", isPresented: .constant(vm.errorMessage != nil)) {
@@ -201,7 +201,7 @@ struct WalkStartView: View {
         .onDisappear {
             // Clear mood when the user dismisses without starting a jink.
             // If a walk is active, WalkNavView clears it on its own disappear.
-            if !vm.isWalkActive { appState.clearMood() }
+            if !vm.isWalkActive { appState.clearIntent() }
         }
     }
 

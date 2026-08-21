@@ -94,9 +94,9 @@ final class WalkViewModel {
 
     /// The mood the user picked from the Kit orb prompt, if any.
     /// Read by the constellation ranker and Grok prompt builders downstream
-    /// via MoodInterpreter.bias(for:). Nil when the jink was started without
+    /// via IntentInterpreter.bias(for:). Nil when the jink was started without
     /// a mood seed (e.g. internal callers that bypass the orb flow).
-    var seededMood: JinkMood? = nil
+    var seededIntent: JinkIntent? = nil
     
     // Verification State
     var showInsights = false

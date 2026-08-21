@@ -191,7 +191,7 @@ struct WalkNavView: View {
             // path — finished, paused, or abandoned. Clear the mood here so it
             // can never linger past the walk it was scoped to. (completeWalk()
             // also clears, but a paused/abandoned walk never reaches it.)
-            appState.clearMood()
+            appState.clearIntent()
         }
     }
 
@@ -224,7 +224,7 @@ struct WalkNavView: View {
     private func completeWalk() async {
         guard let userId = appState.currentUser?.id.uuidString else { return }
         await vm.completeWalk(userId: userId, appState: appState)
-        appState.clearMood()
+        appState.clearIntent()
     }
 
     // MARK: - XP Map Section

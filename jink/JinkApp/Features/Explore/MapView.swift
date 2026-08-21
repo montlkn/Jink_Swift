@@ -172,12 +172,12 @@ struct MapView: View {
     /// pick-a-location state (empty entityId) so the control always does something.
     @State private var showContributeSubjectless = false
     /// Mood picker — three pills fanned on an arc around the orb. Replaced the
-    /// old JinkMoodSheet bottom sheet; owned here so the tap-outside scrim and
+    /// old JinkIntentSheet bottom sheet; owned here so the tap-outside scrim and
     /// the pre-quiz nudge can drive it.
     @State private var moodArcOpen = false
     @State private var showKitNudgeSheet = false
     @State private var showQuiz = false
-    @State private var pendingJinkMood: JinkMood? = nil
+    @State private var pendingJinkIntent: JinkIntent? = nil
     /// In-flight semantic search. Stored here (the View owns the Task that runs
     /// the VM's async `search`) so a new search cancels the prior one — without
     /// this, rapid submits each held an 8s backend timeout open and stale
@@ -460,8 +460,8 @@ struct MapView: View {
                     kitBubbleIsLensOffer = false
                 }
             }
-            .fullScreenCover(item: $pendingJinkMood) { mood in
-                WalkStartView(seededMood: mood)
+            .fullScreenCover(item: $pendingJinkIntent) { mood in
+                WalkStartView(seededIntent: mood)
                     .environment(locationService)
                     .environment(appState)
             }
@@ -611,18 +611,18 @@ struct MapView: View {
             if routePreviewActive { EmptyView() } else {
             KitOrbPanel(
                 aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
-                activeMood: appState.activeMood,
+                activeIntent: appState.activeIntent,
                 vm: vm,
                 moodArcOpen: $moodArcOpen,
                 onPickMood: { mood in
                     // Tint the map immediately — the user shouldn't have to
                     // start a jink before seeing Kit's canon respond to their
-                    // mood. WalkStartView still receives `seededMood` and
+                    // mood. WalkStartView still receives `seededIntent` and
                     // behaves unchanged.
-                    appState.activeMood = mood
-                    pendingJinkMood = mood
+                    appState.activeIntent = mood
+                    pendingJinkIntent = mood
                 },
-                onClearMood: { appState.clearMood() },
+                onClearMood: { appState.clearIntent() },
                 onNeedsProfile: { showKitNudgeSheet = true },
                 onCloseResults: { closeSearch() },
                 bubbleText: kitBubbleText,
@@ -1016,7 +1016,7 @@ struct MapView: View {
             searchResultsCount: vm.searchResults.count,
             loreEventsCount: vm.loreEvents.count,
             activeLoreCategories: vm.activeLoreCategories,
-            activeMood: appState.activeMood,
+            activeIntent: appState.activeIntent,
             passportRefreshTrigger: appState.passportRefreshTrigger,
             currentUserId: appState.currentUser?.id,
             showWishlist: showWishlist,
@@ -2174,11 +2174,16 @@ struct MapView: View {
         for w in starredNear {
             ownNames.append("\(w.displayName) (starred, not yet visited)")
         }
+        let hasExceptionalPick = kitPickBuildings.prefix(5).contains { b in
+            guard let score = kitScoreComponents[b.bin] else { return false }
+            return score.merit == .high || score.surprise == .high || score.fame == .high
+        }
         let context = KitAreaBriefContext(
             picks: Array(picks),
             loreTitles: loreTitles,
             ownEntryNames: ownNames,
-            hasAestheticProfile: appState.aestheticProfile != nil
+            hasAestheticProfile: appState.aestheticProfile != nil,
+            hasExceptionalPick: hasExceptionalPick
         )
 
         guard let brief = await KitAreaBriefService.shared.brief(for: region.center, context: context)
@@ -2186,6 +2191,10 @@ struct MapView: View {
         guard !Task.isCancelled else { return }
         lastBriefCell = cell
         kitAreaBrief = brief
+        // Even an exceptional find shouldn't interrupt too often — floor of
+        // two minutes between area-brief callouts so panning across several
+        // good blocks in a row doesn't read as chatter.
+        guard Date().timeIntervalSince(lastBubbleTime) > 120 else { return }
         // The hook takes the bubble slot — it outranks idle flavor lines.
         showKitBubble(brief.hook, duration: 10.0, isBrief: true)
     }
@@ -2291,19 +2300,23 @@ struct MapView: View {
         // archetype vector via cosine distance. An active mood is an OPTIONAL,
         // CLEARABLE bias blended on top (alpha 0.4) — when no mood is set (the
         // default), ranking is purely the aesthetic profile. Clearing a stuck
-        // mood via `clearMood()` therefore restores pure-aesthetic picks with
-        // no extra logic. No SQL change required — mood is just a synthetic
-        // point in the same archetype basis fed through `in_user_vector`.
-        let userVector = MoodInterpreter.blend(
+        // mood via `clearIntent()` therefore restores pure-aesthetic picks with
+        // no extra logic. No SQL change required — the intent is just a
+        // synthetic point in the same archetype basis fed through
+        // `in_user_vector`. The RPC parameter is still called `in_mood` and the
+        // weights table still has a `mood` column; only the keys changed
+        // (drink / food / buildings / lore). Renaming the column is a riskier
+        // change for no user-visible gain.
+        let userVector = IntentInterpreter.blend(
             userVector: appState.aestheticProfile?.normalizedVector,
-            mood: appState.activeMood
+            intent: appState.activeIntent
         )
         guard let result = await KitCanonService.shared.fetchCanon(
             near: (lat: center.latitude, lng: center.longitude),
             radiusMeters: radiusMeters,
             limit: 500,
             userVector: userVector,
-            mood: appState.activeMood?.rawValue
+            mood: appState.activeIntent?.rawValue
         ) else {
             // RPC failed. Keep prior picks rather than blanking the map; the
             // service already logged the SQL hint.
@@ -2541,7 +2554,7 @@ private struct MapReactiveModifier: ViewModifier {
     let searchResultsCount: Int
     let loreEventsCount: Int
     let activeLoreCategories: Set<LoreEvent.Category>
-    let activeMood: JinkMood?
+    let activeIntent: JinkIntent?
     let passportRefreshTrigger: Int
     let currentUserId: UUID?
     let showWishlist: Bool
@@ -2571,7 +2584,7 @@ private struct MapReactiveModifier: ViewModifier {
             .onChange(of: searchResultsCount) { _, _ in onSearchResultsChange() }
             .onChange(of: loreEventsCount) { _, _ in onLoreEventsChange() }
             .onChange(of: activeLoreCategories) { _, _ in onLoreCategoriesChange() }
-            .onChange(of: activeMood) { _, _ in onMoodChange() }
+            .onChange(of: activeIntent) { _, _ in onMoodChange() }
             .onChange(of: passportRefreshTrigger) { _, _ in onPassportRefresh() }
             .onChange(of: currentUserId) { _, _ in onUserChange() }
             .onChange(of: showWishlist) { _, _ in onWishlistChange() }

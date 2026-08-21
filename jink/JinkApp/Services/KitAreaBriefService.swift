@@ -41,6 +41,12 @@ struct KitAreaBriefContext {
     let loreTitles: [String]          // lens lore picks: "title (DEMOLISHED)" etc.
     let ownEntryNames: [String]       // buildings/lore the user saved or contributed
     let hasAestheticProfile: Bool
+    /// True when at least one pick in view is high merit, high surprise, or
+    /// high fame per KitCanonService. Gates whether Kit says anything at all —
+    /// a routine block of mid buildings earns silence, not a "found N things"
+    /// callout. Restraint is the point: Kit should read as someone with
+    /// taste, not a counter.
+    let hasExceptionalPick: Bool
 }
 
 actor KitAreaBriefService {
@@ -99,8 +105,11 @@ actor KitAreaBriefService {
             return disk
         }
         guard !failedCells.contains(key) else { return nil }
-        // Nothing to say about a cell with no picks at all.
+        // Nothing to say about a cell with no picks at all, and no callout
+        // for a cell with picks that are merely present but not exceptional —
+        // an ambient comment on every block is spam, not a guide with taste.
         guard !(context.picks.isEmpty && context.loreTitles.isEmpty) else { return nil }
+        guard context.hasExceptionalPick else { return nil }
 
         let neighborhood = await reverseGeocodeNeighborhood(coord)
         guard let brief = await generate(context: context, neighborhood: neighborhood) else {
