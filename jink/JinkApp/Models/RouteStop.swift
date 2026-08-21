@@ -167,12 +167,26 @@ extension RouteStop {
     /// `maps.apple.com/?q=<name>` link, which is a text SEARCH and resolves to
     /// whatever best matches that string nearby. That regularly landed on a
     /// different business on a different block.
-    func openInAppleMaps() {
+    /// AppleSearchService is an actor, so the lookup has to be awaited.
+    func openInAppleMaps() async {
+        // Prefer the map item Apple actually returned. Rebuilding one from a
+        // bare coordinate produces a generic dropped pin with no business
+        // attached, which is why this opened "a different basic one".
+        // Venue ids are "v:<hit id>", so strip the prefix to look it up.
+        let hitId = id.hasPrefix("v:") ? String(id.dropFirst(2)) : id
+        if let real = await AppleSearchService.shared.mapItem(for: hitId) {
+            await MainActor.run { real.openInMaps() }
+            return
+        }
+        // Session cache miss (relaunch, or a restored route). A named pin at
+        // the right coordinate is the honest fallback.
         let item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
         item.name = title
-        item.openInMaps(launchOptions: [
-            MKLaunchOptionsMapCenterKey: NSValue(mkCoordinate: coordinate)
-        ])
+        await MainActor.run {
+            item.openInMaps(launchOptions: [
+                MKLaunchOptionsMapCenterKey: NSValue(mkCoordinate: coordinate)
+            ])
+        }
     }
 }
 

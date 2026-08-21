@@ -144,7 +144,7 @@ struct RouteSummaryView: View {
                             // maps.apple.com/?q=<name> link is a SEARCH, and it
                             // resolved to a different business on a different
                             // block often enough to be useless.
-                            stop.openInAppleMaps()
+                            Task { await stop.openInAppleMaps() }
                         } label: {
                             HStack(spacing: 2) {
                                 Text(stop.title)

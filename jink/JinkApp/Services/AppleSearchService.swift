@@ -24,6 +24,19 @@ actor AppleSearchService {
     private var cacheOrder: [String] = []
     private let cacheLimit = 40
 
+    /// The real `MKMapItem` behind each hit, kept alongside the decoded value.
+    ///
+    /// `UnifiedHit` is a Codable value type, so the moment a search result is
+    /// converted the actual map item is thrown away — and a map item rebuilt
+    /// later from bare coordinates is a generic dropped pin with no business
+    /// attached, which is exactly what "open in Maps" looked like. Holding the
+    /// originals lets a caller open the POI Apple actually returned.
+    private var mapItems: [String: MKMapItem] = [:]
+    private let mapItemLimit = 400
+
+    /// The map item for a hit id, if this session produced it.
+    func mapItem(for hitId: String) -> MKMapItem? { mapItems[hitId] }
+
     /// Matches the backend's `radiusMeters: 4000` so both corpora answer the
     /// same question about "near here".
     private let searchRadius: CLLocationDistance = 4_000
@@ -60,11 +73,13 @@ actor AppleSearchService {
             response = nil
         }
 
-        let hits = (response?.mapItems ?? [])
-            .prefix(limit)
-            .compactMap { Self.makeHit(from: $0, center: center) }
-
-        let result = Array(hits)
+        var result: [UnifiedHit] = []
+        for item in (response?.mapItems ?? []).prefix(limit) {
+            guard let hit = Self.makeHit(from: item, center: center) else { continue }
+            if mapItems.count > mapItemLimit { mapItems.removeAll() }
+            mapItems[hit.id] = item
+            result.append(hit)
+        }
         store(result, for: key)
         return result
     }
