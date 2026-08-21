@@ -177,17 +177,34 @@ final class DiscoveryRouteService {
                 venues += await AppleSearchService.shared.search(query: q, center: coord, limit: 8)
             }
             let anchors = candidates.filter { $0.stop.source == .building }
+            var consumedAnchors = Set<String>()
+            var seenVenues = Set<String>()
             for v in venues {
                 guard let vc = v.coordinate else { continue }
+                guard seenVenues.insert(v.id).inserted else { continue }
                 // Must sit within a block of something the canon vouches for.
                 guard let anchor = anchors.min(by: {
                     $0.stop.coordinate.distance(to: vc) < $1.stop.coordinate.distance(to: vc)
                 }), anchor.stop.coordinate.distance(to: vc) <= venueAnchorRadius else { continue }
+                // One venue per building, or a busy corner floods the route.
+                guard consumedAnchors.insert(anchor.stop.id).inserted else { continue }
                 candidates.append(Candidate(
                     stop: RouteStop(venue: v, anchoredTo: anchor.stop),
                     priority: 0
                 ))
             }
+            // The venue REPLACES its anchor. It sits in that building, so both
+            // are the same point on the map — and dedupe (25m) was quietly
+            // eating the venue as a duplicate of the very building it was
+            // anchored to, which is why asking for a drink returned five
+            // theatres and not one bar. The venue already carries the
+            // building's story in its writeup, so nothing is lost.
+            if !consumedAnchors.isEmpty {
+                candidates.removeAll {
+                    $0.stop.source == .building && consumedAnchors.contains($0.stop.id)
+                }
+            }
+            print("[DiscoveryRoute] intent=\(intent.rawValue) apple=\(venues.count) hits, anchored=\(consumedAnchors.count) within \(Int(venueAnchorRadius))m of a canon building")
         }
 
         // Reweight what is already here toward the intent. Not a filter — a

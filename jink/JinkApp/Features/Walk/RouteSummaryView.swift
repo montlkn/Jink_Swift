@@ -18,6 +18,16 @@ struct RouteSummaryView: View {
     let onStart: () -> Void
     let onDismiss: () -> Void
 
+    /// Stops whose writeup the reader has opened.
+    ///
+    /// Wiki stops arrive with a raw Wikipedia extract — several hundred words
+    /// about seat counts and ownership changes. Printed in full it buries the
+    /// route: five stops became a scroll where the shape of the walk was
+    /// invisible and the CTA sat below a page of prose about a theatre's
+    /// carriage entrance. The summary's job is to show the WALK; the
+    /// encyclopaedia is opt-in.
+    @State private var expanded: Set<String> = []
+
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
@@ -94,11 +104,29 @@ struct RouteSummaryView: View {
                 // Why this one, in Kit's words. For a venue this is the anchor
                 // building — the part no other app can say.
                 if let writeup = stop.writeup, !writeup.isEmpty {
+                    let isOpen = expanded.contains(stop.id)
                     Text(writeup)
                         .font(.appSubheadline)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .lineSpacing(2)
+                        .lineLimit(isOpen ? nil : 3)
+
+                    // Only offered when there is actually more to read. A
+                    // "More" that expands one extra line is worse than none.
+                    if writeup.count > 170 {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                if isOpen { expanded.remove(stop.id) } else { expanded.insert(stop.id) }
+                            }
+                        } label: {
+                            Text(isOpen ? "Less" : "More")
+                                .font(.appMonospacedCaption(size: 10, weight: .black))
+                                .tracking(1)
+                                .foregroundStyle(AppColors.accent)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
             .padding(.bottom, 18)

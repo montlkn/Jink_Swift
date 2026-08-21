@@ -49,11 +49,28 @@ struct IntentWheel: View {
         }
     }
 
+    /// Snap a touch to a detent by ANGLE ALONG THE SWEEP, never by straight-line
+    /// distance to the dots.
+    ///
+    /// A 300° arc leaves a 60° gap at the bottom, which puts the first detent
+    /// (30°) and the last (330°) physically next to each other — a few dozen
+    /// points apart on screen despite being opposite ends of the scale. Nearest-
+    /// by-distance therefore flipped between "a drink" and "a story" on the
+    /// smallest movement near the start. Walking the sweep instead makes the
+    /// two ends as far apart as they actually are, and the dead zone below the
+    /// arc resolves to whichever END is nearer rather than to a detent.
     private func nearest(to pt: CGPoint) -> JinkIntent {
-        intents.min {
-            hypot(point(progress(of: $0)).x - pt.x, point(progress(of: $0)).y - pt.y)
-                < hypot(point(progress(of: $1)).x - pt.x, point(progress(of: $1)).y - pt.y)
-        } ?? selection
+        var deg = atan2(pt.y - center.y, pt.x - center.x) * 180 / .pi + 90
+        if deg < 0 { deg += 360 }
+        var fromStart = deg - startAngleDeg
+        if fromStart < 0 { fromStart += 360 }
+        if fromStart > arcSpanDeg {
+            // In the gap: clamp to the closer end of the arc, not across it.
+            fromStart = fromStart < (arcSpanDeg + (360 - arcSpanDeg) / 2) ? arcSpanDeg : 0
+        }
+        let p = fromStart / arcSpanDeg
+        let idx = Int((p * Double(intents.count - 1)).rounded())
+        return intents[min(max(idx, 0), intents.count - 1)]
     }
 
     var body: some View {
