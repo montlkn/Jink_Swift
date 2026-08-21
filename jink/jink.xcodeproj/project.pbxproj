@@ -161,6 +161,7 @@
 		EAF59175F2655465E9BD20ED /* PlacePin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2733A6CB2AFC7915038AAE98 /* PlacePin.swift */; };
 		EB001001EB001001EB001001 /* ProgressService.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB001002EB001002EB001002 /* ProgressService.swift */; };
 		EH001001EH001001EH001001 /* ErrorHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = EH001002EH001002EH001002 /* ErrorHelpers.swift */; };
+		F09C967F0233611D9F53832F /* RouteVibeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8692F8BDB9AA3F13E0FC69FD /* RouteVibeService.swift */; };
 		F1E2D3C4B5A6978869504132 /* FlexId.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E2D3C4B5A6978869504133 /* FlexId.swift */; };
 		F314018BC69FF87356C7076A /* SceneKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4AF10A3CCDC7AE6B24144B92 /* SceneKit.framework */; };
 		F8D079DCF29E4B1181E89E4C /* ArchetypeOrb.swift in Sources */ = {isa = PBXBuildFile; fileRef = D35939A30DA94527A2A1234C /* ArchetypeOrb.swift */; };
@@ -301,6 +302,7 @@
 		80A61FB62FE66256C17C2F1E /* SearchHitPin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SearchHitPin.swift; sourceTree = "<group>"; };
 		8317F8498BF4E7FD1EF2F9C8 /* ExploreHelpers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExploreHelpers.swift; sourceTree = "<group>"; };
 		83E8D14655C658686F7F31D2 /* DailyQuiz.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DailyQuiz.swift; sourceTree = "<group>"; };
+		8692F8BDB9AA3F13E0FC69FD /* RouteVibeService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RouteVibeService.swift; sourceTree = "<group>"; };
 		87036F65707A85575C3DD58E /* BuildingDossierShared.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingDossierShared.swift; sourceTree = "<group>"; };
 		8C50D9B7C08FBA386911F9E1 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		9268A79DC54497609BBC6147 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
@@ -755,6 +757,7 @@
 				BQ01A0B1C2D3E4F506172839 /* BuildingQueryService.swift */,
 				801BC75CFBE971B3B07FC31D /* DailyQuizService.swift */,
 				73B69A784D8CDC0F65F37269 /* QuizMissStore.swift */,
+				8692F8BDB9AA3F13E0FC69FD /* RouteVibeService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -1204,6 +1207,7 @@
 				79FB55DDF480C8D2FDBEDD30 /* IntentWheel.swift in Sources */,
 				3E4AC6E3D6230285989C6002 /* RouteSummaryView.swift in Sources */,
 				0D2FEBDEFE26BF93520F2A59 /* JinkWheelView.swift in Sources */,
+				F09C967F0233611D9F53832F /* RouteVibeService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

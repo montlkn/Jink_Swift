@@ -28,6 +28,18 @@ struct RouteSummaryView: View {
     /// encyclopaedia is opt-in.
     @State private var expanded: Set<String> = []
 
+    /// Kit's why-this-fits line per stop, filled in after the route is already
+    /// on screen.
+    ///
+    /// Deliberately NOT awaited before rendering. Blocking the summary on a
+    /// model call would put two more seconds of dead time in front of the
+    /// payoff, which is the exact failure the whole wheel exists to undo. The
+    /// route appears complete and factual; Kit's read arrives on top of it.
+    @State private var vibes: [String: String] = [:]
+    /// Revealed one at a time so the lines read as arriving rather than
+    /// appearing all at once in a block.
+    @State private var revealed: Set<String> = []
+
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
@@ -54,6 +66,18 @@ struct RouteSummaryView: View {
             footer
         }
         .terminalHeaderScreenChrome()
+        .task { await loadVibes() }
+    }
+
+    private func loadVibes() async {
+        guard vibes.isEmpty else { return }
+        let lines = await RouteVibeService.lines(for: route.stops, intent: intent)
+        guard !lines.isEmpty else { return }
+        vibes = lines
+        for stop in route.stops where lines[stop.id] != nil {
+            withAnimation(.easeOut(duration: 0.28)) { _ = revealed.insert(stop.id) }
+            try? await Task.sleep(nanoseconds: 140_000_000)
+        }
     }
 
     private var header: some View {
@@ -123,8 +147,19 @@ struct RouteSummaryView: View {
                     }
                 }
 
-                // Why this one, in Kit's words. For a venue this is the anchor
-                // building — the part no other app can say.
+                // Kit's read, when it has landed. Sits above the factual line
+                // because it is the reason to go; the facts are the backup.
+                if let vibe = vibes[stop.id], revealed.contains(stop.id) {
+                    Text(vibe)
+                        .font(.appSubheadline)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .lineSpacing(2)
+                        .transition(.opacity.combined(with: .move(edge: .leading)))
+                }
+
+                // The factual line. For a venue this names the anchor building,
+                // which is the part no other app can say.
                 if let writeup = stop.writeup, !writeup.isEmpty {
                     let isOpen = expanded.contains(stop.id)
                     Text(writeup)
@@ -132,7 +167,11 @@ struct RouteSummaryView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .lineSpacing(2)
-                        .lineLimit(isOpen ? nil : 3)
+                        // Once Kit has spoken, the encyclopaedia drops to two
+                        // lines. It is corroboration at that point, not the
+                        // pitch, and two of them stacked at full length is the
+                        // wall of text again by another route.
+                        .lineLimit(isOpen ? nil : (revealed.contains(stop.id) ? 2 : 3))
 
                     // Only offered when there is actually more to read. A
                     // "More" that expands one extra line is worse than none.
