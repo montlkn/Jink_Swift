@@ -1,4 +1,6 @@
 import Foundation
+import Auth
+import Supabase
 
 /// Whether a venue is actually open, from Apple's own place data.
 ///
@@ -72,10 +74,18 @@ actor VenueHoursService {
     /// returns nil on every call, which is exactly the "no answer" path, so the
     /// app behaves today as it did before this file was added.
     private func fetch(_ ids: [String]) async -> [String: Hours]? {
+        // The Worker rejects anything without a real user token; the anon key
+        // carries no `sub` and is refused by design. A signed-out user simply
+        // gets no hours, which is the same "nobody knows" path as everything
+        // else here.
+        guard let token = try? await SupabaseService.shared.client.auth.session.accessToken
+        else { return nil }
+
         let url = KitAIService.proxyURL("/v1/place-hours")
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.timeoutInterval = 6      // short: nobody waits for this
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["ids": ids])
 
