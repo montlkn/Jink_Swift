@@ -480,6 +480,22 @@ final class ExploreViewModel {
     /// MapView, decides when a zoom-out has outrun the loaded data.
     static let loadRadiusKm: Double = 2.5
 
+    /// The rectangle the base layer covers. See `load(near:box:)`.
+    struct BoundingBox: Equatable {
+        let minLat: Double, minLng: Double, maxLat: Double, maxLng: Double
+    }
+
+    /// Fallback box for callers that only have a point and a radius (the
+    /// initial load, "search here"). Inscribes the radius as a square, so it
+    /// covers at least as much as the old circle did.
+    static func boundingBox(around c: CLLocationCoordinate2D, radiusKm: Double) -> BoundingBox {
+        let dLat = radiusKm / 111.0
+        let dLng = radiusKm / (111.0 * max(cos(c.latitude * .pi / 180), 0.1))
+        return BoundingBox(minLat: c.latitude - dLat, minLng: c.longitude - dLng,
+                           maxLat: c.latitude + dLat, maxLng: c.longitude + dLng)
+    }
+
+
     /// Load the base building layer around a coordinate.
     ///
     /// Returns true only when fresh rows were actually assigned. A false return
@@ -496,7 +512,8 @@ final class ExploreViewModel {
         near coordinate: CLLocationCoordinate2D,
         userId: String? = nil,
         radiusKm: Double = ExploreViewModel.loadRadiusKm,
-        maxResults: Int = 400
+        maxResults: Int = 400,
+        box: BoundingBox? = nil
     ) async -> Bool {
         isLoading = true
         defer { isLoading = false }
@@ -520,11 +537,23 @@ final class ExploreViewModel {
         }()
 
         do {
+            // A viewport is a rectangle, and `nearby_buildings` answered it with
+            // "the N nearest to the centre". At Midtown density 400 rows run out
+            // roughly 800m from the centre while the screen is 2,500m tall, so
+            // the map drew a disc of pins and left the rest of the screen empty
+            // — and panning slid the disc rather than filling anything in.
+            //
+            // `buildings_in_box` takes the box and returns the best few per grid
+            // cell within it, so coverage is the screen by construction and the
+            // survivors are spread rather than clustered at the centre.
+            let b = box ?? Self.boundingBox(around: coordinate, radiusKm: radiusKm)
             let params: [String: AnyJSON] = [
-                "lat": .double(coordinate.latitude),
-                "lng": .double(coordinate.longitude),
-                "radius_km": .double(radiusKm),
-                "max_results": .integer(maxResults)
+                "in_min_lat": .double(b.minLat),
+                "in_min_lng": .double(b.minLng),
+                "in_max_lat": .double(b.maxLat),
+                "in_max_lng": .double(b.maxLng),
+                "in_per_cell": .integer(3),
+                "in_max_results": .integer(min(maxResults, 700))
             ]
 
             struct BuildingRow: Decodable {
@@ -550,7 +579,7 @@ final class ExploreViewModel {
             }
             
             let rows: [BuildingRow] = try await SupabaseService.shared.buildingsClient
-                .rpc("nearby_buildings", params: params)
+                .rpc("buildings_in_box", params: params)
                 .execute()
                 .value
             

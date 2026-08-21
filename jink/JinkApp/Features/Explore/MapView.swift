@@ -85,7 +85,8 @@ struct MapView: View {
     @State private var lastLoadSpan: Double? = nil
     /// Grid-snapped centre of the last base fetch. Small pans that resolve to
     /// the same cell reuse the same fetch instead of re-sampling.
-    @State private var lastSnappedLoadCenter: CLLocationCoordinate2D? = nil
+    /// The grid-snapped rectangle of the last committed base-layer load.
+    @State private var lastSnappedBox: ExploreViewModel.BoundingBox? = nil
     /// Region at the last camera settle that was actually acted on. Used to
     /// reject layout-induced region changes — see `handleCameraChangeEnd`.
     @State private var lastSettledRegion: MKCoordinateRegion? = nil
@@ -1830,58 +1831,40 @@ struct MapView: View {
         // the cancellation check in `load` — so starting a newer load is safe.
         guard vm.searchResults.isEmpty else { return }
         let center = region.center
-        if let last = lastLoadCenter {
-            let dx = (center.latitude - last.latitude) * 111_000
-            let dy = (center.longitude - last.longitude) * 85_000
-            let distance = (dx * dx + dy * dy).squareRoot()
-            // Center drift is not the only way to outrun the loaded data: zoom
-            // out without panning and the center never moves, leaving a 2.5km
-            // fetch inside a viewport many kilometres wide with empty edges that
-            // read as missing archive.
-            //
-            // This used to compare the viewport half-diagonal against the 2.5km
-            // load radius absolutely, which on an iPhone is exceeded above
-            // roughly span.latitudeDelta 0.035 — so at wide zoom `covered` was
-            // permanently false and EVERY camera settle refetched with zero
-            // drift, assigning vm.buildings twice and firing two recomputes.
-            // The test is now relative: only refetch for zoom when the viewport
-            // has actually GROWN meaningfully since the last committed load.
-            let grew = lastLoadSpan.map { region.span.latitudeDelta > $0 * 1.5 } ?? false
-            if distance < mapRefreshMeters && !grew { return }
-        }
-        // Snap the fetch centre to a fixed ~1.1km grid.
-        //
-        // This is the fix for "a slight move refetches the entire map". The
-        // fetch used to be a circle centred on wherever the user happened to
-        // stop, so crossing the drift threshold re-sampled a DIFFERENT 400
-        // buildings — and everything downstream re-picked. Anchored to a grid,
-        // a small pan resolves to the same cell, so the same fetch is reused
-        // and the constellation simply does not move.
-        let snapDeg = 0.01   // ~1.1km
-        let snapped = CLLocationCoordinate2D(
-            latitude: (region.center.latitude / snapDeg).rounded() * snapDeg,
-            longitude: (region.center.longitude / snapDeg).rounded() * snapDeg
-        )
-        if let lastSnapped = lastSnappedLoadCenter,
-           abs(lastSnapped.latitude - snapped.latitude) < 1e-9,
-           abs(lastSnapped.longitude - snapped.longitude) < 1e-9,
-           !(lastLoadSpan.map { region.span.latitudeDelta > $0 * 1.5 } ?? false) {
-            return
-        }
-        lastSnappedLoadCenter = snapped
+        // No centre-drift gate here any more. It ran BEFORE the box test and
+        // returned early whenever the centre had moved less than 600m — so a
+        // pan that exposed a new strip of map at the edge was suppressed, and
+        // that strip stayed empty until the user moved far enough to trip the
+        // distance threshold. The snapped box below is the authoritative test:
+        // it changes exactly when the covered rectangle changes, which is the
+        // only thing that actually decides whether a refetch is needed.
 
-        // Cover the viewport, don't assume 2.5km reaches it. A fixed radius
-        // smaller than the visible map is why wide zooms had large empty
-        // swathes: the fetch never reached the edges.
-        let neededKm = max(
-            ExploreViewModel.loadRadiusKm,
-            Self.viewportHalfDiagonalMeters(region.span) / 1000.0 * 1.15
+        // Snap the viewport rectangle OUTWARD onto a fixed ~1.1km grid.
+        //
+        // This is the fix for "a slight move refetches the entire map", and it
+        // snaps the BOX rather than the centre. Snapping a centre and then
+        // fetching a radius around it can leave part of the viewport outside
+        // what was fetched; expanding the box out to the enclosing grid lines
+        // cannot, because the result always contains the screen.
+        //
+        // A small pan resolves to the same snapped box, so the same fetch is
+        // reused and the constellation simply does not move.
+        let snapDeg = 0.01   // ~1.1km
+        let marginLat = region.span.latitudeDelta * 0.075
+        let marginLng = region.span.longitudeDelta * 0.075
+        let rawMinLat = region.center.latitude - region.span.latitudeDelta / 2 - marginLat
+        let rawMaxLat = region.center.latitude + region.span.latitudeDelta / 2 + marginLat
+        let rawMinLng = region.center.longitude - region.span.longitudeDelta / 2 - marginLng
+        let rawMaxLng = region.center.longitude + region.span.longitudeDelta / 2 + marginLng
+        let box = ExploreViewModel.BoundingBox(
+            minLat: (rawMinLat / snapDeg).rounded(.down) * snapDeg,
+            minLng: (rawMinLng / snapDeg).rounded(.down) * snapDeg,
+            maxLat: (rawMaxLat / snapDeg).rounded(.up) * snapDeg,
+            maxLng: (rawMaxLng / snapDeg).rounded(.up) * snapDeg
         )
-        // PostgREST caps a response at 1000 rows regardless of what we ask for,
-        // so scale toward that ceiling with area rather than pretending 400
-        // covers a viewport four times the size.
-        let areaRatio = (neededKm / ExploreViewModel.loadRadiusKm) * (neededKm / ExploreViewModel.loadRadiusKm)
-        let neededResults = min(1000, max(400, Int(400.0 * areaRatio)))
+        if lastSnappedBox == box { return }
+        lastSnappedBox = box
+
         // Committed only once a load actually assigns rows — see below.
         let previousLoadCenter = lastLoadCenter
         let previousLoadSpan = lastLoadSpan
@@ -1892,8 +1875,7 @@ struct MapView: View {
         baseLoadTask?.cancel()
         baseLoadTask = Task {
             let loaded = await vm.load(
-                near: snapped, userId: userId,
-                radiusKm: neededKm, maxResults: neededResults
+                near: region.center, userId: userId, box: box
             )
             guard !Task.isCancelled else { return }
             guard loaded else {
