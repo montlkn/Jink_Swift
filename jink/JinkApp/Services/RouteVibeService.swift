@@ -17,6 +17,16 @@ import Foundation
 /// nothing but a line they never knew was coming.
 enum RouteVibeService {
 
+    /// Lines already paid for, keyed by the route's chain plus the intent that
+    /// asked for it.
+    ///
+    /// Without this, backing out of a summary and reopening it bought the same
+    /// five sentences again. The route id is derived from its stops, so the key
+    /// is exact: the same walk asked for the same way is the same answer, and a
+    /// genuinely different route misses the cache by construction.
+    private static var cache: [String: [String: String]] = [:]
+    private static let cacheLimit = 24
+
     /// Keep this brutally plain. The whole legibility pass exists because the
     /// app talked like a seminar, and a model asked to describe architecture
     /// will reach for the style term every time unless told not to.
@@ -44,6 +54,9 @@ enum RouteVibeService {
     /// error the caller has to handle.
     static func lines(for stops: [RouteStop], intent: JinkIntent) async -> [String: String] {
         guard !stops.isEmpty else { return [:] }
+
+        let key = intent.rawValue + "|" + stops.map(\.id).joined(separator: ",")
+        if let hit = cache[key] { return hit }
 
         let inventory = stops.enumerated().map { i, s in
             let detail = (s.writeup ?? "").prefix(240)
@@ -93,6 +106,12 @@ enum RouteVibeService {
                 .replacingOccurrences(of: "—", with: ",")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if !line.isEmpty { out[stop.id] = line }
+        }
+        // Only a real answer is worth keeping. Caching an empty result would
+        // make one bad response permanent for that route.
+        if !out.isEmpty {
+            if cache.count >= cacheLimit { cache.removeAll() }
+            cache[key] = out
         }
         return out
     }
