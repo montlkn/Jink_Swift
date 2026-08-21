@@ -28,6 +28,19 @@ struct JinkWheelView: View {
     /// sat there for seconds and said nothing about which of several stages
     /// the user was waiting on.
     @State private var status: String? = nil
+    private let clock = TimeContext()
+
+    /// Hint plus, when the user is hours away from New York, the city's own
+    /// time. Someone in Sofia seeing bakeries at 19:42 their time needs to know
+    /// the app is answering for a city at lunch.
+    private var hintLine: String {
+        var line = selection.hint
+        if selection == .food && clock.isBrunch { line = "brunch, if you go now" }
+        if TimeContext.deviceIsFarFromCity {
+            line += ". it's \(clock.cityClock) in new york"
+        }
+        return line
+    }
 
     var body: some View {
         ZStack {
@@ -62,7 +75,10 @@ struct JinkWheelView: View {
                     .minimumScaleFactor(0.6)
                     .padding(.horizontal, 24)
 
-                Text(selection.hint.uppercased())
+                // Detent labels never change: the dial has to be learnable and
+                // a control that renames itself between sessions reads as
+                // instability. The HINT carries the clock instead.
+                Text(hintLine.uppercased())
                     .font(.appCaptionBold)
                     .foregroundStyle(.secondary)
                     .kerning(2)
