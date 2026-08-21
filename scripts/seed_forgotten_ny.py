@@ -166,6 +166,7 @@ Given an article from Forgotten New York (a NYC street history site), extract:
 
 Output ONLY valid JSON (no markdown fences):
 {{
+  "title": "<short name for the event or place THIS summary is about, max 60 chars. Name what the summary describes, NOT the blog post's headline — a digressive post often mentions several subjects and you are extracting one of them.>",
   "address": "<most specific NYC street address, intersection, or named location — e.g. '54th Street and 2nd Avenue' or 'Myrtle Avenue El, Brooklyn'>",
   "borough": "<Manhattan|Brooklyn|Queens|Bronx|Staten Island|null>",
   "summary": "<2-3 sentence punchy lore writeup. Vivid, specific, present/historical tense. NOT dry prose. MAX 380 chars.>",

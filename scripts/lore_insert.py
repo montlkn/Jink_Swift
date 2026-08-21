@@ -104,6 +104,16 @@ def _significant_tokens(title: str) -> set:
     }
 
 
+_YEAR_RE = re.compile(r"\b(1[6-9][0-9]{2}|20[0-2][0-9])\b")
+
+
+def _prose_years(text: str) -> list[int]:
+    """Every plausible year named in prose. Checking ALL of them, not just the
+    first, matters: a summary that opens on a renovation date and mentions the
+    founding later would otherwise look like a mismatch."""
+    return [int(m) for m in _YEAR_RE.findall(text or "")]
+
+
 def _haversine_m(lat1, lng1, lat2, lng2) -> float:
     R = 6_371_000
     phi1, phi2 = math.radians(lat1), math.radians(lat2)
@@ -577,6 +587,41 @@ class LoreInserter:
                 if rewritten:
                     summary = rewritten
                     ev["summary"] = rewritten
+
+            # ── Title/summary coherence gate ──────────────────────────
+            # The title and the summary do not come from the same place. The
+            # title is lifted verbatim from the source article; the summary,
+            # address and year are extracted from its BODY by an LLM that
+            # anchors on whatever in the text is most locatable. On a
+            # digressive post those are two different subjects, and nothing
+            # downstream ever noticed: the row lands with a title about one
+            # thing, prose about another, and a pin at the prose's address.
+            #
+            # That is how "Knitting Factory" ended up carrying the 1904
+            # General Slocum steamship fire, and "1997 Empire State Building
+            # shooting" a 1983 inflatable King Kong. ~50 shipped rows are
+            # affected, and they are stated as fact in the dossier.
+            #
+            # TWO signals are required, not one. "No title word appears in the
+            # summary" alone rejects every proper name whose prose describes
+            # the thing without renaming it — Liberty Rock, Postcards, Mount
+            # Carmel Cemetery are all perfectly good rows. Pairing it with a
+            # year the prose disagrees with lifts precision to ~70% on the
+            # shipped data, which is the difference between a usable gate and
+            # one that quietly eats a third of every harvest.
+            title_tokens = _significant_tokens(title)
+            if title_tokens and title_tokens.isdisjoint(_fingerprint(summary).split()):
+                years = _prose_years(summary)
+                ev_year = ev.get("year")
+                if years and ev_year and not any(
+                    abs(y - int(ev_year)) <= 3 for y in years
+                ):
+                    print(f"  [reject:title-summary mismatch] {title} "
+                          f"(prose says {years}, row says {ev_year})")
+                    result.rejected += 1
+                    self._fingerprints.add(_fingerprint(title))  # don't retry
+                    continue
+                print(f"  [warn:title-summary weak] {title}")
 
             # ── Quality gate ──────────────────────────────────────────
             if not self._skip_quality:
