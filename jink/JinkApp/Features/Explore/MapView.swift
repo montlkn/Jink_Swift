@@ -177,7 +177,12 @@ struct MapView: View {
     @State private var moodArcOpen = false
     @State private var showKitNudgeSheet = false
     @State private var showQuiz = false
-    @State private var pendingJinkIntent: JinkIntent? = nil
+    /// The wheel and what it produced. Replaces the mood-pill -> WalkStartView
+    /// path: the route now exists before the user is asked to commit to it.
+    @State private var wheelOpen = false
+    @State private var wheelIntent: JinkIntent = .buildings
+    @State private var wheelBuilding = false
+    @State private var wheelRoute: DiscoveryRoute? = nil
     /// In-flight semantic search. Stored here (the View owns the Task that runs
     /// the VM's async `search`) so a new search cancels the prior one — without
     /// this, rapid submits each held an 8s backend timeout open and stale
@@ -460,10 +465,34 @@ struct MapView: View {
                     kitBubbleIsLensOffer = false
                 }
             }
-            .fullScreenCover(item: $pendingJinkIntent) { mood in
-                WalkStartView(seededIntent: mood)
-                    .environment(locationService)
-                    .environment(appState)
+            // The wheel. Vibe first, commitment second — the inverse of the
+            // retired WalkStartView, which asked for a duration and a mood
+            // before showing anything.
+            .overlay {
+                if wheelOpen {
+                    IntentWheel(
+                        selection: $wheelIntent,
+                        aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
+                        isBuilding: wheelBuilding,
+                        onStart: { Task { await spinWheel() } },
+                        onDismiss: { wheelOpen = false }
+                    )
+                    .transition(.opacity)
+                }
+            }
+            .fullScreenCover(item: $wheelRoute) { route in
+                RouteSummaryView(
+                    route: route,
+                    intent: wheelIntent,
+                    onStart: {
+                        appState.discoveryRoute = route
+                        wheelRoute = nil
+                        startWheelWalk(route)
+                    },
+                    onDismiss: { wheelRoute = nil }
+                )
+                .environment(locationService)
+                .environment(appState)
             }
             .navigationBarHidden(true)
             .task {
@@ -614,13 +643,12 @@ struct MapView: View {
                 activeIntent: appState.activeIntent,
                 vm: vm,
                 moodArcOpen: $moodArcOpen,
-                onPickMood: { mood in
+                onPickMood: { intent in
                     // Tint the map immediately — the user shouldn't have to
-                    // start a jink before seeing Kit's canon respond to their
-                    // mood. WalkStartView still receives `seededIntent` and
-                    // behaves unchanged.
-                    appState.activeIntent = mood
-                    pendingJinkIntent = mood
+                    // start a jink before seeing Kit's canon respond.
+                    appState.activeIntent = intent
+                    wheelIntent = intent
+                    wheelOpen = true
                 },
                 onClearMood: { appState.clearIntent() },
                 onNeedsProfile: { showKitNudgeSheet = true },
@@ -727,7 +755,7 @@ struct MapView: View {
         .fullScreenCover(isPresented: $showDiscoveryWalk) {
             if let walkVM = discoveryWalkVM {
                 NavigationStack {
-                    WalkNavView(vm: walkVM, onWalkComplete: {
+                    WalkNavView(vm: walkVM, isLight: true, onWalkComplete: {
                         appState.discoveryRoute = nil
                         discoveryWalkVM = nil
                         showDiscoveryWalk = false
@@ -2107,6 +2135,39 @@ struct MapView: View {
             latitudeDelta: max(0.004, degLat),
             longitudeDelta: max(0.004, degLng)
         ))
+    }
+
+    /// Turn the dial's answer into a route, then show it before asking for
+    /// anything. Failure is spoken, not silent — an empty wheel with no
+    /// explanation is how a feature gets read as broken.
+    private func spinWheel() async {
+        guard !wheelBuilding else { return }
+        wheelBuilding = true
+        defer { wheelBuilding = false }
+
+        let coord = locationService.location?.coordinate ?? region.center
+        appState.activeIntent = wheelIntent
+        let userVector = IntentInterpreter.blend(
+            userVector: appState.aestheticProfile?.normalizedVector,
+            intent: wheelIntent
+        )
+        let route = await DiscoveryRouteService.shared.buildRoute(
+            near: coord, intent: wheelIntent, userVector: userVector
+        )
+        guard let route else {
+            wheelOpen = false
+            showKitBubble("Nothing worth walking to for that right here. Try another, or move a few blocks.", duration: 7.0)
+            return
+        }
+        MapFunnel.log("wheel_route_built")
+        wheelOpen = false
+        wheelRoute = route
+    }
+
+    /// The wheel's route and Kit's offered route enter the walk the same way —
+    /// there is one engine, and it already takes an arbitrary stop list.
+    private func startWheelWalk(_ route: DiscoveryRoute) {
+        startDiscoveryWalk(route)
     }
 
     private func startDiscoveryWalk(_ route: DiscoveryRoute) {

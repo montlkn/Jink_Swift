@@ -7,12 +7,17 @@ import CoreLocation
 /// walk path; lore/wiki stops complete on proximity alone.
 enum RouteStopSource: String, Codable, Sendable {
     case building, lore, wiki
+    /// An Apple POI — a bar, a restaurant — admitted only when it sits beside a
+    /// building the canon already vouches for. Apple supplies existence, not
+    /// quality; the building supplies the reason to go.
+    case venue
 
     var badgeLabel: String {
         switch self {
         case .building: return "BUILDING"
         case .lore: return "LORE"
         case .wiki: return "WIKI"
+        case .venue: return "OPEN NOW"
         }
     }
 }
@@ -113,7 +118,11 @@ extension RouteStop {
 /// immediate area is rich, or around the nearest dense cluster when sparse.
 /// Codable so the pending route can be cached in UserDefaults and survive an
 /// app kill — a quit or unconsumed offer comes back instead of vanishing.
-struct DiscoveryRoute: Codable, Sendable {
+struct DiscoveryRoute: Codable, Sendable, Identifiable {
+    /// Derived from the stops rather than stored: a route IS its chain, and a
+    /// synthetic id would let two presentations of the same walk disagree.
+    var id: String { stops.map(\.id).joined(separator: "|") }
+
     let stops: [RouteStop]         // ordered; starts at the stop nearest the user
     let centerLatitude: Double
     let centerLongitude: Double
@@ -140,5 +149,36 @@ struct DiscoveryRoute: Codable, Sendable {
             return "Found \(stops.count) things worth a look within a short wander. Want the route?"
         }
         return "Not much right here — but \(walkMinutesFromUser) min away I found \(stops.count) things. Want the route?"
+    }
+}
+
+extension RouteStop {
+    /// A venue, named by the building it is in.
+    ///
+    /// The writeup deliberately leads with the anchor rather than the venue:
+    /// "in the 1908 banking hall" is the part no other app can say, and it is
+    /// the only reason this stop earns a place over the thousand bars Apple
+    /// also knows about.
+    init(venue hit: UnifiedHit, anchoredTo anchor: RouteStop) {
+        let anchorLine = anchor.writeup.map { w -> String in
+            let first = w.split(separator: "\u{00B7}").first.map(String.init) ?? w
+            return first.trimmingCharacters(in: .whitespaces)
+        }
+        let detail = anchorLine.map { "in \(anchor.title) — \($0)" } ?? "in \(anchor.title)"
+        self.init(
+            id: "v:\(hit.id)",
+            source: .venue,
+            title: hit.name,
+            writeup: detail,
+            imageURL: hit.photoUrl.flatMap { URL(string: $0) },
+            latitude: hit.lat ?? anchor.latitude,
+            longitude: hit.lng ?? anchor.longitude,
+            bin: anchor.bin,
+            bbl: anchor.bbl,
+            sourceURL: nil,
+            primaryAesthetic: anchor.primaryAesthetic,
+            address: anchor.address,
+            architect: anchor.architect
+        )
     }
 }

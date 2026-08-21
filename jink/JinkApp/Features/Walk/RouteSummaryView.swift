@@ -1,0 +1,133 @@
+import SwiftUI
+
+/// What the wheel gave you, before you commit to any of it.
+///
+/// This is the screen that replaces `WalkStartView`. The old flow asked for a
+/// duration and a mood *first* and showed the route after — a commitment
+/// ceremony in front of the payoff, which is exactly the part that was too
+/// optimistic about how much time and interest a stranger has. Here the route
+/// exists before you are asked for anything, and the only decision left is
+/// whether to walk it.
+///
+/// Deliberately readable as a whole rather than paged: it is meant to survive a
+/// screenshot. Somebody who never taps GO should still be able to send this to
+/// a friend and have it make sense.
+struct RouteSummaryView: View {
+    let route: DiscoveryRoute
+    let intent: JinkIntent
+    let onStart: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TerminalHeader(
+                title: intent.label.uppercased(),
+                context: .sheet,
+                rightView: {
+                    AnyView(Button("Close", action: onDismiss)
+                        .font(.appCaptionBold)
+                        .foregroundStyle(.secondary))
+                }
+            )
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    ForEach(Array(route.stops.enumerated()), id: \.element.id) { i, stop in
+                        stopRow(index: i, stop: stop)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+            }
+
+            footer
+        }
+        .terminalHeaderScreenChrome()
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("\(route.stops.count) stops · \(route.tourMinutes) min · \(route.tourDistanceLabel)")
+                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                .foregroundStyle(.secondary)
+                .tracking(1)
+            Text(route.isLocal
+                 ? "All of this is within a few blocks."
+                 : "Nothing much right here — this starts \(route.walkMinutesFromUser) min away.")
+                .font(.appTitle5)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 12)
+        .padding(.bottom, 18)
+    }
+
+    private func stopRow(index: Int, stop: RouteStop) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            VStack(spacing: 0) {
+                Text("\(index + 1)")
+                    .font(.appMonospacedCaption(size: 11, weight: .black))
+                    .foregroundStyle(.white)
+                    .frame(width: 24, height: 24)
+                    .background(AppColors.accent, in: Circle())
+                // The thread between stops — this is a chain, not a list.
+                if index < route.stops.count - 1 {
+                    Rectangle()
+                        .fill(AppColors.ink.hairline)
+                        .frame(width: 1)
+                        .frame(maxHeight: .infinity)
+                }
+            }
+            .frame(minHeight: 64)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(stop.title)
+                    .font(.appHeadlineSM)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(stop.source.badgeLabel)
+                    .font(.appMonospacedCaption(size: 8, weight: .black))
+                    .tracking(1)
+                    .foregroundStyle(.secondary)
+
+                // Why this one, in Kit's words. For a venue this is the anchor
+                // building — the part no other app can say.
+                if let writeup = stop.writeup, !writeup.isEmpty {
+                    Text(writeup)
+                        .font(.appSubheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .lineSpacing(2)
+                }
+            }
+            .padding(.bottom, 18)
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 8) {
+            Button(action: onStart) {
+                Text("TAKE ME TO THE FIRST ONE")
+                    .font(.appHeadline.bold())
+                    .kerning(1)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .foregroundStyle(.white)
+                    .background(AppColors.accent, in: Capsule())
+            }
+            // No second commitment. Screenshotting this and walking it yourself
+            // is a legitimate way to use the feature, not a funnel leak.
+            Button("I've got it", action: onDismiss)
+                .font(.appSubheadlineBold)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 4)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 10)
+        .padding(.bottom, 24)
+        .background(.regularMaterial)
+    }
+}

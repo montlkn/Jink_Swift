@@ -25,6 +25,10 @@ final class DiscoveryRouteService {
     private let maxTourMinutes = 12
     private let walkMetersPerMinute = 80.0
     private let dedupeRadius: Double = 25
+    /// How close an Apple POI must sit to a canon building to inherit its
+    /// story. A block. Beyond that the venue is just a venue, and ranking
+    /// venues is not what this dataset is for.
+    private let venueAnchorRadius: Double = 90
 
     private enum PingKey {
         static let lat = "discovery_last_ping_lat"
@@ -114,7 +118,23 @@ final class DiscoveryRouteService {
         let priority: Int
     }
 
-    func buildRoute(near coord: CLLocationCoordinate2D, userVector: [Double]? = nil) async -> DiscoveryRoute? {
+    /// Build a route for what the user said they want.
+    ///
+    /// `intent` is the wheel's detent. It does two things: it reprioritises the
+    /// candidate pool that was already being gathered, and for the two
+    /// activity intents it adds Apple POI — which is free, keyless, and adds no
+    /// Google dependency.
+    ///
+    /// The differentiator is the JOIN, not the listings. Apple supplies
+    /// existence, not quality; a POI is only worth a stop when it sits inside
+    /// or beside a building the canon already vouches for. Ranking bars on
+    /// their own merits is a thing a hundred apps do better. "The bar in the
+    /// 1908 banking hall" is a thing only this dataset can say.
+    func buildRoute(
+        near coord: CLLocationCoordinate2D,
+        intent: JinkIntent? = nil,
+        userVector: [Double]? = nil
+    ) async -> DiscoveryRoute? {
         async let canonFetch = KitCanonService.shared.fetchCanon(
             near: (lat: coord.latitude, lng: coord.longitude),
             radiusMeters: fetchRadiusMeters,
@@ -144,6 +164,48 @@ final class DiscoveryRouteService {
         for item in items {
             let hasWriteup = !item.summary.isEmpty
             candidates.append(Candidate(stop: RouteStop(loreItem: item), priority: hasWriteup ? 3 : 5))
+        }
+
+        // Activity intents pull in Apple POI, then keep only those close enough
+        // to a canon building to inherit its story.
+        if let intent, intent == .drink || intent == .food {
+            let queries = intent == .drink
+                ? ["bar", "cocktail bar", "wine bar", "pub"]
+                : ["restaurant", "cafe", "bakery", "diner"]
+            var venues: [UnifiedHit] = []
+            for q in queries {
+                venues += await AppleSearchService.shared.search(query: q, center: coord, limit: 8)
+            }
+            let anchors = candidates.filter { $0.stop.source == .building }
+            for v in venues {
+                guard let vc = v.coordinate else { continue }
+                // Must sit within a block of something the canon vouches for.
+                guard let anchor = anchors.min(by: {
+                    $0.stop.coordinate.distance(to: vc) < $1.stop.coordinate.distance(to: vc)
+                }), anchor.stop.coordinate.distance(to: vc) <= venueAnchorRadius else { continue }
+                candidates.append(Candidate(
+                    stop: RouteStop(venue: v, anchoredTo: anchor.stop),
+                    priority: 0
+                ))
+            }
+        }
+
+        // Reweight what is already here toward the intent. Not a filter — a
+        // route of nothing but bars is a bar crawl, and the point is the city
+        // around them.
+        if let intent {
+            candidates = candidates.map { c in
+                var p = c.priority
+                switch (intent, c.stop.source) {
+                case (.lore, .lore):           p -= 3
+                case (.lore, .wiki):           p -= 1
+                case (.buildings, .building):  p -= 3
+                case (.drink, .venue), (.food, .venue): p -= 2
+                case (.drink, .building), (.food, .building): p -= 1
+                default: break
+                }
+                return Candidate(stop: c.stop, priority: max(0, p))
+            }
         }
 
         candidates = dedupe(candidates)

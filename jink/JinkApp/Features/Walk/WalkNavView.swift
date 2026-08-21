@@ -12,6 +12,18 @@ struct WalkNavView: View {
     @Environment(LocationService.self) private var locationService
     @Bindable var vm: WalkViewModel
     @Environment(\.dismiss) private var dismiss
+    /// Light mode, used by the wheel.
+    ///
+    /// The AR proximity surface was built for a committed multi-stop tour: you
+    /// chose a duration, so earning each stop with the camera was proportionate
+    /// to what you had already agreed to. A wheel result is three stops and
+    /// twelve minutes, and asking for the same ceremony on it is what makes the
+    /// feature feel heavy — the thing that was too optimistic about audience
+    /// and time in the first place.
+    ///
+    /// Same engine either way: arrival detection, stop advance, XP and the
+    /// summary are untouched. This only declines to mount the camera.
+    var isLight: Bool = false
     var onWalkComplete: (() -> Void)? = nil
 
     // Verify celebration state
@@ -131,7 +143,10 @@ struct WalkNavView: View {
                 isVerifyCooldown = false
             }
         }
-        .fullScreenCover(isPresented: $vm.showARProximity) {
+        .fullScreenCover(isPresented: Binding(
+            get: { vm.showARProximity && !isLight },
+            set: { vm.showARProximity = $0 }
+        )) {
             WalkARProximityView(vm: vm)
                 .environment(appState)
                 .environment(locationService)
