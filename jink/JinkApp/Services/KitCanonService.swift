@@ -788,6 +788,14 @@ actor KitCanonService {
                 store(result, for: cacheKey)
             }
             return result
+        } catch is CancellationError {
+            return nil
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            // NSURLErrorCancelled (-999) is the NORMAL path, not a fault: panning
+            // cancels the in-flight fetch for the viewport you just left. Logging
+            // it as a failure that needs a missing SQL file run sent a real
+            // debugging session chasing a schema problem that did not exist.
+            return nil
         } catch {
             print("[KitCanonService] ❌ kit_canon_near RPC failed — map will render with no picks. Run supabase/buildings_kit_canon.sql. Error: \(error)")
             return nil

@@ -2523,6 +2523,10 @@ struct MapView: View {
                 communityPosts = fetched
             } catch is CancellationError {
                 // Expected when the user pans faster than the network.
+            } catch let urlError as URLError where urlError.code == .cancelled {
+                // Same thing one layer down: a cancelled URLSession task throws
+                // URLError(-999), which is NOT a CancellationError, so the catch
+                // above never saw it and every ordinary pan printed a failure.
             } catch {
                 print("[MapView] Failed to load community posts: \(error)")
             }
