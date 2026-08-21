@@ -174,7 +174,6 @@ struct MapView: View {
     /// Mood picker — three pills fanned on an arc around the orb. Replaced the
     /// old JinkIntentSheet bottom sheet; owned here so the tap-outside scrim and
     /// the pre-quiz nudge can drive it.
-    @State private var moodArcOpen = false
     @State private var showKitNudgeSheet = false
     @State private var showQuiz = false
     /// The wheel and what it produced. Replaces the mood-pill -> WalkStartView
@@ -447,7 +446,7 @@ struct MapView: View {
                 KitNudgeSheet(
                     aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
                     onTakeQuiz: { showQuiz = true },
-                    onContinue: { moodArcOpen = true }
+                    onContinue: { showWheel = true }
                 )
             }
             .sheet(isPresented: $showQuiz) {
@@ -468,7 +467,7 @@ struct MapView: View {
             // now picks what you're in the mood for instead of how long you
             // have, so nothing is priced before it is seen.
             .fullScreenCover(isPresented: $showWheel) {
-                JinkWheelView(seededIntent: wheelIntent) { route, intent in
+                JinkWheelView(seededIntent: nil) { route, intent in
                     wheelIntent = intent
                     showWheel = false
                     wheelRoute = route
@@ -620,16 +619,6 @@ struct MapView: View {
             // Legend is now co-located with layerControlsToolbar in bottomAreaView.
 
         }
-        // Tap-outside dismissal for the mood arc. Invisible catcher rather than
-        // a dim — the arc is a light-touch control, not a modal.
-        .overlay {
-            if moodArcOpen {
-                Color.black.opacity(0.001)
-                    .contentShape(Rectangle())
-                    .ignoresSafeArea()
-                    .onTapGesture { moodArcOpen = false }
-            }
-        }
         // Kit orb — the bottom-right control. It does ONE thing: fan out the
         // mood arc. Search lives in the pinned KitAskBar at the top; results in
         // the separate KitSearchSurface, below.
@@ -639,14 +628,7 @@ struct MapView: View {
                 aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
                 activeIntent: appState.activeIntent,
                 vm: vm,
-                moodArcOpen: $moodArcOpen,
-                onPickMood: { intent in
-                    // Tint the map immediately — the user shouldn't have to
-                    // start a jink before seeing Kit's canon respond.
-                    appState.activeIntent = intent
-                    wheelIntent = intent
-                    showWheel = true
-                },
+                onOpenWheel: { showWheel = true },
                 onClearMood: { appState.clearIntent() },
                 onNeedsProfile: { showKitNudgeSheet = true },
                 onCloseResults: { closeSearch() },

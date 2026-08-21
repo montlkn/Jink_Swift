@@ -161,9 +161,9 @@ struct KitOrbPanel: View {
 
     /// Whether the mood arc is fanned out around the orb. Owned by MapView so
     /// the map's tap-to-dismiss scrim and the pre-quiz nudge can drive it too.
-    @Binding var moodArcOpen: Bool
     /// A mood pill was tapped.
-    let onPickMood: (JinkIntent) -> Void
+    /// Opens the dial screen. The orb is the only way in now.
+    let onOpenWheel: () -> Void
     /// Active mood cleared.
     let onClearMood: () -> Void
     /// Orb tapped with no aesthetic profile yet (nudge to quiz).
@@ -226,7 +226,7 @@ struct KitOrbPanel: View {
             // Kit speaking — brief card (expanded) or hook/one-liner bubble.
             // Hidden while the results surface owns the bottom of the screen,
             // and while the mood arc is fanned out over the same space.
-            if !hasResults && !moodArcOpen {
+            if !hasResults {
                 if briefOpen, let brief = areaBrief {
                     KitBriefCard(
                         brief: brief,
@@ -292,7 +292,6 @@ struct KitOrbPanel: View {
             .padding(.trailing, 16)
         }
         .animation(.easeOut(duration: 0.3), value: bubbleText)
-        .animation(.easeOut(duration: 0.18), value: moodArcOpen)
         .animation(.easeOut(duration: 0.25), value: briefOpen)
         .onChange(of: areaBrief) { _, newVal in
             // A new (or cleared) brief resets the expansion.
@@ -323,11 +322,15 @@ struct KitOrbPanel: View {
                 }
                 if aesthetic.dominant == nil {
                     // No signal yet — nudge toward the quiz instead of opening
-                    // an empty mood panel.
+                    // a dial that has nothing to rank against.
                     onNeedsProfile()
                     return
                 }
-                moodArcOpen.toggle()
+                // Straight to the dial. The four options used to fan out as
+                // pills over the map, which meant the same four choices existed
+                // in two places and the map ones landed on top of the city they
+                // were meant to be about.
+                onOpenWheel()
             },
             animatedGlow: false
         )
@@ -338,25 +341,20 @@ struct KitOrbPanel: View {
         // layout with negative padding so the visible circle stays exactly where
         // it was against the LAYERS row and the trailing margin.
         .frame(width: orbSize + 56, height: orbSize + 56)
-        // Centre-aligned so the arc's origin is the orb's own centre. Applied
-        // before the negative padding so the geometry doesn't shift with it.
-        .overlay(alignment: .center) {
-            MoodArcPills(isOpen: moodArcOpen) { mood in
-                moodArcOpen = false
-                onPickMood(mood)
-            }
-        }
         .padding(.trailing, -16)
         .padding(.bottom, -16)
-        .accessibilityLabel("Kit — pick a mood")
+        .accessibilityLabel("Kit — start a jink")
     }
 
     // MARK: collapsed mood pill
 
+    /// The active-intent chip. Not a picker — the dial is the only picker now.
+    /// This says what the map is currently tuned to and gives one tap to undo
+    /// it, which is the whole reason a tinted map does not read as a bug.
     private func moodPill(_ mood: JinkIntent) -> some View {
         Button(action: onClearMood) {
             HStack(spacing: 6) {
-                Text("MOOD")
+                Text("TUNED")
                     .font(.appMonospacedCaption(size: 10, weight: .bold))
                     .foregroundStyle(.secondary)
                 Text(mood.label)
@@ -372,7 +370,7 @@ struct KitOrbPanel: View {
             .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Clear \(mood.label) mood")
+        .accessibilityLabel("Stop tuning the map to \(mood.label)")
     }
 }
 // MARK: - KitSearchSurface
