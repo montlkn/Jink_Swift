@@ -93,6 +93,35 @@ New York's clock when the user is hours away from it — a route built at 6:42 i
 the morning will contain places that have not opened, and saying so is better
 than letting a shut restaurant read as a broken recommendation.
 
+### The Foursquare data we already own — checked 2026-08-24
+
+We do have a Foursquare venue dataset, on the Railway backend, exposed at
+`GET /api/search/venues`. Its fields are:
+
+```
+fsq_id, name, category, snippet, score, lat, lng,
+bin, bbl, building_year, instagram, website, tel
+```
+
+That is exactly the **Foursquare open-source Places** field set, and the open
+dataset carries identity and contact details but **no opening hours**. Same wall
+as Apple, for the same underlying reason: the free tiers of these corpora give
+you what a place *is*, not when it is *open*. Hours live behind the paid
+Foursquare Places API.
+
+**But the dataset matters for a different reason.** Those `bin` / `bbl` columns
+are a venue-to-building join already computed server-side — the thing the wheel
+currently reinvents on device with a 90m nearest-anchor search against Apple
+POIs. The owned data is also richer than Apple's: `fsq_id`, `website`, `tel`,
+`instagram`, and a `building_year`, none of which MKLocalSearch returns.
+
+The blocker is the endpoint shape, not the data. `/api/search/venues` is a TEXT
+search (`q` is required, no category parameter); asking it for `bar` within 800m
+of Midtown returns zero rows, because it matches names rather than categories.
+Using it for the wheel needs a backend route that takes a category and a radius
+instead of a query string. That is a change in the Railway repo, which is not in
+this working tree.
+
 ### Remaining routes to real hours
 
 | Source | Hours? | Cost | Note |
