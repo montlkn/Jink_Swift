@@ -82,7 +82,10 @@ struct TimeContext {
         case .drink:
             switch daypart {
             case .earlyMorning, .morning: return "coffee"
-            case .lunch, .afternoon:      return "somewhere open early"
+            // Midday and afternoon need no qualifier: bars are open, and "a
+            // drink" means exactly what it says. Labelling a lunchtime wine bar
+            // "somewhere open early" was worse than saying nothing.
+            case .lunch, .afternoon:      return nil
             default:                      return nil
             }
         case .food:

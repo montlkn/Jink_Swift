@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreLocation
 
 /// What the wheel gave you, before you commit to any of it.
 ///
@@ -39,6 +40,51 @@ struct RouteSummaryView: View {
     /// Revealed one at a time so the lines read as arriving rather than
     /// appearing all at once in a block.
     @State private var revealed: Set<String> = []
+
+    @Environment(LocationService.self) private var locationService
+
+    /// Walking pace, matching DiscoveryRouteService so the summary and the
+    /// route's own header can never quote different numbers for the same walk.
+    private let metresPerMinute = 80.0
+
+    /// How far this stop is from the previous one, or from the user for the
+    /// first. Nil when there is nothing to measure against.
+    ///
+    /// A numbered list says the order; it does not say whether stop four is
+    /// across the street or a quarter mile on. That is the difference between
+    /// reading a route and deciding to walk it.
+    private func leg(to index: Int) -> String? {
+        let stops = route.stops
+        guard index < stops.count else { return nil }
+        let here = stops[index].coordinate
+
+        let from: CLLocationCoordinate2D?
+        let label: String
+        if index == 0 {
+            from = locationService.location?.coordinate
+            label = "from you"
+        } else {
+            from = stops[index - 1].coordinate
+            label = "on"
+        }
+        guard let from else { return nil }
+
+        let metres = here.distance(to: from)
+        guard metres.isFinite, metres >= 1 else { return nil }
+        let minutes = max(1, Int((metres / metresPerMinute).rounded()))
+        return "\(Self.distance(metres)) \(label) · \(minutes) min"
+    }
+
+    /// Feet under a quarter mile, miles above it. NYC walks in feet and blocks,
+    /// and "0.1 mi" is a worse answer than "530 ft" for a distance you are
+    /// about to cover on foot.
+    private static func distance(_ metres: Double) -> String {
+        let feet = metres * 3.28084
+        if feet < 1_320 {
+            return "\(Int((feet / 10).rounded() * 10)) ft"
+        }
+        return String(format: "%.1f mi", feet / 5_280)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -127,6 +173,13 @@ struct RouteSummaryView: View {
                 Text(stop.title)
                     .font(.appHeadlineSM)
                     .fixedSize(horizontal: false, vertical: true)
+
+                if let leg = leg(to: index) {
+                    Text(leg)
+                        .font(.appMonospacedCaption(size: 9, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundStyle(.tertiary)
+                }
 
                 // Badge, then the way out to Apple Maps when there is one. A
                 // venue the user cannot open is a claim they have to take on
