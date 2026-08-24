@@ -415,9 +415,23 @@ async function placeHours(request: Request, env: Env): Promise<Response> {
           `https://maps-api.apple.com/v1/place/${encodeURIComponent(id)}`,
           { headers: { Authorization: `Bearer ${token}` } },
         );
-        if (!r.ok) return;
-        const parsed = readHours(await r.json());
-        if (!parsed) return;
+        if (!r.ok) {
+          console.log(`[place-hours] apple ${r.status} for ${id}`);
+          return;
+        }
+        const payload = await r.json<any>();
+        const parsed = readHours(payload);
+        if (!parsed) {
+          // The shape guess missed. Log what Apple actually sent so the field
+          // path can be corrected — this is the difference between "no hours"
+          // and "no hours, and here is exactly why".
+          console.log(
+            `[place-hours] UNPARSED ${id} keys=${Object.keys(payload ?? {}).join(",")} ` +
+              `sample=${JSON.stringify(payload).slice(0, 600)}`,
+          );
+          return;
+        }
+        console.log(`[place-hours] ok ${id} open=${parsed.open_now} phrase=${parsed.phrase ?? "-"}`);
         out[id] = parsed;
         // 15 minutes. Hours flip on an hour boundary at worst, and the client
         // holds its own 30-minute TTL on top.
