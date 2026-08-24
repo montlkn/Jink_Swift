@@ -34,8 +34,11 @@ struct JinkWheelView: View {
     /// time. Someone in Sofia seeing bakeries at 19:42 their time needs to know
     /// the app is answering for a city at lunch.
     private var hintLine: String {
-        var line = selection.hint
-        if selection == .food && clock.isBrunch { line = "brunch, if you go now" }
+        // What you will actually get, when that differs from what the label
+        // promises. "a drink" at 7am comes back as coffee shops, and saying so
+        // here is the difference between a time-aware result and a wrong one.
+        var line = clock.resolvedNoun(for: selection).map { "\($0) at this hour" }
+            ?? selection.hint
         if TimeContext.deviceIsFarFromCity {
             line += ". it's \(clock.cityClock) in new york"
         }

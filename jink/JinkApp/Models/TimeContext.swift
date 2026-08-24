@@ -68,6 +68,36 @@ struct TimeContext {
         return f.string(from: date).lowercased()
     }
 
+    /// What the intent actually resolves to at this hour, in the user's words.
+    ///
+    /// The detent label is fixed — a control that renames itself between
+    /// sessions reads as instability — but "a drink" returning coffee shops at
+    /// seven in the morning is a bait-and-switch if nothing says so. The label
+    /// stays; this line under it tells the truth about what is coming back.
+    ///
+    /// Nil when the plain reading of the label is what you get, so the hint
+    /// only speaks up when it would otherwise mislead.
+    func resolvedNoun(for intent: JinkIntent) -> String? {
+        switch intent {
+        case .drink:
+            switch daypart {
+            case .earlyMorning, .morning: return "coffee"
+            case .lunch, .afternoon:      return "somewhere open early"
+            default:                      return nil
+            }
+        case .food:
+            switch daypart {
+            case .earlyMorning:           return "breakfast"
+            case .morning:                return isBrunch ? "brunch" : "breakfast"
+            case .lunch:                  return "lunch"
+            case .lateNight:              return "late food"
+            default:                      return nil
+            }
+        case .buildings, .lore:
+            return nil
+        }
+    }
+
     /// Which venue categories make sense at this hour, for a given intent.
     ///
     /// This is NOT a claim that any particular place is open — we have no

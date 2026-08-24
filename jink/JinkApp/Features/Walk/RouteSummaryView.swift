@@ -43,7 +43,10 @@ struct RouteSummaryView: View {
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
-                title: intent.label.uppercased(),
+                // "A DRINK" over a list of coffee shops is the same
+                // bait-and-switch the dial hint fixes. Name what the route
+                // actually is.
+                title: (TimeContext().resolvedNoun(for: intent) ?? intent.label).uppercased(),
                 context: .sheet,
                 rightView: {
                     AnyView(Button("Close", action: onDismiss)
