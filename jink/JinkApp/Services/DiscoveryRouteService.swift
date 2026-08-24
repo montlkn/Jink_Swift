@@ -229,29 +229,15 @@ final class DiscoveryRouteService {
                     $0.stop.source == .building && consumedAnchors.contains($0.stop.id)
                 }
             }
-            // Real opening hours, one request for every venue at once. Only a
-            // definite "closed" removes a stop: an unknown answer keeps it,
-            // because the whole point of asking Apple was to stop excluding
-            // 24h diners on a clock-and-category guess.
-            let venueIds = venueHits.compactMap(\.appleId).filter { !$0.isEmpty }
-            if !venueIds.isEmpty {
-                await say("Checking who is actually open.")
-                let hours = await VenueHoursService.shared.hours(forAppleIds: venueIds)
-                if !hours.isEmpty {
-                    var closed = 0
-                    candidates = candidates.compactMap { c in
-                        guard c.stop.source == .venue,
-                              let appleId = venueAppleIdByStopId[c.stop.id],
-                              let h = hours[appleId] else { return c }
-                        if h.openNow == false { closed += 1; return nil }
-                        var stop = c.stop
-                        stop.openNow = h.openNow
-                        stop.hoursPhrase = h.phrase
-                        return Candidate(stop: stop, priority: c.priority)
-                    }
-                    print("[DiscoveryRoute] hours known for \(hours.count)/\(venueIds.count), dropped \(closed) closed")
-                }
-            }
+            // No hours lookup. Apple's Server API does not return opening
+            // hours — verified 2026-08-24 against live responses, which carry
+            // only id, coordinate, name and address — and the iOS SDK exposes
+            // none either. VenueHoursService and the Worker route survive as a
+            // provider-agnostic seam, but calling them today is a round trip
+            // for a guaranteed empty answer.
+            //
+            // So the app cannot say whether a place is open, and does not try.
+            // The venue rows link into Apple Maps, where the hours ARE shown.
 
             let kept = candidates.filter { $0.stop.source == .venue }.count
             print("[DiscoveryRoute] apple=\(venues.count) raw, \(kept) passed the \(intent.rawValue) category filter")

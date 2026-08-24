@@ -87,7 +87,7 @@ struct RouteSummaryView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("\(route.stops.count) stops · \(route.tourMinutes) min · \(route.tourDistanceLabel)")
+            Text(headerStats)
                 .font(.appMonospacedCaption(size: 11, weight: .bold))
                 .foregroundStyle(.secondary)
                 .tracking(1)
@@ -222,6 +222,18 @@ struct RouteSummaryView: View {
 
             Spacer(minLength: 0)
         }
+    }
+
+    /// Stats, plus New York's clock when the user is hours away from it.
+    ///
+    /// A route built at 6:42 in the morning will contain places that have not
+    /// opened. The app has no opening-hours data — Apple's API does not return
+    /// any — so the least it can do is say what time it is in the city, rather
+    /// than let a shut restaurant read as a broken recommendation.
+    private var headerStats: String {
+        let base = "\(route.stops.count) stops · \(route.tourMinutes) min · \(route.tourDistanceLabel)"
+        guard TimeContext.deviceIsFarFromCity else { return base }
+        return base + " · \(TimeContext().cityClock) in nyc"
     }
 
     private func badgeText(for stop: RouteStop) -> String {

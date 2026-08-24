@@ -48,8 +48,63 @@ keeps paying for (`OPEN NOW` was one, three commits ago).
 Apple already returns to the client, so hours will agree with the place card the
 user opens from the summary. One Worker route, cached per POI id per day.
 
-**Decided 2026-08-21: Apple Maps Server API through the Worker.** Client side is
-built and shipped; the Worker route is the remaining piece.
+## 2026-08-24: Apple was the wrong answer, verified
+
+**The Apple Maps Server API does not return opening hours.** Not a
+configuration problem, not a field-path guess gone wrong — the data is not
+there. `/v1/place/{id}` returned, for seven Midtown venues:
+
+```
+id, coordinate, displayMapRegion, name, formattedAddressLines,
+structuredAddress, country, countryCode
+```
+
+No hours, no open flag, no schedule. The device side agrees: nothing matching
+`openingHours|businessHours|isOpenNow|hoursOfOperation` exists anywhere in the
+iOS 26 SDK frameworks. Apple renders hours inside `MKMapItemDetailViewController`
+and in Maps itself, but never hands the data to a caller.
+
+The table below said "same corpus as the POIs already shown, so no mismatch",
+and that was reasoning from convenience rather than from a verified capability.
+It cost a Worker route, an ES256 signing path, a fleet budget, three secrets and
+a developer-portal key. **All of it is now removed** except a stub, because the
+client contract is provider-agnostic and pointing it at a real provider is a
+change confined to one function.
+
+### Delete the orphaned secrets
+
+`APPLE_MAPS_KEY_P8`, `APPLE_MAPS_KEY_ID` and `APPLE_MAPS_TEAM_ID` are no longer
+read. An unused secret is still a live credential, and this one signs tokens for
+the whole team account:
+
+```
+npx wrangler secret delete APPLE_MAPS_KEY_P8
+npx wrangler secret delete APPLE_MAPS_KEY_ID
+npx wrangler secret delete APPLE_MAPS_TEAM_ID
+```
+
+Revoke the key itself at developer.apple.com → Keys.
+
+### What the app does instead
+
+Nothing it cannot support. No open/closed claim is made anywhere. Venue rows
+link into Apple Maps, where the hours *are* shown, and the route summary states
+New York's clock when the user is hours away from it — a route built at 6:42 in
+the morning will contain places that have not opened, and saying so is better
+than letting a shut restaurant read as a broken recommendation.
+
+### Remaining routes to real hours
+
+| Source | Hours? | Cost | Note |
+|---|---|---|---|
+| **OSM `opening_hours`** | Yes, partial | Free, no key | Strong on chains, weak on small bars. The tag is a mini-language needing a parser. |
+| **Foursquare Places** | Yes | Free tier | Adds a vendor and a key, but purpose-built for this |
+| **Google Places** | Yes, best | Paid | Ruled out by CLAUDE.md |
+| ~~Apple Maps Server API~~ | **No** | — | Verified 2026-08-24. Does not have the data. |
+
+---
+
+## Superseded: the 2026-08-21 decision
 
 ### Worker contract — `POST /v1/place-hours`
 
