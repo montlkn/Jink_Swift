@@ -181,14 +181,59 @@ final class DiscoveryRouteService {
         // Activity intents pull in Apple POI, then keep only those close enough
         // to a canon building to inherit its story.
         if let intent, intent == .drink || intent == .food {
-            let queries = intent == .drink
+            // Our own Foursquare corpus first. Every row was geo-joined to its
+            // host building at ingest, so bin / building_year / building_style
+            // arrive attached — the join this code used to approximate on
+            // device by pairing an Apple POI with whatever canon building sat
+            // within 90m.
+            //
+            // Categories come from the CLOCK, in New York, not the device.
+            // "a drink" at 7am means coffee; at 11pm it means a cocktail bar.
+            // That is a statement about the hour, not about any venue's hours,
+            // which we do not have from any source. Nothing is excluded for
+            // being open late: Diner stays in the food list at every hour.
+            let clock = TimeContext()
+            let cats = clock.categories(for: intent)
+            let owned = await VenueNearbyService.shared.nearby(
+                categories: cats, near: coord, radiusMeters: 900, limit: 30
+            )
+
+            var venueHits: [UnifiedHit] = []
+            var venueAppleIdByStopId: [String: String] = [:]
+            var consumedAnchors = Set<String>()
+            var seenVenues = Set<String>()
+
+            if !owned.isEmpty {
+                await say("\(owned.count) \(intent == .drink ? "places pouring" : "places serving") \(clock.daypart.phrase).")
+                for v in owned {
+                    guard let vc = v.coordinate else { continue }
+                    guard seenVenues.insert(v.fsqId).inserted else { continue }
+                    // The venue already knows its building; prefer that anchor
+                    // and only fall back to proximity when the join is absent.
+                    let anchor = candidates.first {
+                        $0.stop.source == .building && $0.stop.bin == v.bin
+                    } ?? candidates
+                        .filter { $0.stop.source == .building }
+                        .min { $0.stop.coordinate.distance(to: vc) < $1.stop.coordinate.distance(to: vc) }
+                    guard let anchor,
+                          anchor.stop.bin == v.bin
+                            || anchor.stop.coordinate.distance(to: vc) <= venueAnchorRadius
+                    else { continue }
+                    guard consumedAnchors.insert(anchor.stop.id).inserted else { continue }
+                    candidates.append(Candidate(
+                        stop: RouteStop(ownedVenue: v, anchoredTo: anchor.stop),
+                        priority: 0
+                    ))
+                }
+                print("[DiscoveryRoute] fsq=\(owned.count) owned venues, \(consumedAnchors.count) anchored")
+            }
+
+            // Apple only when our own corpus came back empty — a thin block, or
+            // the backend down. Second choice, never the default.
+            if consumedAnchors.isEmpty {
+                let queries = intent == .drink
                 ? ["bar", "cocktail bar", "wine bar", "pub"]
                 : ["restaurant", "cafe", "bakery", "diner"]
-            // MKLocalSearch takes natural language loosely: querying "bar"
-            // returned a bakery, which is how a patisserie ended up on a route
-            // asked for at 7:42pm. Apple's own POI category is the only
-            // trustworthy filter, so anything that is not the right KIND of
-            // place is dropped regardless of how well its name matched.
             let allowed: Set<String> = intent == .drink
                 ? ["nightlife", "brewery", "winery"]
                 : ["restaurant", "cafe", "bakery", "food market"]
@@ -198,37 +243,23 @@ final class DiscoveryRouteService {
                 venues += await AppleSearchService.shared.search(query: q, center: coord, limit: 8)
             }
             let anchors = candidates.filter { $0.stop.source == .building }
-            var consumedAnchors = Set<String>()
-            var seenVenues = Set<String>()
-            var venueHits: [UnifiedHit] = []
-            var venueAppleIdByStopId: [String: String] = [:]
             for v in venues {
                 guard let vc = v.coordinate else { continue }
                 guard seenVenues.insert(v.id).inserted else { continue }
                 let cat = (v.category ?? "").lowercased()
                 guard allowed.contains(cat) else { continue }
-                // Must sit within a block of something the canon vouches for.
                 guard let anchor = anchors.min(by: {
                     $0.stop.coordinate.distance(to: vc) < $1.stop.coordinate.distance(to: vc)
                 }), anchor.stop.coordinate.distance(to: vc) <= venueAnchorRadius else { continue }
-                // One venue per building, or a busy corner floods the route.
                 guard consumedAnchors.insert(anchor.stop.id).inserted else { continue }
                 let stop = RouteStop(venue: v, anchoredTo: anchor.stop)
                 if let appleId = v.appleId { venueAppleIdByStopId[stop.id] = appleId }
                 venueHits.append(v)
                 candidates.append(Candidate(stop: stop, priority: 0))
             }
-            // The venue REPLACES its anchor. It sits in that building, so both
-            // are the same point on the map — and dedupe (25m) was quietly
-            // eating the venue as a duplicate of the very building it was
-            // anchored to, which is why asking for a drink returned five
-            // theatres and not one bar. The venue already carries the
-            // building's story in its writeup, so nothing is lost.
-            if !consumedAnchors.isEmpty {
-                candidates.removeAll {
-                    $0.stop.source == .building && consumedAnchors.contains($0.stop.id)
-                }
+            print("[DiscoveryRoute] apple fallback: \(venues.count) raw, \(consumedAnchors.count) anchored")
             }
+
             // No hours lookup. Apple's Server API does not return opening
             // hours — verified 2026-08-24 against live responses, which carry
             // only id, coordinate, name and address — and the iOS SDK exposes
@@ -240,11 +271,10 @@ final class DiscoveryRouteService {
             // The venue rows link into Apple Maps, where the hours ARE shown.
 
             let kept = candidates.filter { $0.stop.source == .venue }.count
-            print("[DiscoveryRoute] apple=\(venues.count) raw, \(kept) passed the \(intent.rawValue) category filter")
-            await say(consumedAnchors.isEmpty
-                      ? "None of them are in a building worth the trip."
-                      : "\(consumedAnchors.count) of them sit in something worth the trip.")
-            print("[DiscoveryRoute] intent=\(intent.rawValue) apple=\(venues.count) hits, anchored=\(consumedAnchors.count) within \(Int(venueAnchorRadius))m of a canon building")
+            await say(kept == 0
+                      ? "Nothing nearby sits in a building worth the trip."
+                      : "\(kept) of them sit in something worth the trip.")
+            print("[DiscoveryRoute] intent=\(intent.rawValue) cats=\(cats.joined(separator: "/")) -> \(kept) venue stops")
         }
 
         // Reweight what is already here toward the intent. Not a filter — a

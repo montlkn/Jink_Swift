@@ -204,6 +204,34 @@ extension String {
 }
 
 extension RouteStop {
+    /// A venue from our own Foursquare corpus, named by the building it is in.
+    ///
+    /// Richer than the Apple path it supersedes: the host building arrives on
+    /// the row itself rather than being guessed at by proximity, and it brings
+    /// the building's YEAR, which is the detail that makes the line worth
+    /// reading. "in the Longacre Theater, 1913" is the join doing its job.
+    init(ownedVenue v: VenueNearbyService.Venue, anchoredTo anchor: RouteStop) {
+        var bits: [String] = ["in \(anchor.title)"]
+        if let y = v.buildingYear, y > 1500 { bits.append("\(y)") }
+        else if let st = v.buildingStyle, !st.isEmpty { bits.append(st.capitalizedFirst) }
+        self.init(
+            id: "v:\(v.fsqId)",
+            source: .venue,
+            title: v.name,
+            writeup: bits.joined(separator: ", ") + ".",
+            imageURL: nil,
+            latitude: v.lat ?? anchor.latitude,
+            longitude: v.lng ?? anchor.longitude,
+            bin: v.bin ?? anchor.bin,
+            bbl: v.bbl ?? anchor.bbl,
+            sourceURL: nil,
+            primaryAesthetic: anchor.primaryAesthetic,
+            address: anchor.address,
+            architect: anchor.architect,
+            venueCategory: v.category
+        )
+    }
+
     /// A venue, named by the building it is in.
     ///
     /// The writeup deliberately leads with the anchor rather than the venue:

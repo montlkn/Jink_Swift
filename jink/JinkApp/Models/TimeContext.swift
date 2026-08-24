@@ -68,6 +68,64 @@ struct TimeContext {
         return f.string(from: date).lowercased()
     }
 
+    /// Which venue categories make sense at this hour, for a given intent.
+    ///
+    /// This is NOT a claim that any particular place is open — we have no
+    /// opening hours, from Apple or from Foursquare's open dataset, and a route
+    /// built at 6:42am put a shut restaurant first because of it.
+    ///
+    /// It is a claim about the KIND of place worth walking to at this hour,
+    /// which is answerable from the clock alone. A bakery at seven in the
+    /// morning is a good bet; a cocktail bar is not, and no venue-level data is
+    /// needed to know that. It also sidesteps the objection that killed a hard
+    /// clock filter: nothing here excludes a 24-hour diner, because Diner stays
+    /// in the list at every hour.
+    ///
+    /// Values are Foursquare's own category labels. Verified against the live
+    /// corpus rather than invented — `GET /api/search/venues/categories`
+    /// returns the authoritative list.
+    func categories(for intent: JinkIntent) -> [String] {
+        switch intent {
+        case .drink:
+            switch daypart {
+            case .earlyMorning, .morning:
+                // Nothing pours at this hour. Coffee is the honest answer to
+                // "a drink" before the city is awake.
+                return ["Coffee Shop", "Café"]
+            case .lunch, .afternoon:
+                return ["Bar", "Wine Bar", "Pub", "Coffee Shop"]
+            case .earlyEvening:
+                return ["Cocktail Bar", "Wine Bar", "Bar", "Pub", "Lounge"]
+            case .evening:
+                return ["Cocktail Bar", "Bar", "Wine Bar", "Lounge", "Pub", "Night Club"]
+            case .lateNight:
+                return ["Night Club", "Cocktail Bar", "Bar", "Lounge"]
+            }
+        case .food:
+            switch daypart {
+            case .earlyMorning:
+                return ["Diner", "Bakery", "Coffee Shop", "Breakfast Spot"]
+            case .morning:
+                return isBrunch
+                    ? ["Breakfast Spot", "Diner", "Bakery", "Café", "Coffee Shop"]
+                    : ["Breakfast Spot", "Bakery", "Coffee Shop", "Diner"]
+            case .lunch:
+                return ["Deli", "Pizzeria", "Diner", "Restaurant", "Café"]
+            case .afternoon:
+                return ["Café", "Bakery", "Deli", "Pizzeria", "Restaurant"]
+            case .earlyEvening, .evening:
+                return ["Restaurant", "Pizzeria", "Italian Restaurant",
+                        "Asian Restaurant", "American Restaurant", "Korean Restaurant"]
+            case .lateNight:
+                // What is plausibly still serving. Diner earns its place here
+                // rather than being filtered out by the clock.
+                return ["Diner", "Pizzeria", "Deli"]
+            }
+        case .buildings, .lore:
+            return []   // not venue-driven
+        }
+    }
+
     /// True when the device's own timezone is far enough from New York that the
     /// user would otherwise be confused by the results. Timezone offset rather
     /// than distance: it is the clock mismatch that misleads, not the miles.
