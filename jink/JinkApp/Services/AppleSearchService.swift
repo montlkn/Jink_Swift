@@ -37,6 +37,51 @@ actor AppleSearchService {
     /// The map item for a hit id, if this session produced it.
     func mapItem(for hitId: String) -> MKMapItem? { mapItems[hitId] }
 
+    /// Resolve a name and coordinate to Apple's own place, for venues that did
+    /// not come from Apple in the first place.
+    ///
+    /// The route's venues are ours now — Foursquare rows keyed by `fsq_id` —
+    /// so nothing Apple returned is sitting in the cache above, and opening
+    /// Maps fell back to a dropped pin with a label on it. Apple still knows
+    /// these places; it just has to be asked. A tap can afford one search.
+    ///
+    /// Matching is deliberately strict. A loose match here reopens the exact
+    /// bug this replaces: a business on a different block, opened confidently.
+    /// The candidate must be within `toleranceMeters` AND share a normalised
+    /// name prefix, or we admit we could not find it and return nil.
+    func resolve(name: String, near coord: CLLocationCoordinate2D,
+                 toleranceMeters: CLLocationDistance = 120) async -> MKMapItem? {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = name
+        request.resultTypes = [.pointOfInterest]
+        request.region = MKCoordinateRegion(
+            center: coord, latitudinalMeters: 400, longitudinalMeters: 400
+        )
+        guard let response = try? await MKLocalSearch(request: request).start() else { return nil }
+
+        let target = Self.normalise(name)
+        let origin = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
+        return response.mapItems.first { item in
+            guard let itemName = item.name else { return false }
+            let c = item.placemark.coordinate
+            guard CLLocationCoordinate2DIsValid(c) else { return false }
+            let metres = CLLocation(latitude: c.latitude, longitude: c.longitude)
+                .distance(from: origin)
+            guard metres <= toleranceMeters else { return false }
+            let candidate = Self.normalise(itemName)
+            return candidate.hasPrefix(target) || target.hasPrefix(candidate)
+        }
+    }
+
+    /// Lowercased, punctuation-stripped, for comparing "Friedman's" with
+    /// "Friedmans" without treating them as different businesses.
+    private static func normalise(_ s: String) -> String {
+        s.lowercased()
+            .folding(options: .diacriticInsensitive, locale: nil)
+            .filter { $0.isLetter || $0.isNumber || $0 == " " }
+            .trimmingCharacters(in: .whitespaces)
+    }
+
     /// Matches the backend's `radiusMeters: 4000` so both corpora answer the
     /// same question about "near here".
     private let searchRadius: CLLocationDistance = 4_000

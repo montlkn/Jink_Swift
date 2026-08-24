@@ -184,8 +184,19 @@ extension RouteStop {
             await MainActor.run { real.openInMaps() }
             return
         }
-        // Session cache miss (relaunch, or a restored route). A named pin at
-        // the right coordinate is the honest fallback.
+        // Not an Apple result: the route's venues come from our own Foursquare
+        // corpus, so nothing Apple returned is cached under this id. Ask Apple
+        // to resolve the name at this coordinate — it knows these places, it
+        // just has to be asked.
+        if source == .venue,
+           let resolved = await AppleSearchService.shared.resolve(name: title, near: coordinate) {
+            await MainActor.run { resolved.openInMaps() }
+            return
+        }
+
+        // Nothing matched within tolerance. A named pin at the right coordinate
+        // is the honest answer: it puts the user on the doorstep without
+        // claiming to be a business Apple never confirmed.
         let item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
         item.name = title
         await MainActor.run {

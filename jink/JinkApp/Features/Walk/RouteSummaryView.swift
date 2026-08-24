@@ -181,53 +181,45 @@ struct RouteSummaryView: View {
                         .foregroundStyle(.tertiary)
                 }
 
-                // Badge, then the way out to Apple Maps when there is one. A
-                // venue the user cannot open is a claim they have to take on
-                // trust; the arrow says this is checkable.
+                // For a venue the badge IS the link: the category names the
+                // place and the arrow says it opens. It used to print the
+                // title again next to it, which repeated the line directly
+                // above for no gain and made the row look busier than it is.
                 HStack(spacing: 6) {
-                    // OPEN NOW is earned, not assumed: it appears only when
-                    // the server actually returned Apple's verdict. Everything
-                    // else shows the category, which is a fact we hold.
-                    Text(badgeText(for: stop))
-                        .font(.appMonospacedCaption(size: 8, weight: .black))
-                        .tracking(1)
-                        .foregroundStyle(.secondary)
-
                     if stop.source == .venue {
-                        Text("|")
-                            .font(.appMonospacedCaption(size: 8, weight: .black))
-                            .foregroundStyle(.tertiary)
                         Button {
-                            // Open the exact point Apple returned. A
-                            // maps.apple.com/?q=<name> link is a SEARCH, and it
-                            // resolved to a different business on a different
-                            // block often enough to be useless.
                             Task { await stop.openInAppleMaps() }
                         } label: {
-                            HStack(spacing: 2) {
-                                Text(stop.title)
+                            HStack(spacing: 3) {
+                                Text((stop.venueCategory ?? "venue").uppercased())
                                     .font(.appMonospacedCaption(size: 8, weight: .black))
                                     .tracking(1)
-                                    .lineLimit(1)
                                 Image(systemName: "arrow.up.forward")
                                     .font(.system(size: 7, weight: .black))
                             }
                             .foregroundStyle(AppColors.accent)
                         }
                         .buttonStyle(.plain)
-                    } else if let url = stop.sourceURL {
-                        Text("|")
+                    } else {
+                        Text(badgeText(for: stop))
                             .font(.appMonospacedCaption(size: 8, weight: .black))
-                            .foregroundStyle(.tertiary)
-                        Link(destination: url) {
-                            HStack(spacing: 2) {
-                                Text("source")
-                                    .font(.appMonospacedCaption(size: 8, weight: .black))
-                                    .tracking(1)
-                                Image(systemName: "arrow.up.forward")
-                                    .font(.system(size: 7, weight: .black))
+                            .tracking(1)
+                            .foregroundStyle(.secondary)
+
+                        if let url = stop.sourceURL {
+                            Text("|")
+                                .font(.appMonospacedCaption(size: 8, weight: .black))
+                                .foregroundStyle(.tertiary)
+                            Link(destination: url) {
+                                HStack(spacing: 3) {
+                                    Text("SOURCE")
+                                        .font(.appMonospacedCaption(size: 8, weight: .black))
+                                        .tracking(1)
+                                    Image(systemName: "arrow.up.forward")
+                                        .font(.system(size: 7, weight: .black))
+                                }
+                                .foregroundStyle(AppColors.accent)
                             }
-                            .foregroundStyle(AppColors.accent)
                         }
                     }
                 }
@@ -292,12 +284,12 @@ struct RouteSummaryView: View {
         return base + " · \(TimeContext().cityClock) in nyc"
     }
 
+    /// Badge for non-venue stops. Venues render their own tappable category
+    /// above, and the open/closed branch that used to live here is gone with
+    /// the hours feature: no source we have — Apple's or Foursquare's — ships
+    /// opening hours, so nothing claims a place is open.
     private func badgeText(for stop: RouteStop) -> String {
-        if stop.openNow == true {
-            if let p = stop.hoursPhrase, !p.isEmpty { return "OPEN NOW · \(p)".uppercased() }
-            return "OPEN NOW"
-        }
-        return (stop.venueCategory ?? stop.source.badgeLabel).uppercased()
+        stop.source.badgeLabel.uppercased()
     }
 
     private var footer: some View {
