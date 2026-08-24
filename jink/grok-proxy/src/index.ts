@@ -84,6 +84,25 @@ const LIMIT_PER_DAY = 600;
 // Cap request bodies. A giant prompt is expensive and we bill for it.
 const MAX_BODY_BYTES = 128 * 1024;
 
+/**
+ * Fleet-wide ceiling on Apple Maps lookups per day.
+ *
+ * The per-user limiter above cannot protect this. It is keyed by user id, so a
+ * thousand users making twenty lookups each is twenty thousand calls to Apple
+ * with nobody anywhere near their own limit. Quotas are consumed by the FLEET,
+ * so the ceiling has to be too.
+ *
+ * Deliberately far below any plausible free allowance, because the failure mode
+ * of guessing high is discovering the real number by exceeding it. When this
+ * trips the route returns {} — the same "nobody knows" answer as every other
+ * failure, so users see the app behave as it did before hours existed rather
+ * than seeing an error.
+ *
+ * Raise it once the real allowance is confirmed on the Apple dashboard.
+ */
+const APPLE_DAILY_BUDGET = 2_000;
+const APPLE_MINUTE_BUDGET = 120;
+
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
 function err(status: number, message: string): Response {
@@ -178,7 +197,18 @@ export class RateLimiter {
     this.state = state;
   }
 
-  async fetch(): Promise<Response> {
+  async fetch(request: Request): Promise<Response> {
+    // Limits come from the caller so one DO class can serve both the per-user
+    // budget and the fleet-wide Apple budget. Defaults are the historic
+    // per-user numbers, so existing callers are unchanged.
+    const q = new URL(request.url).searchParams;
+    const perMinute = Number(q.get("perMin")) || LIMIT_PER_MINUTE;
+    const perDay = Number(q.get("perDay")) || LIMIT_PER_DAY;
+    // How many units this check consumes. One request to /v1/place-hours can
+    // make up to a dozen calls to Apple, so charging it a single unit would
+    // undercount the thing the budget exists to bound by an order of magnitude.
+    const cost = Math.max(1, Number(q.get("cost")) || 1);
+
     const now = Date.now();
     const minuteBucket = Math.floor(now / 60_000);
     const dayBucket = Math.floor(now / 86_400_000);
@@ -193,12 +223,12 @@ export class RateLimiter {
     const minuteCount = stored.minuteBucket === minuteBucket ? stored.minuteCount : 0;
     const dayCount = stored.dayBucket === dayBucket ? stored.dayCount : 0;
 
-    if (minuteCount >= LIMIT_PER_MINUTE) {
+    if (minuteCount + cost > perMinute) {
       return new Response(JSON.stringify({ ok: false, retryAfter: 60 }), {
         headers: JSON_HEADERS,
       });
     }
-    if (dayCount >= LIMIT_PER_DAY) {
+    if (dayCount + cost > perDay) {
       return new Response(JSON.stringify({ ok: false, retryAfter: 3600 }), {
         headers: JSON_HEADERS,
       });
@@ -206,9 +236,9 @@ export class RateLimiter {
 
     await this.state.storage.put("counts", {
       minuteBucket,
-      minuteCount: minuteCount + 1,
+      minuteCount: minuteCount + cost,
       dayBucket,
-      dayCount: dayCount + 1,
+      dayCount: dayCount + cost,
     });
     return new Response(JSON.stringify({ ok: true }), { headers: JSON_HEADERS });
   }
@@ -335,12 +365,6 @@ async function placeHours(request: Request, env: Env): Promise<Response> {
   ids = [...new Set(ids)].slice(0, 12);
   if (ids.length === 0) return new Response(JSON.stringify({ hours: {} }), { headers: JSON_HEADERS });
 
-  const token = await appleAccessToken(env);
-  // Not configured, or Apple is unhappy. Empty means "nobody knows" and the
-  // client keeps every stop, which is the same behaviour as before this route
-  // existed.
-  if (!token) return new Response(JSON.stringify({ hours: {} }), { headers: JSON_HEADERS });
-
   const cache = caches.default;
   const out: Record<string, { open_now: boolean; phrase?: string }> = {};
   const uncached: string[] = [];
@@ -355,6 +379,34 @@ async function placeHours(request: Request, env: Env): Promise<Response> {
       uncached.push(id);
     }
   }
+
+  if (uncached.length === 0) {
+    return new Response(JSON.stringify({ hours: out }), { headers: JSON_HEADERS });
+  }
+
+  // Fleet budget, charged for the calls actually about to be made. Checked
+  // AFTER the cache pass so a cached answer costs nothing, and before minting a
+  // token so an exhausted budget never even authenticates.
+  const budget = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName("apple-maps-global"));
+  const budgetOk = await budget
+    .fetch(
+      `https://rate-limit/check?perMin=${APPLE_MINUTE_BUDGET}&perDay=${APPLE_DAILY_BUDGET}` +
+        `&cost=${uncached.length}`,
+    )
+    .then((r) => r.json<{ ok: boolean }>())
+    .then((v) => v.ok)
+    .catch(() => false);
+  if (!budgetOk) {
+    console.log(`[place-hours] fleet budget exhausted (wanted ${uncached.length}); answering unknown`);
+    return new Response(JSON.stringify({ hours: out }), { headers: JSON_HEADERS });
+  }
+
+  const token = await appleAccessToken(env);
+  // Not configured, or Apple is unhappy. Empty means "nobody knows" and the
+  // client keeps every stop, which is the behaviour from before this existed.
+  if (!token) return new Response(JSON.stringify({ hours: out }), { headers: JSON_HEADERS });
+
+  console.log(`[place-hours] ${ids.length} asked, ${uncached.length} to Apple, ${ids.length - uncached.length} cached`);
 
   await Promise.all(
     uncached.map(async (id) => {

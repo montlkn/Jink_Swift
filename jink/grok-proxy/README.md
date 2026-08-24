@@ -118,6 +118,42 @@ the feature exists to keep, and the client only drops a stop on an explicit
 Ids come from `MKMapItem.identifier` (iOS 18+), which is nil for a fair share of
 POIs. Those never reach the Worker, and the client keeps those stops.
 
+### Cost control
+
+Three ceilings, because the obvious one is not enough:
+
+| Layer | Bound | Why |
+|---|---|---|
+| Client TTL | 30 min per place id | Re-opening the same summary is free |
+| Cloudflare cache | 15 min per place id, fleet-wide | One user's lookup answers everyone else's |
+| Per-user limiter | 60/min, 600/day | Bounds one abuser |
+| **Fleet budget** | **`APPLE_DAILY_BUDGET` = 2,000/day** | **Bounds everyone together** |
+
+The per-user limiter cannot protect the quota on its own: it is keyed by user
+id, so a thousand users making twenty lookups each is twenty thousand calls to
+Apple with nobody near their own limit. Quotas are consumed by the fleet, so the
+ceiling has to be too.
+
+The fleet budget is charged **per Apple call, not per request** — one request can
+carry a dozen ids — and is checked after the cache pass, so cached answers cost
+nothing. When it trips, the route returns `{}`: the same "nobody knows" answer as
+every other failure, so users see the app behave as it did before hours existed
+rather than seeing an error.
+
+2,000/day is a deliberately low starting number. **Raise it once you have
+confirmed the real allowance on the Apple dashboard** — guessing high means
+discovering the true limit by exceeding it.
+
+### Watching usage
+
+```
+npx wrangler tail --format pretty | grep place-hours
+```
+
+Each request logs `N asked, M to Apple, K cached`, so the cache hit rate and the
+real call volume are visible immediately. `fleet budget exhausted` means the
+ceiling tripped.
+
 ### Verifying against a real response
 
 `readHours()` is deliberately shape-tolerant — it tries `isOpenNow`,
