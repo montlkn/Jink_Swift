@@ -26,11 +26,14 @@ enum KitAIService {
         URL(string: proxyBase + path)!
     }
 
-    /// The caller's Supabase access token. The proxy requires a real user token —
-    /// the anon key is rejected — so an unauthenticated call fails fast here
-    /// rather than burning a round trip.
+    /// The caller's Supabase access token. The proxy requires a real user token
+    /// — the anon key is rejected — so this used to return nil for anyone
+    /// browsing as a guest, which meant Kit never ran on the entry path at all.
+    /// `proxyAccessToken` mints a throwaway anonymous session when there is no
+    /// account, so a guest gets the real thing; see its doc comment for why the
+    /// anonymous user stops here and never reaches `AppState.currentUser`.
     private static func accessToken() async -> String? {
-        try? await SupabaseService.shared.client.auth.session.accessToken
+        await SupabaseService.shared.proxyAccessToken()
     }
 
     /// Single model for every call, main path and fast path alike.
@@ -422,7 +425,8 @@ enum KitAIService {
     private static func narrativeMessages(
         for building: Building,
         perception: KitAIContext.PerceptionAttributes?,
-        aesthetic: AestheticProfile?
+        aesthetic: AestheticProfile?,
+        loreContext: LoreAPIService.Result? = nil
     ) async -> [[String: Any]] {
         // Only geocode when we have real coordinates — a nil lat/lng defaulting
         // to (0,0) would geocode to null island and inject a bogus neighborhood.
@@ -502,9 +506,34 @@ enum KitAIService {
             - the legal name if the popular nickname is more famous, and vice versa
             """
 
+        // The LPC designation report (and the block comparison built from
+        // neighbouring buildings' own narratives) is SOURCE MATERIAL, not a
+        // finished piece. It used to be served straight to the reader whenever
+        // the backend chain answered, which meant the best-documented buildings
+        // in the city — the ones with a designation report — were the only ones
+        // that never got a Kit writeup. They read like the report they came
+        // from: no hook, no names, no bold, flat. Feeding it here instead gives
+        // those buildings the richest context AND the house voice.
+        var loreMessages: [[String: Any]] = []
+        if let loreContext {
+            loreMessages.append(["role": "system", "content": """
+            Landmarks Preservation Commission designation report for THIS building             (tier: \(loreContext.tier)). Treat every claim here as verified and             citable — it outranks anything web search returns. It is raw material:             do NOT summarise it, do not adopt its register, and never reproduce its             sentences. Mine it for the hook, the names, the dates and the money, then             write in your own voice under the rules above.
+
+            \(loreContext.lore)
+            """])
+            if let comparative = loreContext.comparative, !comparative.isEmpty {
+                loreMessages.append(["role": "system", "content": """
+                How this building reads against its block, drawn from neighbouring                 buildings we already hold narratives for. Use it only where it                 sharpens a claim about THIS building — a contrast, a shared                 architect, a date that lands differently next door. Never let the                 neighbours take over the piece, and never open on them.
+
+                \(comparative)
+                """])
+            }
+        }
+
         return [
             ["role": "system", "content": narrativeSystemPrompt + "\n\n" + KitAIContext.geographicGroundingInstruction + aestheticSuffix],
             ["role": "system", "content": "Building context:\n\(context)"],
+        ] + loreMessages + [
             ["role": "user", "content": """
             Write a 5 to 8 sentence lore narrative for this building. \(searchInstruction)
 
@@ -584,10 +613,13 @@ enum KitAIService {
     static func generateBuildingNarrative(
         for building: Building,
         perception: KitAIContext.PerceptionAttributes? = nil,
-        aesthetic: AestheticProfile? = nil
+        aesthetic: AestheticProfile? = nil,
+        loreContext: LoreAPIService.Result? = nil
     ) async -> String? {
         // Auth is enforced in `responses` (proxy requires a user token).
-        var messages = await narrativeMessages(for: building, perception: perception, aesthetic: aesthetic)
+        var messages = await narrativeMessages(
+            for: building, perception: perception, aesthetic: aesthetic, loreContext: loreContext
+        )
 
         // Web grounding comes from OUR capped Brave fan-out, not a model-side
         // search tool. The tool let the model choose its own query count, which
@@ -627,8 +659,11 @@ enum KitAIService {
         // cannot cite a page it was never given. Inserted ahead of the FACTS:
         // tail so NarrativeParser (which strips FACTS: before SOURCES:) finds
         // both; firm-page ordering comes for free from sourcesBlock.
+        // Designation-report citations lead: they are the authoritative source
+        // for a landmarked building, and the web results are corroboration.
+        let mergedSources = (loreContext?.sources ?? []) + (web?.sources ?? [])
         return spliceSourcesBlock(into: result.text,
-                                  sources: web?.sources ?? [],
+                                  sources: mergedSources,
                                   architect: building.architect)
     }
 

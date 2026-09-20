@@ -74,6 +74,9 @@ struct JinkApp: App {
                 }
                 Task {
                     do {
+                        // A guest following a magic link is holding a throwaway
+                        // anonymous session; drop it before the real one lands.
+                        await SupabaseService.shared.discardAnonymousSession()
                         try await SupabaseService.shared.client.auth.session(from: url)
                     } catch {
                         deepLinkError = "Sign-in link expired or invalid. Please request a new one."

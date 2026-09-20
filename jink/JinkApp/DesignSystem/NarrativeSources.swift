@@ -48,6 +48,24 @@ func scrubEmDashes(_ text: String) -> String {
     result = result.replacingOccurrences(of: ",,", with: ",")
     result = result.replacingOccurrences(of: ".,", with: ".")
     result = result.replacingOccurrences(of: ",.", with: ".")
+    // A bare em-dash becomes a comma with nothing after it: "the 1970s\u{2014}and
+    // it still stands" scrubbed to "the 1970s,and it still stands", which shipped
+    // to the screen looking like the prose itself was broken. The substitution
+    // above only spaces the " \u{2014} " form correctly, so re-space the rest here:
+    // a comma or period immediately followed by a letter or digit gets one.
+    // Deliberately narrow. A comma is re-spaced only before a LETTER, so
+    // "1,250 feet" is untouched; a period only between a lowercase letter and a
+    // capital, so "U.S.A" and "1.5" are untouched and "stands.The" is fixed.
+    result = result.replacingOccurrences(
+        of: "(,)([A-Za-z])", with: "$1 $2", options: .regularExpression
+    )
+    result = result.replacingOccurrences(
+        of: "([a-z])(\\.)([A-Z])", with: "$1$2 $3", options: .regularExpression
+    )
+    // And drop any space left sitting BEFORE the punctuation ("1970s ,and").
+    result = result.replacingOccurrences(
+        of: "\\s+([,.])", with: "$1", options: .regularExpression
+    )
     // Collapse any doubled spaces introduced by the substitutions.
     while result.contains("  ") {
         result = result.replacingOccurrences(of: "  ", with: " ")

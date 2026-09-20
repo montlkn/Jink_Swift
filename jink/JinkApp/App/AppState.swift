@@ -88,24 +88,40 @@ final class AppState {
         }
     }
 
+    /// The session's user, but only when it is a real account. Anonymous users
+    /// are guests holding a proxy token and are treated here as nobody.
+    private func account(in session: Session?) -> User? {
+        guard let user = session?.user, !user.isAnonymous else { return nil }
+        return user
+    }
+
     private func listenForAuthChanges() async {
         for await (event, session) in SupabaseService.shared.client.auth.authStateChanges {
             await MainActor.run {
                 switch event {
                 case .initialSession:
-                    self.currentUser = session?.user
-                    self.isLoggedIn = session != nil
+                    // A relaunching guest carries a persisted anonymous session
+                    // (see `SupabaseService.proxyAccessToken`). It is a token
+                    // for the proxy, not an account, so it must not satisfy
+                    // `session != nil` here.
+                    let signedInUser = self.account(in: session)
+                    self.currentUser = signedInUser
+                    self.isLoggedIn = signedInUser != nil
                     self.isReady = true
-                    ChoiceEventService.shared.currentUserId = session?.user.id.uuidString
+                    ChoiceEventService.shared.currentUserId = signedInUser?.id.uuidString
                 case .signedIn, .tokenRefreshed, .userUpdated:
-                    self.currentUser = session?.user
+                    // Minting a guest's anonymous session fires `.signedIn`.
+                    // Letting it through would flip `isGuest` off, unlock every
+                    // surface the staged reveal exists to hold back, and hand a
+                    // throwaway uid to the call sites that read `currentUser?.id`
+                    // as permission to write real content.
+                    guard let signedInUser = self.account(in: session) else { break }
+                    self.currentUser = signedInUser
                     self.isLoggedIn = true
                     // The guest phase is over the moment an account exists.
                     self.isGuest = false
-                    ChoiceEventService.shared.currentUserId = session?.user.id.uuidString
-                    if let userId = session?.user.id.uuidString {
-                        PostHogService.shared.identify(userId: userId)
-                    }
+                    ChoiceEventService.shared.currentUserId = signedInUser.id.uuidString
+                    PostHogService.shared.identify(userId: signedInUser.id.uuidString)
                 case .signedOut:
                     self.currentUser = nil
                     self.isLoggedIn = false
@@ -130,6 +146,13 @@ final class AppState {
                     // the passport is already populated by the time the rest of
                     // this refresh reads it.
                     await GuestActivityStore.shared.migrate(userId: userId)
+                    // A deck played as a guest is scored here, and only once it
+                    // lands does Passport appear. That keeps the funnel's last
+                    // step honest: the tab shows up carrying a real result, not
+                    // an empty shell the user has to refresh into existence.
+                    if await GuestActivityStore.shared.migrateQuiz(userId: userId) {
+                        RevealStore.shared.recordQuizPlayed()
+                    }
                     // Pull cloud-synced lists and push any local-only ones up,
                     // then fold legacy saved-lore bookmarks into the default list.
                     await ListStorageService.shared.attachUser(userId)

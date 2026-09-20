@@ -75,10 +75,11 @@ actor VenueHoursService {
     /// app behaves today as it did before this file was added.
     private func fetch(_ ids: [String]) async -> [String: Hours]? {
         // The Worker rejects anything without a real user token; the anon key
-        // carries no `sub` and is refused by design. A signed-out user simply
-        // gets no hours, which is the same "nobody knows" path as everything
-        // else here.
-        guard let token = try? await SupabaseService.shared.client.auth.session.accessToken
+        // carries no `sub` and is refused by design. Guests go through the same
+        // throwaway anonymous session Kit uses, so the wheel reads the same for
+        // them as for an account. If even that cannot be minted we simply get
+        // no hours, which is the same "nobody knows" path as everything else here.
+        guard let token = await SupabaseService.shared.proxyAccessToken()
         else { return nil }
 
         let url = KitAIService.proxyURL("/v1/place-hours")

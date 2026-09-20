@@ -168,22 +168,41 @@ enum BuildingNarrativeService {
         // district, so taking it would give every building on the block the same
         // lore. When the chain has nothing specific, we fall through to Grok
         // exactly as before, so no building loses its narrative.
-        if cacheable, let apiResult = await LoreAPIService.fetch(bin: bin) {
-            let withSources = LoreAPIService.withSourcesBlock(apiResult)
-            if isUsable(withSources) {
-                print("[JINKDIAG] narrative bin=\(bin) SOURCE=lore-api tier=\(apiResult.tier) hasSOURCES=\(!NarrativeParser.split(withSources).sources.isEmpty)")
-                PostHogService.shared.capture("narrative_tier", properties: [
-                    "bin": bin, "tier": apiResult.tier
-                ])
-                await cache.set(bin, withSources)
-                persistInBackground(bin: bin, narrative: withSources, building: building)
-                return .narrative(withSources)
-            }
+        // The backend chain is fetched as SOURCE MATERIAL and handed to Kit,
+        // not served as prose. It used to short-circuit and return its own
+        // text, which is why a landmarked building — the best-documented kind
+        // we have — got a flat designation-report summary while an ordinary one
+        // got a real writeup. The tiering still pays off: those searches are
+        // already done, so Kit writes from better material, not more of it.
+        let loreContext: LoreAPIService.Result? = cacheable
+            ? await LoreAPIService.fetch(bin: bin)
+            : nil
+        if let loreContext {
+            print("[JINKDIAG] narrative bin=\(bin) lore-api tier=\(loreContext.tier) len=\(loreContext.lore.count) comparative=\(loreContext.comparative != nil) — feeding Kit")
+            PostHogService.shared.capture("narrative_tier", properties: [
+                "bin": bin, "tier": loreContext.tier
+            ])
         }
 
         guard let raw = await KitAIService.generateBuildingNarrative(
-            for: building, perception: perception, aesthetic: aesthetic
+            for: building, perception: perception, aesthetic: aesthetic,
+            loreContext: loreContext
         ) else {
+            // Kit is unreachable (no session, or the proxy failed). If the
+            // backend chain gave us real designation-report text, serving it
+            // plainly beats serving nothing — it is dry, but it is true and
+            // cited. Better a plain answer than an empty dossier.
+            if let loreContext {
+                let fallback = LoreAPIService.withSourcesBlock(loreContext)
+                if isUsable(fallback) {
+                    print("[JINKDIAG] narrative bin=\(bin) SOURCE=lore-api-fallback tier=\(loreContext.tier) — Kit unavailable")
+                    // In-memory only, never persisted. `cache_grok_narrative`
+                    // is first-write-wins, so writing designation prose here
+                    // would lock this building out of a real narrative for good.
+                    if cacheable { await cache.set(bin, fallback) }
+                    return .narrative(fallback)
+                }
+            }
             // No usable cache and the Grok call came back nil. For a real NYC
             // building that's overwhelmingly an API/network failure (timeout,
             // non-200 — e.g. a deprecated model 404, out-of-credits 403) rather
@@ -358,17 +377,22 @@ enum BuildingNarrativeService {
     /// so the write pipeline can't drift between them.
     private static func persistInBackground(bin: String, narrative: String, building: Building) {
         Task.detached {
-            struct NarrativeInsert: Encodable {
-                let bin: String
-                let narrative: String
+            // A definer RPC rather than a table upsert. Guests now hold a real
+            // `authenticated` session (see `SupabaseService.proxyAccessToken`),
+            // and the old blanket write policy would have let anyone holding the
+            // publishable key overwrite or delete the lore of any building. The
+            // RPC can only fill a missing row; replacing one stays an admin act.
+            struct NarrativeArgs: Encodable {
+                let p_bin: String
+                let p_narrative: String
             }
             do {
                 _ = try await SupabaseService.shared.client
-                    .from("grok_narratives")
-                    .upsert(NarrativeInsert(bin: bin, narrative: narrative))
+                    .rpc("cache_grok_narrative",
+                         params: NarrativeArgs(p_bin: bin, p_narrative: narrative))
                     .execute()
             } catch {
-                print("[BuildingNarrativeService] upsert failed bin=\(bin): \(error)")
+                print("[BuildingNarrativeService] cache write failed bin=\(bin): \(error)")
             }
 
             // Phase 3.3.y — DB fact enrichment. Parse the FACTS: tail and

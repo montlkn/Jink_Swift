@@ -41,11 +41,22 @@ final class AuthViewModel {
         showMagicLinkSent = false
     }
 
+    /// Every real auth path starts here. A guest is holding a throwaway
+    /// anonymous session for the Kit proxy, and signing in on top of it would
+    /// ask Supabase to reconcile two identities — a fork in the one flow that
+    /// must not break. Dropping it first keeps these flows exactly as they
+    /// were; nothing is lost, because guest work lives on-device in
+    /// `GuestActivityStore` and replays once the account exists.
+    private func clearGuestSession() async {
+        await SupabaseService.shared.discardAnonymousSession()
+    }
+
     func signIn() async {
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
         do {
+            await clearGuestSession()
             try await client.auth.signIn(email: email, password: password)
         } catch {
             errorMessage = error.userMessage
@@ -59,6 +70,7 @@ final class AuthViewModel {
         defer { isLoading = false }
         PostHogService.shared.signupStarted(method: "email")
         do {
+            await clearGuestSession()
             try await client.auth.signUp(email: email, password: password)
             showSignUpSuccess = true
             PostHogService.shared.signupCompleted(method: "email")
@@ -72,6 +84,7 @@ final class AuthViewModel {
         errorMessage = nil
         defer { isLoading = false }
         do {
+            await clearGuestSession()
             try await client.auth.signInWithOTP(email: email)
             showMagicLinkSent = true
         } catch {
@@ -108,6 +121,7 @@ final class AuthViewModel {
             // claim in the ID token, so we must NOT hand Supabase a nonce to
             // compare against — doing so fails validation. (Apple is different:
             // there we request a hashed nonce up front and pass the raw one here.)
+            await clearGuestSession()
             let session = try await client.auth.signInWithIdToken(
                 credentials: .init(
                     provider: .google,
@@ -151,6 +165,7 @@ final class AuthViewModel {
                 throw NSError(domain: "AuthViewModel", code: 0, userInfo: [NSLocalizedDescriptionKey: "Failed to get ID token from Apple"])
             }
 
+            await clearGuestSession()
             let session = try await client.auth.signInWithIdToken(
                 credentials: .init(
                     provider: .apple,
