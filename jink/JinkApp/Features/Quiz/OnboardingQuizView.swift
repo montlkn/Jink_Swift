@@ -81,10 +81,10 @@ struct OnboardingQuizView: View {
             }
         }
         .task {
-            if let userId = appState.currentUser?.id.uuidString {
-                await vm.fetchQuestions(userId: userId, retake: retake)
-                prefetchImages(for: vm.allOptionImageURLs)
-            }
+            // Guests included — the deck is the payoff that earns the account,
+            // so it cannot be behind one.
+            await vm.fetchQuestions(userId: appState.currentUser?.id.uuidString, retake: retake)
+            prefetchImages(for: vm.allOptionImageURLs)
         }
     }
 
@@ -94,12 +94,23 @@ struct OnboardingQuizView: View {
         if vm.isDone { showResults = true; return }
         Task {
             guard let userId = appState.currentUser?.id.uuidString else {
-                vm.errorMessage = "You're signed out. Sign in to save your quiz."
-                vm.submitFailed = true
+                // A guest just finished the deck. Bank the swipes and ask for
+                // the account here, where it buys something concrete: the
+                // result they can see they just produced. AppState submits the
+                // banked deck the moment the account exists.
+                GuestActivityStore.shared.recordQuiz(vm.responses.map {
+                    .init(questionId: $0.questionId, optionId: $0.optionId,
+                          timeMs: $0.timeMs, swipe: $0.swipe.rawValue)
+                })
+                isPresented = false
+                appState.requireAccount(toDo: "keep your results")
                 return
             }
             await vm.submit(userId: userId)
-            if vm.isDone { showResults = true }
+            if vm.isDone {
+                RevealStore.shared.recordQuizPlayed()
+                showResults = true
+            }
         }
     }
 

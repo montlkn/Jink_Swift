@@ -152,8 +152,19 @@ struct ARScanOverlayView: View {
         // onAppear silently loaded nothing if GPS was cold — the "no pin until I
         // reopen the app" case — and never refreshed for a walking user.
         .task(id: locationCellKey) {
-            await vm.loadCandidates(locationService: locationService)
-            controller.setCandidates(vm.candidates, occluders: vm.occluderFootprints)
+            // A cold GPS / empty-tile first load used to stick at zero candidates
+            // with no retry (the "no pins until I reopen the tab" case). Retry
+            // within the cell until something loads or the task is cancelled.
+            for _ in 0..<5 {
+                await vm.loadCandidates(locationService: locationService)
+                controller.setCandidates(vm.candidates, occluders: vm.occluderFootprints)
+                if !vm.candidates.isEmpty || Task.isCancelled { break }
+                try? await Task.sleep(for: .seconds(1.2))
+                if Task.isCancelled { break }
+            }
+            // Warm the nearest building images so the tap-to-identify card is
+            // instant instead of cold-fetching on tap.
+            prefetchCandidateImages()
         }
         .onDisappear {
             // Left without confirming. `stage` says where the funnel died: the
@@ -185,6 +196,26 @@ struct ARScanOverlayView: View {
             if UserDefaults.standard.string(forKey: "active_walk_id") == nil {
                 locationService.startLowPowerUpdating()
             }
+        }
+    }
+
+    /// Prime the quality-first image chain for the nearest handful of buildings
+    /// so the tap-to-identify card renders from a warm cache instead of a cold
+    /// on-tap network fetch. The bin/name/coords are all known at load time.
+    private func prefetchCandidateImages() {
+        guard let user = (locationService.smoothedLocation ?? locationService.location)?.coordinate else { return }
+        let nearest = vm.candidates
+            .sorted { $0.footprint.centroid.distance(to: user) < $1.footprint.centroid.distance(to: user) }
+            .prefix(6)
+        for c in nearest {
+            BuildingImageProvider.shared.prime(
+                bin: c.bin,
+                name: c.hasRealName ? c.displayName : nil,
+                address: c.address,
+                borough: nil,
+                lat: c.footprint.centroid.latitude,
+                lng: c.footprint.centroid.longitude
+            )
         }
     }
 
@@ -420,12 +451,9 @@ struct ARScanOverlayView: View {
             Text("TRACKING: \(controller.worldTrackingNormal ? "normal" : "not_normal")")
             Text("CANDIDATES: \(vm.candidates.count)  VISIBLE: \(controller.visibleLabelCount)")
             Text("TRUST: \(trustLabel)")
+            Text("GEO: \(controller.geoModeEnabled ? controller.geoStatusText : "FALLBACK — WORLD")")
+                .foregroundStyle(controller.geoLocalized ? AppColors.accent : .white.opacity(0.7))
             if vm.isLoading { Text("// loading footprints…") }
-            Button(action: { controller.setGeoMode(!controller.geoModeEnabled) }) {
-                Text("GEO TRACKING: \(controller.geoModeEnabled ? "ON — \(controller.geoStatusText)" : "OFF")")
-                    .foregroundStyle(controller.geoModeEnabled ? AppColors.accent : .white.opacity(0.7))
-            }
-            .disabled(!controller.geoTrackingSupported)
         }
         .font(.appCaption)
         .foregroundStyle(.white)

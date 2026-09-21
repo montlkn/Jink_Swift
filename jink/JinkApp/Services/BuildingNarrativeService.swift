@@ -50,21 +50,21 @@ enum BuildingNarrativeService {
 
     private static let cache = Cache()
 
-    /// Returns a Grok narrative for `building` — cached if available, otherwise
+    /// Returns a Kit narrative for `building` — cached if available, otherwise
     /// generated fresh and cached. Returns nil only if generation fails AND no
     /// cache row exists. Callers must NOT fall back to `building.description` —
     /// the stale `storytelling` column is no longer ground truth.
     ///
     /// The narrative is a STABLE, cacheable function of the building plus the
     /// user's durable aesthetic profile. It deliberately does NOT take the
-    /// transient `activeMood` or live conversation memory: those skip the cache
+    /// transient `activeIntent` or live conversation memory: those skip the cache
     /// and re-generate non-deterministically on every open, which made the same
     /// building read differently across surfaces (scan vs map popup) and on
     /// re-open. Mood remains a map-ranking signal only; conversation memory
     /// lives on the Kit chat surface (`AskMoreSheet`), not the static lore.
     static func fetch(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes? = nil,
+        perception: KitAIContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil
     ) async -> String? {
         if case .narrative(let s) = await fetchOutcome(
@@ -80,7 +80,7 @@ enum BuildingNarrativeService {
     /// keep the `String?` `fetch` wrapper above.
     static func fetchOutcome(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes? = nil,
+        perception: KitAIContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil
     ) async -> Outcome {
         let bin = building.bin
@@ -125,7 +125,7 @@ enum BuildingNarrativeService {
 
     private static func generate(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes?,
+        perception: KitAIContext.PerceptionAttributes?,
         aesthetic: AestheticProfile?,
         bin: String,
         cacheable: Bool
@@ -168,22 +168,41 @@ enum BuildingNarrativeService {
         // district, so taking it would give every building on the block the same
         // lore. When the chain has nothing specific, we fall through to Grok
         // exactly as before, so no building loses its narrative.
-        if cacheable, let apiResult = await LoreAPIService.fetch(bin: bin) {
-            let withSources = LoreAPIService.withSourcesBlock(apiResult)
-            if isUsable(withSources) {
-                print("[JINKDIAG] narrative bin=\(bin) SOURCE=lore-api tier=\(apiResult.tier) hasSOURCES=\(!NarrativeParser.split(withSources).sources.isEmpty)")
-                PostHogService.shared.capture("narrative_tier", properties: [
-                    "bin": bin, "tier": apiResult.tier
-                ])
-                await cache.set(bin, withSources)
-                persistInBackground(bin: bin, narrative: withSources, building: building)
-                return .narrative(withSources)
-            }
+        // The backend chain is fetched as SOURCE MATERIAL and handed to Kit,
+        // not served as prose. It used to short-circuit and return its own
+        // text, which is why a landmarked building — the best-documented kind
+        // we have — got a flat designation-report summary while an ordinary one
+        // got a real writeup. The tiering still pays off: those searches are
+        // already done, so Kit writes from better material, not more of it.
+        let loreContext: LoreAPIService.Result? = cacheable
+            ? await LoreAPIService.fetch(bin: bin)
+            : nil
+        if let loreContext {
+            print("[JINKDIAG] narrative bin=\(bin) lore-api tier=\(loreContext.tier) len=\(loreContext.lore.count) comparative=\(loreContext.comparative != nil) — feeding Kit")
+            PostHogService.shared.capture("narrative_tier", properties: [
+                "bin": bin, "tier": loreContext.tier
+            ])
         }
 
-        guard let raw = await GrokService.generateBuildingNarrative(
-            for: building, perception: perception, aesthetic: aesthetic
+        guard let raw = await KitAIService.generateBuildingNarrative(
+            for: building, perception: perception, aesthetic: aesthetic,
+            loreContext: loreContext
         ) else {
+            // Kit is unreachable (no session, or the proxy failed). If the
+            // backend chain gave us real designation-report text, serving it
+            // plainly beats serving nothing — it is dry, but it is true and
+            // cited. Better a plain answer than an empty dossier.
+            if let loreContext {
+                let fallback = LoreAPIService.withSourcesBlock(loreContext)
+                if isUsable(fallback) {
+                    print("[JINKDIAG] narrative bin=\(bin) SOURCE=lore-api-fallback tier=\(loreContext.tier) — Kit unavailable")
+                    // In-memory only, never persisted. `cache_grok_narrative`
+                    // is first-write-wins, so writing designation prose here
+                    // would lock this building out of a real narrative for good.
+                    if cacheable { await cache.set(bin, fallback) }
+                    return .narrative(fallback)
+                }
+            }
             // No usable cache and the Grok call came back nil. For a real NYC
             // building that's overwhelmingly an API/network failure (timeout,
             // non-200 — e.g. a deprecated model 404, out-of-credits 403) rather
@@ -231,7 +250,7 @@ enum BuildingNarrativeService {
     /// call streams `onChunk`.
     static func fetchOutcomeStreaming(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes? = nil,
+        perception: KitAIContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil,
         onStatus: (@Sendable (String) -> Void)? = nil,
         onChunk: @escaping @Sendable (String) -> Void,
@@ -271,13 +290,44 @@ enum BuildingNarrativeService {
                 onComplete(.narrative(cached))
                 return
             }
+
+            // Tiered backend chain, BEFORE generating anything here.
+            //
+            // This path used to go straight from the cache miss to the model,
+            // so tapping a building never consulted the backend at all — while
+            // the non-streaming `fetch(for:)` did. The LPC designation reports
+            // we hold for ~13k buildings, the whole reason that chain exists,
+            // were reachable from Passport and prefetch but NOT from the one
+            // surface a user actually taps.
+            //
+            // The difference is not subtle. For 10 Clifford Place the backend
+            // returns the original owner, the build years and the façade
+            // detail, straight out of the designation report; this path,
+            // finding no web sources, wrote three paragraphs of atmosphere
+            // instead ("its romantic force lies in the way the narrow
+            // residence preserves the scale of an earlier Brooklyn"). Same
+            // building, same model — one had the report and one had nothing.
+            //
+            // Delivered whole rather than streamed: it is already written, so
+            // there is nothing to reveal progressively. Instant beats a fake
+            // typing animation.
+            if let apiResult = await LoreAPIService.fetch(bin: bin) {
+                let withSources = LoreAPIService.withSourcesBlock(apiResult)
+                if isUsable(withSources) {
+                    print("[JINKDIAG] narrative-stream bin=\(bin) SOURCE=lore-api tier=\(apiResult.tier) sources=\(apiResult.sources.count)")
+                    await cache.set(bin, withSources)
+                    persistInBackground(bin: bin, narrative: withSources, building: building)
+                    onComplete(.narrative(withSources))
+                    return
+                }
+            }
         }
 
         // Genuine cold path. Run the stream; only a real BIN caches/persists.
         let runStream: @Sendable () async -> Outcome = {
             var streamedAny = false
             var result: Outcome = .failed
-            await GrokService.streamBuildingNarrative(
+            await KitAIService.streamBuildingNarrative(
                 for: building, perception: perception, aesthetic: aesthetic,
                 onStatus: onStatus,
                 onChunk: { chunk in
@@ -327,17 +377,22 @@ enum BuildingNarrativeService {
     /// so the write pipeline can't drift between them.
     private static func persistInBackground(bin: String, narrative: String, building: Building) {
         Task.detached {
-            struct NarrativeInsert: Encodable {
-                let bin: String
-                let narrative: String
+            // A definer RPC rather than a table upsert. Guests now hold a real
+            // `authenticated` session (see `SupabaseService.proxyAccessToken`),
+            // and the old blanket write policy would have let anyone holding the
+            // publishable key overwrite or delete the lore of any building. The
+            // RPC can only fill a missing row; replacing one stays an admin act.
+            struct NarrativeArgs: Encodable {
+                let p_bin: String
+                let p_narrative: String
             }
             do {
                 _ = try await SupabaseService.shared.client
-                    .from("grok_narratives")
-                    .upsert(NarrativeInsert(bin: bin, narrative: narrative))
+                    .rpc("cache_grok_narrative",
+                         params: NarrativeArgs(p_bin: bin, p_narrative: narrative))
                     .execute()
             } catch {
-                print("[BuildingNarrativeService] upsert failed bin=\(bin): \(error)")
+                print("[BuildingNarrativeService] cache write failed bin=\(bin): \(error)")
             }
 
             // Phase 3.3.y — DB fact enrichment. Parse the FACTS: tail and
@@ -381,27 +436,27 @@ enum BuildingNarrativeService {
         // Building uses `materials` in Swift, `mat_prim` in DB.
         let matGap = (building.materials ?? "").trimmingCharacters(in: .whitespaces).isEmpty
 
-        let architectFromGrok = architectGap ? (facts["architect"] ?? "") : ""
-        let yearFromGrok = yearGap ? (facts["year_built"] ?? "") : ""
+        let architectFromAI = architectGap ? (facts["architect"] ?? "") : ""
+        let yearFromAI = yearGap ? (facts["year_built"] ?? "") : ""
         let matFromGrok = matGap ? (facts["mat_prim"] ?? "") : ""
 
-        // Nothing to forward — every gap is already covered locally or Grok
+        // Nothing to forward — every gap is already covered locally or Kit
         // didn't have it.
-        if architectFromGrok.isEmpty && yearFromGrok.isEmpty && matFromGrok.isEmpty {
+        if architectFromAI.isEmpty && yearFromAI.isEmpty && matFromGrok.isEmpty {
             return
         }
 
         var params: [String: AnyJSON] = [
             "in_bin": .string(building.bin)
         ]
-        if !architectFromGrok.isEmpty { params["in_architect"] = .string(architectFromGrok) }
-        if !yearFromGrok.isEmpty { params["in_year_built"] = .string(yearFromGrok) }
+        if !architectFromAI.isEmpty { params["in_architect"] = .string(architectFromAI) }
+        if !yearFromAI.isEmpty { params["in_year_built"] = .string(yearFromAI) }
         if !matFromGrok.isEmpty { params["in_mat_prim"] = .string(matFromGrok) }
         do {
             _ = try await SupabaseService.shared.buildingsClient
                 .rpc("enrich_building_facts", params: params)
                 .execute()
-            print("[BuildingNarrativeService] enriched bin=\(building.bin) architect=\(architectFromGrok.isEmpty ? "-" : "y") year=\(yearFromGrok.isEmpty ? "-" : "y") mat=\(matFromGrok.isEmpty ? "-" : "y")")
+            print("[BuildingNarrativeService] enriched bin=\(building.bin) architect=\(architectFromAI.isEmpty ? "-" : "y") year=\(yearFromAI.isEmpty ? "-" : "y") mat=\(matFromGrok.isEmpty ? "-" : "y")")
         } catch {
             print("[BuildingNarrativeService] enrich_building_facts failed: \(error). Run supabase/buildings_enrich_facts.sql.")
         }

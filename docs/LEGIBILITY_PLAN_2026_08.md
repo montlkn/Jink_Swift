@@ -86,7 +86,8 @@ These decide the quiz mode list. Two traps found while checking:
   Terra Cotta` (823), `Limestone and Terra Cotta` (679), `Brick and Stone` (389), `Brick and
   Limestone` (376), `Glass and Steel` (63) — roughly 2,340 rows carrying two materials in one
   string. Parse these; do not reach for the tier columns.
-- **Two sentinels, not one:** `unknown` (3,775) and `nd` / `ND` (~39).
+- **Two sentinels, not one:** `unknown` (3,775) and `nd` (13 — there is no uppercase `ND`;
+  the earlier "~39" was wrong).
 - **Heavy case duplication:** `Concrete` 107 / `concrete` 24, `Brick` 13,585 / `brick` 17,
   `Terra Cotta` / `terra cotta` / `terracotta`, `Cast Iron` / `cast iron`. The 41 distinct
   values normalise to roughly 25 real materials.
@@ -99,8 +100,8 @@ These decide the quiz mode list. Two traps found while checking:
 
 | Axis | Column | Usable after filtering | Verdict |
 |---|---|---|---|
-| Year | `year_built` | ~35,300 (99.8%) | **Flagship mode.** |
-| Material | `mat_prim` | ~31,270 (drop `unknown`, `nd`/`ND`, null) | **Best beginner mode**, after cleaning. |
+| Year | `year_built` | 35,288 (99.8%) | **Flagship mode.** |
+| Material | `mat_prim` | 31,433 primary (drop `unknown`, `nd`, null) | **Best beginner mode**, after cleaning. |
 | Style | `style` | 30,514 (803 distinct) | **Good**, needs distractor curation. |
 | Architect | `architect` | 26,620 | **Hard mode.** |
 | Era | `era` | 35,219 | Distractor grouping only. |
@@ -112,11 +113,72 @@ most naturally shareable.
 
 **Material is the best beginner mode, not hard mode.** It is the most *visible* property to a
 non-expert — you can see brick versus cast iron without knowing a single style name. But the
-distribution is heavily skewed: Brick 38.4%, Brownstone 28.7%, Limestone 13.9%, so 81% sits in
-three values and naive sampling makes "always guess Brick" a winning strategy. It requires
-**balanced sampling that over-weights the rare tail**, the same approach already used for the
-balanced 24-card swipe deck. After normalisation a balanced deck can carry 8–10 classes before
-the tail thins out; Cast Iron (76) and Wood Frame (84) are small but ample for a daily puzzle.
+distribution is heavily skewed and it requires **balanced sampling that over-weights the rare
+tail**, the same approach already used for the balanced 24-card swipe deck.
+
+### Correction (2026-08-12, measured against `building_quiz_keys`)
+
+The 81%-in-three-values figure above was computed on the **raw** column, which counts a
+compound like `Brick and Terra Cotta` as its own class and counts secondary mentions as if
+they were answers. Measured on the *answer key* — primary material only, which is the only
+thing multiple choice can score against — the skew is much worse:
+
+| Primary material | Rows | Share |
+|---|---|---|
+| brick | 15,189 | 48.3% |
+| brownstone | 10,149 | 32.3% |
+| limestone | 5,601 | 17.8% |
+| glass | 137 | 0.44% |
+| concrete | 128 | 0.41% |
+| wood frame | 84 | 0.27% |
+| cast iron | 76 | 0.24% |
+| granite | 20 | 0.06% |
+| steel | 17 | 0.05% |
+
+**98.4% sits in three classes, not 81%.** Everything below limestone is a rounding error.
+
+Three consequences the plan has to absorb:
+
+- **Seven viable classes, not 8–10.** brick, brownstone, limestone, glass, concrete, wood
+  frame, cast iron. Granite (20) and steel (17) are too thin to sample without repeating
+  inside a single week.
+- **The whole non-dominant tail is 425 buildings.** That is ample for a *daily rotation* and
+  nowhere near enough for an endless "material mode" a user can grind. Material should be a
+  mode the daily puzzle draws from, not a bottomless practice mode.
+- **Terra cotta cannot be a primary answer.** It appears 1,510 times but is the primary
+  material on 8 buildings — it is almost always the second half of a compound. Trying to key
+  a question on it produces 8 questions.
+
+That last point is also an opportunity rather than only a loss: `material_secondary` is
+populated on 2,334 rows and terra cotta dominates it, so **"what's the trim made of"** is a
+separate, well-supported question type that the primary key cannot express.
+
+### `building_quiz_keys` — the answer-key matview (BUILDINGS, built 2026-08-12)
+
+Normalisation lives in the database, once, rather than in every client that asks a question.
+Materialized and deliberately narrow (bin + keys only), for the reason three map RPCs already
+taught us: anon carries a 3s `statement_timeout` that `SET ROLE` testing does not reproduce,
+and the cost was page locality on a very wide row.
+
+Columns: `bin`, `year_int`, `material_raw`, `material_primary`, `material_secondary`,
+`material_all[]`, `year_quizzable`, `material_quizzable`.
+35,341 rows · year 35,288 · material 31,433 · secondary 2,334.
+
+**It must be `REFRESH MATERIALIZED VIEW CONCURRENTLY public.building_quiz_keys;` after any
+write to `buildings_full_merge_scanning`.** The unique index on `bin` exists to allow the
+concurrent form.
+
+Three text-holding-a-float traps it encodes, each of which produced a *confidently wrong*
+reading first:
+
+- `year_built` is TEXT holding `"1892.0"`. A reasonable-looking `~ '^[0-9]{4}$'` matches **88
+  of 35,382 rows** and reads exactly like "year is unusable" — nearly killing the flagship
+  mode. Stripped properly: 35,313 rows, 1652–2025, median 1892.
+- `bin` is TEXT holding a float too. 8 rows carry the junk placeholder `'0'`, and 20 real
+  bins repeat, so a unique index fails until both are handled. BIN is the canonical building
+  key, so duplicates are resolved here (most-complete row wins) rather than left to break
+  every join downstream.
+- `mat_prim` splits on **both** `' and '` and `' / '` (`Steel / Concrete`, `Acrylic / Wood`).
 
 **Style needs a distractor policy.** 803 distinct values including junk like
 `"simplified colonial revival or art deco"`. Multiple choice needs a curated shortlist and a

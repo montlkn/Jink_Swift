@@ -153,7 +153,6 @@ struct KitAskBar: View {
 
 struct KitOrbPanel: View {
     let aesthetic: AestheticProfile
-    let activeMood: JinkMood?
 
     /// The search / explore view-model — read only to know whether the results
     /// surface currently owns the bottom of the screen.
@@ -161,11 +160,10 @@ struct KitOrbPanel: View {
 
     /// Whether the mood arc is fanned out around the orb. Owned by MapView so
     /// the map's tap-to-dismiss scrim and the pre-quiz nudge can drive it too.
-    @Binding var moodArcOpen: Bool
     /// A mood pill was tapped.
-    let onPickMood: (JinkMood) -> Void
+    /// Opens the dial screen. The orb is the only way in now.
+    let onOpenWheel: () -> Void
     /// Active mood cleared.
-    let onClearMood: () -> Void
     /// Orb tapped with no aesthetic profile yet (nudge to quiz).
     let onNeedsProfile: () -> Void
     /// Orb tapped while KitSearchSurface is showing results — closes it
@@ -226,7 +224,7 @@ struct KitOrbPanel: View {
             // Kit speaking — brief card (expanded) or hook/one-liner bubble.
             // Hidden while the results surface owns the bottom of the screen,
             // and while the mood arc is fanned out over the same space.
-            if !hasResults && !moodArcOpen {
+            if !hasResults {
                 if briefOpen, let brief = areaBrief {
                     KitBriefCard(
                         brief: brief,
@@ -283,16 +281,11 @@ struct KitOrbPanel: View {
             }
 
             HStack(spacing: 10) {
-                if let mood = activeMood {
-                    moodPill(mood)
-                        .transition(.opacity.combined(with: .move(edge: .trailing)))
-                }
                 orbButton
             }
             .padding(.trailing, 16)
         }
         .animation(.easeOut(duration: 0.3), value: bubbleText)
-        .animation(.easeOut(duration: 0.18), value: moodArcOpen)
         .animation(.easeOut(duration: 0.25), value: briefOpen)
         .onChange(of: areaBrief) { _, newVal in
             // A new (or cleared) brief resets the expansion.
@@ -305,7 +298,6 @@ struct KitOrbPanel: View {
         // 28pt of buffer per side, then pulls 16 back with negative padding, so
         // it still occupies 12pt beyond the circle — the number this assumes.)
         .padding(.bottom, 12)
-        .animation(.easeOut(duration: 0.25), value: activeMood)
     }
 
     // MARK: orb
@@ -323,11 +315,15 @@ struct KitOrbPanel: View {
                 }
                 if aesthetic.dominant == nil {
                     // No signal yet — nudge toward the quiz instead of opening
-                    // an empty mood panel.
+                    // a dial that has nothing to rank against.
                     onNeedsProfile()
                     return
                 }
-                moodArcOpen.toggle()
+                // Straight to the dial. The four options used to fan out as
+                // pills over the map, which meant the same four choices existed
+                // in two places and the map ones landed on top of the city they
+                // were meant to be about.
+                onOpenWheel()
             },
             animatedGlow: false
         )
@@ -338,42 +334,13 @@ struct KitOrbPanel: View {
         // layout with negative padding so the visible circle stays exactly where
         // it was against the LAYERS row and the trailing margin.
         .frame(width: orbSize + 56, height: orbSize + 56)
-        // Centre-aligned so the arc's origin is the orb's own centre. Applied
-        // before the negative padding so the geometry doesn't shift with it.
-        .overlay(alignment: .center) {
-            MoodArcPills(isOpen: moodArcOpen) { mood in
-                moodArcOpen = false
-                onPickMood(mood)
-            }
-        }
         .padding(.trailing, -16)
         .padding(.bottom, -16)
-        .accessibilityLabel("Kit — pick a mood")
+        .accessibilityLabel("Kit — start a jink")
     }
 
     // MARK: collapsed mood pill
 
-    private func moodPill(_ mood: JinkMood) -> some View {
-        Button(action: onClearMood) {
-            HStack(spacing: 6) {
-                Text("MOOD")
-                    .font(.appMonospacedCaption(size: 10, weight: .bold))
-                    .foregroundStyle(.secondary)
-                Text(mood.label)
-                    .font(.appFootnote)
-                    .foregroundStyle(.primary)
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.primary, Color.primary.opacity(0.12))
-            }
-            .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 7)
-            .background(.regularMaterial, in: Capsule())
-            .overlay(Capsule().stroke(Color.primary.opacity(0.18), lineWidth: 1))
-            .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Clear \(mood.label) mood")
-    }
 }
 // MARK: - KitSearchSurface
 //
@@ -415,7 +382,7 @@ struct KitSearchSurface: View {
     /// grounded writeup actually has something to say — the unified backend's
     /// deterministic header covers the normal case, so JINK AI never appears
     /// alongside a healthy results list.
-    private var hasGrok: Bool { !vm.grokLiveText.isEmpty || vm.grokLiveStreaming }
+    private var hasKitLive: Bool { !vm.kitLiveText.isEmpty || vm.kitLiveStreaming }
     private var resultCount: Int {
         if !vm.unifiedHits.isEmpty { return vm.unifiedHits.count }
         if !vm.searchResults.isEmpty { return vm.searchResults.count }
@@ -457,7 +424,7 @@ struct KitSearchSurface: View {
                                     .font(.appCaption)
                                     .foregroundStyle(.secondary)
                             }
-                            if hasGrok {
+                            if hasKitLive {
                                 aiBlock
                             }
                             SearchFacetChips(vm: vm, center: vm.loadCenter)
@@ -551,7 +518,7 @@ struct KitSearchSurface: View {
                         .foregroundStyle(AppColors.accent)
                         .kerning(1.5)
                     Spacer()
-                    if vm.grokLiveStreaming {
+                    if vm.kitLiveStreaming {
                         ProgressView().scaleEffect(0.6).tint(.secondary)
                     } else {
                         Image(systemName: aiExpanded ? "chevron.up" : "chevron.down")
@@ -563,7 +530,7 @@ struct KitSearchSurface: View {
             .buttonStyle(.plain)
 
             if aiExpanded {
-                GrokLivePanel(text: vm.grokLiveText, isStreaming: vm.grokLiveStreaming)
+                KitLivePanel(text: vm.kitLiveText, isStreaming: vm.kitLiveStreaming)
                     .padding(.top, 8)
                     .transition(.opacity)
             }

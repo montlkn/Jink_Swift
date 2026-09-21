@@ -14,7 +14,7 @@ final class BuildingInfoViewModel {
     var contributedMaterials: String? = nil
     var userPhotoUrl: String? = nil
     var carouselPage: Int = 0
-    var grokNarrative: String? = nil
+    var kitNarrative: String? = nil
     var isGeneratingNarrative = false
     /// Live web-search status while a cold narrative generates. nil = no
     /// search activity yet; "" = searching, query unknown; else the query
@@ -95,7 +95,7 @@ final class BuildingInfoViewModel {
         if let preloadedBuilding {
             building = preloadedBuilding
             await fetchContributedMaterials()
-            if let userId { await fetchLikeState(userId: userId) }
+            if let userId { await fetchLikeState(userId: userId) } else { loadGuestVerdict() }
             return
         }
 
@@ -118,7 +118,7 @@ final class BuildingInfoViewModel {
                 ? fetched.withName(placeholderName!)
                 : fetched
             await fetchContributedMaterials()
-            if let userId { await fetchLikeState(userId: userId) }
+            if let userId { await fetchLikeState(userId: userId) } else { loadGuestVerdict() }
         } else {
             errorMessage = "Building data unavailable"
         }
@@ -128,7 +128,7 @@ final class BuildingInfoViewModel {
     /// when opening straight from a fresh scan); a cache hit still resolves
     /// instantly and whole via `onComplete` — `BuildingNarrativeService`
     /// itself decides which happens, never fake-streaming already-cached text.
-    func fetchGrokNarrative(aesthetic: AestheticProfile? = nil) async {
+    func fetchKitNarrative(aesthetic: AestheticProfile? = nil) async {
         guard let building else { return }
         isGeneratingNarrative = true
         narrativeFailed = false
@@ -156,7 +156,7 @@ final class BuildingInfoViewModel {
                 // arriving, not wait for the whole stream to finish.
                 self.isGeneratingNarrative = false
                 self.narrativeSearchStatus = nil
-                self.grokNarrative = (self.grokNarrative ?? "") + chunk
+                self.kitNarrative = (self.kitNarrative ?? "") + chunk
             },
             onComplete: { [weak self] outcome in
                 guard let self else { return }
@@ -165,15 +165,15 @@ final class BuildingInfoViewModel {
                     // Final text supersedes the streamed-in prefix — it's
                     // the fully re-parsed version with real citations
                     // spliced in, not just the raw concatenated chunks.
-                    self.grokNarrative = s
+                    self.kitNarrative = s
                 case .empty:
-                    self.grokNarrative = nil
+                    self.kitNarrative = nil
                 case .failed:
                     // Keep whatever prose streamed in if any did — a
                     // transport hiccup after partial text arrived is
                     // still more useful than discarding it. Only show the
                     // RETRY affordance when nothing streamed at all.
-                    if self.grokNarrative == nil { self.narrativeFailed = true }
+                    if self.kitNarrative == nil { self.narrativeFailed = true }
                 }
             }
         )
@@ -195,9 +195,23 @@ final class BuildingInfoViewModel {
         }
     }
 
-    func toggleLike(userId: String, appState: AppState) {
+    /// `userId` is optional because a guest may like a building. The verdict is
+    /// held in `GuestActivityStore` and replayed on sign-up — the same contract
+    /// scans already have. Silently doing nothing without an account (which is
+    /// what a non-optional id here used to mean at the call site) turned the
+    /// most-used control in the app into a dead button.
+    func toggleLike(userId: String?, appState: AppState) {
         guard let building = building else { return }
         let bbl = (building.bbl ?? building.bin).replacingOccurrences(of: ".0", with: "")
+        RevealStore.shared.recordAction(verb: "like", subject: building.bin)
+        guard let userId else {
+            isLiked.toggle()
+            if isLiked { isDisliked = false }
+            GuestActivityStore.shared.recordOpinion(
+                bin: building.bin, bbl: bbl, verdict: isLiked ? "like" : nil
+            )
+            return
+        }
         if isLiked {
             // Un-like: remove row only, no aesthetic event
             isLiked = false
@@ -233,8 +247,18 @@ final class BuildingInfoViewModel {
         }
     }
 
-    func toggleDislike(userId: String, appState: AppState) {
+    func toggleDislike(userId: String?, appState: AppState) {
         guard let building = building else { return }
+        RevealStore.shared.recordAction(verb: "pass", subject: building.bin)
+        guard let userId else {
+            isDisliked.toggle()
+            if isDisliked { isLiked = false }
+            let bbl = (building.bbl ?? building.bin).replacingOccurrences(of: ".0", with: "")
+            GuestActivityStore.shared.recordOpinion(
+                bin: building.bin, bbl: bbl, verdict: isDisliked ? "pass" : nil
+            )
+            return
+        }
         if isDisliked {
             isDisliked = false
         } else {
@@ -242,6 +266,17 @@ final class BuildingInfoViewModel {
             isLiked = false
             PostHogService.shared.capture("building_disliked", properties: ["building_bin": building.bin])
             sendAestheticEvent(userId: userId, building: building, subtype: "dislike", appState: appState)
+        }
+    }
+
+    /// A guest's own like/pass, so the control renders their state across sheet
+    /// dismissals instead of resetting to neutral every time.
+    private func loadGuestVerdict() {
+        guard let bin = building?.bin else { return }
+        switch GuestActivityStore.shared.verdict(forBin: bin) {
+        case "like": isLiked = true;  isDisliked = false
+        case "pass": isDisliked = true; isLiked = false
+        default:     isLiked = false; isDisliked = false
         }
     }
 

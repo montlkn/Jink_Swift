@@ -1,0 +1,71 @@
+-- Daily guessing game — BUILDINGS (cglsuoymdcchrxyzofjb)
+-- APPLIED 2026-08-13 via MCP. This file is a record of intent; the deployed
+-- body is authoritative. Read it with:
+--   SELECT pg_get_functiondef('public.daily_quiz(date,int)'::regprocedure);
+--
+-- Objects:
+--   building_quiz_keys  (matview) — normalised answer keys for all 35,341 bins
+--   quiz_pool           (matview) — the 2,048 buildings a puzzle may draw from
+--   daily_quiz(date,int)(function) — the day's puzzle, a pure function of date
+--
+-- BOTH matviews must be refreshed after any write to
+-- buildings_full_merge_scanning:
+--   REFRESH MATERIALIZED VIEW CONCURRENTLY public.building_quiz_keys;
+--   REFRESH MATERIALIZED VIEW CONCURRENTLY public.quiz_pool;
+-- quiz_pool reads building_quiz_keys, so refresh in that order.
+--
+-- ---------------------------------------------------------------------------
+-- Measured behaviour (365-day audit, p_size = 5)
+-- ---------------------------------------------------------------------------
+--   1,825 questions · 0 malformed days · 0 duplicate subjects within a day
+--   0 material questions whose answer was missing from its own choice list
+--   year:     1,095 questions / 1,095 distinct buildings — NO repeats in a year
+--   material:   730 questions /   494 distinct buildings — repeats, see below
+--   17ms per call (anon's statement_timeout is 3s)
+--
+-- ---------------------------------------------------------------------------
+-- KNOWN LIMIT: material repeats, and why it is not tunable
+-- ---------------------------------------------------------------------------
+-- A material class deck wraps every deck_size days, so the two smallest
+-- classes recur roughly 5x a year. This is a data ceiling, not a parameter:
+--
+--   class       floor>=25   floor>=15   floor>=10   NO floor at all
+--   limestone         791        1123        1171              1223
+--   brick             721        1494        1690              1829
+--   brownstone        110         234         258               276
+--   glass              81          84          84                84
+--   concrete           71          77          77                77
+--
+-- Every named glass building in the dataset is 84 and every named concrete one
+-- is 77. Lowering the notability floor cannot buy more of them, so the repeat
+-- cannot be engineered away at this pool size. The three ways out are all
+-- product decisions, not code:
+--   a) accept ~5 repeats/year on glass and concrete;
+--   b) draw classes in proportion to deck size (fewer glass questions, milder
+--      skew than the raw 48%/0.4% but no longer uniform);
+--   c) drop glass and concrete and play with three classes.
+-- Deliberately left at (a) pending that call.
+--
+-- ---------------------------------------------------------------------------
+-- Data traps encoded here, each of which produced a confident wrong reading
+-- ---------------------------------------------------------------------------
+--   * year_built is TEXT holding a float ("1892.0"). '^[0-9]{4}$' matches 88
+--     of 35,382 rows and reads as "year is unusable" — it nearly killed the
+--     flagship mode. Parsed properly: 35,313 rows, 1652-2025, median 1892.
+--   * bin is TEXT holding a float too, 8 rows are the placeholder '0', and 20
+--     real bins repeat, so a unique index fails until all three are handled.
+--   * latitude/longitude are populated on 380 of 35,382 rows. `geog` (35,353)
+--     is the authoritative, indexed geometry. Gating quiz_pool on latitude cut
+--     the pool to 227 silently before this was caught.
+--   * hero_image_url is empty on ALL 35,382 rows, and recognition_score is 0
+--     on all of them, pageview_score on all but 3. This table carries no
+--     photo — imagery must be resolved at runtime and cannot be assumed
+--     present when designing a picture-first question.
+--   * mat_prim carries the secondary material inside the string and splits on
+--     BOTH ' and ' and ' / '. Sentinels are 'unknown' (3,775) and 'nd' (13).
+--     mat_secondary/mat_tertiary are 99.4% NULL and are not the place to look.
+--   * final_score is the one live notability signal (Lever House, Seagram,
+--     City Hall, Guggenheim at the top).
+
+-- See the deployed definitions for the current bodies. Recreated here only for
+-- review; do not rebuild live objects from this file (CLAUDE.md).

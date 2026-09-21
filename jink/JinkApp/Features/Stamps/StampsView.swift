@@ -215,8 +215,6 @@ struct LockedStampCard: View {
 
 struct StampDetailSheet: View {
     let stamp: StampWithDefinition
-    @State private var shareItem: UIImage? = nil
-    @State private var showShare = false
     @Environment(\.dismiss) private var dismiss
 
     var rarityFrameColor: Color {
@@ -226,6 +224,23 @@ struct StampDetailSheet: View {
         case .epic:      return Color(red: 0.42, green: 0.29, blue: 0.54)
         case .legendary: return Color(red: 0.54, green: 0.47, blue: 0.22)
         }
+    }
+
+    /// The stamp, its info, the link — nothing else. The artwork is the content.
+    @MainActor
+    private func shareStamp() {
+        let card = StampShareCard(
+            title: stamp.title,
+            rarity: stamp.rarity,
+            iconName: StampsViewModel.iconName(for: stamp.stampSlug),
+            earnedAt: stamp.earnedAt,
+            accent: rarityFrameColor,
+            slug: stamp.stampSlug
+        )
+        SharePresenter.present(
+            image: ShareCardRenderer.image(card),
+            url: JinkLink.stamp(slug: stamp.stampSlug)
+        )
     }
 
     var seriesLabel: String { stamp.series.uppercased() }
@@ -248,39 +263,7 @@ struct StampDetailSheet: View {
                         Group {
                             if stamp.isUnlocked {
                                 Button {
-                                    Task { @MainActor in
-                                        let stampSize = CGSize(width: 240, height: 300)
-                                        let shareView = VStack(spacing: 16) {
-                                            VintageStampCard(
-                                                title: stamp.title,
-                                                rarity: stamp.rarity,
-                                                iconName: StampsViewModel.iconName(for: stamp.stampSlug),
-                                                size: stampSize
-                                            )
-                                            .frame(width: stampSize.width, height: stampSize.height)
-
-                                            Text(stamp.title)
-                                                .font(.appHeadlineSM)
-                                                .foregroundStyle(Color(red: 0.18, green: 0.15, blue: 0.12))
-
-                                            Text(stamp.rarity.displayName.uppercased())
-                                                .font(.appMonospacedCaption(size: 10, weight: .bold))
-                                                .foregroundStyle(rarityFrameColor)
-
-                                            Text("jink.quest")
-                                                .font(.appMonospacedCaption(size: 9, weight: .semibold))
-                                                .foregroundStyle(Color(red: 0.4, green: 0.35, blue: 0.30))
-                                        }
-                                        .padding(30)
-                                        .background(Color(red: 0.94, green: 0.92, blue: 0.88))
-
-                                        let renderer = ImageRenderer(content: shareView)
-                                        renderer.scale = UIScreen.main.scale
-                                        if let img = renderer.uiImage {
-                                            shareItem = img
-                                            showShare = true
-                                        }
-                                    }
+                                    shareStamp()
                                 } label: {
                                     Image(systemName: "square.and.arrow.up")
                                 }
@@ -413,11 +396,6 @@ struct StampDetailSheet: View {
         }
         .background(AppColors.paper.background.ignoresSafeArea())
         .terminalHeaderScreenChrome()
-        .sheet(isPresented: $showShare) {
-            if let img = shareItem {
-                ShareSheet(items: [img])
-            }
-        }
     }
 
     var rarityLore: String {

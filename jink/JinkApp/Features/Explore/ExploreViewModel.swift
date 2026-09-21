@@ -205,8 +205,8 @@ final class ExploreViewModel {
         }
     }
 
-    var grokLiveText: String = ""
-    var grokLiveStreaming: Bool = false
+    var kitLiveText: String = ""
+    var kitLiveStreaming: Bool = false
     var loreSearchResults: [LoreItem] = []
     // POI-only results when MapKit found venues but none matched a DB building
     var poiOnlyItems: [MKMapItem] = []
@@ -337,9 +337,18 @@ final class ExploreViewModel {
         }()
 
         async let wikipedia = LoreService.shared.fetchLoreItems(near: coord, radiusMeters: wikiRadius)
-        async let events   = LoreService.shared.fetchLoreEvents(near: coord)
-        async let plaquesFetch = LoreService.shared.fetchPlaques(near: coord)
+        // The archive layers are held whole and filtered to the viewport (see
+        // `visibleBox` below). Wiki and RA stay request-per-viewport: they are
+        // external APIs over unbounded corpora, not a table we can hold.
+        async let events   = LoreService.shared.fetchAllLoreEvents()
+        async let plaquesFetch = LoreService.shared.fetchAllPlaques()
         async let raFetch = RAService.shared.fetchEvents(near: coord)
+
+        // What the screen actually covers, plus a margin so a pin is already
+        // placed by the time it slides into view rather than popping in at the
+        // edge. Nil span (a programmatic recentre with no camera yet) falls
+        // back to a city-sized box rather than to nothing.
+        let box = Self.visibleBox(center: coord, span: span)
 
         if showWikipedia {
             // MERGE, don't replace. A fresh fetch at a new pan should ADD new
@@ -374,33 +383,30 @@ final class ExploreViewModel {
         // we populate each bucket only when its own flag is on — the buckets are
         // separate accumulators with separate caps and never compete. Fetch once
         // when EITHER layer is on, then partition.
+        // Assignment, not merge. The set on screen is a pure function of the
+        // box: everything inside is shown, everything outside is dropped, and
+        // anything that stays inside across a pan is byte-identical — so the
+        // annotation diff leaves it alone instead of tearing it down and
+        // rebuilding it. That is what makes panning stop feeling like a
+        // re-render of the whole map.
         if showLoreEvents || showGhosts {
             let fetched = await events
             if showLoreEvents {
-                let fetchedExtant = fetched.filter { !$0.status.isGhost }
-                loreEvents = mergeAndPrune(
-                    existing: loreEvents, fetched: fetchedExtant,
-                    id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
-                    center: coord, cap: Self.loreEventAccumulationCap
-                )
+                loreEvents = fetched.filter {
+                    !$0.status.isGhost && box.contains(lat: $0.lat, lng: $0.lng)
+                }
             }
             if showGhosts {
-                let fetchedGhosts = fetched.filter { $0.status.isGhost }
-                ghostLoreEvents = mergeAndPrune(
-                    existing: ghostLoreEvents, fetched: fetchedGhosts,
-                    id: \.id, coord: { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
-                    center: coord, cap: Self.ghostEventAccumulationCap
-                )
+                ghostLoreEvents = fetched.filter {
+                    $0.status.isGhost && box.contains(lat: $0.lat, lng: $0.lng)
+                }
             }
         } else { _ = await events }
 
         if showPlaques {
-            let fetched = await plaquesFetch
-            plaques = mergeAndPrune(
-                existing: plaques, fetched: fetched,
-                id: \.id, coord: { $0.coordinate },
-                center: coord, cap: Self.plaqueAccumulationCap
-            )
+            plaques = await plaquesFetch.filter {
+                box.contains(lat: $0.coordinate.latitude, lng: $0.coordinate.longitude)
+            }
         } else { _ = await plaquesFetch }
 
         if showResidentAdvisor {
@@ -414,6 +420,35 @@ final class ExploreViewModel {
                 center: coord, cap: Self.raEventAccumulationCap
             )
         } else { _ = await raFetch }
+    }
+
+    /// The rectangle the archive layers render into.
+    ///
+    /// A rectangle rather than a radius on purpose: a circle inscribed in a
+    /// 16:9 viewport leaves the four corners uncovered, which is why the old
+    /// centre-distance prune emptied the corners of the screen first.
+    struct VisibleBox {
+        let minLat: Double, maxLat: Double, minLng: Double, maxLng: Double
+        func contains(lat: Double, lng: Double) -> Bool {
+            lat >= minLat && lat <= maxLat && lng >= minLng && lng <= maxLng
+        }
+    }
+
+    /// Margin beyond the screen edge. Small enough that the set is still
+    /// recognisably "the viewport", large enough that pins are placed before
+    /// they scroll into view.
+    private static let viewportMargin = 1.25
+
+    static func visibleBox(center: CLLocationCoordinate2D, span: MKCoordinateSpan?) -> VisibleBox {
+        // A missing span means no camera has reported yet. Falling back to a
+        // point would render an empty archive on the first frame, so fall back
+        // to a city-sized box instead.
+        let latDelta = (span?.latitudeDelta ?? 0.12) * viewportMargin / 2.0
+        let lngDelta = (span?.longitudeDelta ?? 0.12) * viewportMargin / 2.0
+        return VisibleBox(
+            minLat: center.latitude - latDelta, maxLat: center.latitude + latDelta,
+            minLng: center.longitude - lngDelta, maxLng: center.longitude + lngDelta
+        )
     }
 
     /// Generic merge-and-prune for layer arrays. Dedupes incoming items by id
@@ -445,6 +480,22 @@ final class ExploreViewModel {
     /// MapView, decides when a zoom-out has outrun the loaded data.
     static let loadRadiusKm: Double = 2.5
 
+    /// The rectangle the base layer covers. See `load(near:box:)`.
+    struct BoundingBox: Equatable {
+        let minLat: Double, minLng: Double, maxLat: Double, maxLng: Double
+    }
+
+    /// Fallback box for callers that only have a point and a radius (the
+    /// initial load, "search here"). Inscribes the radius as a square, so it
+    /// covers at least as much as the old circle did.
+    static func boundingBox(around c: CLLocationCoordinate2D, radiusKm: Double) -> BoundingBox {
+        let dLat = radiusKm / 111.0
+        let dLng = radiusKm / (111.0 * max(cos(c.latitude * .pi / 180), 0.1))
+        return BoundingBox(minLat: c.latitude - dLat, minLng: c.longitude - dLng,
+                           maxLat: c.latitude + dLat, maxLng: c.longitude + dLng)
+    }
+
+
     /// Load the base building layer around a coordinate.
     ///
     /// Returns true only when fresh rows were actually assigned. A false return
@@ -452,8 +503,18 @@ final class ExploreViewModel {
     /// newer pan cancelled this load — so callers must not record the coordinate
     /// as loaded, otherwise the area stays permanently empty until the user pans
     /// past the drift threshold again.
+    /// `radiusKm` defaults to the historic fixed 2.5km, but callers that know
+    /// the viewport should pass one that covers it. A fixed radius smaller than
+    /// the visible map is why wide zooms showed large empty swathes: the fetch
+    /// simply never reached the edges of what the user could see.
     @discardableResult
-    func load(near coordinate: CLLocationCoordinate2D, userId: String? = nil) async -> Bool {
+    func load(
+        near coordinate: CLLocationCoordinate2D,
+        userId: String? = nil,
+        radiusKm: Double = ExploreViewModel.loadRadiusKm,
+        maxResults: Int = 400,
+        box: BoundingBox? = nil
+    ) async -> Bool {
         isLoading = true
         defer { isLoading = false }
         loadCenter = coordinate
@@ -464,7 +525,7 @@ final class ExploreViewModel {
         // anywhere across sessions, and painting all of it citywide was the
         // pin-count churn (see GPSGridCacheService.buildings(near:radiusKm:)).
         let cached = GPSGridCacheService.shared.buildings(
-            near: coordinate, radiusKm: Self.loadRadiusKm
+            near: coordinate, radiusKm: radiusKm
         )
         if !cached.isEmpty {
             buildings = cached
@@ -476,11 +537,23 @@ final class ExploreViewModel {
         }()
 
         do {
+            // A viewport is a rectangle, and `nearby_buildings` answered it with
+            // "the N nearest to the centre". At Midtown density 400 rows run out
+            // roughly 800m from the centre while the screen is 2,500m tall, so
+            // the map drew a disc of pins and left the rest of the screen empty
+            // — and panning slid the disc rather than filling anything in.
+            //
+            // `buildings_in_box` takes the box and returns the best few per grid
+            // cell within it, so coverage is the screen by construction and the
+            // survivors are spread rather than clustered at the centre.
+            let b = box ?? Self.boundingBox(around: coordinate, radiusKm: radiusKm)
             let params: [String: AnyJSON] = [
-                "lat": .double(coordinate.latitude),
-                "lng": .double(coordinate.longitude),
-                "radius_km": .double(Self.loadRadiusKm),
-                "max_results": .integer(400)
+                "in_min_lat": .double(b.minLat),
+                "in_min_lng": .double(b.minLng),
+                "in_max_lat": .double(b.maxLat),
+                "in_max_lng": .double(b.maxLng),
+                "in_per_cell": .integer(3),
+                "in_max_results": .integer(min(maxResults, 700))
             ]
 
             struct BuildingRow: Decodable {
@@ -506,7 +579,7 @@ final class ExploreViewModel {
             }
             
             let rows: [BuildingRow] = try await SupabaseService.shared.buildingsClient
-                .rpc("nearby_buildings", params: params)
+                .rpc("buildings_in_box", params: params)
                 .execute()
                 .value
             
@@ -548,7 +621,7 @@ final class ExploreViewModel {
             }
             buildings = uniqueBuildings
         } catch {
-            print("[ExploreViewModel]  nearby_buildings RPC failed: \(error)")
+            print("[ExploreViewModel]  buildings_in_box RPC failed: \(error)")
             await profileFetch
             return false
         }
@@ -906,8 +979,43 @@ final class ExploreViewModel {
         let fresh = appleHits.filter { !isDuplicate($0, of: backendHits) }
         guard !fresh.isEmpty else { return backendHits }
 
-        let appleLeads = (intent == "address") || backendHits.count < 3
+        // Apple only leads when we have NOTHING. The old threshold (`< 3`) let
+        // a bare POI outrank one or two of our own rows, which is backwards:
+        // a single hit of ours carries lore, archival photos and provenance,
+        // and a thin result set is not the same thing as a wrong one.
+        let appleLeads = (intent == "address") || backendHits.isEmpty
         return appleLeads ? fresh + backendHits : backendHits + fresh
+    }
+
+    /// Drop Apple results that do not answer the query.
+    ///
+    /// `MKLocalSearch` is region-biased and always returns *something*: asked
+    /// for "empire state" near Midtown it will happily hand back the Hudson
+    /// River Greenway. With our own backend empty that POI became the entire
+    /// result list, so the app answered a landmark query with a footpath.
+    /// Requiring one shared word is crude but it is the difference between a
+    /// wrong answer and no answer, and no answer is the honest one.
+    ///
+    /// Address intent is exempt: "20 w 34th" shares no word with the name of
+    /// whatever stands there, and that is exactly the case Apple is best at.
+    static func relevantAppleHits(_ hits: [UnifiedHit], query: String, intent: String?) -> [UnifiedHit] {
+        guard intent != "address" else { return hits }
+        let terms = Set(
+            query.lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { $0.count >= 3 }
+        )
+        guard !terms.isEmpty else { return hits }
+        return hits.filter { hit in
+            let words = Set(
+                hit.name.lowercased()
+                    .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                    .filter { !$0.isEmpty }
+            )
+            // Prefix match, not equality, so "empire" catches "Empire State
+            // Building" and "cafe" catches "Cafes".
+            return terms.contains { t in words.contains { $0.hasPrefix(t) || t.hasPrefix($0) } }
+        }
     }
 
     /// Coordinate proximity AND normalized-name equality.
@@ -1039,14 +1147,18 @@ final class ExploreViewModel {
         let scannedBins = BuildingCacheService.shared.scannedBuildings
             .map { $0.bin.replacingOccurrences(of: ".0", with: "") }
         let vector = orderedVector(userAestheticVector)
-        // HOTFIX: the backend applies this as an unbounded multiplier, not a
-        // bounded tiebreaker — any non-zero vector buries exact name matches
-        // under semantic noise (verified: "oculus" ranked Odyssey House #1,
-        // The Oculus #5). Disabled client-side until the backend caps its
-        // contribution and skips it for name-intent queries. Plumbing is kept
-        // so this is a one-line flip once that ships.
-        let sendUserVector = false
-        let hasVector = sendUserVector && vector.contains { $0 != 0 }
+        // Re-enabled 2026-09-21. The backend really was applying this as an
+        // unbounded multiplier, and the cause was that neither side of the dot
+        // product was normalized: stored profile vectors had magnitudes up to
+        // 88 (mean 65), so a 0.02 weight meant to be worth ~1 rank step was
+        // worth ~110 and personal taste outranked the whole RRF fusion — the
+        // "oculus" → Odyssey House #1, The Oculus #5 result. Both sides are
+        // L2-normalized now, so the weight means what it says.
+        //
+        // Verified against production before flipping this: "oculus" returns
+        // The Oculus #1 with no vector, with a strong vector, and with an
+        // extreme magnitude-99 vector that would have blown up the old math.
+        let hasVector = vector.contains { $0 != 0 }
 
         // Apple Maps runs CONCURRENTLY with the backend, not after it. MapKit
         // answers in a few hundred ms against unifiedSearch's 8s ceiling, so
@@ -1082,7 +1194,10 @@ final class ExploreViewModel {
             // we float the buildings whose address range contains it to the top,
             // preserving backend order otherwise. No-op for non-numeric queries.
             let rankedHits = Self.rerankByHouseNumber(response.hits, query: cleanQuery)
-            unifiedHits = Self.mergeAppleHits(appleHits, into: rankedHits, intent: response.intent)
+            unifiedHits = Self.mergeAppleHits(
+                Self.relevantAppleHits(appleHits, query: cleanQuery, intent: response.intent),
+                into: rankedHits, intent: response.intent
+            )
             searchHeader = response.header
             searchIntent = response.intent
             searchFacets = response.facets
@@ -1217,11 +1332,14 @@ final class ExploreViewModel {
             // Backend unreachable. Apple still answered, so an address or POI
             // query stays useful instead of falling back to the ILIKE-only
             // building list.
-            if !appleHits.isEmpty {
-                unifiedHits = appleHits
+            // Relevance still applies with the backend down: a wrong answer is
+            // worse than an empty one, and the empty state says so.
+            let usable = Self.relevantAppleHits(appleHits, query: cleanQuery, intent: nil)
+            if !usable.isEmpty {
+                unifiedHits = usable
             }
-            grokLiveText = ""
-            grokLiveStreaming = false
+            kitLiveText = ""
+            kitLiveStreaming = false
         }
     }
 
@@ -1404,16 +1522,16 @@ final class ExploreViewModel {
         // (a typo'd "Bemelmans" → "not familiar"). The panel must never speak
         // without real cards behind it — an honest empty state is correct here.
         guard !lines.isEmpty else {
-            grokLiveText = ""
-            grokLiveStreaming = false
+            kitLiveText = ""
+            kitLiveStreaming = false
             return
         }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
             guard self.currentToken == token else { return }
-            self.grokLiveText = ""
-            self.grokLiveStreaming = true
+            self.kitLiveText = ""
+            self.kitLiveStreaming = true
 
             let loreBlock = loreTitles.isEmpty ? "" : """
 
@@ -1433,7 +1551,7 @@ final class ExploreViewModel {
             speculate about places not in the list. Be concise and specific.
             """
 
-            await GrokService.streamResponse(
+            await KitAIService.streamResponse(
                 messages: [["role": "user", "content": prompt]],
                 maxTokens: 220,
                 // Low temperature: this is a grounded summary of a fixed list,
@@ -1442,10 +1560,10 @@ final class ExploreViewModel {
                 temperature: 0.3,
                 onChunk: { @MainActor [weak self] chunk in
                     guard let self, self.currentToken == token else { return }
-                    self.grokLiveText += chunk
+                    self.kitLiveText += chunk
                 },
-                onComplete: { @MainActor [weak self] in self?.grokLiveStreaming = false },
-                onError: { @MainActor [weak self] _ in self?.grokLiveStreaming = false }
+                onComplete: { @MainActor [weak self] in self?.kitLiveStreaming = false },
+                onError: { @MainActor [weak self] _ in self?.kitLiveStreaming = false }
             )
         }
     }
@@ -1466,8 +1584,8 @@ final class ExploreViewModel {
         venueHits = []
         searchedRAEvents = []
         poiOnlyItems = []
-        grokLiveText = ""
-        grokLiveStreaming = false
+        kitLiveText = ""
+        kitLiveStreaming = false
         matchedLoreIds = []
         matchedPlaqueIds = []
         matchedContributionIds = []
@@ -1546,7 +1664,7 @@ final class ExploreViewModel {
         return min(max(rawScore, 0), 1)
     }
 
-    // Reverse geocode to a human-readable neighborhood string for Grok prompts
+    // Reverse geocode to a human-readable neighborhood string for Kit prompts
     nonisolated private func resolveNeighborhood(_ coord: CLLocationCoordinate2D) async -> String {
         let location = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
         let placemarks = try? await CLGeocoder().reverseGeocodeLocation(location)
@@ -1599,7 +1717,7 @@ final class ExploreViewModel {
           a list.
         - Any field you can't verify, omit (don't guess).
         """
-        guard let raw = await GrokService.colloquialExpansionSearch(prompt: prompt, subject: query) else { return nil }
+        guard let raw = await KitAIService.colloquialExpansionSearch(prompt: prompt, subject: query) else { return nil }
 
         // Strip code fences / surrounding noise, then parse the first {…}.
         guard let openIdx = raw.firstIndex(of: "{"),

@@ -52,6 +52,12 @@ struct ScannedBuilding: Identifiable, Codable {
     let photoUrl: String?
     let scannedAt: Date?
     let style: String?
+    /// The pipeline's archetype for this building, carried straight from the
+    /// buildings DB. Before this existed the scans list re-derived an archetype
+    /// from `style` with a keyword list, which was right 21.7% of the time and
+    /// showed "unread" for 45% of the corpus — including every "not determined"
+    /// style, where the DB has a perfectly good value.
+    let primaryAesthetic: String?
     let yearBuilt: String?
     let architect: String?
     let heroImageUrl: String?
@@ -59,7 +65,8 @@ struct ScannedBuilding: Identifiable, Codable {
     let longitude: Double?
 
     init(bin: String, name: String?, address: String?, photoUrl: String?,
-         scannedAt: Date?, style: String?, yearBuilt: String?, architect: String?,
+         scannedAt: Date?, style: String?, primaryAesthetic: String? = nil,
+         yearBuilt: String?, architect: String?,
          heroImageUrl: String? = nil, latitude: Double? = nil, longitude: Double? = nil) {
         self.id = UUID()
         self.bin = bin
@@ -68,6 +75,7 @@ struct ScannedBuilding: Identifiable, Codable {
         self.photoUrl = photoUrl
         self.scannedAt = scannedAt
         self.style = style
+        self.primaryAesthetic = primaryAesthetic
         self.yearBuilt = yearBuilt
         self.architect = architect
         self.heroImageUrl = heroImageUrl

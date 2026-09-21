@@ -54,9 +54,12 @@ final class WishlistProximityService: NSObject {
         }
     }
 
-    /// Whether any wishlisted building or saved lore site exists to fire on.
+    /// Whether any wishlisted building, saved lore site, or unsettled quiz miss
+    /// exists to fire on.
     private var hasAnythingToMonitor: Bool {
-        !loreCoordinates.isEmpty || !WishlistService.shared.wishlisted.isEmpty
+        !loreCoordinates.isEmpty
+            || !WishlistService.shared.wishlisted.isEmpty
+            || !QuizMissStore.shared.outstanding.isEmpty
     }
 
     func stop() {
@@ -117,6 +120,28 @@ final class WishlistProximityService: NSObject {
                 body: "\(item.title) — you saved this."
             )
             markCooldown(key: key)
+        }
+
+        // Quiz misses. This is the only self-triggering offer the app permits,
+        // and it earns that by being a callback rather than a suggestion: the
+        // user opened this loop themselves by guessing wrong about this exact
+        // building. The answer is in the body, so standing there pays off
+        // without opening the app — a ping that demands a tap to mean anything
+        // is just an ad for the app.
+        for miss in QuizMissStore.shared.outstanding {
+            let distM = current.distance(to: miss.coordinate)
+            guard distM <= triggerRadiusMeters else { continue }
+            let key = "quiz_miss_\(miss.bin)"
+            guard !isOnCooldown(key: key) else { continue }
+            scheduleNotification(
+                identifier: key,
+                title: "You guessed this one wrong",
+                body: "\(miss.name). \(miss.prompt) \(miss.answerText). Now you've seen it."
+            )
+            markCooldown(key: key)
+            // Settled on delivery, not on tap. The debt was to stand in front
+            // of the building, and they have.
+            QuizMissStore.shared.settle(bin: miss.bin)
         }
     }
 

@@ -14,7 +14,7 @@ enum PullQuoteService {
         Answer:
         \(String(trimmed.prefix(1500)))
         """
-        guard let raw = await GrokService.generate(
+        guard let raw = await KitAIService.generate(
             prompt: prompt, maxTokens: 60, temperature: 0.3
         ) else { return nil }
         let stripChars = CharacterSet(charactersIn: "\"'\u{201C}\u{201D}\u{2018}\u{2019}")

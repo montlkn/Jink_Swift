@@ -52,7 +52,11 @@ struct SearchHitPin: View {
         }
     }
 
-    private var diameter: CGFloat { isSelected ? 40 : 32 }
+    private var diameter: CGFloat {
+        let hasPhoto = hit.photoUrl != nil
+        if isSelected { return hasPhoto ? 48 : 40 }
+        return hasPhoto ? 40 : 32
+    }
 
     var body: some View {
         VStack(spacing: 0) {

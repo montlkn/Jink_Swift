@@ -3,7 +3,7 @@ import CoreLocation
 import Supabase
 import Auth
 
-enum GrokService {
+enum KitAIService {
     /// Base URL of the LLM proxy, which holds the OpenAI key as a Worker secret
     /// and forwards to api.openai.com after verifying the caller.
     ///
@@ -20,15 +20,20 @@ enum GrokService {
             ?? "https://jink-grok-proxy.archivalimages.workers.dev"
     }
 
-    private static func proxyURL(_ path: String) -> URL {
+    /// Shared with other services that proxy through the same Worker, so the
+    /// host is configured in exactly one place.
+    static func proxyURL(_ path: String) -> URL {
         URL(string: proxyBase + path)!
     }
 
-    /// The caller's Supabase access token. The proxy requires a real user token —
-    /// the anon key is rejected — so an unauthenticated call fails fast here
-    /// rather than burning a round trip.
+    /// The caller's Supabase access token. The proxy requires a real user token
+    /// — the anon key is rejected — so this used to return nil for anyone
+    /// browsing as a guest, which meant Kit never ran on the entry path at all.
+    /// `proxyAccessToken` mints a throwaway anonymous session when there is no
+    /// account, so a guest gets the real thing; see its doc comment for why the
+    /// anonymous user stops here and never reaches `AppState.currentUser`.
     private static func accessToken() async -> String? {
-        try? await SupabaseService.shared.client.auth.session.accessToken
+        await SupabaseService.shared.proxyAccessToken()
     }
 
     /// Single model for every call, main path and fast path alike.
@@ -135,13 +140,13 @@ enum GrokService {
         do {
             (respData, response) = try await URLSession.shared.data(for: req)
         } catch {
-            print("[GrokService] \(label) network error: \(error)")
+            print("[KitAIService] \(label) network error: \(error)")
             return nil
         }
         guard let http = response as? HTTPURLResponse else { return nil }
         guard http.statusCode == 200 else {
             let preview = String(data: respData.prefix(300), encoding: .utf8) ?? "<unreadable>"
-            print("[GrokService] \(label) API error status=\(http.statusCode) body=\(preview)")
+            print("[KitAIService] \(label) API error status=\(http.statusCode) body=\(preview)")
             return nil
         }
         guard let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any] else {
@@ -154,7 +159,7 @@ enum GrokService {
         print(String(format: "[KITPERF] label=%@ total=%.1fs searches=%d (non-streaming)",
                      label, Date().timeIntervalSince(t0), searches))
         // Aggregable counterpart to the KITPERF console line — lets us verify
-        // whether the prompt-level search caps (GrokService narrativeMessages,
+        // whether the prompt-level search caps (KitAIService narrativeMessages,
         // generatePlaceNarrative, generateLoreContribution) are actually being
         // honored, instead of hoping a console grep catches it.
         if webSearch {
@@ -346,7 +351,7 @@ enum GrokService {
     // Some models / proxied endpoints occasionally leak raw special tokens into
     // assistant text — `<|eos|>`, `<|endoftext|>`, `<|im_end|>`, etc. These must
     // never reach the UI. Defensive iOS-layer guard applied to EVERY string that
-    // leaves GrokService (non-streaming returns AND each streamed chunk), so it
+    // leaves KitAIService (non-streaming returns AND each streamed chunk), so it
     // covers lore, scan narratives, AskMore chat, pull quotes, and search blurbs
     // without each caller having to remember.
 
@@ -419,8 +424,9 @@ enum GrokService {
     /// narrative-generation entry points, so the two can never drift.
     private static func narrativeMessages(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes?,
-        aesthetic: AestheticProfile?
+        perception: KitAIContext.PerceptionAttributes?,
+        aesthetic: AestheticProfile?,
+        loreContext: LoreAPIService.Result? = nil
     ) async -> [[String: Any]] {
         // Only geocode when we have real coordinates — a nil lat/lng defaulting
         // to (0,0) would geocode to null island and inject a bogus neighborhood.
@@ -428,11 +434,11 @@ enum GrokService {
         // carries a geographic anchor (the anti-wrong-building guard).
         let place: (neighborhood: String?, borough: String?)?
         if let lat = building.latitude, let lng = building.longitude {
-            place = await GrokContext.reverseGeocodePlace(lat: lat, lng: lng)
+            place = await KitAIContext.reverseGeocodePlace(lat: lat, lng: lng)
         } else {
             place = nil
         }
-        let context = GrokContext.buildingContext(
+        let context = KitAIContext.buildingContext(
             building,
             perception: perception,
             neighborhood: place?.neighborhood,
@@ -500,9 +506,34 @@ enum GrokService {
             - the legal name if the popular nickname is more famous, and vice versa
             """
 
+        // The LPC designation report (and the block comparison built from
+        // neighbouring buildings' own narratives) is SOURCE MATERIAL, not a
+        // finished piece. It used to be served straight to the reader whenever
+        // the backend chain answered, which meant the best-documented buildings
+        // in the city — the ones with a designation report — were the only ones
+        // that never got a Kit writeup. They read like the report they came
+        // from: no hook, no names, no bold, flat. Feeding it here instead gives
+        // those buildings the richest context AND the house voice.
+        var loreMessages: [[String: Any]] = []
+        if let loreContext {
+            loreMessages.append(["role": "system", "content": """
+            Landmarks Preservation Commission designation report for THIS building             (tier: \(loreContext.tier)). Treat every claim here as verified and             citable — it outranks anything web search returns. It is raw material:             do NOT summarise it, do not adopt its register, and never reproduce its             sentences. Mine it for the hook, the names, the dates and the money, then             write in your own voice under the rules above.
+
+            \(loreContext.lore)
+            """])
+            if let comparative = loreContext.comparative, !comparative.isEmpty {
+                loreMessages.append(["role": "system", "content": """
+                How this building reads against its block, drawn from neighbouring                 buildings we already hold narratives for. Use it only where it                 sharpens a claim about THIS building — a contrast, a shared                 architect, a date that lands differently next door. Never let the                 neighbours take over the piece, and never open on them.
+
+                \(comparative)
+                """])
+            }
+        }
+
         return [
-            ["role": "system", "content": narrativeSystemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction + aestheticSuffix],
+            ["role": "system", "content": narrativeSystemPrompt + "\n\n" + KitAIContext.geographicGroundingInstruction + aestheticSuffix],
             ["role": "system", "content": "Building context:\n\(context)"],
+        ] + loreMessages + [
             ["role": "user", "content": """
             Write a 5 to 8 sentence lore narrative for this building. \(searchInstruction)
 
@@ -581,11 +612,14 @@ enum GrokService {
     /// building read differently across surfaces.)
     static func generateBuildingNarrative(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes? = nil,
-        aesthetic: AestheticProfile? = nil
+        perception: KitAIContext.PerceptionAttributes? = nil,
+        aesthetic: AestheticProfile? = nil,
+        loreContext: LoreAPIService.Result? = nil
     ) async -> String? {
         // Auth is enforced in `responses` (proxy requires a user token).
-        var messages = await narrativeMessages(for: building, perception: perception, aesthetic: aesthetic)
+        var messages = await narrativeMessages(
+            for: building, perception: perception, aesthetic: aesthetic, loreContext: loreContext
+        )
 
         // Web grounding comes from OUR capped Brave fan-out, not a model-side
         // search tool. The tool let the model choose its own query count, which
@@ -625,8 +659,11 @@ enum GrokService {
         // cannot cite a page it was never given. Inserted ahead of the FACTS:
         // tail so NarrativeParser (which strips FACTS: before SOURCES:) finds
         // both; firm-page ordering comes for free from sourcesBlock.
+        // Designation-report citations lead: they are the authoritative source
+        // for a landmarked building, and the web results are corroboration.
+        let mergedSources = (loreContext?.sources ?? []) + (web?.sources ?? [])
         return spliceSourcesBlock(into: result.text,
-                                  sources: web?.sources ?? [],
+                                  sources: mergedSources,
                                   architect: building.architect)
     }
 
@@ -657,7 +694,7 @@ enum GrokService {
         built it, key dates, notable features, or events that happened here — not \
         generic description. Never invent names, dates, or events; if unsure, omit \
         it. Do not restate the name as a title. Prose only.
-        """ + "\n\n" + GrokContext.geographicGroundingInstruction
+        """ + "\n\n" + KitAIContext.geographicGroundingInstruction
 
         // Which of the supplied snippets to lean on. These used to be search
         // DIRECTIVES ("run targeted web searches", "try site:nycgovparks.org")
@@ -741,7 +778,7 @@ enum GrokService {
     /// long pre-prose search phase instead of a blank skeleton.
     static func streamBuildingNarrative(
         for building: Building,
-        perception: GrokContext.PerceptionAttributes? = nil,
+        perception: KitAIContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil,
         onStatus: (@Sendable (String) -> Void)? = nil,
         onChunk: @escaping @Sendable (String) -> Void,
@@ -1146,7 +1183,7 @@ enum GrokService {
             timeout: 45,
             label: "verify"
         ) else {
-            print("[GrokService] lore verifier failed/unavailable")
+            print("[KitAIService] lore verifier failed/unavailable")
             return nil
         }
         return result.text
@@ -1212,7 +1249,7 @@ enum GrokService {
         }
 
         let basePrompt = injectGeographicGrounding
-            ? systemPrompt + "\n\n" + GrokContext.geographicGroundingInstruction
+            ? systemPrompt + "\n\n" + KitAIContext.geographicGroundingInstruction
             : systemPrompt
 
         var systemMessages: [[String: String]] = [
@@ -1262,7 +1299,7 @@ enum GrokService {
             let (bytes, response) = try await URLSession.shared.bytes(for: req)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                 let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                await MainActor.run { onError("Grok API error (\(code)).") }
+                await MainActor.run { onError("Kit AI error (\(code)).") }
                 return
             }
 

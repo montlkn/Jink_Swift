@@ -37,6 +37,10 @@ enum LoreAPIService {
         let specificity: String?
         /// The designation report URL, when the answer came from one.
         let source: String?
+        /// Opening context: this building read against its block, written
+        /// from neighbouring buildings' own cached narratives. Nil until a
+        /// block has enough documented neighbours to say anything true.
+        let comparative: String?
         /// Every citation the chain produced, primary first. Carries the
         /// architect's own project page, which the tier that answered cannot
         /// supply on its own — the chain short-circuits before the search tier,
@@ -52,6 +56,7 @@ enum LoreAPIService {
         /// Absent on older backends, hence optional — decoding must not fail
         /// against a deploy that predates it.
         let sources: [String]?
+        let comparative: String?
     }
 
     /// Fetch lore for a BIN. Returns nil on any failure, on an empty answer, or
@@ -72,11 +77,22 @@ enum LoreAPIService {
     /// discarding an answer the server had already produced and cached. The
     /// field-test log is full of exactly that. Waiting is strictly cheaper than
     /// duplicating the work, and the caller is asynchronous.
-    static func fetch(bin: String, timeout: TimeInterval = 30) async -> Result? {
+    ///
+    /// `generate: false` makes this cache-only: the backend answers from its
+    /// `storytelling` column or returns nothing, and never runs the billed
+    /// chain. That is the contract prefetching needs — warming a tap is worth a
+    /// cache read, never worth paying to generate a building nobody opened.
+    static func fetch(bin: String,
+                      generate: Bool = true,
+                      timeout: TimeInterval = 30) async -> Result? {
         let clean = bin.replacingOccurrences(of: ".0", with: "")
             .trimmingCharacters(in: .whitespaces)
         guard !clean.isEmpty, clean.allSatisfy(\.isNumber) else { return nil }
-        guard let url = URL(string: "\(baseURLString)/api/lore/\(clean)") else { return nil }
+        // Only send the parameter when it changes behaviour, so the common URL
+        // stays byte-identical to what any HTTP cache already holds.
+        let suffix = generate ? "" : "?generate=false"
+        guard let url = URL(string: "\(baseURLString)/api/lore/\(clean)\(suffix)")
+        else { return nil }
 
         var req = URLRequest(url: url)
         req.timeoutInterval = timeout
@@ -112,7 +128,7 @@ enum LoreAPIService {
         let all = decoded.sources ?? [decoded.source].compactMap { $0 }
         return Result(lore: lore, tier: tier,
                       specificity: decoded.specificity, source: decoded.source,
-                      sources: all)
+                      comparative: decoded.comparative, sources: all)
     }
 
     /// Append a `SOURCES:` block, in the format `NarrativeParser.split` expects.
@@ -129,13 +145,27 @@ enum LoreAPIService {
     /// rendering only `source` would have kept most of that gap open even after
     /// the fix, since the architect page arrives in the list rather than as the
     /// primary.
+    /// Prepend the block context, so the piece reads context → detail.
+    ///
+    /// Deliberately ONE body of text rather than a second UI section. A
+    /// building's story wants a wide shot before a close-up — what this street
+    /// was arguing about, then why this building exists — and splitting that
+    /// into two labelled panels turns a narrative into a form. The backend
+    /// writes it as an establishing paragraph for exactly this reason.
+    private static func withOpeningContext(_ result: Result) -> String {
+        guard let c = result.comparative?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !c.isEmpty else { return result.lore }
+        return c + "\n\n" + result.lore
+    }
+
     static func withSourcesBlock(_ result: Result) -> String {
+        let body = withOpeningContext(result)
         let valid = result.sources.filter {
             guard let url = URL(string: $0) else { return false }
             return url.host != nil
         }
-        guard !valid.isEmpty else { return result.lore }
+        guard !valid.isEmpty else { return body }
         let lines = valid.map { "- \($0)" }.joined(separator: "\n")
-        return result.lore + "\n\nSOURCES:\n" + lines
+        return body + "\n\nSOURCES:\n" + lines
     }
 }

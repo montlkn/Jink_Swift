@@ -40,26 +40,29 @@ struct LorePickPill: View {
                 // Same treatment as the building pills, with a bit more room:
                 // this pill also carries a category glyph, and a lore pick has
                 // no dot form to fall back to, so the label has to fit here.
+                // One material across every pin on the map: paper body, ink
+                // text, category on the edge. White-on-colour needed a text
+                // shadow to stay legible and made each layer shout its own
+                // hue; the map now reads as one set of labels.
                 Text(shortMapLabel(event.title))
                     .font(.appNanoBold)
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.35), radius: 0.5, x: 0, y: 0.5)
+                    .foregroundStyle(AppColors.ink.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
-            .frame(maxWidth: 150)
+            .frame(maxWidth: 104)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
-            .background(color)
+            .background(AppColors.paper.card)
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(
                 RoundedRectangle(cornerRadius: 6)
                     .stroke(
-                        .white.opacity(isGhost ? 0.8 : 0.3),
-                        style: StrokeStyle(lineWidth: 1, dash: isGhost ? [3, 2] : [])
+                        color,
+                        style: StrokeStyle(lineWidth: 1.75, dash: isGhost ? [3, 2] : [])
                     )
             )
-            Triangle().fill(color).frame(width: 8, height: 6)
+            Triangle().fill(AppColors.paper.card).frame(width: 8, height: 6)
         }
         .shadow(color: .black.opacity(0.25), radius: 1.5, x: 0, y: 1)
     }
@@ -138,34 +141,35 @@ struct LoreStackPin: View {
 
     var body: some View {
         ZStack {
-            // back plate
+            // Stacked plates: paper bodies with a coloured edge, so the depth
+            // still reads as "several of these" without three saturated blocks.
             RoundedRectangle(cornerRadius: 10)
-                .fill(color.opacity(0.55))
+                .fill(AppColors.paper.card)
                 .frame(width: 40, height: 40)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(color.opacity(0.45), lineWidth: 1.5))
                 .offset(x: 4, y: 4)
-            // mid plate
             RoundedRectangle(cornerRadius: 10)
-                .fill(color.opacity(0.75))
+                .fill(AppColors.paper.card)
                 .frame(width: 40, height: 40)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(color.opacity(0.7), lineWidth: 1.5))
                 .offset(x: 2, y: 2)
-            // front plate
             RoundedRectangle(cornerRadius: 10)
-                .fill(color)
+                .fill(AppColors.paper.card)
                 .frame(width: 40, height: 40)
                 .overlay(
                     RoundedRectangle(cornerRadius: 10)
                         .stroke(
-                            anyGhost ? .white.opacity(0.7) : .white.opacity(0.3),
+                            color,
                             style: StrokeStyle(
-                                lineWidth: 1.5,
+                                lineWidth: 2,
                                 dash: anyGhost ? [3, 2] : []
                             )
                         )
                 )
-                .shadow(color: .black.opacity(0.5), radius: 5, x: 0, y: 2)
+                .shadow(color: .black.opacity(0.25), radius: 3, x: 0, y: 1)
             Text("\(events.count)")
                 .font(.appMonospacedCaption(size: 12, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppColors.ink.primary)
         }
     }
 }
@@ -181,13 +185,13 @@ struct LoreClusterPin: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(clusterColor)
+                .fill(AppColors.paper.card)
                 .frame(width: 40, height: 40)
-                .overlay(Circle().stroke(.white.opacity(0.3), lineWidth: 1.5))
-                .shadow(color: .black.opacity(0.5), radius: 5, x: 0, y: 2)
+                .overlay(Circle().stroke(clusterColor, lineWidth: 2))
+                .shadow(color: .black.opacity(0.25), radius: 3, x: 0, y: 1)
             Text("\(count)")
                 .font(.appMonospacedCaption(size: 12, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppColors.ink.primary)
         }
     }
 }

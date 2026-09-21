@@ -93,6 +93,7 @@ Given a blog post title and body text from "Ephemeral New York" (a NYC history b
 
 Output ONLY valid JSON (no markdown fences):
 {{
+  "title": "<short name for the event or place THIS summary is about, max 60 chars. Name what the summary describes, NOT the blog post's headline — a digressive post often mentions several subjects and you are extracting one of them.>",
   "address": "<most specific NYC street address, intersection, or named location mentioned — e.g. '145 Delancey Street, Manhattan' or 'corner of Broadway and Houston'>",
   "borough": "<Manhattan|Brooklyn|Queens|Bronx|Staten Island|null>",
   "summary": "<2-3 sentence punchy lore writeup in present/historical tense. Vivid, specific, NOT dry prose. MAX 380 chars.>",
@@ -199,7 +200,13 @@ async def main():
 
             lat, lng = coords
             events.append({
-                "title":      title,
+                # The extractor's title, not the post's. The post headline and
+                # the extracted summary are frequently about different subjects
+                # — a digressive blog post names one thing and the LLM anchors
+                # on whatever in the body is most locatable. Inheriting the
+                # headline is what put the 1904 General Slocum fire under a
+                # title reading "Knitting Factory".
+                "title":      (enriched.get("title") or title)[:120],
                 "summary":    enriched["summary"][:1000],
                 "category":   enriched.get("category", "history"),
                 "lat":        lat,

@@ -60,16 +60,16 @@ struct KitBubble: View {
                 // KIT — masthead, monospaced like the Terminal Header
                 Text("KIT —")
                     .font(.appMonospacedCaption(size: 11, weight: .bold))
-                    .foregroundStyle(AppColors.accent)
+                    .foregroundStyle(.white)
 
-                Divider().background(Color.primary.opacity(0.15))
+                Divider().background(Color.white.opacity(0.3))
 
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(text)
                         .font(.appSubheadline)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(.white)
                         .multilineTextAlignment(.leading)
-                        .lineSpacing(2)
+                        .lineSpacing(1)
                         .lineLimit(4)
                         .truncationMode(.tail)
                         .fixedSize(horizontal: false, vertical: true)
@@ -77,18 +77,18 @@ struct KitBubble: View {
                     if tappable {
                         Image(systemName: "arrow.up.right")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.white.opacity(0.85))
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
             .frame(width: cardW, alignment: .leading)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .background(AppColors.accent, in: RoundedRectangle(cornerRadius: 14))
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
                     .stroke(
-                        emphasized ? AppColors.accent.opacity(0.55) : Color.primary.opacity(tappable ? 0.16 : 0.10),
+                        emphasized ? Color.white.opacity(0.6) : Color.white.opacity(0.12),
                         lineWidth: emphasized ? 1.5 : 1
                     )
             )
@@ -96,10 +96,10 @@ struct KitBubble: View {
 
             // Nub points down at the orb's centre (see KitBubbleMetrics).
             BubbleNub()
-                .fill(.regularMaterial)
+                .fill(AppColors.accent)
                 .frame(width: KitBubbleMetrics.nubWidth, height: KitBubbleMetrics.nubHeight)
                 .overlay(
-                    BubbleNub().stroke(Color.primary.opacity(0.10), lineWidth: 1)
+                    BubbleNub().stroke(Color.white.opacity(0.12), lineWidth: 1)
                 )
                 .padding(.trailing, KitBubbleMetrics.nubTrailingInset)
                 .frame(width: cardW, alignment: .trailing)
@@ -198,38 +198,70 @@ struct KitBriefCard: View {
 
 // MARK: - Jink Mood
 
-enum JinkMood: String, CaseIterable, Identifiable {
-    case curious
-    case restless
-    case contemplative
+/// What the user wants to do right now.
+///
+/// These replace the old moods (curious / restless / contemplative). Mood was
+/// the same nerdiness problem in miniature: nobody picks a Thursday evening by
+/// selecting "contemplative". A detent has to name an activity a stranger
+/// already has a word for, and let the archaeology be the reward for turning up.
+enum JinkIntent: String, CaseIterable, Identifiable {
+    case drink
+    case food
+    case buildings
+    case lore
 
     var id: String { rawValue }
 
+    /// Detent label on the wheel. Lowercase, plain, no jargon.
     var label: String {
         switch self {
-        case .curious:       return "curious"
-        case .restless:      return "restless"
-        case .contemplative: return "contemplative"
+        case .drink:     return "a drink"
+        case .food:      return "something to eat"
+        case .buildings: return "buildings"
+        case .lore:      return "a story"
         }
     }
 
+    /// One line under the label, in Kit's register.
     var hint: String {
         switch self {
-        case .curious:       return "show me something I haven't seen"
-        case .restless:      return "I want to cover ground"
-        case .contemplative: return "somewhere to slow down"
+        case .drink:     return "somewhere worth standing in"
+        case .food:      return "close, and not a chain"
+        case .buildings: return "the ones people walk past"
+        case .lore:      return "something happened here"
         }
     }
 
+    var symbol: String {
+        switch self {
+        case .drink:     return "wineglass"
+        case .food:      return "fork.knife"
+        case .buildings: return "building.columns"
+        case .lore:      return "text.book.closed"
+        }
+    }
+
+    /// The stop source this intent is actually asking for.
+    ///
+    /// The route selector seats this source first and gives it a wider
+    /// allowance, which is the difference between a route that *contains* what
+    /// you asked for and one that merely permits it.
+    var preferredSource: RouteStopSource {
+        switch self {
+        case .drink, .food: return .venue
+        case .buildings:    return .building
+        case .lore:         return .lore
+        }
+    }
 }
 
-// MARK: - MoodInterpreter
-// Single source of truth for translating a JinkMood into algorithmic signal.
+// MARK: - IntentInterpreter
+// Single source of truth for translating a JinkIntent into algorithmic signal.
 // Both the LLM call path (Grok prompt prefix) and the local ranking
 // path (deterministic weights) read from here so the meaning of each mood
 // is defined exactly once. Iterate on weights/copy here, not at call sites.
 
-struct MoodBias {
+struct IntentBias {
     /// Sentence injected as a system-prompt prefix when calling Grok.
     /// Phrased as Kit's internal reasoning, not user-facing copy.
     let narrativePrompt: String
@@ -249,77 +281,83 @@ struct MoodBias {
     /// `AestheticProfile.normalizedVector`:
     ///   [classicist, romantic, stylist, modernist, industrialist,
     ///    visionary, popCulturalist, vernacularist, austerist]
-    /// Blended with the user's aesthetic vector in `MoodInterpreter.blend`
+    /// Blended with the user's aesthetic vector in `IntentInterpreter.blend`
     /// before being sent to the kit_canon_near RPC. Values roughly [0, 1] —
     /// the blend output is L2-normalized.
     let aestheticVector: [Double]
 }
 
-enum MoodInterpreter {
-    static func bias(for mood: JinkMood) -> MoodBias {
-        switch mood {
-        case .curious:
-            return MoodBias(
-                narrativePrompt: "The user is curious — bias toward buildings that are lesser-known, unusual, or have a story most people walk past without noticing. Favor surprise over canonical landmarks.",
-                attributeWeights: [
-                    "obscure": 1.2,
-                    "unusual": 1.0,
-                    "lore_density": 0.8,
-                    "landmark_canonical": -0.4
-                ],
-                keywordHint: "unusual, lesser-known, surprising",
-                // Visionary + Vernacularist + Romantic — surprise, weirdness,
-                // the buildings people walk past without noticing.
-                aestheticVector: [0.10, 0.70, 0.40, 0.30, 0.50, 0.90, 0.40, 0.60, 0.20]
-            )
-        case .restless:
-            return MoodBias(
-                narrativePrompt: "The user is restless — bias toward kinetic, dense, commercial, and lively urban scenes. Favor buildings near foot traffic and ground-floor activity. Suggest motion.",
+enum IntentInterpreter {
+    static func bias(for intent: JinkIntent) -> IntentBias {
+        switch intent {
+        case .drink:
+            return IntentBias(
+                narrativePrompt: "The user wants a drink. Bias toward ground-floor commercial life and rooms worth standing in. Do not rank bars on their own merits — rank the building the bar is in, and say what the room used to be.",
                 attributeWeights: [
                     "commercial": 1.0,
-                    "dense_block": 0.8,
-                    "scale_large": 0.6,
-                    "intimate": -0.6,
-                    "residential_quiet": -0.4
+                    "dense_block": 0.6,
+                    "scale_large": 0.2,
+                    "sacred": -0.8
                 ],
-                keywordHint: "kinetic, lively, dense",
-                // Modernist + Industrialist + Pop Culturalist — kinetic, dense,
-                // commercial, scaled-up.
-                aestheticVector: [0.20, 0.30, 0.50, 0.80, 0.90, 0.40, 0.70, 0.30, 0.10]
+                keywordHint: "bar, room, ground floor",
+                // Pop Culturalist + Modernist, with enough Romantic to prefer a
+                // banking hall over a glass box.
+                aestheticVector: [0.20, 0.40, 0.50, 0.70, 0.80, 0.40, 0.60, 0.30, 0.20]
             )
-        case .contemplative:
-            return MoodBias(
-                narrativePrompt: "The user is contemplative — bias toward quiet, intimate, small-scale buildings. Favor courtyards, residential side streets, sacred or memorial spaces. Suggest pause.",
+        case .food:
+            return IntentBias(
+                narrativePrompt: "The user wants somewhere to eat, close by. Bias toward local fabric over spectacle — the block's own places, not destinations. Mention what the building was before it fed anyone.",
                 attributeWeights: [
-                    "intimate": 1.2,
-                    "residential_quiet": 1.0,
-                    "sacred": 0.8,
-                    "scale_small": 0.6,
-                    "commercial": -0.4,
-                    "scale_large": -0.4
+                    "commercial": 1.0,
+                    "residential_quiet": 0.4,
+                    "scale_small": 0.4,
+                    "sacred": -0.8
                 ],
-                keywordHint: "quiet, intimate, small-scale",
-                // Classicist + Austerist + Vernacularist — refined, restrained,
-                // rooted in the local.
-                aestheticVector: [0.80, 0.50, 0.30, 0.20, 0.10, 0.20, 0.10, 0.70, 0.90]
+                keywordHint: "local, small, on the block",
+                // Vernacularist-led — the ordinary fabric people actually eat in.
+                aestheticVector: [0.30, 0.60, 0.30, 0.40, 0.50, 0.40, 0.50, 0.80, 0.40]
+            )
+        case .buildings:
+            return IntentBias(
+                narrativePrompt: "The user wants to look at buildings. Bias toward architectural merit and things most people walk past without noticing. Suppress canonical landmarks — they already have their story told.",
+                attributeWeights: [
+                    "obscure": 1.0,
+                    "unusual": 1.0,
+                    "landmark_canonical": -0.5
+                ],
+                keywordHint: "overlooked, unusual, worth stopping for",
+                // Visionary + Modernist — the surprising and the well-made.
+                aestheticVector: [0.30, 0.60, 0.50, 0.70, 0.60, 0.80, 0.40, 0.50, 0.30]
+            )
+        case .lore:
+            return IntentBias(
+                narrativePrompt: "The user wants a story. Bias toward places where something happened — scandal, disaster, a life lived. Lead with the event, not the architecture. Suppress buildings famous for being famous.",
+                attributeWeights: [
+                    "lore_density": 1.4,
+                    "obscure": 0.8,
+                    "landmark_canonical": -0.6
+                ],
+                keywordHint: "happened here, story, scandal",
+                // Romantic + Vernacularist — the haunted and the everyday.
+                aestheticVector: [0.20, 0.80, 0.40, 0.30, 0.40, 0.70, 0.50, 0.70, 0.30]
             )
         }
     }
 
-    /// α controls how strongly mood pulls the canon away from the user's
+    /// α controls how strongly intent pulls the canon away from the user's
     /// archetype. 0.4 is the starting point — too low and mood is invisible,
     /// too high and the user's archetype disappears. Tune by feel.
-    static let moodBlendAlpha: Double = 0.4
+    static let intentBlendAlpha: Double = 0.4
 
     /// Blend a user aesthetic vector with a mood vector. Result is L2-normalized
     /// so cosine-distance ranking stays comparable to the unblended path.
     /// Returns nil only when both inputs are nil (no signal to send the RPC).
     static func blend(
         userVector: [Double]?,
-        mood: JinkMood?,
-        alpha: Double = moodBlendAlpha
+        intent: JinkIntent?,
+        alpha: Double = intentBlendAlpha
     ) -> [Double]? {
-        let moodVec = mood.map { bias(for: $0).aestheticVector }
+        let moodVec = intent.map { bias(for: $0).aestheticVector }
         switch (userVector, moodVec) {
         case (nil, nil):
             return nil
@@ -548,69 +586,3 @@ struct KitNudgeSheet: View {
 // circle around the orb, stepped 38pt vertically so they never collide with
 // each other or with the orb, and never reach far enough left to clip.
 
-struct MoodArcPills: View {
-    let isOpen: Bool
-    let onPick: (JinkMood) -> Void
-
-    /// Radius of the arc the pills' TRAILING edges ride on, measured from the
-    /// orb's centre. The orb's visible circle is 32pt in radius, so 88 keeps
-    /// every pill's near edge well clear of it.
-    private let radius: CGFloat = 88
-
-    /// Vertical distance between adjacent pills. Pills are ~33pt tall, so 38
-    /// leaves a small gap — the arc is stepped by EQUAL VERTICAL SPACING
-    /// rather than equal angle, because equal angles on a circle bunch the
-    /// pills near the horizontal where their width makes them collide.
-    private let rowStep: CGFloat = 38
-
-    /// Uniform pill width. Fixed (rather than hug-the-text) so the trailing
-    /// edges can be placed on the arc from a known half-width, and so the
-    /// three read as one cluster instead of three ragged chips.
-    private let pillWidth: CGFloat = 128
-
-    /// Centre offset for pill `idx`, relative to the orb's centre. The pill's
-    /// trailing edge sits on the circle; y walks down the arc one `rowStep` at
-    /// a time from the top. Count-derived: more moods simply continue the
-    /// sweep down-and-left, still evenly spaced and still clear of the orb.
-    private func offset(_ idx: Int) -> CGSize {
-        let y = min(radius, max(-radius, -radius + CGFloat(idx) * rowStep))
-        let edgeX = -(radius * radius - y * y).squareRoot()
-        return CGSize(width: edgeX - pillWidth / 2, height: y)
-    }
-
-    var body: some View {
-        ZStack {
-            ForEach(Array(JinkMood.allCases.enumerated()), id: \.element.id) { idx, mood in
-                let target = offset(idx)
-                Button { onPick(mood) } label: {
-                    Text(mood.label)
-                        .font(.appFootnote)
-                        .foregroundStyle(AppColors.accent)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(width: pillWidth, height: 33)
-                        .background(.regularMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(AppColors.accent.opacity(0.45), lineWidth: 1))
-                        .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
-                }
-                .buttonStyle(.plain)
-                .offset(
-                    x: isOpen ? target.width : 0,
-                    y: isOpen ? target.height : 0
-                )
-                .scaleEffect(isOpen ? 1 : 0.5, anchor: .bottomTrailing)
-                .opacity(isOpen ? 1 : 0)
-                // Staggered spring — outward in order on open, inward in
-                // reverse on close, so the fan collapses back into the orb.
-                .animation(
-                    .spring(response: 0.36, dampingFraction: 0.72)
-                        .delay(Double(isOpen ? idx : (JinkMood.allCases.count - 1 - idx)) * 0.045),
-                    value: isOpen
-                )
-                .allowsHitTesting(isOpen)
-                .accessibilityLabel("Mood: \(mood.label)")
-            }
-        }
-        .allowsHitTesting(isOpen)
-    }
-}

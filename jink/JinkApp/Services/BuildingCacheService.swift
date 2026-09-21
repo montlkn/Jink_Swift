@@ -160,14 +160,14 @@ final class BuildingCacheService {
         do {
             let rawScans = try await fetchRawScans(userId: userId)
             // Phase 1: show immediately with whatever we have
-            scannedBuildings = buildScannedList(from: rawScans, infoMap: [:])
+            scannedBuildings = buildScannedList(from: rawScans, infoMap: [:], dropUnmatched: false)
             scannedBuildingsLoaded = true
 
             // Phase 2: batch-enrich all BINs in one query
             let bins = rawScans.map(\.bin)
             if !bins.isEmpty {
                 let infoMap = await enrichBuildings(bins: bins)
-                scannedBuildings = buildScannedList(from: rawScans, infoMap: infoMap)
+                scannedBuildings = buildScannedList(from: rawScans, infoMap: infoMap, dropUnmatched: true)
 
                 // Prime the full building cache with enriched full Building objects
                 for (bin, building) in infoMap {
@@ -238,9 +238,23 @@ final class BuildingCacheService {
         return result
     }
 
+    /// `dropUnmatched` must be FALSE before enrichment has run.
+    ///
+    /// Phase 1 calls this with an empty `infoMap` to "show immediately with
+    /// whatever we have" — but the unmatched guard below then dropped every
+    /// single scan, so phase 1 rendered an EMPTY list and set
+    /// `scannedBuildingsLoaded = true`. The passport showed nothing until phase
+    /// 2 landed, which is the opposite of the intent, and it logged a "not found
+    /// in buildings DB" line per scan on every load (~76 in a field run) — noise
+    /// that hid the genuine misses completely.
+    ///
+    /// A missing entry means "not enriched yet" in phase 1 and "really not in
+    /// the buildings DB" only in phase 2. The scan row already carries bin,
+    /// address, photo and date, so phase 1 has plenty to render.
     private func buildScannedList(
         from scans: [(bin: String, photoUrl: String?, address: String?, date: Date?)],
-        infoMap: [String: Building]
+        infoMap: [String: Building],
+        dropUnmatched: Bool
     ) -> [ScannedBuilding] {
         scans.compactMap { scan in
             let info = infoMap[scan.bin]
@@ -251,18 +265,24 @@ final class BuildingCacheService {
                 photoUrl:     scan.photoUrl,
                 scannedAt:    scan.date,
                 style:        info?.style,
+                primaryAesthetic: info?.primaryAesthetic,
                 yearBuilt:    info?.yearBuilt,
                 architect:    info?.architect,
                 heroImageUrl: info?.heroImageUrl,
                 latitude:     info?.latitude,
                 longitude:    info?.longitude
             )
-            // Drop if BIN has no match in buildings DB (bad/noisy scan)
+            // Drop if BIN has no match in buildings DB (bad/noisy scan) — but
+            // only once enrichment has actually run, or "no match" just means
+            // "not looked up yet" and this discards the whole list.
             guard let info else {
-                #if DEBUG
-                print("[BCS] Dropping scan — BIN \(scan.bin) not found in buildings DB")
-                #endif
-                return nil
+                if dropUnmatched {
+                    #if DEBUG
+                    print("[BCS] Dropping scan — BIN \(scan.bin) not found in buildings DB")
+                    #endif
+                    return nil
+                }
+                return building
             }
             // Drop if enrichment found a row but it has zero displayable fields
             let noName    = building.name?.trimmingCharacters(in: .whitespaces).isEmpty ?? true

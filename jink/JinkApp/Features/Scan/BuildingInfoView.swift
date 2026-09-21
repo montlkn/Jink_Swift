@@ -20,7 +20,7 @@ struct BuildingInfoView: View {
     var confirmedBin: String? = nil
     var detectedPOI: String? = nil
     var allScanMatches: [ScanMatch] = []
-    var scanPerception: GrokContext.PerceptionAttributes? = nil
+    var scanPerception: KitAIContext.PerceptionAttributes? = nil
     /// Map-origin extras. When `matchScore` is non-nil the view was opened from
     /// the Explore map (replacing the old BuildingDetailSheet), so it renders
     /// the "% MATCH" datum, Kit's deterministic "read" line, and the
@@ -47,10 +47,12 @@ struct BuildingInfoView: View {
     @Environment(LocationService.self) private var locationService
     @State private var vm = BuildingInfoViewModel()
     @State private var showAddToList = false
+    /// The picture the carousel resolved, kept so SHARE can print the card with
+    /// the photo the user is looking at — instantly, and without re-running the
+    /// provider (a Look Around snapshot takes seconds).
+    @State private var carouselHero: UIImage? = nil
     @State private var showSimilar = false
     @State private var showFilter: BuildingFilter? = nil
-    @State private var shareItems: [Any] = []
-    @State private var showShare = false
     @State private var showPriorConversation = false
     @State private var loreExpanded = true
     @State private var showPhotoBanner = false
@@ -218,11 +220,6 @@ struct BuildingInfoView: View {
                 SimilarBuildingsView(building: building)
             }
         }
-        .sheet(isPresented: $showShare) {
-            if !shareItems.isEmpty {
-                ShareSheet(items: shareItems)
-            }
-        }
         .sheet(item: $showFilter) { filter in
             FilteredBuildingsView(filter: filter)
         }
@@ -249,6 +246,11 @@ struct BuildingInfoView: View {
                     bin: bin.replacingOccurrences(of: ".0", with: ""),
                     source: fromScan ? "scan" : "browse"
                 )
+                // This view is the single dossier behind every entry point, so
+                // it is also the only honest place to record "the user has
+                // opened a building" for the staged reveal. A confirmed scan
+                // lands here too, so scans and map taps both count.
+                RevealStore.shared.recordBuildingOpened(bin: bin)
             }
             if let match = scanMatch { vm.loadFromMatch(match) }
             let lat = latitude ?? preloadedBuilding?.latitude
@@ -276,7 +278,15 @@ struct BuildingInfoView: View {
             async let priorTask: () = {
                 if let uid = userId { await vm.fetchPriorConversation(userId: uid) }
             }()
-            async let narrativeTask: () = vm.fetchGrokNarrative(aesthetic: appState.aestheticProfile)
+            // Debounce the (paid) narrative generation: if the user taps
+            // through and backs out within this window, `.task` cancels and
+            // `Task.sleep` throws before `fetchKitNarrative` ever runs —
+            // no wasted Grok call for an accidental tap.
+            async let narrativeTask: () = {
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                guard !Task.isCancelled else { return }
+                await vm.fetchKitNarrative(aesthetic: appState.aestheticProfile)
+            }()
             _ = await (priorTask, narrativeTask, photoTask)
         }
         .onAppear {
@@ -408,7 +418,7 @@ struct BuildingInfoView: View {
         }
         .tabViewStyle(.page(indexDisplayMode: carouselCards.count > 1 ? .automatic : .never))
         .indexViewStyle(.page(backgroundDisplayMode: .always))
-        .frame(height: 220)
+        .frame(height: 340)
         .clipped()
     }
 
@@ -420,14 +430,14 @@ struct BuildingInfoView: View {
             cards.append(AnyView(
                 Image(uiImage: photo)
                     .resizable().aspectRatio(contentMode: .fill)
-                    .frame(height: 220).clipped()
+                    .frame(height: 340).clipped()
             ))
         }
         // Card 1b: user photo URL from DB (fromScan=false)
         if !fromScan, let urlStr = vm.userPhotoUrl, let url = URL(string: urlStr) {
             cards.append(AnyView(
                 CachedAsyncImage(url: url, contentMode: .fill)
-                    .frame(height: 220)
+                    .frame(height: 340)
                     .clipped()
             ))
         }
@@ -446,9 +456,10 @@ struct BuildingInfoView: View {
                 architect: vm.building?.architect,
                 contentMode: .fill,
                 snapshotSize: CGSize(width: 1200, height: 760),
+                onImage: { carouselHero = $0 },
                 placeholder: { imagePlaceholder }
             )
-            .frame(height: 220)
+            .frame(height: 340)
             .clipped()
         ))
         // Card 3+: community-contributed photos (from ContributeSheet's photo field)
@@ -460,7 +471,7 @@ struct BuildingInfoView: View {
         for photo in contributedPhotos {
             cards.append(AnyView(
                 CachedAsyncImage(url: URL(string: photo.imageUrl), contentMode: .fill)
-                    .frame(height: 220)
+                    .frame(height: 340)
                     .clipped()
             ))
         }
@@ -468,7 +479,7 @@ struct BuildingInfoView: View {
     }
 
     private var imagePlaceholder: some View {
-        Color.gray.opacity(0.15).frame(height: 220)
+        Color.gray.opacity(0.15).frame(height: 340)
             .overlay {
                 VStack(spacing: 8) {
                     Image(systemName: "building.columns.fill")
@@ -541,7 +552,9 @@ struct BuildingInfoView: View {
                     active: vm.isLiked,
                     activeColor: AppColors.success
                 ) {
-                    if let userId = appState.currentUser?.id.uuidString { vm.toggleLike(userId: userId, appState: appState) }
+                    // Guests included: the verdict is kept locally and replayed
+                    // on sign-up, so the button always does something.
+                    vm.toggleLike(userId: appState.currentUser?.id.uuidString, appState: appState)
                 }
 
                 utilityDivider
@@ -553,7 +566,7 @@ struct BuildingInfoView: View {
                     active: vm.isDisliked,
                     activeColor: AppColors.error
                 ) {
-                    if let userId = appState.currentUser?.id.uuidString { vm.toggleDislike(userId: userId, appState: appState) }
+                    vm.toggleDislike(userId: appState.currentUser?.id.uuidString, appState: appState)
                 }
 
                 utilityDivider
@@ -564,7 +577,12 @@ struct BuildingInfoView: View {
                     label: isWishlisted ? "SAVED" : "WANT",
                     active: isWishlisted
                 ) {
-                    guard let userId = appState.currentUser?.id.uuidString else { return }
+                    // A wishlist has to outlive the session to mean anything, so
+                    // this is the one control here that genuinely needs an
+                    // account. It asks for one rather than doing nothing.
+                    guard appState.requireAccount(toDo: "save places"),
+                          let userId = appState.currentUser?.id.uuidString else { return }
+                    RevealStore.shared.recordAction(verb: "want", subject: building.bin)
                     Task { await WishlistService.shared.toggle(building: building, userId: userId) }
                 }
 
@@ -700,7 +718,11 @@ struct BuildingInfoView: View {
                     .tracking(1.5)
                     .foregroundStyle(accentColor)
                 Spacer()
-                if let matchScore {
+                // A hard "0% MATCH" is not a reading, it is the absence of one:
+                // before the lens is fitted there is no vector to compare
+                // against, and printing a zero states as fact something we have
+                // not measured. Show nothing until there is something to show.
+                if let matchScore, matchScore > 0 {
                     Text("\(Int(matchScore * 100))% MATCH")
                         .font(.appMonospacedCaption(size: 11, weight: .semibold))
                         .tracking(1)
@@ -954,7 +976,7 @@ struct BuildingInfoView: View {
     private func loreSection(_ building: Building) -> some View {
         // Grok is the single source of truth — no fallback to the stale
         // `building.description` / `storytelling` column.
-        let displayText: String? = vm.grokNarrative
+        let displayText: String? = vm.kitNarrative
 
         return VStack(alignment: .leading, spacing: 10) {
             loreEyebrow(canToggle: !vm.isGeneratingNarrative && displayText != nil)
@@ -1002,7 +1024,7 @@ struct BuildingInfoView: View {
                         .font(.appBody)
                         .foregroundStyle(.secondary)
                     Button {
-                        Task { await vm.fetchGrokNarrative(aesthetic: appState.aestheticProfile) }
+                        Task { await vm.fetchKitNarrative(aesthetic: appState.aestheticProfile) }
                     } label: {
                         Text("[ RETRY ]")
                             .font(.appMonospacedCaption(size: 11, weight: .bold))
@@ -1092,30 +1114,25 @@ struct BuildingInfoView: View {
     private func shareBuilding() async {
         guard let building = vm.building else { return }
 
-        // Same priority order as the on-screen carousel (carouselCards above):
-        // in-memory scan photo, then the user's uploaded photo, then the DB
-        // hero image. `heroImageUrl` alone is sparsely populated, which is why
-        // the share card was falling back to the placeholder icon so often.
-        var heroImage: UIImage? = scanPhoto
-        if heroImage == nil, !fromScan, let urlStr = vm.userPhotoUrl, let url = URL(string: urlStr),
-           let (data, _) = try? await URLSession.shared.data(from: url) {
-            heroImage = UIImage(data: data)
-        }
-        if heroImage == nil, let urlStr = building.heroImageUrl, let url = URL(string: urlStr),
-           let (data, _) = try? await URLSession.shared.data(from: url) {
-            heroImage = UIImage(data: data)
-        }
+        // Nothing here touches the network: the sheet has to come up the instant
+        // SHARE is tapped. `carouselHero` is the still the carousel already
+        // resolved, so the card prints the photo on screen instead of fetching
+        // its own — re-running the provider (a Look Around snapshot) is what
+        // made sharing take seconds.
+        let heroImage: UIImage? = scanPhoto ?? carouselHero
 
-        // Render an image share card — name, metadata, one-line bio, CTA —
-        // matching the Lore/Stamp share pattern instead of a bare link preview.
-        let narrativeProse = vm.grokNarrative.map { NarrativeParser.split($0).prose }
-        let card = BuildingShareCard(building: building, heroImage: heroImage, narrative: narrativeProse)
-        let renderer = ImageRenderer(content: card)
-        renderer.scale = UIScreen.main.scale
-        guard let cardImage = renderer.uiImage else { return }
-
-        shareItems = [cardImage, "Discover more on jink.quest"]
-        showShare = true
+        // The card reads as this sheet cut off mid-scroll: hero, title block,
+        // ledger, then three lines of lore and READ MORE…. The link that goes
+        // with it is the same one printed in the card's footer.
+        let card = BuildingShareCard(
+            building: building,
+            heroImage: heroImage,
+            narrative: vm.kitNarrative
+        )
+        SharePresenter.present(
+            image: ShareCardRenderer.image(card),
+            url: JinkLink.building(bin: building.bin)
+        )
 
         if let userId = appState.currentUser?.id.uuidString {
             let vector: [String: Double]? = building.aestheticProfile.map { p in

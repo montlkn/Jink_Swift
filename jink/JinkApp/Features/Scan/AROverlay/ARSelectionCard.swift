@@ -21,12 +21,6 @@ struct ARSelectionCard: View {
         return "\(Int(feet)) FT"
     }
 
-    private var thumbnailURL: URL? {
-        let bin = candidate.bin.replacingOccurrences(of: ".0", with: "")
-        guard !bin.isEmpty else { return nil }
-        return URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(bin)/0deg_40pitch.jpg")
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Terminal-register header row
@@ -80,12 +74,20 @@ struct ARSelectionCard: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if let url = thumbnailURL {
-                    CachedAsyncImage(url: url, contentMode: .fill)
-                        .frame(width: 72, height: 72)
-                        .clipped()
-                        .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
-                }
+                // Quality-first chain (architect page → Wikipedia → Look Around →
+                // aerial), prewarmed on candidate load so this renders instantly
+                // instead of cold-fetching a top-down aerial on tap.
+                LookAroundThumb(
+                    bin: candidate.bin,
+                    name: candidate.hasRealName ? candidate.displayName : nil,
+                    address: candidate.address,
+                    borough: nil,
+                    lat: candidate.footprint.centroid.latitude,
+                    lng: candidate.footprint.centroid.longitude
+                )
+                .frame(width: 72, height: 72)
+                .clipped()
+                .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
             }
             .padding(.horizontal, 16)
             .padding(.top, 2)

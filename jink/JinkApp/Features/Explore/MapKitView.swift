@@ -15,6 +15,8 @@ struct BuildingPinMeta: Equatable {
     /// data at all, and treating absence as "not unusual" is how the old
     /// neighbour_count column became a constant nobody questioned.
     var anomalyBand: String? = nil
+    /// Lit by an active sonar ping. Expires on its own — see `SonarService`.
+    var isSonar: Bool = false
 }
 
 /// Reference-type annotation MapKit can manage in its reuse pool. Carries the
@@ -580,6 +582,12 @@ struct MapKitView: UIViewRepresentable {
             // Memory (saved-passage) buildings always take the hosted-pill
             // family regardless of tier — the CALayer dot can't render the
             // quote glyph, which made passage marks invisible on dot tiers.
+            // A pinged building takes the hosted-pill family whatever its
+            // own tier is. The CALayer dot tiers cannot draw the ring, and an
+            // ambient dot is also subject to collision culling — so the one
+            // pin the user just paid to be shown could be the one MapKit
+            // decided not to draw.
+            if meta.isSonar { return .pill }
             if meta.hasMemory { return .pill }
             switch meta.role {
             case .pick, .wantToVisit, .searchResult: return .pill
@@ -600,6 +608,8 @@ struct MapKitView: UIViewRepresentable {
                         isScanned: ann.meta.isScanned,
                         registerStrength: parent.registerStrength,
                         labelAllowed: ann.meta.labelAllowed,
+                        anomalyBand: ann.meta.anomalyBand,
+                        isSonar: ann.meta.isSonar,
                         onMemoryTap: ann.meta.hasMemory ? { [weak self] in self?.parent.onMemoryTap(ann.building.bin) } : nil
                     )
                 }
@@ -638,22 +648,38 @@ struct MapKitView: UIViewRepresentable {
                     isScanned: b.meta.isScanned,
                     registerStrength: parent.registerStrength,
                     labelAllowed: b.meta.labelAllowed,
+                    anomalyBand: b.meta.anomalyBand,
+                    isSonar: b.meta.isSonar,
                     onMemoryTap: b.meta.hasMemory ? { [weak self] in self?.parent.onMemoryTap(b.building.bin) } : nil
                 )
                 v.clusteringIdentifier = nil   // picks never cluster
                 v.displayPriority = .required
                 return v
             case .dot:
-                // All dots: NO clustering (no number-bubbles at city zoom — the
-                // map should read as editorial pills + a sparse colored-dot
-                // texture, not a soup of count circles). `.required` opts out of
-                // MapKit's decluttering so dots never vanish or churn. Density
-                // is bounded upstream by the per-cell default cap in
-                // computeMapItems, so the raw count stays stable and smooth.
+                // NO clustering: the map should read as editorial pills plus a
+                // sparse colored-dot texture, not a soup of count circles.
+                //
+                // Priority is NOT uniform, and that distinction is the whole
+                // point. Demoted picks and ghosts are editorial signal and keep
+                // `.required` so they can never be culled. Ambient
+                // default-landmark dots drop to `.defaultLow`, which re-enables
+                // MapKit's collision culling for that tier only — so overlapping
+                // ambient dots get hidden instead of stacking into the neon
+                // field the map had become. The annotation still exists and its
+                // identity is unchanged; MapKit just declines to draw some.
+                //
+                // Everything used to be `.required`, which disabled culling
+                // globally while a comment upstream in computeMapItems claimed
+                // the renderer was clustering these natively. It never was.
                 let v = mapView.dequeueReusableAnnotationView(withIdentifier: BuildingDotAnnotationView.reuseID, for: b) as! BuildingDotAnnotationView
                 v.configure(annotation: b)
                 v.clusteringIdentifier = nil
-                v.displayPriority = .required
+                switch b.meta.role {
+                case .demotedPick, .ghost:
+                    v.displayPriority = .required
+                default:
+                    v.displayPriority = .defaultLow
+                }
                 return v
             }
         }
@@ -703,11 +729,15 @@ final class BuildingDotAnnotationView: MKAnnotationView {
     /// mark. Scanned places read as filled-in; unexplored picks keep their
     /// solid glow, so the map doubles as a record of your coverage.
     private let core = CALayer()
-    /// Slow ring that breathes outward under the dot when this building is
-    /// locally anomalous. Sits BELOW the dot so it never fights the pin's
-    /// colour or its tap target, and it is the only animated thing on the map
-    /// — which is the whole point: motion is what the eye finds unprompted.
-    private let ebb = CALayer()
+    /// Soft radial bloom that breathes outward under the dot when this
+    /// building is locally anomalous. Sits BELOW the dot so it never fights the
+    /// pin's colour or its tap target.
+    ///
+    /// A gradient, not a stroked ring: an expanding outline reads as a UI
+    /// affordance (a selection halo, a hit target) rather than as light coming
+    /// off the building. The bloom is atmospheric, which is what "this one is
+    /// unusual" should feel like.
+    private let ebb = CAGradientLayer()
 
     override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
         super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
@@ -717,12 +747,17 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         // masksToBounds MUST be false so the colored glow (layer shadow) shows.
         dot.masksToBounds = false
         ebb.masksToBounds = false
-        ebb.borderWidth = 1.5
-        ebb.backgroundColor = UIColor.clear.cgColor
+        ebb.type = .radial
+        // Radial gradients need both start and end points expressed in unit
+        // space, centre-out.
+        ebb.startPoint = CGPoint(x: 0.5, y: 0.5)
+        ebb.endPoint = CGPoint(x: 1.0, y: 1.0)
         ebb.opacity = 0
         layer.addSublayer(ebb)
         layer.addSublayer(dot)
-        core.backgroundColor = UIColor.white.withAlphaComponent(0.9).cgColor
+        // Scanned core reads dark now that the body is white — "collected"
+        // should be a mark ON the pin, and white-on-white is invisible.
+        core.backgroundColor = UIColor(white: 0.10, alpha: 0.85).cgColor
         dot.addSublayer(core)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -737,39 +772,67 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         // frame is still the full tap target; the visible dot just fills more
         // of it. Glow is a colored layer shadow, matching the old SwiftUI look.
         let diameter: CGFloat
-        let fill: UIColor
-        let ringColor: UIColor
-        let ringWidth: CGFloat
+        let glyphColor: UIColor
         let glow: UIColor
         let glowRadius: CGFloat
+        // ONE mark, not nine coloured discs.
+        //
+        // Every pin used to be FILLED with its archetype colour, so the map was
+        // a field of competing hues and the first thing anyone asked was "what
+        // do all the colours mean?" — the clearest possible sign that hue was
+        // carrying more than it could. The mark is now the building glyph
+        // itself, tinted; tier is carried by SIZE and weight alone.
+        //
+        // Sizes are deliberately small. These are texture — the thing the eye
+        // sweeps past on the way to a pick — and a dense block of 16pt marks
+        // was the wall the map kept becoming.
         switch role {
         case .demotedPick:
-            diameter = 20; fill = base; ringColor = .white; ringWidth = 2.5
-            glow = base.withAlphaComponent(0.55); glowRadius = 5
+            diameter = 19; glyphColor = base
+            glow = UIColor.black.withAlphaComponent(0.28); glowRadius = 2.5
         case .ghost:
-            diameter = 17; fill = UIColor.black.withAlphaComponent(0.6); ringColor = UIColor.white.withAlphaComponent(0.9); ringWidth = 1.5
-            glow = UIColor.black.withAlphaComponent(0.4); glowRadius = 3
+            // Famous but unendorsed: the same mark, drawn faint. Presence
+            // without endorsement.
+            diameter = 16; glyphColor = base.withAlphaComponent(0.5)
+            glow = UIColor.black.withAlphaComponent(0.16); glowRadius = 1.5
         default: // .defaultLandmark
-            diameter = 14; fill = base.withAlphaComponent(0.9); ringColor = UIColor.white.withAlphaComponent(0.85); ringWidth = 1
-            glow = base.withAlphaComponent(0.5); glowRadius = 4
+            // Ambient tier — smallest and quietest. Contrast between "look at
+            // this" and "this is context" comes from weight, not from count.
+            diameter = 12; glyphColor = base.withAlphaComponent(0.8)
+            glow = UIColor.black.withAlphaComponent(0.14); glowRadius = 1
         }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dot.frame = CGRect(x: (44 - diameter) / 2, y: (44 - diameter) / 2, width: diameter, height: diameter)
-        dot.cornerRadius = diameter / 2
-        dot.backgroundColor = fill.cgColor
-        dot.borderColor = ringColor.cgColor
-        dot.borderWidth = ringWidth
+        // The building glyph replaces the geometric body entirely. A square read
+        // as a placeholder and a circle as a generic map dot; the drawn
+        // silhouette says "building" without spending colour on it. The mark is
+        // the ARCHETYPE colour now, on no body at all — at this size a body plus
+        // a ring plus a glyph is three shapes competing inside 11 points.
+        dot.contents = BuildingGlyph.image(size: diameter, color: glyphColor)?.cgImage
+        dot.contentsGravity = .resizeAspect
+        // A building is a square, not a circle. Circles read as generic map
+        // dots — the same mark every map app uses for "a thing is here" — and
+        // they gave the archive no identity of its own. A square with a barely
+        // rounded corner reads as a footprint, and it separates buildings from
+        // the round lore marks at a glance without needing colour to do it.
+        dot.cornerRadius = 0
+        dot.backgroundColor = UIColor.clear.cgColor
+        dot.borderWidth = 0
         dot.shadowColor = glow.cgColor
-        dot.shadowOpacity = 1.0
+        // The glow is now a neutral drop shadow, not a coloured halo: a white
+        // body on a pale map needs separation from the ground, and a coloured
+        // bloom around every pin was half of the saturation problem.
+        dot.shadowOpacity = (role == .defaultLandmark) ? 0.5 : 0.85
+        dot.shadowOffset = CGSize(width: 0, height: 0.5)
         dot.shadowRadius = glowRadius
         dot.shadowOffset = .zero
         // Collected core for scanned buildings.
         core.isHidden = !annotation.meta.isScanned
         let coreD = diameter * 0.35
         core.frame = CGRect(x: (diameter - coreD) / 2, y: (diameter - coreD) / 2, width: coreD, height: coreD)
-        core.cornerRadius = coreD / 2
+        core.cornerRadius = 1
         CATransaction.commit()
 
         applyEbb(band: annotation.meta.anomalyBand, tint: base, dotDiameter: diameter)
@@ -792,29 +855,31 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         // Already running for this view (reuse pool hands back live views).
         if ebb.animation(forKey: "ebb") != nil { return }
 
-        let maxD = dotDiameter * 3.4
+        let maxD = dotDiameter * 3.6
         ebb.frame = CGRect(x: (44 - maxD) / 2, y: (44 - maxD) / 2, width: maxD, height: maxD)
         ebb.cornerRadius = maxD / 2
-        ebb.borderColor = tint.withAlphaComponent(0.95).cgColor
+        // Dense in the middle, gone by the rim — light falling off, not a ring.
+        // The mid stop is what keeps it from looking like a flat disc.
+        ebb.colors = [
+            tint.withAlphaComponent(0.55).cgColor,
+            tint.withAlphaComponent(0.22).cgColor,
+            tint.withAlphaComponent(0.0).cgColor
+        ]
+        ebb.locations = [0.0, 0.45, 1.0]
 
         let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 0.3
-        scale.toValue = 1.35
+        scale.fromValue = 0.35
+        scale.toValue = 1.4
 
         // Double-beat rather than a single fade: the second, smaller pulse is
         // what makes it read as a heartbeat instead of a slow glow, which is
         // easy to mistake for a rendering artefact.
         let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [0.0, 0.95, 0.15, 0.85, 0.0]
+        fade.values = [0.0, 1.0, 0.25, 0.9, 0.0]
         fade.keyTimes = [0.0, 0.18, 0.45, 0.60, 1.0]
 
-        // Ring thins as it expands, so the energy reads as travelling outward.
-        let width = CAKeyframeAnimation(keyPath: "borderWidth")
-        width.values = [2.5, 2.0, 1.0]
-        width.keyTimes = [0.0, 0.5, 1.0]
-
         let group = CAAnimationGroup()
-        group.animations = [scale, fade, width]
+        group.animations = [scale, fade]
         group.duration = 1.6
         group.repeatCount = .infinity
         group.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -829,10 +894,10 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         group.beginTime = CACurrentMediaTime() + Double(binDigits % 100) / 100.0 * 1.6
         ebb.add(group, forKey: "ebb")
 
-        // The pin itself breathes with the ring, so the whole mark pulses
-        // rather than just its halo.
+        // The pin itself breathes with the bloom, so the whole mark pulses
+        // rather than just the light around it.
         let breath = CABasicAnimation(keyPath: "shadowOpacity")
-        breath.fromValue = 0.6
+        breath.fromValue = 0.55
         breath.toValue = 1.0
         breath.duration = 0.8
         breath.autoreverses = true
@@ -862,7 +927,7 @@ final class BuildingPillAnnotationView: MKAnnotationView {
     /// the clamp treat the pill as zero-width and leave edge pills clipped.
     private var pillWidth: CGFloat = 0
 
-    func configure(annotation: BuildingAnnotation, isSelected: Bool, isScanned: Bool, registerStrength: Double, labelAllowed: Bool, onMemoryTap: (() -> Void)?) {
+    func configure(annotation: BuildingAnnotation, isSelected: Bool, isScanned: Bool, registerStrength: Double, labelAllowed: Bool, anomalyBand: String?, isSonar: Bool = false, onMemoryTap: (() -> Void)?) {
         self.annotation = annotation
         backgroundColor = .clear
         let callout = BuildingCallout(
@@ -873,6 +938,8 @@ final class BuildingPillAnnotationView: MKAnnotationView {
             role: annotation.meta.role,
             registerStrength: registerStrength,
             labelAllowed: labelAllowed,
+            anomalyBand: anomalyBand,
+            isSonar: isSonar,
             onMemoryTap: onMemoryTap
         )
         let h: UIHostingController<BuildingCallout>
@@ -966,6 +1033,19 @@ final class BuildingPillAnnotationView: MKAnnotationView {
 }
 
 /// Native cluster bubble — hosts the existing `ClusterPin` look.
+/// DELIBERATELY UNREACHABLE. Nothing can produce an `MKClusterAnnotation` here:
+/// every annotation view sets `clusteringIdentifier = nil`, by design.
+///
+/// Native clustering is not wanted. MapKit would replace our annotations with
+/// cluster annotations it owns, at moments it chooses, which breaks the
+/// bin-keyed annotation diff, the pin-set impression log's choice-set
+/// semantics, and callout targeting — and it recomputes cluster membership on
+/// every camera change, which would ADD a churn source to a map whose churn we
+/// just spent a pass removing.
+///
+/// Kept, rather than deleted, because the map does still route
+/// `MKClusterAnnotation` in `didSelect`, and a future lore-side layer may want
+/// it. Do not "fix" the nil assignments to make this fire.
 final class BuildingClusterAnnotationView: MKAnnotationView {
     static let reuseID = "BuildingCluster"
     private var host: UIHostingController<ClusterPin>?
@@ -1037,9 +1117,21 @@ final class OverlayAnnotationView: MKAnnotationView {
             addSubview(h.view)
             host = h
         }
-        let fitted = h.sizeThatFits(in: CGSize(width: 200, height: 200))
-        let w = max(fitted.width, 24)
-        let hgt = max(fitted.height, 24)
+        // Fixed sizes for pins with a known, non-negotiable layout — sizeThatFits
+        // right after a reused UIHostingController's rootView swap can read the
+        // SwiftUI tree before it re-lays-out, silently shrinking the view to the
+        // 24pt floor below (seen as pins shrinking on zoom/pan as views recycle).
+        let w: CGFloat
+        let hgt: CGFloat
+        switch annotation.payload {
+        case .community:
+            w = 28
+            hgt = 34
+        default:
+            let fitted = h.sizeThatFits(in: CGSize(width: 200, height: 200))
+            w = max(fitted.width, 24)
+            hgt = max(fitted.height, 24)
+        }
         h.view.frame = CGRect(x: 0, y: 0, width: w, height: hgt)
         frame = CGRect(x: 0, y: 0, width: w, height: hgt)
         centerOffset = .zero

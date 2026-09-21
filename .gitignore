@@ -39,3 +39,16 @@ Secrets.xcconfig
 
 ## Claude Code local state
 .claude/
+
+# Signing keys and private key material. NEVER commit these.
+#
+# An Apple .p8 signs tokens for the whole team account — it is a
+# service_role-class credential, and unlike an API key it cannot be scoped or
+# rotated per app. Apple shows it exactly once at download, so a leaked one
+# means revoke-and-reissue for everything that uses it.
+#
+# These live ONLY in Cloudflare Worker secrets (`npx wrangler secret put`).
+*.p8
+*.pem
+*.key
+AuthKey_*

@@ -1,6 +1,7 @@
 import Auth
 import CoreLocation
 import Foundation
+import UIKit
 import Supabase
 
 @Observable
@@ -36,10 +37,22 @@ final class AppState {
     @discardableResult
     func requireAccount(toDo action: String) -> Bool {
         if isLoggedIn { return true }
+        // The ask converts on work the user already did, so it has to name all
+        // of it. Counting scans alone under-sold a guest who had been building
+        // lists and never scanned — they were shown a bare "create an account"
+        // while holding the most convertible thing in the app. Both migrate on
+        // sign-in (GuestActivityStore replays scans, ListStorageService pushes
+        // local-only lists up), so this promises nothing it can't keep.
         let found = GuestActivityStore.shared.distinctBuildingCount
-        authPromptReason = found > 0
-            ? "Create an account to \(action). The \(found) building\(found == 1 ? "" : "s") you've found will come with you."
-            : "Create an account to \(action)."
+        let saved = ListStorageService.shared.getAllLists()
+            .reduce(0) { $0 + ListStorageService.shared.getBuildings(for: $1.id).count
+                            + ListStorageService.shared.getLore(for: $1.id).count }
+        var kept: [String] = []
+        if found > 0 { kept.append("\(found) building\(found == 1 ? "" : "s") you've found") }
+        if saved > 0 { kept.append("\(saved) thing\(saved == 1 ? "" : "s") you've saved") }
+        authPromptReason = kept.isEmpty
+            ? "Create an account to \(action)."
+            : "Create an account to \(action). The \(kept.joined(separator: " and ")) will come with you."
         return false
     }
     var aestheticProfile: AestheticProfile? = nil
@@ -52,20 +65,6 @@ final class AppState {
     /// is a neutral default — not a guess. Guessing is how a hand-set
     /// coefficient sneaks back in through the front door.
     var tasteAffinity: TasteAffinity? = nil
-    // The mood Kit is currently filtering the canon through, if any. Set by
-    // the JinkMoodSheet and scoped to a SINGLE walk. Drives a vector blend in
-    // MapView.loadKitCanon (map ranking only — it no longer touches lore prose,
-    // which is now a stable cached function of the durable aesthetic profile).
-    // Cleared via `clearMood()` on every walk-exit path and the mood pill.
-    var activeMood: JinkMood? = nil
-
-    /// Single, centralised mood reset. A mood is meant to scope one walk; every
-    /// walk-exit path (finish, cancel, abandon) and the manual pill route
-    /// through here so a mood can never silently linger and keep biasing the
-    /// map after the walk that set it is over. No-op when already nil.
-    func clearMood() {
-        if activeMood != nil { activeMood = nil }
-    }
     var passportRefreshTrigger: Int = 0
     var requestedTab: String? = nil  // "scan" | "walk" | nil
 
@@ -78,6 +77,17 @@ final class AppState {
 
     init() {
         PostHogService.shared.capture("app_opened")
+        // A cold launch is not the only return. Week-one retention counts
+        // distinct days with an `app_opened`, and iOS keeps the process alive
+        // for days — without this, a user who comes back every morning without
+        // the app being killed reads as a single-day user who churned.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            PostHogService.shared.capture("app_opened", properties: ["cold": false])
+        }
         // Safety fallback: mark ready after 3s even if auth stream stalls
         Task {
             try? await Task.sleep(for: .seconds(3))
@@ -90,24 +100,48 @@ final class AppState {
         }
     }
 
+    /// The session's user, but only when it is a real account. Anonymous users
+    /// are guests holding a proxy token and are treated here as nobody.
+    private func account(in session: Session?) -> User? {
+        guard let user = session?.user, !user.isAnonymous else { return nil }
+        return user
+    }
+
     private func listenForAuthChanges() async {
         for await (event, session) in SupabaseService.shared.client.auth.authStateChanges {
             await MainActor.run {
                 switch event {
                 case .initialSession:
-                    self.currentUser = session?.user
-                    self.isLoggedIn = session != nil
+                    // A relaunching guest carries a persisted anonymous session
+                    // (see `SupabaseService.proxyAccessToken`). It is a token
+                    // for the proxy, not an account, so it must not satisfy
+                    // `session != nil` here.
+                    let signedInUser = self.account(in: session)
+                    self.currentUser = signedInUser
+                    self.isLoggedIn = signedInUser != nil
                     self.isReady = true
-                    ChoiceEventService.shared.currentUserId = session?.user.id.uuidString
+                    ChoiceEventService.shared.currentUserId = signedInUser?.id.uuidString
+                    // `.initialSession` is how a returning user arrives — the
+                    // common case, and the one retention is measured on. Only
+                    // `.signedIn` identified before, so every event from every
+                    // already-logged-in launch was attributed to the anonymous
+                    // device id instead of the account.
+                    if let signedInUser {
+                        PostHogService.shared.identify(userId: signedInUser.id.uuidString)
+                    }
                 case .signedIn, .tokenRefreshed, .userUpdated:
-                    self.currentUser = session?.user
+                    // Minting a guest's anonymous session fires `.signedIn`.
+                    // Letting it through would flip `isGuest` off, unlock every
+                    // surface the staged reveal exists to hold back, and hand a
+                    // throwaway uid to the call sites that read `currentUser?.id`
+                    // as permission to write real content.
+                    guard let signedInUser = self.account(in: session) else { break }
+                    self.currentUser = signedInUser
                     self.isLoggedIn = true
                     // The guest phase is over the moment an account exists.
                     self.isGuest = false
-                    ChoiceEventService.shared.currentUserId = session?.user.id.uuidString
-                    if let userId = session?.user.id.uuidString {
-                        PostHogService.shared.identify(userId: userId)
-                    }
+                    ChoiceEventService.shared.currentUserId = signedInUser.id.uuidString
+                    PostHogService.shared.identify(userId: signedInUser.id.uuidString)
                 case .signedOut:
                     self.currentUser = nil
                     self.isLoggedIn = false
@@ -132,6 +166,13 @@ final class AppState {
                     // the passport is already populated by the time the rest of
                     // this refresh reads it.
                     await GuestActivityStore.shared.migrate(userId: userId)
+                    // A deck played as a guest is scored here, and only once it
+                    // lands does Passport appear. That keeps the funnel's last
+                    // step honest: the tab shows up carrying a real result, not
+                    // an empty shell the user has to refresh into existence.
+                    if await GuestActivityStore.shared.migrateQuiz(userId: userId) {
+                        RevealStore.shared.recordQuizPlayed()
+                    }
                     // Pull cloud-synced lists and push any local-only ones up,
                     // then fold legacy saved-lore bookmarks into the default list.
                     await ListStorageService.shared.attachUser(userId)

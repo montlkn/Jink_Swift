@@ -26,6 +26,7 @@
  * Routes (all POST):
  *   /v1/responses         → api.openai.com/v1/responses   (JSON or SSE)
  *   /v1/chat/completions  → api.openai.com/v1/chat/completions
+ *   /v1/place-hours       → stub, see the note on that function
  *   /health               → GET, no auth
  */
 
@@ -36,6 +37,9 @@ export interface Env {
 }
 
 const ALLOWED_PATHS = new Set(["/v1/responses", "/v1/chat/completions"]);
+
+/** Not an LLM route: answered here, never forwarded to OpenAI. */
+const PLACE_HOURS_PATH = "/v1/place-hours";
 
 const UPSTREAM_BASE = "https://api.openai.com";
 
@@ -67,6 +71,7 @@ const LIMIT_PER_DAY = 600;
 
 // Cap request bodies. A giant prompt is expensive and we bill for it.
 const MAX_BODY_BYTES = 128 * 1024;
+
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
@@ -162,7 +167,18 @@ export class RateLimiter {
     this.state = state;
   }
 
-  async fetch(): Promise<Response> {
+  async fetch(request: Request): Promise<Response> {
+    // Limits come from the caller so one DO class can serve both the per-user
+    // budget and the fleet-wide Apple budget. Defaults are the historic
+    // per-user numbers, so existing callers are unchanged.
+    const q = new URL(request.url).searchParams;
+    const perMinute = Number(q.get("perMin")) || LIMIT_PER_MINUTE;
+    const perDay = Number(q.get("perDay")) || LIMIT_PER_DAY;
+    // How many units this check consumes. One request to /v1/place-hours can
+    // make up to a dozen calls to Apple, so charging it a single unit would
+    // undercount the thing the budget exists to bound by an order of magnitude.
+    const cost = Math.max(1, Number(q.get("cost")) || 1);
+
     const now = Date.now();
     const minuteBucket = Math.floor(now / 60_000);
     const dayBucket = Math.floor(now / 86_400_000);
@@ -177,12 +193,12 @@ export class RateLimiter {
     const minuteCount = stored.minuteBucket === minuteBucket ? stored.minuteCount : 0;
     const dayCount = stored.dayBucket === dayBucket ? stored.dayCount : 0;
 
-    if (minuteCount >= LIMIT_PER_MINUTE) {
+    if (minuteCount + cost > perMinute) {
       return new Response(JSON.stringify({ ok: false, retryAfter: 60 }), {
         headers: JSON_HEADERS,
       });
     }
-    if (dayCount >= LIMIT_PER_DAY) {
+    if (dayCount + cost > perDay) {
       return new Response(JSON.stringify({ ok: false, retryAfter: 3600 }), {
         headers: JSON_HEADERS,
       });
@@ -190,15 +206,52 @@ export class RateLimiter {
 
     await this.state.storage.put("counts", {
       minuteBucket,
-      minuteCount: minuteCount + 1,
+      minuteCount: minuteCount + cost,
       dayBucket,
-      dayCount: dayCount + 1,
+      dayCount: dayCount + cost,
     });
     return new Response(JSON.stringify({ ok: true }), { headers: JSON_HEADERS });
   }
 }
 
+
+/**
+ * POST /v1/place-hours  { ids: [...] } -> { hours: {} }
+ *
+ * DISABLED, and the reason is worth keeping.
+ *
+ * The Apple Maps Server API does not return opening hours. Verified against
+ * live responses on 2026-08-24: `/v1/place/{id}` returns exactly
+ *
+ *   id, coordinate, displayMapRegion, name, formattedAddressLines,
+ *   structuredAddress, country, countryCode
+ *
+ * and nothing else. No hours, no open flag, no schedule, for any of seven
+ * Midtown venues. On device it is the same story — no `hours`, `isOpenNow` or
+ * `businessHours` anywhere in the iOS 26 SDK. Apple renders hours inside its
+ * own `MKMapItemDetailViewController` and in the Maps app, but never exposes
+ * the underlying data to a caller.
+ *
+ * So the premise this route was built on was wrong. It is kept as a stub rather
+ * than deleted because the CLIENT contract is provider-agnostic — it asks for
+ * hours by id and treats an empty answer as "nobody knows" — so pointing this
+ * at a provider that actually has hours is a change confined to this function.
+ *
+ * Returning early also stops seven pointless calls to Apple per route.
+ */
+async function placeHours(request: Request, _env: Env): Promise<Response> {
+  // Body still validated so a malformed client is not silently rewarded.
+  try {
+    await request.json();
+  } catch {
+    return err(400, "Body must be JSON");
+  }
+  console.log("[place-hours] no provider: Apple's API returns no opening hours");
+  return new Response(JSON.stringify({ hours: {} }), { headers: JSON_HEADERS });
+}
+
 /* ── Handler ──────────────────────────────────────────────────────────────── */
+
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -211,9 +264,12 @@ export default {
     // No CORS allowance. This is called by a native app, which sends no Origin
     // and does not need one; omitting the header keeps browsers from calling it.
     if (request.method !== "POST") return err(405, "Method not allowed");
-    if (!ALLOWED_PATHS.has(url.pathname)) return err(404, "Not found");
+    const isPlaceHours = url.pathname === PLACE_HOURS_PATH;
+    if (!isPlaceHours && !ALLOWED_PATHS.has(url.pathname)) return err(404, "Not found");
 
-    if (!env.OPENAI_API_KEY || !env.SUPABASE_JWT_SECRET) {
+    // The Apple route needs no OpenAI key; requiring one would take hours down
+    // with an unrelated outage.
+    if (!env.SUPABASE_JWT_SECRET || (!isPlaceHours && !env.OPENAI_API_KEY)) {
       return err(500, "Proxy is not configured");
     }
 
@@ -222,6 +278,22 @@ export default {
 
     const userId = await verifyUser(auth.slice(7).trim(), env.SUPABASE_JWT_SECRET);
     if (!userId) return err(401, "Invalid or expired token");
+
+    // Rate-limited on the same per-user budget as the LLM routes: a stolen
+    // token must not get a free, uncounted fan-out against Apple.
+    if (isPlaceHours) {
+      const limiter = env.RATE_LIMITER.get(env.RATE_LIMITER.idFromName(userId));
+      const verdict = await limiter
+        .fetch("https://rate-limit/check")
+        .then((r) => r.json<{ ok: boolean; retryAfter?: number }>());
+      if (!verdict.ok) {
+        return new Response(JSON.stringify({ error: "Rate limit exceeded" }), {
+          status: 429,
+          headers: { ...JSON_HEADERS, "Retry-After": String(verdict.retryAfter ?? 60) },
+        });
+      }
+      return placeHours(request, env);
+    }
 
     const body = await request.arrayBuffer();
     if (body.byteLength > MAX_BODY_BYTES) return err(413, "Request too large");

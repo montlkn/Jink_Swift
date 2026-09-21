@@ -94,9 +94,6 @@ final class WalkViewModel {
 
     /// The mood the user picked from the Kit orb prompt, if any.
     /// Read by the constellation ranker and Grok prompt builders downstream
-    /// via MoodInterpreter.bias(for:). Nil when the jink was started without
-    /// a mood seed (e.g. internal callers that bypass the orb flow).
-    var seededMood: JinkMood? = nil
     
     // Verification State
     var showInsights = false
@@ -388,7 +385,7 @@ final class WalkViewModel {
         Be precise and factual. No superlatives, no informal language, no exclamation marks. End with a period.
         """
 
-        if let aiResponse = await GrokService.generate(prompt: prompt, maxTokens: 40, temperature: 0.4) {
+        if let aiResponse = await KitAIService.generate(prompt: prompt, maxTokens: 40, temperature: 0.4) {
             await MainActor.run {
                 self.insightCache[stop.id] = aiResponse
                 self.currentStopInsight = aiResponse

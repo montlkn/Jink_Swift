@@ -74,14 +74,25 @@ final class PostHogService {
     /// user, so the pre-signup funnel stays attached to the account instead of
     /// looking like a separate user who churned.
     func identify(userId: String) {
+        mirrorUserId = userId
         guard isConfigured else { return }
         PostHogSDK.shared.identify(userId)
     }
 
     func capture(_ event: String, properties: [String: Any] = [:]) {
+        // The Postgres mirror is written first and unconditionally. It is the
+        // record of truth for the beta funnel, and it must not inherit
+        // PostHog's failure modes — a missing or wrong project token disables
+        // analytics here, and that is exactly when losing the numbers hurts.
+        AnalyticsMirror.shared.record(event, properties: properties, userId: mirrorUserId)
         guard isConfigured else { return }
         PostHogSDK.shared.capture(event, properties: properties)
     }
+
+    /// The account id, set by `AppState` on auth transitions. Anonymous guest
+    /// sessions are deliberately absent here, matching `AppState.currentUser`;
+    /// `AnalyticsMirror` fills one in from the live session at send time.
+    var mirrorUserId: String?
 
     // MARK: - Core loop
 
@@ -121,6 +132,7 @@ final class PostHogService {
     }
 
     func reset() {
+        mirrorUserId = nil
         guard isConfigured else { return }
         PostHogSDK.shared.reset()
     }

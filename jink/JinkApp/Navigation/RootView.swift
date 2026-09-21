@@ -6,12 +6,13 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var locationService = LocationService()
     @State private var selectedTab: Tab = .map
-    @State private var showOnboarding = false
     @State private var showManifesto = false
     @State private var showFeedback = false
+    @State private var showQuiz = false
+    @State private var reveal = RevealStore.shared
 
-    // DEBUG: set true to force onboarding overlay without signing out.
-    // .none = respect stored version; .fullOnboarding / .manifesto force that path.
+    // DEBUG: set true to force the returning-user manifesto without signing out.
+    // .none = respect stored version.
     private let debugForceOnboarding: OnboardingVersion.Presentation? = nil
 
     enum Tab { case scan, map, passport }
@@ -30,17 +31,38 @@ struct RootView: View {
                     .tabItem { Label("Map", systemImage: "map") }
                     .tag(Tab.map)
 
-                PassportView()
-                    .tabItem { Label("Passport", systemImage: "book.closed") }
-                    .tag(Tab.passport)
+                // Passport is not in the tab bar until the quiz has been played
+                // (RevealStage.full). On day one it is a profile screen for a
+                // stranger with no record to show, and its absence is what makes
+                // its arrival mean something.
+                if reveal.stage == .full {
+                    PassportView()
+                        .tabItem { Label("Passport", systemImage: "book.closed") }
+                        .tag(Tab.passport)
+                }
             }
             .tint(AppColors.accent)
             .environment(locationService)
 
-            // Coach marks overlay — sits on top of the real app
-            if showOnboarding {
-                OnboardingCarouselView(isPresented: $showOnboarding)
-                    .transition(.opacity)
+            // Kit narrating a stage the user just earned. Queued rather than
+            // fired inline, so a stage reached inside a dossier sheet still gets
+            // its line once the user is back on the map.
+            if let pending = reveal.pendingNarration {
+                KitRevealCard(
+                    stage: pending,
+                    onAccept: {
+                        reveal.narrationShown()
+                        // The quiz is playable without an account. Asking for
+                        // one here put the price before the payoff: a stranger
+                        // was shown a sign-up wall for a thing they had not yet
+                        // seen. The order is now offer -> play -> sign up to
+                        // keep the result -> Passport, so the account is asked
+                        // for at the moment it visibly buys something.
+                        showQuiz = true
+                    },
+                    onDismiss: { reveal.narrationShown() }
+                )
+                .transition(.opacity)
             }
 
             // Returning-user manifesto — shown once when the app has changed
@@ -52,6 +74,10 @@ struct RootView: View {
         }
         .sheet(isPresented: $showFeedback) {
             BetaFeedbackView()
+        }
+        .fullScreenCover(isPresented: $showQuiz) {
+            OnboardingQuizView(isPresented: $showQuiz)
+                .environment(appState)
         }
         // The guest's route to an account. Any surface can raise this by calling
         // appState.requireAccount(toDo:), so no screen needs its own sign-in
@@ -75,7 +101,9 @@ struct RootView: View {
                 switch tab {
                 case "scan": selectedTab = .scan
                 case "map", "walk": selectedTab = .map
-                case "passport": selectedTab = .passport
+                // Never select a tab that isn't in the bar — a deep link into a
+                // hidden Passport would leave the TabView on an empty page.
+                case "passport": if reveal.stage == .full { selectedTab = .passport }
                 default: break
                 }
                 appState.requestedTab = nil
@@ -109,18 +137,19 @@ struct RootView: View {
         }
     }
 
-    /// Decide what (if anything) to present on launch based on the stored
-    /// onboarding version. The client-side version is the source of truth —
-    /// the legacy `user_needs_onboarding` RPC can't express "the app changed
-    /// under an already-onboarded user", so it's no longer consulted.
+    /// Decide what (if anything) to present on launch.
+    ///
+    /// `OnboardingVersion` is kept only for the thing it is actually good at —
+    /// "the app changed under a returning user" — which is the manifesto. It was
+    /// the wrong tool for first run: a new user is now shown nothing at all and
+    /// gets the app in stages via `RevealStore` instead.
     private func checkOnboarding() async {
         present(OnboardingVersion.presentation)
     }
 
     private func present(_ presentation: OnboardingVersion.Presentation) {
         switch presentation {
-        case .none: break
-        case .fullOnboarding: showOnboarding = true
+        case .none, .fullOnboarding: break
         case .manifesto: showManifesto = true
         }
     }

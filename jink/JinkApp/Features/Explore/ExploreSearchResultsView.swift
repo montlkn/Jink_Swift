@@ -3,7 +3,7 @@ import MapKit
 
 // MARK: - Grok Live Panel
 
-struct GrokLivePanel: View {
+struct KitLivePanel: View {
     let text: String
     let isStreaming: Bool
 

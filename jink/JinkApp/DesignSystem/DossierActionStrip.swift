@@ -13,8 +13,8 @@ import Auth
 //         SAVE. Lists are containers for lore as well as buildings.
 // WANT  → unified WishlistService toggle — the exact same store + proximity
 //         push notifications buildings use, via SavedRef.
-// SHARE → renders a LoreShareCard and hands it to the same ShareSheet buildings
-//         use ("Discover more on jink.quest").
+// SHARE → renders a LoreShareCard and hands it to SharePresenter with the
+//         entity's jink.quest link, exactly like a building share.
 // CONTRIBUTE → placeholder for now (wired up later); optional handler.
 struct DossierActionStrip: View {
     /// Drives SAVE (list picker) + DIRECTIONS coordinate.
@@ -33,20 +33,8 @@ struct DossierActionStrip: View {
 
     @Environment(AppState.self) private var appState
     @State private var showAddToList = false
-    @State private var shareImage: UIImage? = nil
-    @State private var showShare = false
     @State private var showContribute = false
     /// Whether this strip sits inside a NavigationStack (push) or not (own stack).
-    @State private var insideNavigationStack = false
-
-    private var pushBinding: Binding<Bool> {
-        Binding(get: { showContribute && insideNavigationStack },
-                set: { if !$0 { showContribute = false } })
-    }
-    private var modalBinding: Binding<Bool> {
-        Binding(get: { showContribute && !insideNavigationStack },
-                set: { if !$0 { showContribute = false } })
-    }
 
     @ViewBuilder
     private var contributeScreen: some View {
@@ -141,7 +129,20 @@ struct DossierActionStrip: View {
                     // A guest gets the prompt here rather than a dead button.
                     guard appState.requireAccount(toDo: "save places"),
                           let userId = appState.currentUser?.id.uuidString else { return }
-                    Task { await WishlistService.shared.toggle(savedRef, userId: userId) }
+                    Task {
+                        let wasWanted = WishlistService.shared.contains(savedRef)
+                        await WishlistService.shared.toggle(savedRef, userId: userId)
+                        // Only the save direction is a taste signal, and only if
+                        // it actually persisted — `toggle` rolls back its
+                        // optimistic insert on a failed write, so re-reading
+                        // membership afterwards is what distinguishes a save
+                        // from a save that silently didn't happen.
+                        guard !wasWanted, WishlistService.shared.contains(savedRef) else { return }
+                        await AestheticService.shared.recordAction(
+                            userId: userId, kind: kind, entityId: lore.loreEventId,
+                            eventType: kind.saveEventType, category: lore.category
+                        )
+                    }
                 }
 
                 divider
@@ -160,17 +161,11 @@ struct DossierActionStrip: View {
             LoreAddToListSheet(lore: lore)
                 .environment(appState)
         }
-        .sheet(isPresented: $showShare) {
-            if let img = shareImage {
-                ShareSheet(items: [img, "Discover more on jink.quest"])
-            }
-        }
-        // Push into the host sheet's NavigationStack when it has one, else host
-        // a stack for the pushed screen. Never another modal layer over the
-        // dossier — that is what produced the pull-down artifact.
-        .background(NavigationStackProbe { insideNavigationStack = $0 })
-        .navigationDestination(isPresented: pushBinding) { contributeScreen }
-        .sheet(isPresented: modalBinding) {
+        // Always modal, in a stack of its own. The push branch this replaces
+        // relied on `.navigationDestination(isPresented:)` declared inside a
+        // lazily-built container, which pushes an empty screen instead of the
+        // destination. See CommunityContributionSection for the same fix.
+        .sheet(isPresented: $showContribute) {
             NavigationStack { contributeScreen }
         }
         }
@@ -217,10 +212,23 @@ struct DossierActionStrip: View {
 
     @MainActor
     private func shareLore() async {
+        // Bounded: a share has to feel instant, so the hero gets a short window
+        // and the card prints with its paper well if the fetch is slower.
         var hero: UIImage? = nil
-        if let url = shareImageURL,
-           let (data, _) = try? await URLSession.shared.data(from: url) {
-            hero = UIImage(data: data)
+        if let url = shareImageURL {
+            hero = await withTaskGroup(of: UIImage?.self) { group in
+                group.addTask {
+                    guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+                    return UIImage(data: data)
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
         }
         let card = LoreShareCard(
             title: lore.title,
@@ -228,12 +236,23 @@ struct DossierActionStrip: View {
             address: lore.address,
             summary: lore.summary,
             heroImage: hero,
-            accent: accent
+            accent: accent,
+            path: JinkLink.pathForSaved(kind: kind, id: lore.loreEventId)
         )
-        let renderer = ImageRenderer(content: card)
-        renderer.scale = UIScreen.main.scale
-        guard let img = renderer.uiImage else { return }
-        shareImage = img
-        showShare = true
+        SharePresenter.present(
+            image: ShareCardRenderer.image(card),
+            url: JinkLink.forSaved(kind: kind, id: lore.loreEventId)
+        )
+
+        // Recorded when the share sheet is raised, not when the system reports
+        // a completed share. iOS gives no reliable completion for every target,
+        // and the intent is the signal we want: choosing to hand this to
+        // someone is a statement about it either way.
+        if let userId = appState.currentUser?.id.uuidString {
+            await AestheticService.shared.recordAction(
+                userId: userId, kind: kind, entityId: lore.loreEventId,
+                eventType: kind.shareEventType, category: lore.category
+            )
+        }
     }
 }

@@ -8,6 +8,7 @@ struct PassportView: View {
     private var vm: PassportViewModel { appState.passportVM }
     @State private var showProfileDetail = false
     @State private var showScannedBuildings = false
+    @State private var showDailyPuzzle = false
     @State private var showMyContributions = false
     /// Index the vertical post feed opens at. Declared here, alongside the other
     /// destinations, rather than inside PostsSection's scrolling body.
@@ -49,6 +50,10 @@ struct PassportView: View {
                 }
                 .fullScreenCover(item: $selectedFeaturedBuilding) { building in
                     FeaturedLandmarkView(building: building)
+                        .environment(appState)
+                }
+                .fullScreenCover(isPresented: $showDailyPuzzle) {
+                    DailyPuzzleView()
                         .environment(appState)
                 }
                 .refreshable {
@@ -154,7 +159,14 @@ struct PassportView: View {
                     )
                     .padding(.top, 16)
 
-                    // 2. Today — featured building
+                    // 2. Today — the puzzle first, then the featured building.
+                    // The featured building is something to read; the puzzle is
+                    // something to do, and it is the only surface here that
+                    // supports a daily open with no walk, no time and no NYC.
+                    DailyPuzzleCard(onPlay: { showDailyPuzzle = true })
+                        .padding(.horizontal)
+                        .padding(.top, 24)
+
                     if let featured = vm.featuredBuilding {
                         DailyFeaturedCard(
                             building: featured,
@@ -280,9 +292,9 @@ struct PassportHeaderView: View {
 struct ScannedBuildingCard: View {
     let building: ScannedBuilding
 
-    /// Archetype derived from the recorded style. Drives the accent so the
+    /// The pipeline's archetype for this building. Drives the accent so the
     /// list reads as a spread of the user's taste, not a grey stack.
-    private var archetype: String? { styleToArchetype(building.style) }
+    private var archetype: String? { scannedArchetype(building) }
 
     private var accent: Color {
         guard let archetype else { return AppColors.accent }

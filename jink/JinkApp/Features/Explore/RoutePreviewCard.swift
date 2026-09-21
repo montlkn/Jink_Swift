@@ -16,6 +16,9 @@ struct RouteStopPin: View {
         case .building: return archetypeColor(for: stop.primaryAesthetic)
         case .lore: return Color(hex: "#7A5CFA")
         case .wiki: return Color(hex: "#5C7A8A")
+        // A venue takes the tint of the building it sits in — on the map it is
+        // that building, just with the lights on.
+        case .venue: return archetypeColor(for: stop.primaryAesthetic)
         }
     }
 
@@ -68,6 +71,9 @@ struct RoutePreviewCard: View {
         case .building: return archetypeColor(for: stop.primaryAesthetic)
         case .lore: return Color(hex: "#7A5CFA")
         case .wiki: return Color(hex: "#5C7A8A")
+        // A venue takes the tint of the building it sits in — on the map it is
+        // that building, just with the lights on.
+        case .venue: return archetypeColor(for: stop.primaryAesthetic)
         }
     }
 

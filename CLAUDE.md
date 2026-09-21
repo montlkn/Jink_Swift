@@ -18,8 +18,8 @@ Be concise. Short sentences, no filler, no em dashes, no jargon where plain word
 - **Stack:** SwiftUI + `@Observable` (iOS 17+), MVVM, pure async/await (no Combine/callbacks).
 - **Navigation:** `RootView` (tab bar) + `NavigationStack` with state-driven sheets/covers.
 - **State:** `AppState` (@Environment) handles auth, global state, `passportRefreshTrigger`, and daily featured building cache (check `isDateInToday` before fetch).
-- **Services (singletons):** `SupabaseService`, `ProgressService`, `LocationService`, `ScanAPIService` (FastAPI on Railway), `GrokService`.
-- **LLM/map:** Grok (`GrokService`) is the only LLM; MapKit is the map. No Google Maps, Gemini, or 3D Tiles. Google Sign-In is the only remaining Google dependency and carries no secret (public OAuth client ID).
+- **Services (singletons):** `SupabaseService`, `ProgressService`, `LocationService`, `ScanAPIService` (FastAPI on Railway), `KitAIService`.
+- **LLM/map:** `KitAIService` is the only LLM path; the model is `gpt-5.6-luna` (NOT Grok — the class was renamed after the migration, but `grok_narratives`, the `grok_search_count` PostHog key and the `jink-grok-proxy` Worker hostname all keep their names). MapKit is the map. No Google Maps, Gemini, or 3D Tiles. Google Sign-In is the only remaining Google dependency and carries no secret (public OAuth client ID).
 - **BIN/BBL formatting:** DB stores numeric types; always strip `.0` suffixes and pass clean strings.
 - **Supabase split & access rules:**
   - **BUILDINGS** (`cglsuoymdcchrxyzofjb`): holds `buildings_full_merge_scanning` and **`scans`**. Claude has direct SQL MCP access.

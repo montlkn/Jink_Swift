@@ -73,3 +73,98 @@ the full path (user token → proxy → xAI).
 
 No CORS headers: a native app sends no `Origin` and does not need them, and
 omitting them keeps browsers from calling the proxy.
+
+
+## `/v1/place-hours` — Apple Maps opening hours
+
+MapKit on device exposes **no** opening hours. Verified against the iOS 26 SDK:
+there is no `hours`, `isOpen`, `openNow` or `businessHours` anywhere in
+MapKit.framework, so `MKLocalSearch` cannot answer "is this bar open". Apple's
+server API can, and it authenticates with a `.p8` that signs tokens for the
+whole team account — a `service_role`-class credential that belongs here and
+nowhere near a client.
+
+### Secrets to set
+
+```
+npx wrangler secret put APPLE_MAPS_KEY_P8    # full .p8 PEM, newlines intact
+npx wrangler secret put APPLE_MAPS_KEY_ID    # 10-char Key ID
+npx wrangler secret put APPLE_MAPS_TEAM_ID   # 10-char Team ID
+```
+
+Create the key at developer.apple.com → Certificates, Identifiers & Profiles →
+Keys → enable **MapKit JS**. Download the `.p8` once; Apple will not show it
+again.
+
+All three are **optional**. With any of them missing the route returns
+`{"hours":{}}`, which the client reads as "nobody knows" and behaves exactly as
+it did before the route existed. There is no configuration state in which this
+feature reports a place closed because the Worker was misconfigured.
+
+### Contract
+
+```
+POST /v1/place-hours          Authorization: Bearer <supabase user token>
+  { "ids": ["<apple place id>", ...] }        max 12, deduped
+
+200 { "hours": { "<id>": { "open_now": true, "phrase": "closes 2am" } } }
+```
+
+**Ids Apple has no answer for are omitted, never returned false.** This is the
+whole contract. A `false` for an unknown place deletes exactly the 24-hour diner
+the feature exists to keep, and the client only drops a stop on an explicit
+`false`.
+
+Ids come from `MKMapItem.identifier` (iOS 18+), which is nil for a fair share of
+POIs. Those never reach the Worker, and the client keeps those stops.
+
+### Cost control
+
+Three ceilings, because the obvious one is not enough:
+
+| Layer | Bound | Why |
+|---|---|---|
+| Client TTL | 30 min per place id | Re-opening the same summary is free |
+| Cloudflare cache | 15 min per place id, fleet-wide | One user's lookup answers everyone else's |
+| Per-user limiter | 60/min, 600/day | Bounds one abuser |
+| **Fleet budget** | **`APPLE_DAILY_BUDGET` = 2,000/day** | **Bounds everyone together** |
+
+The per-user limiter cannot protect the quota on its own: it is keyed by user
+id, so a thousand users making twenty lookups each is twenty thousand calls to
+Apple with nobody near their own limit. Quotas are consumed by the fleet, so the
+ceiling has to be too.
+
+The fleet budget is charged **per Apple call, not per request** — one request can
+carry a dozen ids — and is checked after the cache pass, so cached answers cost
+nothing. When it trips, the route returns `{}`: the same "nobody knows" answer as
+every other failure, so users see the app behave as it did before hours existed
+rather than seeing an error.
+
+2,000/day is a deliberately low starting number. **Raise it once you have
+confirmed the real allowance on the Apple dashboard** — guessing high means
+discovering the true limit by exceeding it.
+
+### Watching usage
+
+```
+npx wrangler tail --format pretty | grep place-hours
+```
+
+Each request logs `N asked, M to Apple, K cached`, so the cache hit rate and the
+real call volume are visible immediately. `fleet budget exhausted` means the
+ceiling tripped.
+
+### Verifying against a real response
+
+`readHours()` is deliberately shape-tolerant — it tries `isOpenNow`,
+`hours.isOpenNow` and `hours.openNow`, and returns null on anything it does not
+recognise. That is a guess about Apple's Place payload, made without a key to
+test against. **Log one real response and tighten it:**
+
+```
+npx wrangler tail
+```
+
+then spin the wheel to `a drink` and look at what comes back from
+`/v1/place/{id}`. If the verdict lives somewhere else, fix `readHours` — do not
+loosen it into treating an unknown shape as closed.

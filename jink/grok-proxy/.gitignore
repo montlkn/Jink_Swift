@@ -1,0 +1,10 @@
+node_modules/
+.wrangler/
+.dev.vars
+
+# Key material never belongs in the Worker directory either. Secrets are set
+# with `npx wrangler secret put`, which uploads them directly to Cloudflare and
+# writes nothing to disk.
+*.p8
+*.pem
+AuthKey_*

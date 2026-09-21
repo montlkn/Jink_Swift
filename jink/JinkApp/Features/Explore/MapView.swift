@@ -83,6 +83,10 @@ struct MapView: View {
     /// Span at the last committed base-layer load. Paired with `lastLoadCenter`
     /// so a zoom-out can trigger a refetch that a centre-only test would miss.
     @State private var lastLoadSpan: Double? = nil
+    /// Grid-snapped centre of the last base fetch. Small pans that resolve to
+    /// the same cell reuse the same fetch instead of re-sampling.
+    /// The grid-snapped rectangle of the last committed base-layer load.
+    @State private var lastSnappedBox: ExploreViewModel.BoundingBox? = nil
     /// Region at the last camera settle that was actually acted on. Used to
     /// reject layout-induced region changes — see `handleCameraChangeEnd`.
     @State private var lastSettledRegion: MKCoordinateRegion? = nil
@@ -117,6 +121,20 @@ struct MapView: View {
     /// MKMapView annotation views are pure functions of this — no per-frame
     /// Set lookups or cache scans.
     @State private var buildingMeta: [String: BuildingPinMeta] = [:]
+    /// The ping. Observed so an expiring highlight unlights itself without the
+    /// map having to poll for it.
+    @State private var sonar = SonarService.shared
+    @State private var economy = XPEconomy.shared
+    /// Set when a ping found nothing, or when a spend could not be afforded.
+    /// One line, shown over the map and cleared on the next ping.
+    @State private var sonarNote: String? = nil
+    @State private var sonarNoteTask: Task<Void, Never>? = nil
+    /// The buildings the last ping lit, kept so they can be injected into the
+    /// item set directly. A pinged building is frequently NOT in the archive
+    /// layer the viewport happens to have loaded, and it must never be
+    /// filtered out by an era toggle or the lens: the user asked for these
+    /// five specifically, and paid for the answer.
+    @State private var sonarBuildings: [Building] = []
     @State private var communityPosts: [CommunityPost] = []
     /// In-flight community-post fetch. Cancelled before a new fetch starts so
     /// a slower fetch from the prior viewport can't overwrite fresh data —
@@ -169,12 +187,26 @@ struct MapView: View {
     /// pick-a-location state (empty entityId) so the control always does something.
     @State private var showContributeSubjectless = false
     /// Mood picker — three pills fanned on an arc around the orb. Replaced the
-    /// old JinkMoodSheet bottom sheet; owned here so the tap-outside scrim and
+    /// old JinkIntentSheet bottom sheet; owned here so the tap-outside scrim and
     /// the pre-quiz nudge can drive it.
-    @State private var moodArcOpen = false
     @State private var showKitNudgeSheet = false
     @State private var showQuiz = false
-    @State private var pendingJinkMood: JinkMood? = nil
+    /// The wheel and what it produced. Replaces the mood-pill -> WalkStartView
+    /// path: the route now exists before the user is asked to commit to it.
+    @State private var showWheel = false
+    /// The route and the question that produced it, together.
+    ///
+    /// These were two separate @State values, and the summary read the intent
+    /// from the parent while the route came through the cover's item binding.
+    /// The presented content captured a stale intent, so a route full of bars
+    /// rendered under the header BUILDINGS. Carrying both in one item removes
+    /// the ordering question rather than papering over it.
+    struct WheelResult: Identifiable {
+        let route: DiscoveryRoute
+        let intent: JinkIntent
+        var id: String { route.id }
+    }
+    @State private var wheelResult: WheelResult? = nil
     /// In-flight semantic search. Stored here (the View owns the Task that runs
     /// the VM's async `search`) so a new search cancels the prior one — without
     /// this, rapid submits each held an 8s backend timeout open and stale
@@ -277,6 +309,12 @@ struct MapView: View {
     /// True while the current Kit bubble is the discovery-route offer —
     /// tapping it enters preview mode instead of opening a building.
     @State private var kitBubbleIsRoute = false
+    /// True while the current Kit bubble is the standing invitation to fit the
+    /// lens (the archetype quiz). Declining the reveal card must not be
+    /// terminal — Passport is hidden at that stage, so the card is otherwise
+    /// the only door and "not now" would strand the user permanently.
+    @State private var kitBubbleIsLensOffer = false
+    @State private var reveal = RevealStore.shared
     /// The walk vm for an in-flight discovery walk. Owned here (not
     /// WalkStartView) because the route bypasses the duration/mood flow.
     @State private var discoveryWalkVM: WalkViewModel? = nil
@@ -434,29 +472,114 @@ struct MapView: View {
                 KitNudgeSheet(
                     aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
                     onTakeQuiz: { showQuiz = true },
-                    onContinue: { moodArcOpen = true }
+                    onContinue: { showWheel = true }
                 )
             }
             .sheet(isPresented: $showQuiz) {
                 OnboardingQuizView(isPresented: $showQuiz)
                     .environment(appState)
             }
-            .fullScreenCover(item: $pendingJinkMood) { mood in
-                WalkStartView(seededMood: mood)
-                    .environment(locationService)
-                    .environment(appState)
+            .onAppear { refreshLensOffer() }
+            .onChange(of: reveal.pendingNarration) { _, _ in refreshLensOffer() }
+            .onChange(of: showQuiz) { _, isShowing in
+                // Played it — the offer is spent. Clear it rather than leaving
+                // a stale invitation parked over the map.
+                if !isShowing, !reveal.canOfferLens, kitBubbleIsLensOffer {
+                    kitBubbleText = nil
+                    kitBubbleIsLensOffer = false
+                }
+            }
+            // The orb screen. Same place the duration dial lived; the dial
+            // now picks what you're in the mood for instead of how long you
+            // have, so nothing is priced before it is seen.
+            .fullScreenCover(isPresented: $showWheel) {
+                JinkWheelView(seededIntent: nil) { route, intent in
+                    showWheel = false
+                    wheelResult = WheelResult(route: route, intent: intent)
+                    MapFunnel.log("wheel_route_built")
+                }
+                .environment(locationService)
+                .environment(appState)
+            }
+            .fullScreenCover(item: $wheelResult) { result in
+                RouteSummaryView(
+                    route: result.route,
+                    intent: result.intent,
+                    onStart: { live in
+                        appState.discoveryRoute = live
+                        wheelResult = nil
+                        startWheelWalk(live)
+                    },
+                    onDismiss: { wheelResult = nil },
+                    // The rebuild lives here rather than in the summary: it
+                    // needs the user's position and taste vector, and the
+                    // summary is a screen about a route, not a thing that goes
+                    // looking for one.
+                    onReroll: { pinned, excluding in
+                        let coord = locationService.location?.coordinate ?? region.center
+                        return await DiscoveryRouteService.shared.buildRoute(
+                            near: coord,
+                            intent: result.intent,
+                            userVector: appState.aestheticProfile?.normalizedVector,
+                            excluding: excluding,
+                            pinned: pinned
+                        )
+                    }
+                )
+                .environment(locationService)
+                .environment(appState)
+            }
+            // One line of sonar feedback, above the map's own chrome. Plain
+            // text on a material card rather than a toast: it is the answer to
+            // a button the user just pressed, not an event that happened to
+            // them.
+            .overlay(alignment: .top) {
+                if let note = sonarNote {
+                    Text(note)
+                        .font(.appCaptionBold)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10)
+                            .stroke(Color.primary.opacity(0.12), lineWidth: 1))
+                        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                        .padding(.horizontal, 24)
+                        .padding(.top, 8)
+                        .transition(.opacity.combined(with: .offset(y: -8)))
+                }
+            }
+            // The ping expires on its own timer inside the service. Recompute
+            // when the lit set changes so the pins stand down without the user
+            // having to pan the map to notice.
+            .onChange(of: sonar.litBins) { _, lit in
+                if lit.isEmpty { sonarBuildings = [] }
+                recomputeMapItems()
             }
             .navigationBarHidden(true)
             .task {
                 let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
                 recenter(to: coord)
                 lastLoadCenter = coord
+                lastLoadSpan = region.span.latitudeDelta
                 let userId = appState.currentUser?.id.uuidString
 
                 // Paint instantly from the disk-hydrated cache before any network
                 // round-trip, so a cold start shows the last-seen constellation
                 // rather than a blank map.
-                let cached = GPSGridCacheService.shared.allBuildings
+                //
+                // Scoped to the load radius, not `allBuildings`. The citywide
+                // set is the documented churn anti-pattern (GPSGridCacheService
+                // line ~108) — up to 2,000 persisted buildings pushed through
+                // dedup and clustering on the cold path, painting a dense map
+                // that then visibly settles down to ~400 once the real fetch
+                // lands. 962cae3 fixed this in ExploreViewModel.load and missed
+                // this site.
+                let cached = GPSGridCacheService.shared.buildings(
+                    near: coord,
+                    radiusKm: ExploreViewModel.loadRadiusKm
+                )
                 if vm.buildings.isEmpty && !cached.isEmpty {
                     vm.buildings = cached
                     recomputeMapItems()
@@ -563,16 +686,6 @@ struct MapView: View {
             // Legend is now co-located with layerControlsToolbar in bottomAreaView.
 
         }
-        // Tap-outside dismissal for the mood arc. Invisible catcher rather than
-        // a dim — the arc is a light-touch control, not a modal.
-        .overlay {
-            if moodArcOpen {
-                Color.black.opacity(0.001)
-                    .contentShape(Rectangle())
-                    .ignoresSafeArea()
-                    .onTapGesture { moodArcOpen = false }
-            }
-        }
         // Kit orb — the bottom-right control. It does ONE thing: fan out the
         // mood arc. Search lives in the pinned KitAskBar at the top; results in
         // the separate KitSearchSurface, below.
@@ -580,25 +693,17 @@ struct MapView: View {
             if routePreviewActive { EmptyView() } else {
             KitOrbPanel(
                 aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
-                activeMood: appState.activeMood,
                 vm: vm,
-                moodArcOpen: $moodArcOpen,
-                onPickMood: { mood in
-                    // Tint the map immediately — the user shouldn't have to
-                    // start a jink before seeing Kit's canon respond to their
-                    // mood. WalkStartView still receives `seededMood` and
-                    // behaves unchanged.
-                    appState.activeMood = mood
-                    pendingJinkMood = mood
-                },
-                onClearMood: { appState.clearMood() },
+                onOpenWheel: { showWheel = true },
                 onNeedsProfile: { showKitNudgeSheet = true },
                 onCloseResults: { closeSearch() },
                 bubbleText: kitBubbleText,
                 onBubbleTap: kitBubbleIsRoute
                     ? { enterRoutePreview() }
-                    : kitBubbleBin.map { bin in { openBuilding(forBin: bin) } },
-                bubbleEmphasized: kitBubbleIsRoute,
+                    : kitBubbleIsLensOffer
+                        ? { showQuiz = true }
+                        : kitBubbleBin.map { bin in { openBuilding(forBin: bin) } },
+                bubbleEmphasized: kitBubbleIsRoute || kitBubbleIsLensOffer,
                 onBubbleDismiss: {
                     // Cancel the auto-clear too, otherwise a queued timer from
                     // this bubble fires later and wipes whatever Kit says next.
@@ -609,6 +714,10 @@ struct MapView: View {
                     kitBubbleBin = nil
                     kitBubbleIsBrief = false
                     kitBubbleIsRoute = false
+                    // Deliberately not persisted. Dismissing clears it for now;
+                    // it comes back next time the map appears, because the
+                    // alternative is a permanently closed door.
+                    kitBubbleIsLensOffer = false
                 },
                 areaBrief: kitBubbleIsBrief ? kitAreaBrief : nil,
                 onBriefExpanded: { MapFunnel.log("brief_expanded") },
@@ -690,7 +799,7 @@ struct MapView: View {
         .fullScreenCover(isPresented: $showDiscoveryWalk) {
             if let walkVM = discoveryWalkVM {
                 NavigationStack {
-                    WalkNavView(vm: walkVM, onWalkComplete: {
+                    WalkNavView(vm: walkVM, isLight: true, onWalkComplete: {
                         appState.discoveryRoute = nil
                         discoveryWalkVM = nil
                         showDiscoveryWalk = false
@@ -979,7 +1088,6 @@ struct MapView: View {
             searchResultsCount: vm.searchResults.count,
             loreEventsCount: vm.loreEvents.count,
             activeLoreCategories: vm.activeLoreCategories,
-            activeMood: appState.activeMood,
             passportRefreshTrigger: appState.passportRefreshTrigger,
             currentUserId: appState.currentUser?.id,
             showWishlist: showWishlist,
@@ -1001,12 +1109,6 @@ struct MapView: View {
             },
             onLoreEventsChange: { recomputeLoreMapItems() },
             onLoreCategoriesChange: { recomputeLoreMapItems() },
-            onMoodChange: {
-                // Mood re-ranks picks, so cached results are now stale. Clear
-                // the canon cache and force a refetch from the current center.
-                kitCanonCenter = nil
-                Task { await KitCanonService.shared.invalidateCache(); await loadKitCanon() }
-            },
             onPassportRefresh: { Task { await refreshSavedBins() } },
             onUserChange: {
                 // A different user has a different aesthetic vector → picks
@@ -1231,7 +1333,12 @@ struct MapView: View {
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .padding(.bottom, 24)
+        // 24pt would line this column's BOTTOM EDGE up with the orb's, which
+        // is not the same thing as lining it up with the orb. The controls are
+        // 40pt tall and the orb's circle is 64, so matching bottom edges left
+        // the row visibly low against it. The extra 12pt is half that
+        // difference — it centres the 40pt row on the orb's centre instead.
+        .padding(.bottom, 36)
         .animation(.easeInOut(duration: 0.25), value: isTierKeyZoom)
     }
 
@@ -1405,7 +1512,7 @@ struct MapView: View {
             // .center (not .bottom) — LAYERS, the contribute "+", and recenter
             // are all 44pt tall now, but centering here keeps them locked
             // together even if any one control's height changes later.
-            HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
                 // Layers toggle — monospaced `LAYERS · n` chip, not a generic
                 // 3D-stack glyph. Active count reads inline.
                 Button {
@@ -1416,16 +1523,19 @@ struct MapView: View {
                     if showLayersPanel { bumpLayerPanelIdleTimer() }
                     else { layerPanelIdleTask?.cancel() }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Text("LAYERS")
                             .font(.appMonospacedCaption(size: 12, weight: .bold))
+                        // Bare count, no "·" separator. The dot cost ~8pt of a
+                        // row that has to clear the Kit orb, and a number
+                        // sitting next to the word it counts needs no
+                        // punctuation to be read as its count.
                         if activeLayerCount > 0 {
-                            Text("·").font(.appMonoCaption)
                             Text("\(activeLayerCount)").font(.appMonoCaption)
                         }
                     }
                     .foregroundStyle(showLayersPanel ? .white : .primary)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, 11)
                     .mapControlChrome(active: showLayersPanel)
                 }
 
@@ -1448,7 +1558,7 @@ struct MapView: View {
                     Image(systemName: "plus")
                         .font(.appSubheadlineSemi)
                         .foregroundStyle(.primary)
-                        .frame(width: 44)
+                        .frame(width: 40)
                         .mapControlChrome()
                 }
                 .accessibilityLabel("Add a contribution")
@@ -1465,15 +1575,143 @@ struct MapView: View {
                     Image(systemName: "location.fill")
                         .font(.appSubheadlineSemi)
                         .foregroundStyle(.primary)
-                        .frame(width: 44)
+                        .frame(width: 40)
                         .mapControlChrome()
                 }
 
+                // SONAR — the ping. Lives with the permanent controls rather
+                // than inside a menu because a sink nobody can find is a sink
+                // nobody uses, and the first one every day is free.
+                //
+                // Glyph plus price, no word. Spelled out it was the widest
+                // control in the row and ran under the Kit orb; the radiating
+                // glyph carries the meaning on its own, and the price is the
+                // part that cannot be dropped — a spend whose cost you have to
+                // tap to discover is a spend people learn to stop tapping.
+                Button { runSonarPing() } label: {
+                    HStack(spacing: 5) {
+                        if sonar.isPinging {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                                .font(.appSubheadlineSemi)
+                        }
+                        Text(sonarBadge)
+                            .font(.appMonospacedCaption(size: 10, weight: .bold))
+                            .tracking(0.5)
+                    }
+                    // Accent, not primary: this is the only control in the row
+                    // that spends something, and it should not read as another
+                    // neutral map toggle.
+                    .foregroundStyle(sonar.isActive ? .white : AppColors.accent)
+                    .padding(.horizontal, 9)
+                    .mapControlChrome(active: sonar.isActive)
+                }
+                .disabled(sonar.isPinging)
+                .accessibilityLabel("Sonar ping")
+
                 Spacer()
             }
+            // Hard reserve for the Kit orb, which lives in a sibling overlay
+            // and therefore cannot push this row out of its way.
+            //
+            // Shaving control widths is not a fix on its own: the LAYERS chip
+            // grows by a digit when layers are active, so the row that cleared
+            // the orb while idle ran under it the moment someone used it. This
+            // makes the collision structurally impossible instead — 64pt of
+            // orb, the ~12pt of glow buffer it keeps beyond its circle, and a
+            // gap. Anything that outgrows the remainder compresses here, in
+            // the open, rather than sliding under the orb.
+            .padding(.trailing, 92)
         }
         // Horizontal margin is now owned by the shared legend+LAYERS column in
         // bottomAreaView, so the legend and this toolbar share one left edge.
+    }
+
+    // MARK: - Sonar
+
+    /// What the SONAR button's trailing badge reads.
+    ///
+    /// Three states, no countdown. A per-second timer here would redraw the
+    /// whole map view sixty times a minute to animate two digits nobody is
+    /// watching; "LIT" says the same thing for the cost of nothing.
+    private var sonarBadge: String {
+        if sonar.isActive { return "LIT" }
+        if economy.isFree(.sonarPing) { return "FREE" }
+        return "\(XPEconomy.Sink.sonarPing.cost)"
+    }
+
+    /// Charge for a ping, run it, and light what it found.
+    ///
+    /// Order matters: charge FIRST, then ping. Pinging first and charging
+    /// after would mean a failed deduction still handed over the answer, and
+    /// a sink that can be taken for free is not a sink. The refund below is
+    /// the other half of that contract — a charge that produced no answer is
+    /// given back without being asked for.
+    private func runSonarPing() {
+        sonarNoteTask?.cancel()
+        Task { @MainActor in
+            let userId = appState.currentUser?.id.uuidString
+            let coord = locationService.location?.coordinate ?? region.center
+            let outcome = await economy.spend(
+                .sonarPing,
+                userId: userId,
+                context: String(format: "%.4f,%.4f", coord.latitude, coord.longitude)
+            )
+            var paid = false
+            switch outcome {
+            case .needsAccount:
+                showSonarNote("Today's free ping is used. Sign in to spend XP on more.")
+                return
+            case .short(let by):
+                showSonarNote("\(by) XP short. Scan a building — that's 50.")
+                return
+            case .paid:
+                paid = true
+            case .free:
+                break
+            }
+
+            // A second ping replaces the first rather than adding to it. Two
+            // overlapping ping sets with different expiries would make "lit"
+            // mean two different deadlines on one screen.
+            sonar.clear()
+            recenter(to: coord)
+
+            let hits = await sonar.ping(
+                near: coord,
+                userId: userId,
+                userVector: appState.aestheticProfile?.normalizedVector
+            )
+
+            guard !hits.isEmpty else {
+                if paid { await economy.refund(.sonarPing, userId: userId) }
+                showSonarNote(paid
+                    ? "Nothing unscanned close by — XP refunded."
+                    : "Nothing unscanned close by. Try again after a walk.")
+                return
+            }
+
+            sonarBuildings = hits
+            // The archive layer around the user may not hold these rows, so
+            // load it before the recompute rather than leaving the injection
+            // to carry pins the rest of the map knows nothing about.
+            _ = await vm.load(near: coord, userId: userId)
+            await loadKitCanon()
+            recomputeMapItems()
+            showSonarNote("\(hits.count) unscanned nearby. They fade in 10 minutes.")
+        }
+    }
+
+    /// One transient line over the map. Replaces whatever was there.
+    private func showSonarNote(_ text: String) {
+        sonarNoteTask?.cancel()
+        withAnimation(.easeOut(duration: 0.2)) { sonarNote = text }
+        sonarNoteTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) { sonarNote = nil }
+        }
     }
 
     /// Restart the LAYERS panel idle timer. Called after every layer toggle so
@@ -1628,7 +1866,13 @@ struct MapView: View {
             // doubled. dedupedByLot collapses same-BBL rows the way the search
             // list already does, so map and list now agree.
             let extraSaved = isSearching ? [] : savedConversationBuildings
-            let prefiltered = (source + extraPicks + extraGhosts + extraWishlist + extraSaved)
+            // Sonar injection — exempt from the era filter, the lens and even
+            // an active search. Every other layer here is something the app
+            // proposes; this is the one the user explicitly bought, and a
+            // bought answer that a stale filter can hide is a refund request.
+            let extraSonar = sonar.litBins.isEmpty ? [] :
+                sonarBuildings.filter { !injectedBins.contains(cleanBin($0.bin)) }
+            let prefiltered = (source + extraPicks + extraGhosts + extraWishlist + extraSaved + extraSonar)
                 .filter { $0.latitude != nil && $0.longitude != nil }
                 .dedupedByLot()
             let span = region.span
@@ -1653,7 +1897,10 @@ struct MapView: View {
             // Saved-conversation buildings also exempt from dedup — the user
             // engaged with this specific BIN, must not be silently collapsed
             // under a same-named neighbor.
-            let protectedBins = wishlistBinSet.union(savedBins)
+            // Pinged buildings join the protected set: collapsing one into a
+            // same-named neighbour would silently answer a different question
+            // than the one the ping answered.
+            let protectedBins = wishlistBinSet.union(savedBins).union(sonar.litBins)
             let filtered = dedupComplexes(
                 prefiltered,
                 pickBins: pickBins,
@@ -1693,7 +1940,8 @@ struct MapView: View {
                     isScanned: freshScanned.contains(b.bin) || freshScanned.contains(clean),
                     hasMemory: hasMemory,
                     labelAllowed: registerStrength > 0.0 || result.labeledBins.contains(b.bin),
-                    anomalyBand: AnomalyBandService.shared.band(for: clean)
+                    anomalyBand: AnomalyBandService.shared.band(for: clean),
+                    isSonar: sonar.litBins.contains(clean)
                 )
             }
             buildingMeta = meta
@@ -1786,25 +2034,40 @@ struct MapView: View {
         // the cancellation check in `load` — so starting a newer load is safe.
         guard vm.searchResults.isEmpty else { return }
         let center = region.center
-        if let last = lastLoadCenter {
-            let dx = (center.latitude - last.latitude) * 111_000
-            let dy = (center.longitude - last.longitude) * 85_000
-            let distance = (dx * dx + dy * dy).squareRoot()
-            // Center drift is not the only way to outrun the loaded data: zoom
-            // out without panning and the center never moves, leaving a 2.5km
-            // fetch inside a viewport many kilometres wide with empty edges that
-            // read as missing archive.
-            //
-            // This used to compare the viewport half-diagonal against the 2.5km
-            // load radius absolutely, which on an iPhone is exceeded above
-            // roughly span.latitudeDelta 0.035 — so at wide zoom `covered` was
-            // permanently false and EVERY camera settle refetched with zero
-            // drift, assigning vm.buildings twice and firing two recomputes.
-            // The test is now relative: only refetch for zoom when the viewport
-            // has actually GROWN meaningfully since the last committed load.
-            let grew = lastLoadSpan.map { region.span.latitudeDelta > $0 * 1.5 } ?? false
-            if distance < mapRefreshMeters && !grew { return }
-        }
+        // No centre-drift gate here any more. It ran BEFORE the box test and
+        // returned early whenever the centre had moved less than 600m — so a
+        // pan that exposed a new strip of map at the edge was suppressed, and
+        // that strip stayed empty until the user moved far enough to trip the
+        // distance threshold. The snapped box below is the authoritative test:
+        // it changes exactly when the covered rectangle changes, which is the
+        // only thing that actually decides whether a refetch is needed.
+
+        // Snap the viewport rectangle OUTWARD onto a fixed ~1.1km grid.
+        //
+        // This is the fix for "a slight move refetches the entire map", and it
+        // snaps the BOX rather than the centre. Snapping a centre and then
+        // fetching a radius around it can leave part of the viewport outside
+        // what was fetched; expanding the box out to the enclosing grid lines
+        // cannot, because the result always contains the screen.
+        //
+        // A small pan resolves to the same snapped box, so the same fetch is
+        // reused and the constellation simply does not move.
+        let snapDeg = 0.01   // ~1.1km
+        let marginLat = region.span.latitudeDelta * 0.075
+        let marginLng = region.span.longitudeDelta * 0.075
+        let rawMinLat = region.center.latitude - region.span.latitudeDelta / 2 - marginLat
+        let rawMaxLat = region.center.latitude + region.span.latitudeDelta / 2 + marginLat
+        let rawMinLng = region.center.longitude - region.span.longitudeDelta / 2 - marginLng
+        let rawMaxLng = region.center.longitude + region.span.longitudeDelta / 2 + marginLng
+        let box = ExploreViewModel.BoundingBox(
+            minLat: (rawMinLat / snapDeg).rounded(.down) * snapDeg,
+            minLng: (rawMinLng / snapDeg).rounded(.down) * snapDeg,
+            maxLat: (rawMaxLat / snapDeg).rounded(.up) * snapDeg,
+            maxLng: (rawMaxLng / snapDeg).rounded(.up) * snapDeg
+        )
+        if lastSnappedBox == box { return }
+        lastSnappedBox = box
+
         // Committed only once a load actually assigns rows — see below.
         let previousLoadCenter = lastLoadCenter
         let previousLoadSpan = lastLoadSpan
@@ -1814,7 +2077,9 @@ struct MapView: View {
         let userId = appState.currentUser?.id.uuidString
         baseLoadTask?.cancel()
         baseLoadTask = Task {
-            let loaded = await vm.load(near: center, userId: userId)
+            let loaded = await vm.load(
+                near: region.center, userId: userId, box: box
+            )
             guard !Task.isCancelled else { return }
             guard loaded else {
                 // The fetch failed. Restoring the previous center means the next
@@ -1902,15 +2167,16 @@ struct MapView: View {
     /// Display a Kit bubble for ~5s, then clear. Calls cancel any pending
     /// clear task so back-to-back bubbles don't dismiss each other early.
     /// Provisional copy throughout — final voice pass in Phase 5.
-    private func showKitBubble(_ text: String, bin: String? = nil, duration: TimeInterval = 5.0, isBrief: Bool = false, persistent: Bool = false) {
+    private func showKitBubble(_ text: String, bin: String? = nil, duration: TimeInterval = 5.0, isBrief: Bool = false, persistent: Bool = false, isLensOffer: Bool = false) {
         // Never let passing commentary (idle lines, zoom crossings, brief
-        // hooks) stomp a live route offer — it stays until acted on.
-        if kitBubbleIsRoute && !persistent { return }
+        // hooks) stomp a live offer — route or lens. Both stay until acted on.
+        if (kitBubbleIsRoute || kitBubbleIsLensOffer) && !persistent { return }
         kitBubbleClearTask?.cancel()
         kitBubbleText = text
         kitBubbleBin = bin
         kitBubbleIsBrief = isBrief
         kitBubbleIsRoute = false
+        kitBubbleIsLensOffer = isLensOffer
         lastBubbleTime = Date()
         // Persistent bubbles (the route offer) stay until acted on or
         // manually dismissed — no auto-clear.
@@ -1925,7 +2191,26 @@ struct MapView: View {
             kitBubbleBin = nil
             kitBubbleIsBrief = false
             kitBubbleIsRoute = false
+            kitBubbleIsLensOffer = false
         }
+    }
+
+    /// Put the standing lens invitation back on the map.
+    ///
+    /// Called when the map appears and when Kit's reveal card is resolved, so a
+    /// "not now" costs the user this session's card and nothing else. Yields to
+    /// a live route offer rather than fighting it, and never re-fires once the
+    /// quiz has been played (`canOfferLens` goes false the moment it is).
+    private func refreshLensOffer() {
+        guard reveal.canOfferLens,
+              reveal.pendingNarration == nil,   // the card is still up; let it speak first
+              !kitBubbleIsRoute,
+              !kitBubbleIsLensOffer else { return }
+        showKitBubble(
+            "Still up for showing me what you like? A minute of buildings and I'll stop guessing.",
+            persistent: true,
+            isLensOffer: true
+        )
     }
 
     // MARK: - Discovery route (Kit's login offer + preview takeover)
@@ -2016,6 +2301,12 @@ struct MapView: View {
         ))
     }
 
+    /// The wheel's route and Kit's offered route enter the walk the same way —
+    /// there is one engine, and it already takes an arbitrary stop list.
+    private func startWheelWalk(_ route: DiscoveryRoute) {
+        startDiscoveryWalk(route)
+    }
+
     private func startDiscoveryWalk(_ route: DiscoveryRoute) {
         guard let userId = appState.currentUser?.id.uuidString else { return }
         let walkVM = discoveryWalkVM ?? WalkViewModel(locationService: locationService)
@@ -2081,11 +2372,16 @@ struct MapView: View {
         for w in starredNear {
             ownNames.append("\(w.displayName) (starred, not yet visited)")
         }
+        let hasExceptionalPick = kitPickBuildings.prefix(5).contains { b in
+            guard let score = kitScoreComponents[b.bin] else { return false }
+            return score.merit == .high || score.surprise == .high || score.fame == .high
+        }
         let context = KitAreaBriefContext(
             picks: Array(picks),
             loreTitles: loreTitles,
             ownEntryNames: ownNames,
-            hasAestheticProfile: appState.aestheticProfile != nil
+            hasAestheticProfile: appState.aestheticProfile != nil,
+            hasExceptionalPick: hasExceptionalPick
         )
 
         guard let brief = await KitAreaBriefService.shared.brief(for: region.center, context: context)
@@ -2093,6 +2389,10 @@ struct MapView: View {
         guard !Task.isCancelled else { return }
         lastBriefCell = cell
         kitAreaBrief = brief
+        // Even an exceptional find shouldn't interrupt too often — floor of
+        // two minutes between area-brief callouts so panning across several
+        // good blocks in a row doesn't read as chatter.
+        guard Date().timeIntervalSince(lastBubbleTime) > 120 else { return }
         // The hook takes the bubble slot — it outranks idle flavor lines.
         showKitBubble(brief.hook, duration: 10.0, isBrief: true)
     }
@@ -2114,10 +2414,15 @@ struct MapView: View {
     /// last bubble + with a low probability per call site. Keeps Kit's
     /// commentary ephemeral and surprising rather than constant.
     private func maybeShowIdleBubble() {
-        // Throttle: never more than one bubble per 30s.
-        guard Date().timeIntervalSince(lastBubbleTime) > 30 else { return }
-        // ~40% chance per eligible trigger (was 25%).
-        guard Double.random(in: 0..<1) < 0.40 else { return }
+        // Throttle: never more than one bubble per 3 minutes.
+        //
+        // Was 30s at a 40% chance, which fired on every camera settle — and
+        // settles are frequent while browsing, so Kit was pointing at something
+        // almost continuously. Constant nudging reads as nagging and, worse,
+        // devalues the pick: if Kit always has something to say, nothing it
+        // says is notable. Rarer and quieter is the whole point of the voice.
+        guard Date().timeIntervalSince(lastBubbleTime) > 180 else { return }
+        guard Double.random(in: 0..<1) < 0.18 else { return }
 
         // Kit only speaks when there's a real Kit pick visible on the map.
         // The vibe-lines below are paired with that pick — tapping the bubble
@@ -2189,23 +2494,22 @@ struct MapView: View {
         // typical default zoom (~5km wide viewport) this lands around 2.5 km.
         let radiusMeters = max(800, min(4000, Int(Self.viewportHalfDiagonalMeters(span))))
 
-        // Picks are AESTHETIC-FIRST: the RPC ranks by the user's durable
-        // archetype vector via cosine distance. An active mood is an OPTIONAL,
-        // CLEARABLE bias blended on top (alpha 0.4) — when no mood is set (the
-        // default), ranking is purely the aesthetic profile. Clearing a stuck
-        // mood via `clearMood()` therefore restores pure-aesthetic picks with
-        // no extra logic. No SQL change required — mood is just a synthetic
-        // point in the same archetype basis fed through `in_user_vector`.
-        let userVector = MoodInterpreter.blend(
-            userVector: appState.aestheticProfile?.normalizedVector,
-            mood: appState.activeMood
-        )
+        // Picks are AESTHETIC-FIRST and nothing else. The RPC ranks by the
+        // user's durable archetype vector via cosine distance.
+        //
+        // The dial deliberately does NOT reach this call. It used to: picking
+        // an intent re-tinted the whole map and left it that way after the
+        // sheet closed, so backing out of a question you never finished
+        // silently rewrote the city behind it. The dial is a one-shot request
+        // that produces a route — it is not a mode the map sits in. Intent
+        // biasing still happens, scoped to the route being built, in
+        // JinkWheelView.
+        let userVector = appState.aestheticProfile?.normalizedVector
         guard let result = await KitCanonService.shared.fetchCanon(
             near: (lat: center.latitude, lng: center.longitude),
             radiusMeters: radiusMeters,
             limit: 500,
-            userVector: userVector,
-            mood: appState.activeMood?.rawValue
+            userVector: userVector
         ) else {
             // RPC failed. Keep prior picks rather than blanking the map; the
             // service already logged the SQL hint.
@@ -2303,16 +2607,29 @@ struct MapView: View {
         }
     }
 
-    /// Fire-and-forget narrative warm-up for freshly-loaded picks. Equivalent
-    /// quality to the existing tap path — the same sparse `Building` (no
-    /// description/materials/use, per `KitCanonService.CanonRow.toBuilding()`)
-    /// is what the detail sheet already sends into
-    /// `BuildingNarrativeService` today via `preloadedBuilding`, so warming it
-    /// here ahead of the tap isn't a quality regression.
+    /// Fire-and-forget warm-up for freshly-loaded picks. CACHE-ONLY: it asks
+    /// the backend for lore that already exists and never causes any to be
+    /// generated.
+    ///
+    /// It used to call `BuildingNarrativeService.fetch`, which runs the full
+    /// chain — roughly four billed Brave queries plus an LLM call per building.
+    /// Six of those fired on every canon refresh, and the canon refreshes on
+    /// pan AND zoom, for buildings the user might never tap. One tester
+    /// generated 287 search requests before launch. The comment claiming an
+    /// 800m debounce protected this was wrong: 800m is the canon radius clamp,
+    /// not a guard against repeat fires.
+    ///
+    /// `LoreAPIService.fetch` is called DIRECTLY rather than going through
+    /// `BuildingNarrativeService`, because that service owns the Grok fallback —
+    /// routing through it would restore the same spend by another path on every
+    /// cache miss, which is exactly what a prefetch must not do.
+    ///
+    /// The result is intentionally discarded. The value is the server-side cache
+    /// read confirming warmth; the tap path re-reads it in milliseconds.
     private static func prefetchNarratives(for buildings: [Building]) {
         for building in buildings {
             Task.detached(priority: .utility) {
-                _ = await BuildingNarrativeService.fetch(for: building)
+                _ = await LoreAPIService.fetch(bin: building.bin, generate: false)
             }
         }
     }
@@ -2338,6 +2655,10 @@ struct MapView: View {
                 communityPosts = fetched
             } catch is CancellationError {
                 // Expected when the user pans faster than the network.
+            } catch let urlError as URLError where urlError.code == .cancelled {
+                // Same thing one layer down: a cancelled URLSession task throws
+                // URLError(-999), which is NOT a CancellationError, so the catch
+                // above never saw it and every ordinary pan printed a failure.
             } catch {
                 print("[MapView] Failed to load community posts: \(error)")
             }
@@ -2410,8 +2731,10 @@ struct ClusterPin: View {
     private var color: Color { archetypeColor(for: dominantAesthetic) }
     var body: some View {
         ZStack {
-            Circle().fill(color).frame(width: 32, height: 32).overlay(Circle().stroke(.white, lineWidth: 1.5)).shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
-            Text("\(count)").font(.appFootnoteBold).foregroundStyle(.white)
+            Circle().fill(AppColors.paper.card).frame(width: 32, height: 32)
+                .overlay(Circle().stroke(color, lineWidth: 2))
+                .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
+            Text("\(count)").font(.appFootnoteBold).foregroundStyle(AppColors.ink.primary)
         }
     }
 }
@@ -2428,7 +2751,6 @@ private struct MapReactiveModifier: ViewModifier {
     let searchResultsCount: Int
     let loreEventsCount: Int
     let activeLoreCategories: Set<LoreEvent.Category>
-    let activeMood: JinkMood?
     let passportRefreshTrigger: Int
     let currentUserId: UUID?
     let showWishlist: Bool
@@ -2443,7 +2765,6 @@ private struct MapReactiveModifier: ViewModifier {
     let onSearchResultsChange: () -> Void
     let onLoreEventsChange: () -> Void
     let onLoreCategoriesChange: () -> Void
-    let onMoodChange: () -> Void
     let onPassportRefresh: () -> Void
     let onUserChange: () -> Void
     let onWishlistChange: () -> Void
@@ -2458,7 +2779,6 @@ private struct MapReactiveModifier: ViewModifier {
             .onChange(of: searchResultsCount) { _, _ in onSearchResultsChange() }
             .onChange(of: loreEventsCount) { _, _ in onLoreEventsChange() }
             .onChange(of: activeLoreCategories) { _, _ in onLoreCategoriesChange() }
-            .onChange(of: activeMood) { _, _ in onMoodChange() }
             .onChange(of: passportRefreshTrigger) { _, _ in onPassportRefresh() }
             .onChange(of: currentUserId) { _, _ in onUserChange() }
             .onChange(of: showWishlist) { _, _ in onWishlistChange() }
@@ -2494,10 +2814,27 @@ struct BuildingCallout: View {
     /// Ignored at city zoom (pills always label there). Default true keeps
     /// callers that don't yet pass it unchanged.
     var labelAllowed: Bool = true
+    /// "Unusual for this block" — mirrors `BuildingPinMeta.anomalyBand` on the
+    /// CALayer dot tiers. Carried here too so the glow survives a role change
+    /// (e.g. a glowing default/demoted pick getting promoted to a pick pill
+    /// while zooming in) instead of vanishing the moment the annotation
+    /// switches families. A glowing pin stays glowing regardless of tier or
+    /// selection state.
+    var anomalyBand: String? = nil
     /// When non-nil and `hasMemory` is true, the conversation glyph becomes
     /// its own tap target. Tapping it opens the most recent saved
     /// conversation for the building rather than the BuildingDetailSheet.
+    /// Lit by a sonar ping — one of the five unscanned buildings the user
+    /// just spent XP to be pointed at.
+    ///
+    /// Deliberately outranks every tier below it. A ping is a paid, expiring,
+    /// explicitly requested answer to "where should I point the camera", and
+    /// an answer the user bought must not be rendered as ambient texture
+    /// because the building happens to be a default landmark.
+    var isSonar: Bool = false
     var onMemoryTap: (() -> Void)? = nil
+
+    private var isAnomalous: Bool { anomalyBand == "high" }
 
     private var color: Color { archetypeColor(for: building.primaryAesthetic ?? building.style) }
     private var label: String { building.mapLabel }
@@ -2507,7 +2844,13 @@ struct BuildingCallout: View {
     /// its dot form instead (see `tierBody`). A truncated label costs the full
     /// pixel budget and delivers half the information; an ellipsis on the map
     /// reads as a layout bug.
-    private static let maxLabelWidth: CGFloat = 130
+    /// Pills were stretching most of the way across the map. A label is an
+    /// identifier, not a headline: past roughly a dozen characters it stops
+    /// being scannable and starts crowding its neighbours off the screen.
+    /// `Building.mapLabel` already shortens names, and `labelMinScale` earns
+    /// back a few characters, so a tighter budget drops fewer names than it
+    /// looks like it should.
+    private static let maxLabelWidth: CGFloat = 88
 
     /// How far the label may shrink to fit its pill. This is what earns back the
     /// long names, in place of a hand-maintained abbreviation table: scaling to
@@ -2527,7 +2870,7 @@ struct BuildingCallout: View {
 
     /// Caption width under the block-zoom dot form. Narrower than the pill, so
     /// a name can fit the pill and still be dropped from the caption.
-    private static let maxCaptionWidth: CGFloat = 96
+    private static let maxCaptionWidth: CGFloat = 72
 
     // Pick label nearly always full strength — only a tiny fade as we zoom
     // into block range where the archive's labels take over.
@@ -2551,6 +2894,10 @@ struct BuildingCallout: View {
     /// True when `tierBody` will render the labelled pill (nub-at-the-bottom)
     /// rather than one of the dot forms.
     private var rendersPill: Bool {
+        // Sonar is checked before everything: `sonarPin` is a nub-anchored
+        // pill whatever the building's own tier is, and the offset math has
+        // to agree with what `body` actually draws.
+        if isSonar { return true }
         if hasMemory, role != .pick, role != .wantToVisit { return false }
         switch role {
         case .searchResult: return true
@@ -2593,7 +2940,9 @@ struct BuildingCallout: View {
         // A saved passage promotes any dot tier to the dedicated memory pin —
         // your own passages are among the loudest marks on the lens, not a
         // glyph on the faintest dot. Pick/wishlist keep their pill + dog-ear.
-        if hasMemory, role != .pick, role != .wantToVisit {
+        if isSonar {
+            sonarPin
+        } else if hasMemory, role != .pick, role != .wantToVisit {
             memoryPin
         } else {
             tierBody
@@ -2691,6 +3040,51 @@ struct BuildingCallout: View {
         .animation(.easeOut(duration: 0.15), value: isSelected)
     }
 
+    /// Behind-the-mark bloom for `anomalyBand == "high"` buildings. Mirrors
+    /// `BuildingDotAnnotationView.applyEbb` so the SwiftUI-hosted pill/dot
+    /// tiers glow the same way the CALayer dot tiers do — always animating,
+    /// never gated on `isSelected`, so a glowing pin never goes dark when the
+    /// user taps it or zooms across a tier boundary.
+    @ViewBuilder
+    private func anomalyGlow(diameter: CGFloat) -> some View {
+        if isAnomalous {
+            AnomalyGlowView(tint: color, diameter: diameter)
+        }
+    }
+
+    /// A pinged building. The pick pill's shape, so it reads as part of the
+    /// same map, with two differences that are the whole point: the accent
+    /// ring says the app chose this for you *now*, and the pulse says it is
+    /// going to stop being true.
+    ///
+    /// Always labelled and never flattens to a dot at block zoom. The ping is
+    /// an instruction — walk to this one — and an instruction that dissolves
+    /// into texture the moment you zoom in to follow it would be useless
+    /// exactly when it is being acted on.
+    private var sonarPin: some View {
+        VStack(spacing: 0) {
+            Text(label)
+                .font(.appNanoBold)
+                .foregroundStyle(AppColors.ink.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(Self.labelMinScale)
+                .frame(maxWidth: Self.maxLabelWidth)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(AppColors.paper.card)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(AppColors.accent, lineWidth: isSelected ? 3 : 2.25)
+                )
+                .background(SonarPulse(tint: AppColors.accent))
+                .scaleEffect(isSelected ? 1.08 : 1.0)
+            Triangle().fill(AppColors.paper.card).frame(width: 8, height: 6)
+        }
+        .shadow(color: .black.opacity(0.25), radius: 1.5, x: 0, y: 1)
+        .animation(.easeOut(duration: 0.15), value: isSelected)
+    }
+
     private var pickCallout: some View {
         // Scale the whole pill smoothly with registerStrength so the
         // transition into the dot form doesn't jump. At s=1 we're full size;
@@ -2700,10 +3094,10 @@ struct BuildingCallout: View {
         return VStack(spacing: 0) {
             Text(label)
                 .font(.appNanoBold)
-                .foregroundStyle(.white)
-                // Subtle dark shadow lifts white text off the lighter archetype
-                // fills (olive/gold) where it otherwise washed out.
-                .shadow(color: .black.opacity(0.35), radius: 0.5, x: 0, y: 0.5)
+                // Fixed ink, NOT `.primary`. The pill body is a fixed paper
+                // white, so an adaptive text colour turns white-on-white in
+                // dark mode — which is exactly what shipped.
+                .foregroundStyle(AppColors.ink.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(Self.labelMinScale)
                 .frame(maxWidth: Self.maxLabelWidth)
@@ -2711,16 +3105,21 @@ struct BuildingCallout: View {
                 .padding(.vertical, 3)
                 .background(
                     ZStack {
-                        color
+                        AppColors.paper.card
                         if isScanned {
                             DiagonalHatchPattern()
-                                .stroke(Color.white.opacity(0.3), lineWidth: 1)
+                                .stroke(color.opacity(0.35), lineWidth: 1)
                                 .clipShape(RoundedRectangle(cornerRadius: 6))
                         }
                     }
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white, lineWidth: isSelected ? 1.5 : 0))
+                // Archetype rides the EDGE, not the fill. One material across
+                // the map; hue is an accent for whoever reads the legend.
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(color, lineWidth: isSelected ? 2.5 : 1.75)
+                )
                 .overlay(alignment: .topTrailing) {
                     if hasMemory {
                         DogEar(tint: dogEarTint, onTap: onMemoryTap)
@@ -2728,7 +3127,8 @@ struct BuildingCallout: View {
                     }
                 }
                 .scaleEffect(isSelected ? 1.08 : 1.0)
-            Triangle().fill(color).frame(width: 8, height: 6)
+                .background(anomalyGlow(diameter: 28))
+            Triangle().fill(AppColors.paper.card).frame(width: 8, height: 6)
         }
         .scaleEffect(scale)
         .shadow(color: .black.opacity(0.25), radius: 1.5, x: 0, y: 1)
@@ -2745,10 +3145,7 @@ struct BuildingCallout: View {
         // still reads as belonging to its dot rather than floating away.
         let staggerY = CGFloat((abs(building.bin.hashValue) % 3)) * 4.0
         return VStack(spacing: 1) {
-            Circle()
-                .fill(color)
-                .frame(width: 16, height: 16)
-                .overlay(Circle().stroke(.white, lineWidth: 2))
+            BuildingGlyphView(size: 21, color: color)
                 .overlay(alignment: .topTrailing) {
                     if hasMemory {
                         DogEar(tint: dogEarTint, onTap: onMemoryTap)
@@ -2756,6 +3153,7 @@ struct BuildingCallout: View {
                     }
                 }
                 .scaleEffect(isSelected ? 1.15 : 1.0)
+                .background(anomalyGlow(diameter: 21))
                 .animation(.easeOut(duration: 0.15), value: isSelected)
             if labelAllowed, labelFits(Self.maxCaptionWidth) {
                 Text(label)
@@ -2780,16 +3178,14 @@ struct BuildingCallout: View {
     // it reads as part of the same family as the headliner pill) and gets a
     // bold white ring so the user can tell it apart from ghosts and defaults.
     private var demotedPickDot: some View {
-        Circle()
-            .fill(color)
-            .frame(width: 16, height: 16)
-            .overlay(Circle().stroke(.white, lineWidth: 2))
+        BuildingGlyphView(size: 19, color: color)
             .overlay(alignment: .topTrailing) {
                 if hasMemory {
                     DogEar(tint: dogEarTint, onTap: onMemoryTap)
                         .offset(x: 8, y: -10)
                 }
             }
+            .background(anomalyGlow(diameter: 19))
             .frame(width: 44, height: 44)
             .contentShape(Circle())
     }
@@ -2832,6 +3228,72 @@ struct BuildingCallout: View {
             }
             .frame(width: 44, height: 44)
             .contentShape(Circle())
+    }
+}
+
+/// Pulsing radial bloom for anomalous buildings on the SwiftUI-hosted pin
+/// tiers. Sits behind the mark via `.background`, `.allowsHitTesting(false)`
+/// so it never steals the tap. Starts its own infinite animation on appear —
+/// independent of `isSelected` — so selecting or tapping the pin never stops
+/// the glow.
+private struct AnomalyGlowView: View {
+    let tint: Color
+    let diameter: CGFloat
+    @State private var pulse = false
+
+    var body: some View {
+        Circle()
+            .fill(
+                RadialGradient(
+                    colors: [tint.opacity(0.55), tint.opacity(0.22), tint.opacity(0)],
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: diameter * 1.8
+                )
+            )
+            .frame(width: diameter * 3.6, height: diameter * 3.6)
+            .scaleEffect(pulse ? 1.4 : 0.75)
+            .opacity(pulse ? 0.0 : 0.9)
+            .allowsHitTesting(false)
+            .onAppear {
+                withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) {
+                    pulse = true
+                }
+            }
+    }
+}
+
+/// The expanding ring behind a pinged pin. Two rings on a staggered phase so
+/// the mark reads as actively transmitting rather than merely decorated —
+/// which is what distinguishes it from the anomaly bloom, a permanent property
+/// of a building, at a glance.
+///
+/// Behind the mark via `.background` and hit-testing off, exactly like
+/// `AnomalyGlowView`: a decoration must never eat the tap that opens the
+/// building the user was just told to go look at.
+private struct SonarPulse: View {
+    let tint: Color
+    @State private var animating = false
+
+    var body: some View {
+        ZStack {
+            ring(delay: 0)
+            ring(delay: 0.9)
+        }
+        .allowsHitTesting(false)
+        .onAppear { animating = true }
+    }
+
+    private func ring(delay: Double) -> some View {
+        Circle()
+            .stroke(tint.opacity(0.7), lineWidth: 2)
+            .frame(width: 34, height: 34)
+            .scaleEffect(animating ? 2.2 : 0.5)
+            .opacity(animating ? 0.0 : 0.85)
+            .animation(
+                .easeOut(duration: 1.8).repeatForever(autoreverses: false).delay(delay),
+                value: animating
+            )
     }
 }
 
@@ -2995,16 +3457,11 @@ struct CommunityPostPin: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
-                ZStack {
-                    Circle()
-                        .fill(Color.yellow)
-                        .frame(width: 28, height: 28)
-                        .overlay(Circle().stroke(.white, lineWidth: 1.5))
-                        .shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
-                    Image(systemName: "lightbulb.fill")
-                        .font(.appFootnoteBold)
-                        .foregroundStyle(.white)
-                }
+                CachedAsyncImage(url: URL(string: post.imageUrl), contentMode: .fill)
+                    .frame(width: 28, height: 28)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke(Color.yellow, lineWidth: 2))
+                    .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
                 if post.likeCount > 0 {
                     Text("\(post.likeCount)")
                         .font(.system(size: 9, weight: .bold))
@@ -3522,7 +3979,11 @@ struct MapControlChrome: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .frame(height: 44)
+            // 40, not 44. The row shares its baseline with the Kit orb and has
+            // to fit beside it; four points off each control is the cheapest
+            // width this row has, and at 40 they still clear the touch-target
+            // minimum.
+            .frame(height: 40)
             .background(
                 active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial),
                 in: RoundedRectangle(cornerRadius: 10)
