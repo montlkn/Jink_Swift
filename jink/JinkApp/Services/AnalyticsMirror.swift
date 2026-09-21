@@ -90,6 +90,18 @@ final class AnalyticsMirror {
     /// Called from `PostHogService.capture`, so nothing has to be instrumented
     /// twice and the two stores can never disagree about what happened.
     func record(_ event: String, properties: [String: Any], userId: String?) {
+        // Stamped on every row rather than at the call sites. Without it there
+        // is no way to tell a simulator session from a real one after the fact,
+        // and the two mean opposite things: the simulator has no VPS and no
+        // camera, so it CANNOT complete a scan, and its failures are noise
+        // while a device's are the product breaking. Five sub-second scan
+        // abandons on 2026-09-21 could not be classified for exactly this
+        // reason. `device` narrows it further — a model string separates the
+        // field-test phone from the desk.
+        var properties = properties
+        properties["simulator"] = Self.isSimulator
+        properties["device"] = Self.deviceModel
+
         let row = Row(
             user_id: userId,
             install_id: installId,
@@ -179,6 +191,31 @@ final class AnalyticsMirror {
             }
         }
     }
+
+    /// `targetEnvironment` is compile-time, so this is free and cannot be
+    /// wrong the way a runtime guess off the model string can.
+    private static let isSimulator: Bool = {
+        #if targetEnvironment(simulator)
+        return true
+        #else
+        return false
+        #endif
+    }()
+
+    /// The hardware identifier (`iPhone17,1`), not the marketing name. It is
+    /// what `uname` reports and needs no lookup table that goes stale with
+    /// every new phone — see the standing rule against hand-maintained
+    /// vocabularies. Under the simulator this reports the HOST Mac, which is
+    /// why `simulator` is recorded separately rather than inferred from here.
+    private static let deviceModel: String = {
+        var info = utsname()
+        uname(&info)
+        let machine = info.machine
+        return withUnsafeBytes(of: machine) { raw in
+            let bytes = raw.prefix(while: { $0 != 0 })
+            return String(decoding: bytes, as: UTF8.self)
+        }
+    }()
 
     private static let iso: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()

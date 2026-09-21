@@ -43,6 +43,12 @@ struct ARScanOverlayView: View {
     @State private var scanStartedAt: Date? = nil
     @State private var didConfirmScan = false
 
+    /// Below this, leaving the scan tab is a bounce, not an attempt. Set
+    /// just above the AR engine's own warm-up: the world-tracking bridge
+    /// paints its first pins in roughly a second, so nothing before that
+    /// point can tell you anything about whether scanning works.
+    private static let minimumScanAttemptMs = 1_500
+
     var body: some View {
         NavigationStack {
             ZStack {
@@ -172,7 +178,17 @@ struct ARScanOverlayView: View {
             // labelled it and they still walked away" is the whole diagnosis.
             if !didConfirmScan {
                 let stage: String
-                if pendingCandidate != nil {
+                // A departure inside `minimumScanAttemptMs` is not an abandoned
+                // scan. AR needs seconds to localize, so every sub-second exit
+                // reports `trust: fallback` and `labels_suppressed` — the
+                // engine's STARTING state, not a failure. Recording those as
+                // funnel deaths made the scan path read as ~100% failure when
+                // what actually happened was someone brushing past the tab.
+                // The event is still emitted, under its own stage, so the
+                // bounce rate stays measurable without polluting the diagnosis.
+                if elapsedScanMs < Self.minimumScanAttemptMs {
+                    stage = "tab_bounce"
+                } else if pendingCandidate != nil {
                     stage = "card_shown_not_confirmed"
                 } else if vm.candidates.isEmpty {
                     stage = vm.isLoading ? "loading_candidates" : "no_candidates"
