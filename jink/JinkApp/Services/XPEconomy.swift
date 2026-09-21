@@ -228,6 +228,37 @@ final class XPEconomy {
         return await spend(.stopLock, userId: userId, context: stopId)
     }
 
+    /// Hand back a free use that bought nothing.
+    ///
+    /// The XP refund had an invisible hole: a free ping that found nothing
+    /// refunded zero XP, correctly, and still burned the day's only free use.
+    /// The user paid in the currency the allowance is denominated in and got
+    /// nothing, which is the same wrong as a lost 25 XP — it just doesn't show
+    /// up in the ledger, which is exactly why it went unnoticed.
+    ///
+    /// Floors at zero so a double refund cannot mint allowance.
+    func refundFreeUse(_ sink: Sink) {
+        let key = counterPrefix + sink.rawValue + "_" + dayKey()
+        let used = defaults.integer(forKey: key)
+        guard used > 0 else { return }
+        defaults.set(used - 1, forKey: key)
+    }
+
+    /// Undo whatever `spend` actually charged, free or paid.
+    ///
+    /// One call site for "that produced nothing", so a caller cannot refund
+    /// the XP and forget the allowance — the bug this exists to prevent.
+    func refund(_ outcome: Outcome, sink: Sink, userId: String?) async {
+        switch outcome {
+        case .free:
+            refundFreeUse(sink)
+        case .paid:
+            await refund(sink, userId: userId)
+        case .short, .needsAccount:
+            break
+        }
+    }
+
     /// Give XP back when the thing it bought failed to arrive. Only the reroll
     /// path can fail after payment, and a user charged for a route that never
     /// built would be right to stop trusting the number.
