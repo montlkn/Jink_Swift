@@ -16,6 +16,24 @@ struct CommunityPost: Identifiable, Decodable {
     let placeName: String?
     let likeCount: Int
     let linkUrl: String?
+    /// Set only on posts that describe an event. Its presence IS what makes a
+    /// post an event — there is no separate kind column to disagree with it.
+    let startsAt: Date?
+    /// True when `startsAt` carries a real clock time rather than just a day,
+    /// so the UI can say "Sat 27" instead of claiming a party starts at 00:00.
+    let startsAtHasTime: Bool
+    /// One artist per entry. Stored as a Postgres text[] so it can be linked,
+    /// searched and filtered later — a comma-joined string could not be.
+    let lineup: [String]?
+
+    var isEvent: Bool { startsAt != nil }
+
+    /// An event is over once its start has passed. Used to drop expired events
+    /// off the map without deleting anything.
+    var isPastEvent: Bool {
+        guard let startsAt else { return false }
+        return startsAt < Date()
+    }
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -29,6 +47,9 @@ struct CommunityPost: Identifiable, Decodable {
         case placeName = "place_name"
         case likeCount = "like_count"
         case linkUrl = "link_url"
+        case startsAt = "starts_at"
+        case startsAtHasTime = "starts_at_has_time"
+        case lineup
     }
 
     init(from decoder: Decoder) throws {
@@ -45,6 +66,9 @@ struct CommunityPost: Identifiable, Decodable {
         placeName = try c.decodeIfPresent(String.self, forKey: .placeName)
         likeCount = (try? c.decode(Int.self, forKey: .likeCount)) ?? 0
         linkUrl = try c.decodeIfPresent(String.self, forKey: .linkUrl)
+        startsAt = try c.decodeIfPresent(Date.self, forKey: .startsAt)
+        startsAtHasTime = try c.decodeIfPresent(Bool.self, forKey: .startsAtHasTime) ?? false
+        lineup = try c.decodeIfPresent([String].self, forKey: .lineup)
     }
 }
 
@@ -53,10 +77,18 @@ struct CommunityPost: Identifiable, Decodable {
 class CommunityPostService {
     static let shared = CommunityPostService()
 
+    /// One column list, used by every read. Kept in a single place because it
+    /// had already drifted between the two fetches once.
+    static let postColumns = """
+    id, user_id, image_url, caption, latitude, longitude, building_bbl, \
+    created_at, is_flagged, place_name, like_count, link_url, starts_at, \
+    starts_at_has_time, lineup
+    """
+
     func fetchPosts(minLat: Double, maxLat: Double, minLng: Double, maxLng: Double) async throws -> [CommunityPost] {
         let posts: [CommunityPost] = try await SupabaseService.shared.client
             .from("community_posts")
-            .select("id, user_id, image_url, caption, latitude, longitude, building_bbl, created_at, is_flagged, place_name, like_count, link_url")
+            .select(Self.postColumns)
             .gte("latitude", value: minLat)
             .lte("latitude", value: maxLat)
             .gte("longitude", value: minLng)
@@ -71,7 +103,7 @@ class CommunityPostService {
     func fetchUserPosts(userId: String) async throws -> [CommunityPost] {
         let posts: [CommunityPost] = try await SupabaseService.shared.client
             .from("community_posts")
-            .select("id, user_id, image_url, caption, latitude, longitude, building_bbl, created_at, is_flagged, place_name, like_count, link_url")
+            .select(Self.postColumns)
             .eq("user_id", value: userId)
             .order("created_at", ascending: false)
             .limit(20)
@@ -109,6 +141,9 @@ class CommunityPostService {
             .execute()
     }
 
+    /// Post an observation, or — when `startsAt` is non-nil — an event.
+    /// Returns the new row's id so the caller can key XP off it.
+    @discardableResult
     func submitPost(
         userId: String? = nil,
         imageData: Data,
@@ -116,8 +151,11 @@ class CommunityPostService {
         latitude: Double,
         longitude: Double,
         placeName: String? = nil,
-        linkUrl: String? = nil
-    ) async throws {
+        linkUrl: String? = nil,
+        startsAt: Date? = nil,
+        startsAtHasTime: Bool = false,
+        lineup: [String]? = nil
+    ) async throws -> String {
         let fileName = "\(UUID().uuidString).jpg"
         let storagePath = "community-posts/\(fileName)"
 
@@ -142,12 +180,37 @@ class CommunityPostService {
         if let link = linkUrl, !link.isEmpty {
             payload["link_url"] = .string(link)
         }
+        if let startsAt {
+            payload["starts_at"] = .string(Self.timestampFormatter.string(from: startsAt))
+            payload["starts_at_has_time"] = .bool(startsAtHasTime)
+        }
+        if let lineup, !lineup.isEmpty {
+            payload["lineup"] = .array(lineup.map { .string($0) })
+        }
 
-        try await SupabaseService.shared.client
+        struct InsertedRow: Decodable { let id: String }
+        let rows: [InsertedRow] = try await SupabaseService.shared.client
             .from("community_posts")
             .insert(payload)
+            .select("id")
             .execute()
+            .value
+        guard let id = rows.first?.id else {
+            throw NSError(
+                domain: "CommunityPostService", code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Post saved but returned no id"]
+            )
+        }
+        return id
     }
+
+    /// Postgres wants an ISO-8601 timestamp; the Supabase encoder would
+    /// otherwise hand it a bare number.
+    private static let timestampFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
 
     func toggleLike(postId: String, userId: String) async throws -> Bool {
         let params: [String: AnyJSON] = [
@@ -184,5 +247,76 @@ class CommunityPostService {
             .execute()
             .value
         return !rows.isEmpty
+    }
+
+    // MARK: - Comments
+
+    func fetchComments(postId: String) async throws -> [CommunityPostComment] {
+        let rows: [CommunityPostComment] = try await SupabaseService.shared.client
+            .from("community_post_comments")
+            .select("id, post_id, user_id, body, created_at")
+            .eq("post_id", value: postId)
+            .order("created_at", ascending: true)
+            .execute()
+            .value
+        return rows
+    }
+
+    /// Batch-fetch usernames for a set of comment authors. Follows the same
+    /// separate-query pattern other services use — no embedded FK joins.
+    func fetchCommenterProfiles(userIds: [String]) async throws -> [String: String] {
+        guard !userIds.isEmpty else { return [:] }
+        struct Row: Decodable { let id: String; let username: String? }
+        let rows: [Row] = try await SupabaseService.shared.client
+            .from("profiles")
+            .select("id, username")
+            .in("id", values: Array(Set(userIds)))
+            .execute()
+            .value
+        return Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.username ?? "Explorer") })
+    }
+
+    @discardableResult
+    func addComment(postId: String, userId: String, body: String) async throws -> CommunityPostComment {
+        let payload: [String: AnyJSON] = [
+            "post_id": .string(postId),
+            "user_id": .string(userId),
+            "body": .string(body)
+        ]
+        let rows: [CommunityPostComment] = try await SupabaseService.shared.client
+            .from("community_post_comments")
+            .insert(payload)
+            .select("id, post_id, user_id, body, created_at")
+            .execute()
+            .value
+        guard let comment = rows.first else {
+            throw NSError(domain: "CommunityPostService", code: 1, userInfo: [NSLocalizedDescriptionKey: "No comment returned"])
+        }
+        return comment
+    }
+
+    func deleteComment(id: String) async throws {
+        try await SupabaseService.shared.client
+            .from("community_post_comments")
+            .delete()
+            .eq("id", value: id)
+            .execute()
+    }
+}
+
+/// A comment left on a community post.
+struct CommunityPostComment: Identifiable, Decodable {
+    let id: String
+    let postId: String
+    let userId: String
+    let body: String
+    let createdAt: Date?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case postId = "post_id"
+        case userId = "user_id"
+        case body
+        case createdAt = "created_at"
     }
 }
