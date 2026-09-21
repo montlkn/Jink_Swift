@@ -20,6 +20,10 @@ struct LookAroundThumb<Placeholder: View>: View {
     var architect: String? = nil
     var contentMode: ContentMode = .fill
     var snapshotSize: CGSize = CGSize(width: 800, height: 600)
+    /// Handed the still once it resolves. Lets a host hold on to the picture the
+    /// user is actually looking at — a share card can then print instantly
+    /// instead of re-running the provider (and a Look Around snapshot) itself.
+    var onImage: ((UIImage) -> Void)? = nil
     @ViewBuilder var placeholder: () -> Placeholder
 
     @State private var image: UIImage?
@@ -47,9 +51,11 @@ struct LookAroundThumb<Placeholder: View>: View {
                 let snapshotter = MKLookAroundSnapshotter(scene: scene, options: opts)
                 if let snap = try? await snapshotter.snapshot {
                     image = snap.image
+                    onImage?(snap.image)
                 }
             case .bytes(let img):
                 image = img
+                onImage?(img)
             case .unavailable:
                 break
             }
@@ -69,6 +75,7 @@ extension LookAroundThumb where Placeholder == AnyView {
         self.architect = architect
         self.contentMode = contentMode
         self.snapshotSize = snapshotSize
+        self.onImage = nil
         self.placeholder = {
             AnyView(
                 Color(.systemGray5).overlay {

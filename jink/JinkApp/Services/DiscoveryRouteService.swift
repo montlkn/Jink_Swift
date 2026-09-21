@@ -138,6 +138,15 @@ final class DiscoveryRouteService {
         near coord: CLLocationCoordinate2D,
         intent: JinkIntent? = nil,
         userVector: [Double]? = nil,
+        /// Stop ids this build must not return. A reroll passes everything the
+        /// user just rejected, so "give me another" means another — not the
+        /// same six shuffled, which is what an unfiltered rebuild produces
+        /// when the candidate pool has not moved.
+        excluding: Set<String> = [],
+        /// Stops the user paid to keep. Seated before selection runs and
+        /// protected from the time-cap trim: a kept stop that a later
+        /// heuristic quietly drops is a charge for nothing.
+        pinned: [RouteStop] = [],
         /// Narrates each stage as it happens. The build takes seconds and does
         /// several distinct things; a single frozen "Looking around…" makes the
         /// wait feel like a hang and tells the user nothing about what they are
@@ -299,8 +308,21 @@ final class DiscoveryRouteService {
         }
 
         candidates = dedupe(candidates)
+
+        // Drop what the user rejected and what they kept. The kept stops are
+        // re-added by hand below; leaving them in the pool would let selection
+        // spend one of its own seats on a stop that is already seated.
+        let pinnedIds = Set(pinned.map(\.id))
+        if !excluding.isEmpty || !pinnedIds.isEmpty {
+            candidates = candidates.filter {
+                !excluding.contains($0.stop.id) && !pinnedIds.contains($0.stop.id)
+            }
+        }
         print("[DiscoveryRouteService] candidates: \(canon?.buildings.count ?? 0) canon, \(events.count) lore, \(items.count) wiki → \(candidates.count) after dedupe")
-        guard candidates.count >= minStops else { return nil }
+        // Pinned stops count toward the minimum: rerolling a five-stop route
+        // with four kept should not fail because only two fresh candidates
+        // survived the exclusion list.
+        guard candidates.count + pinned.count >= minStops else { return nil }
 
         // Local first: enough within a ~10-min-walk radius of the user?
         let local = candidates.filter { $0.stop.coordinate.distance(to: coord) <= localRadius }
@@ -319,14 +341,25 @@ final class DiscoveryRouteService {
         } else {
             return nil
         }
-        guard chosen.count >= minStops else { return nil }
+        // Kept stops take their seats first, then as many fresh ones as fit.
+        // Ordering happens over the union, so a kept stop lands wherever the
+        // chain wants it rather than being stapled to the front.
+        let freshSeats = max(0, targetStops - pinned.count)
+        let merged = pinned + chosen.filter { !pinnedIds.contains($0.id) }.prefix(freshSeats)
+        guard merged.count >= minStops else { return nil }
 
         await say("Putting them in order.")
         // Order into a chain and trim to the time cap.
-        var ordered = nearestNeighborOrder(chosen, from: coord)
+        var ordered = nearestNeighborOrder(merged, from: coord)
         while tourMinutes(of: ordered) > maxTourMinutes && ordered.count > minStops {
-            ordered = dropCostliestStop(from: ordered)
+            let trimmed = dropCostliestStop(from: ordered, protecting: pinnedIds)
+            // Everything left is protected — stop rather than spin. A route
+            // over the time cap is a worse answer than no route only if the
+            // user did not choose the stops that made it long. Here they did.
+            if trimmed.count == ordered.count { break }
+            ordered = trimmed
         }
+        ordered = leadWithIntent(ordered, intent: intent)
 
         let center = centroid(of: ordered.map(\.coordinate))
         let radius = ordered.map { $0.coordinate.distance(to: center) }.max() ?? 0
@@ -459,6 +492,25 @@ final class DiscoveryRouteService {
 
     // MARK: - Ordering & trimming
 
+    /// Make the first stop answer the question that was asked.
+    ///
+    /// Nearest-neighbour ordering is geometrically right and conversationally
+    /// wrong: asked for coffee, it opened a route with a lore plaque because
+    /// the plaque happened to be 100 ft closer. The rest of the chain is the
+    /// city around the errand and belongs wherever it falls, but stop one is
+    /// the promise the dial made. Promote the nearest stop of the intent's own
+    /// source to the front; leave the chain otherwise intact, and leave routes
+    /// with no such stop alone rather than inventing one.
+    private func leadWithIntent(_ stops: [RouteStop], intent: JinkIntent?) -> [RouteStop] {
+        guard let preferred = intent?.preferredSource,
+              stops.first?.source != preferred,
+              let idx = stops.firstIndex(where: { $0.source == preferred })
+        else { return stops }
+        var out = stops
+        out.insert(out.remove(at: idx), at: 0)
+        return out
+    }
+
     private func nearestNeighborOrder(_ stops: [RouteStop], from origin: CLLocationCoordinate2D) -> [RouteStop] {
         var remaining = stops
         var ordered: [RouteStop] = []
@@ -484,11 +536,17 @@ final class DiscoveryRouteService {
         Int((chainDistance(of: stops) / walkMetersPerMinute).rounded(.up))
     }
 
-    /// Remove the stop whose removal shortens the chain the most.
-    private func dropCostliestStop(from stops: [RouteStop]) -> [RouteStop] {
+    /// Remove the stop whose removal shortens the chain the most, never
+    /// touching one the user paid to keep.
+    private func dropCostliestStop(
+        from stops: [RouteStop],
+        protecting protectedIds: Set<String> = []
+    ) -> [RouteStop] {
         guard stops.count > 1 else { return stops }
         let base = chainDistance(of: stops)
-        let bestIndex = stops.indices.max { a, b in
+        let droppable = stops.indices.filter { !protectedIds.contains(stops[$0].id) }
+        guard !droppable.isEmpty else { return stops }
+        let bestIndex = droppable.max { a, b in
             var withoutA = stops; withoutA.remove(at: a)
             var withoutB = stops; withoutB.remove(at: b)
             return (base - chainDistance(of: withoutA)) < (base - chainDistance(of: withoutB))

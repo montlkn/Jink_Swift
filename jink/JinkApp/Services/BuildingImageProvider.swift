@@ -135,9 +135,18 @@ actor BuildingImageProvider {
 
     private static func resolve(bin: String, name: String?, address: String?, borough: String?, lat: Double?, lng: Double?, architect: String?) async -> (BuildingImage, ImageSource) {
         let cleanName = name.flatMap { let t = $0.trimmingCharacters(in: .whitespaces); return (t.isEmpty || t == "0") ? nil : t }
-        let cleanArchitect = architect.flatMap { let t = $0.trimmingCharacters(in: .whitespaces); return (t.isEmpty || t == "0") ? nil : t }
+        // Bracketed annotations ride along in this column — "Shreve, Lamb &
+        // Harmon [william Lamb]" — and querying a firm's site with the brackets
+        // attached matches nothing useful. Strip them before searching.
+        let cleanArchitect = architect.flatMap { raw -> String? in
+            let stripped = raw.replacingOccurrences(
+                of: "\\[[^\\]]*\\]", with: "", options: .regularExpression
+            ).trimmingCharacters(in: .whitespaces)
+            return (stripped.isEmpty || stripped == "0") ? nil : stripped
+        }
 
         // 1. Architect's own project page — FIRST when an architect is known.
+        //    It is the only building-SPECIFIC, verified source.
         //    It is the only building-SPECIFIC, verified source: the /facade
         //    Worker returns a page it actually scraped an og:image from. Every
         //    coordinate-based source (geosearch, Look Around) suffers the

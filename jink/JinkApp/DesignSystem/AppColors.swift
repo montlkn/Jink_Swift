@@ -53,7 +53,11 @@ enum AppColors {
     }
 
     static func archetypeColor(for name: String) -> Color {
-        switch name.lowercased() {
+        // The buildings DB stores snake_case codes (`pop_culturalist`) while
+        // the UI passes display names ("Pop Culturalist"). Fold underscores to
+        // spaces so one palette serves both; without it every pop_culturalist
+        // building silently fell through to the neutral accent.
+        switch name.lowercased().replacingOccurrences(of: "_", with: " ") {
         case "classicist":     return archetypes.classicist
         case "romantic":       return archetypes.romantic
         case "stylist":        return archetypes.stylist

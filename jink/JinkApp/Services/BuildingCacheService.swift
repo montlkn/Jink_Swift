@@ -265,6 +265,7 @@ final class BuildingCacheService {
                 photoUrl:     scan.photoUrl,
                 scannedAt:    scan.date,
                 style:        info?.style,
+                primaryAesthetic: info?.primaryAesthetic,
                 yearBuilt:    info?.yearBuilt,
                 architect:    info?.architect,
                 heroImageUrl: info?.heroImageUrl,
