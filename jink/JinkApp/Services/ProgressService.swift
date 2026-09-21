@@ -491,6 +491,90 @@ final class ProgressService {
         return amount
     }
 
+    // MARK: - Event XP
+
+    /// What a published event is worth. Matched to a photo contribution (25):
+    /// an event is a photo plus a date, and it is the easiest thing in the app
+    /// to fabricate — there is no GPS-and-building check behind it the way a
+    /// scan has. Paying more would make papering the map with flyers the
+    /// cheapest XP in the game.
+    static let eventXP = 25
+
+    /// One award per post, forever.
+    static func eventXPReason(postId: String) -> String { "event:\(postId)" }
+
+    /// Pay out events whose date has passed without being flagged. Deliberately
+    /// NOT awarded at submission: XP for a promise is XP for a flyer that may
+    /// name a party that never happens. Letting the date pass first makes the
+    /// reward evidence of something real, and costs the honest user nothing but
+    /// a wait they never see.
+    ///
+    /// Runs client-side on the user's own rows, which is enough because the
+    /// `xp_transactions` reason key makes a double award impossible even if
+    /// this is called on every launch.
+    @discardableResult
+    func reconcileEventXP(userId: String) async -> Int {
+        struct EventRow: Decodable {
+            let id: String
+            let starts_at: String?
+            let is_flagged: Bool?
+        }
+
+        let rows: [EventRow]
+        do {
+            rows = try await SupabaseService.shared.client
+                .from("community_posts")
+                .select("id, starts_at, is_flagged")
+                .eq("user_id", value: userId)
+                .not("starts_at", operator: .is, value: "null")
+                .lt("starts_at", value: Self.isoFormatter.string(from: Date()))
+                .limit(50)
+                .execute()
+                .value
+        } catch {
+            print("[ProgressService] Event XP reconcile fetch failed: \(error)")
+            return 0
+        }
+
+        var totalAwarded = 0
+        for row in rows where row.is_flagged != true {
+            let reason = Self.eventXPReason(postId: row.id)
+
+            // Same guard the contribution award uses: `award_xp` has no
+            // server-side dedup, so this lookup is what makes "once" true. A
+            // failed lookup skips rather than risking a double payment.
+            do {
+                let existing: [AnyJSON] = try await SupabaseService.shared.client
+                    .from("xp_transactions")
+                    .select("id")
+                    .eq("user_id", value: userId)
+                    .eq("reason", value: reason)
+                    .limit(1)
+                    .execute()
+                    .value
+                guard existing.isEmpty else { continue }
+            } catch {
+                print("[ProgressService] Event XP guard lookup failed: \(error). Skipping.")
+                continue
+            }
+
+            await callRPC("award_xp", params: [
+                "p_user_id": AnyJSON.string(userId),
+                "p_amount": AnyJSON.integer(Self.eventXP),
+                "p_reason": AnyJSON.string(reason)
+            ])
+            totalAwarded += Self.eventXP
+            print("[ProgressService] ✅ Awarded event XP +\(Self.eventXP) (\(reason))")
+        }
+        return totalAwarded
+    }
+
+    private static let isoFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
     /// Claw XP back when the user deletes a contribution they were paid for.
     /// Without this, delete-and-resubmit would launder around the one-per-field
     /// rule. The reversal carries the same key prefixed `revoke:` so the pair is

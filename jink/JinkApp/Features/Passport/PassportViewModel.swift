@@ -86,6 +86,17 @@ final class PassportViewModel {
                 await self?.fetchStampCount(userId: userId)
             }
         }
+
+        // Events pay out after their date has passed, so the payout has to be
+        // reconciled rather than fired at submission. The Passport is where a
+        // user goes to look at their XP, which makes it the right place to
+        // settle up. The reason key makes repeated calls harmless.
+        Task.detached { [weak self] in
+            let awarded = await ProgressService.shared.reconcileEventXP(userId: userId)
+            if awarded > 0 {
+                await self?.fetchProfile(userId: userId)
+            }
+        }
     }
 
     // MARK: - Cache
