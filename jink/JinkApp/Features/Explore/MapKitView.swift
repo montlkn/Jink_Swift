@@ -15,6 +15,8 @@ struct BuildingPinMeta: Equatable {
     /// data at all, and treating absence as "not unusual" is how the old
     /// neighbour_count column became a constant nobody questioned.
     var anomalyBand: String? = nil
+    /// Lit by an active sonar ping. Expires on its own — see `SonarService`.
+    var isSonar: Bool = false
 }
 
 /// Reference-type annotation MapKit can manage in its reuse pool. Carries the
@@ -580,6 +582,12 @@ struct MapKitView: UIViewRepresentable {
             // Memory (saved-passage) buildings always take the hosted-pill
             // family regardless of tier — the CALayer dot can't render the
             // quote glyph, which made passage marks invisible on dot tiers.
+            // A pinged building takes the hosted-pill family whatever its
+            // own tier is. The CALayer dot tiers cannot draw the ring, and an
+            // ambient dot is also subject to collision culling — so the one
+            // pin the user just paid to be shown could be the one MapKit
+            // decided not to draw.
+            if meta.isSonar { return .pill }
             if meta.hasMemory { return .pill }
             switch meta.role {
             case .pick, .wantToVisit, .searchResult: return .pill
@@ -600,6 +608,8 @@ struct MapKitView: UIViewRepresentable {
                         isScanned: ann.meta.isScanned,
                         registerStrength: parent.registerStrength,
                         labelAllowed: ann.meta.labelAllowed,
+                        anomalyBand: ann.meta.anomalyBand,
+                        isSonar: ann.meta.isSonar,
                         onMemoryTap: ann.meta.hasMemory ? { [weak self] in self?.parent.onMemoryTap(ann.building.bin) } : nil
                     )
                 }
@@ -638,6 +648,8 @@ struct MapKitView: UIViewRepresentable {
                     isScanned: b.meta.isScanned,
                     registerStrength: parent.registerStrength,
                     labelAllowed: b.meta.labelAllowed,
+                    anomalyBand: b.meta.anomalyBand,
+                    isSonar: b.meta.isSonar,
                     onMemoryTap: b.meta.hasMemory ? { [weak self] in self?.parent.onMemoryTap(b.building.bin) } : nil
                 )
                 v.clusteringIdentifier = nil   // picks never cluster
@@ -776,17 +788,17 @@ final class BuildingDotAnnotationView: MKAnnotationView {
         // was the wall the map kept becoming.
         switch role {
         case .demotedPick:
-            diameter = 15; glyphColor = base
+            diameter = 19; glyphColor = base
             glow = UIColor.black.withAlphaComponent(0.28); glowRadius = 2.5
         case .ghost:
             // Famous but unendorsed: the same mark, drawn faint. Presence
             // without endorsement.
-            diameter = 13; glyphColor = base.withAlphaComponent(0.5)
+            diameter = 16; glyphColor = base.withAlphaComponent(0.5)
             glow = UIColor.black.withAlphaComponent(0.16); glowRadius = 1.5
         default: // .defaultLandmark
             // Ambient tier — smallest and quietest. Contrast between "look at
             // this" and "this is context" comes from weight, not from count.
-            diameter = 10; glyphColor = base.withAlphaComponent(0.8)
+            diameter = 12; glyphColor = base.withAlphaComponent(0.8)
             glow = UIColor.black.withAlphaComponent(0.14); glowRadius = 1
         }
 
@@ -915,7 +927,7 @@ final class BuildingPillAnnotationView: MKAnnotationView {
     /// the clamp treat the pill as zero-width and leave edge pills clipped.
     private var pillWidth: CGFloat = 0
 
-    func configure(annotation: BuildingAnnotation, isSelected: Bool, isScanned: Bool, registerStrength: Double, labelAllowed: Bool, onMemoryTap: (() -> Void)?) {
+    func configure(annotation: BuildingAnnotation, isSelected: Bool, isScanned: Bool, registerStrength: Double, labelAllowed: Bool, anomalyBand: String?, isSonar: Bool = false, onMemoryTap: (() -> Void)?) {
         self.annotation = annotation
         backgroundColor = .clear
         let callout = BuildingCallout(
@@ -926,6 +938,8 @@ final class BuildingPillAnnotationView: MKAnnotationView {
             role: annotation.meta.role,
             registerStrength: registerStrength,
             labelAllowed: labelAllowed,
+            anomalyBand: anomalyBand,
+            isSonar: isSonar,
             onMemoryTap: onMemoryTap
         )
         let h: UIHostingController<BuildingCallout>

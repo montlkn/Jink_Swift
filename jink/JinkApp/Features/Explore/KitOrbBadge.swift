@@ -60,16 +60,16 @@ struct KitBubble: View {
                 // KIT — masthead, monospaced like the Terminal Header
                 Text("KIT —")
                     .font(.appMonospacedCaption(size: 11, weight: .bold))
-                    .foregroundStyle(AppColors.accent)
+                    .foregroundStyle(.white)
 
-                Divider().background(Color.primary.opacity(0.15))
+                Divider().background(Color.white.opacity(0.3))
 
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(text)
                         .font(.appSubheadline)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(.white)
                         .multilineTextAlignment(.leading)
-                        .lineSpacing(2)
+                        .lineSpacing(1)
                         .lineLimit(4)
                         .truncationMode(.tail)
                         .fixedSize(horizontal: false, vertical: true)
@@ -77,18 +77,18 @@ struct KitBubble: View {
                     if tappable {
                         Image(systemName: "arrow.up.right")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.white.opacity(0.85))
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
             .frame(width: cardW, alignment: .leading)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .background(AppColors.accent, in: RoundedRectangle(cornerRadius: 14))
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
                     .stroke(
-                        emphasized ? AppColors.accent.opacity(0.55) : Color.primary.opacity(tappable ? 0.16 : 0.10),
+                        emphasized ? Color.white.opacity(0.6) : Color.white.opacity(0.12),
                         lineWidth: emphasized ? 1.5 : 1
                     )
             )
@@ -96,10 +96,10 @@ struct KitBubble: View {
 
             // Nub points down at the orb's centre (see KitBubbleMetrics).
             BubbleNub()
-                .fill(.regularMaterial)
+                .fill(AppColors.accent)
                 .frame(width: KitBubbleMetrics.nubWidth, height: KitBubbleMetrics.nubHeight)
                 .overlay(
-                    BubbleNub().stroke(Color.primary.opacity(0.10), lineWidth: 1)
+                    BubbleNub().stroke(Color.white.opacity(0.12), lineWidth: 1)
                 )
                 .padding(.trailing, KitBubbleMetrics.nubTrailingInset)
                 .frame(width: cardW, alignment: .trailing)

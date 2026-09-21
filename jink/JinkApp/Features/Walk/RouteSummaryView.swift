@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreLocation
+import Auth
 
 /// What the wheel gave you, before you commit to any of it.
 ///
@@ -16,8 +17,34 @@ import CoreLocation
 struct RouteSummaryView: View {
     let route: DiscoveryRoute
     let intent: JinkIntent
-    let onStart: () -> Void
+    /// Walk it. Carries the route currently on screen rather than the one
+    /// this view was created with — after a reroll those are different, and
+    /// starting the discarded one is the obvious bug to write here.
+    let onStart: (DiscoveryRoute) -> Void
     let onDismiss: () -> Void
+    /// Rebuild the route, keeping `pinned` and never returning anything in
+    /// `excluding`. Owned by the caller because the build needs a location and
+    /// the user's vector, neither of which this screen should be reaching for.
+    /// Nil disables the reroll controls entirely.
+    var onReroll: ((_ pinned: [RouteStop], _ excluding: Set<String>) async -> DiscoveryRoute?)? = nil
+
+    /// The route currently on screen. Nil until the first reroll, so the
+    /// unrerolled case keeps rendering the value it was handed.
+    @State private var liveRoute: DiscoveryRoute? = nil
+    /// Stops the user paid to keep.
+    @State private var lockedIds: Set<String> = []
+    /// Everything this session has rejected. Accumulates across rerolls —
+    /// a reroll that could hand back the stop you rejected two taps ago is
+    /// a shuffle, not an answer.
+    @State private var rejectedIds: Set<String> = []
+    @State private var rerolling = false
+    @State private var rerollNote: String? = nil
+    @State private var economy = XPEconomy.shared
+    @Environment(AppState.self) private var appState
+
+    /// What the list renders. One accessor so no subview can disagree with
+    /// another about which route is on screen after a reroll.
+    private var shown: DiscoveryRoute { liveRoute ?? route }
 
     /// Stops whose writeup the reader has opened.
     ///
@@ -54,7 +81,7 @@ struct RouteSummaryView: View {
     /// across the street or a quarter mile on. That is the difference between
     /// reading a route and deciding to walk it.
     private func leg(to index: Int) -> String? {
-        let stops = route.stops
+        let stops = shown.stops
         guard index < stops.count else { return nil }
         let here = stops[index].coordinate
 
@@ -65,7 +92,10 @@ struct RouteSummaryView: View {
             label = "from you"
         } else {
             from = stops[index - 1].coordinate
-            label = "on"
+            // Was "on", which rendered as "250 ft on · 1 min" — a sentence
+            // fragment that reads as a bug. Name the anchor, the way the route
+            // preview card does.
+            label = "from stop \(index)"
         }
         guard let from else { return nil }
 
@@ -104,7 +134,7 @@ struct RouteSummaryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header
-                    ForEach(Array(route.stops.enumerated()), id: \.element.id) { i, stop in
+                    ForEach(Array(shown.stops.enumerated()), id: \.element.id) { i, stop in
                         stopRow(index: i, stop: stop)
                     }
                 }
@@ -120,13 +150,13 @@ struct RouteSummaryView: View {
 
     private func loadVibes() async {
         guard vibes.isEmpty else { return }
-        let lines = await RouteVibeService.lines(for: route.stops, intent: intent)
+        let lines = await RouteVibeService.lines(for: shown.stops, intent: intent)
         guard !lines.isEmpty else { return }
         vibes = lines
         // Paced off the line's own length so stops type one after another
         // rather than all at once. Four lines typing in parallel reads as a
         // glitch, not as Kit working down the list.
-        for stop in route.stops {
+        for stop in shown.stops {
             guard let line = lines[stop.id] else { continue }
             _ = revealed.insert(stop.id)
             let typing = Double(line.count) * 0.012 + 0.25
@@ -140,9 +170,9 @@ struct RouteSummaryView: View {
                 .font(.appMonospacedCaption(size: 11, weight: .bold))
                 .foregroundStyle(.secondary)
                 .tracking(1)
-            Text(route.isLocal
+            Text(shown.isLocal
                  ? "All of this is within a few blocks."
-                 : "Nothing much right here. This starts \(route.walkMinutesFromUser) min away.")
+                 : "Nothing much right here. This starts \(shown.walkMinutesFromUser) min away.")
                 .font(.appTitle5)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -154,13 +184,31 @@ struct RouteSummaryView: View {
     private func stopRow(index: Int, stop: RouteStop) -> some View {
         HStack(alignment: .top, spacing: 14) {
             VStack(spacing: 0) {
-                Text("\(index + 1)")
-                    .font(.appMonospacedCaption(size: 11, weight: .black))
+                // The number doubles as the keep control. A locked stop wears
+                // its lock in place of its index: a route where the kept stops
+                // are visibly different from the disposable ones is the whole
+                // reason to keep one.
+                Button { toggleLock(stop) } label: {
+                    Group {
+                        if lockedIds.contains(stop.id) {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 10, weight: .black))
+                        } else {
+                            Text("\(index + 1)")
+                                .font(.appMonospacedCaption(size: 11, weight: .black))
+                        }
+                    }
                     .foregroundStyle(.white)
                     .frame(width: 24, height: 24)
-                    .background(AppColors.accent, in: Circle())
+                    .background(
+                        lockedIds.contains(stop.id) ? AppColors.ink.primary : AppColors.accent,
+                        in: Circle()
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(onReroll == nil || rerolling)
                 // The thread between stops — this is a chain, not a list.
-                if index < route.stops.count - 1 {
+                if index < shown.stops.count - 1 {
                     Rectangle()
                         .fill(AppColors.ink.hairline)
                         .frame(width: 1)
@@ -279,7 +327,7 @@ struct RouteSummaryView: View {
     /// any — so the least it can do is say what time it is in the city, rather
     /// than let a shut restaurant read as a broken recommendation.
     private var headerStats: String {
-        let base = "\(route.stops.count) stops · \(route.tourMinutes) min · \(route.tourDistanceLabel)"
+        let base = "\(shown.stops.count) stops · \(shown.tourMinutes) min · \(shown.tourDistanceLabel)"
         guard TimeContext.deviceIsFarFromCity else { return base }
         return base + " · \(TimeContext().cityClock) in nyc"
     }
@@ -288,13 +336,143 @@ struct RouteSummaryView: View {
     /// above, and the open/closed branch that used to live here is gone with
     /// the hours feature: no source we have — Apple's or Foursquare's — ships
     /// opening hours, so nothing claims a place is open.
+    // MARK: - Keep / reroll
+
+    /// The reroll control, plus whatever the last action needs to say.
+    ///
+    /// Three free a day, then XP. Almost nobody will ever pay it — which is
+    /// the point. The price exists so the free ones read as something rather
+    /// than as a button, and so the route the user finally walks is one they
+    /// chose instead of the first one they were handed.
+    @ViewBuilder
+    private var rerollRow: some View {
+        if onReroll != nil {
+            VStack(spacing: 6) {
+                if let rerollNote {
+                    Text(rerollNote)
+                        .font(.appCaption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                Button { reroll() } label: {
+                    HStack(spacing: 7) {
+                        if rerolling {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.appCaptionBold)
+                        }
+                        Text(rerolling ? "REBUILDING" : rerollLabel)
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            .tracking(0.8)
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .overlay(Capsule().stroke(Color(.systemGray4), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(rerolling)
+            }
+            .padding(.bottom, 2)
+        }
+    }
+
+    private var rerollLabel: String {
+        let kept = lockedIds.count
+        let free = economy.freeRemaining(.routeReroll)
+        let price = free > 0 ? "\(free) FREE" : "\(XPEconomy.Sink.routeReroll.cost) XP"
+        return kept > 0 ? "SWAP THE REST · \(price)" : "NOT THESE · \(price)"
+    }
+
+    /// Keeping a stop costs XP — the first on any route is free.
+    ///
+    /// Unlocking is always free and never refunds. Charging to undo would make
+    /// the lock a trap rather than a choice, and refunding would make locking
+    /// and unlocking a free way to read the price twice.
+    private func toggleLock(_ stop: RouteStop) {
+        if lockedIds.contains(stop.id) {
+            withAnimation(.easeOut(duration: 0.15)) { lockedIds.remove(stop.id) }
+            return
+        }
+        rerollNote = nil
+        Task { @MainActor in
+            let outcome = await economy.spendLock(
+                routeId: shown.id,
+                stopId: stop.id,
+                userId: appState.currentUser?.id.uuidString
+            )
+            switch outcome {
+            case .needsAccount:
+                rerollNote = "Keeping a stop costs XP, and XP needs an account."
+            case .short(let by):
+                rerollNote = "\(by) XP short of keeping that one."
+            case .free, .paid:
+                withAnimation(.easeOut(duration: 0.15)) { _ = lockedIds.insert(stop.id) }
+            }
+        }
+    }
+
+    /// Charge, rebuild, and swap the list under the user.
+    ///
+    /// Everything currently on screen that is NOT kept goes onto the reject
+    /// list before the rebuild, so a reroll can never hand back a stop the
+    /// user has already turned down on this route.
+    private func reroll() {
+        guard let onReroll, !rerolling else { return }
+        rerollNote = nil
+        rerolling = true
+        Task { @MainActor in
+            defer { rerolling = false }
+            let userId = appState.currentUser?.id.uuidString
+            let outcome = await economy.spend(.routeReroll, userId: userId, context: intent.rawValue)
+            var paid = false
+            switch outcome {
+            case .needsAccount:
+                rerollNote = "Out of free rerolls today. Sign in to spend XP on more."
+                return
+            case .short(let by):
+                rerollNote = "\(by) XP short. A new building scan is 50."
+                return
+            case .paid:
+                paid = true
+            case .free:
+                break
+            }
+
+            let kept = shown.stops.filter { lockedIds.contains($0.id) }
+            var rejects = rejectedIds
+            for stop in shown.stops where !lockedIds.contains(stop.id) {
+                rejects.insert(stop.id)
+            }
+
+            guard let fresh = await onReroll(kept, rejects) else {
+                if paid { await economy.refund(.routeReroll, userId: userId) }
+                rerollNote = paid
+                    ? "Nothing else nearby to swap in — XP refunded."
+                    : "Nothing else nearby to swap in."
+                return
+            }
+
+            rejectedIds = rejects
+            withAnimation(.easeOut(duration: 0.25)) { liveRoute = fresh }
+            // Kit's per-stop lines belong to the stops that are gone. Clear
+            // and refetch rather than leave a reason attached to a stop it
+            // was never written about.
+            vibes = [:]
+            revealed = []
+            await loadVibes()
+        }
+    }
+
     private func badgeText(for stop: RouteStop) -> String {
         stop.source.badgeLabel.uppercased()
     }
 
     private var footer: some View {
         VStack(spacing: 8) {
-            Button(action: onStart) {
+            rerollRow
+            Button { onStart(shown) } label: {
                 Text("TAKE ME TO THE FIRST ONE")
                     .font(.appHeadline.bold())
                     .kerning(1)
