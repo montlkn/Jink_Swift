@@ -132,7 +132,9 @@ final class QuizViewModel {
 
     // MARK: Fetch + deck build
 
-    func fetchQuestions(userId: String, retake: Bool = false) async {
+    /// `userId` is optional so a guest can play. Without one there is no
+    /// response history to read, which is exactly the first-time-user case.
+    func fetchQuestions(userId: String?, retake: Bool = false) async {
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
@@ -156,12 +158,15 @@ final class QuizViewModel {
                     }
                 }
             }
-            let pastResponses: [ResponseRow] = try await SupabaseService.shared.client
-                .from("quiz_responses")
-                .select("question_id")
-                .eq("user_id", value: userId)
-                .execute()
-                .value
+            var pastResponses: [ResponseRow] = []
+            if let userId {
+                pastResponses = try await SupabaseService.shared.client
+                    .from("quiz_responses")
+                    .select("question_id")
+                    .eq("user_id", value: userId)
+                    .execute()
+                    .value
+            }
 
             isFirstTimeUser = pastResponses.isEmpty
             isRetake = retake

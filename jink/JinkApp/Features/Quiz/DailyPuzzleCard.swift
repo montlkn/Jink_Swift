@@ -55,10 +55,22 @@ struct DailyPuzzleCard: View {
 
             Spacer()
 
-            if streak > 1 {
-                Text("\(streak)d")
-                    .font(.appMonospacedCaption(size: 10, weight: .bold))
-                    .foregroundStyle(AppColors.accent)
+            // The streak, always, and loudest when it is about to break.
+            //
+            // It used to appear only at two days and read "3d", which made the
+            // one number the daily is actually played for invisible on the day
+            // it starts and easy to miss on the day it matters. A streak the
+            // player cannot see is a streak they will not cross town to keep —
+            // and keeping it is what a hint is bought with.
+            if streak > 0 {
+                HStack(spacing: 4) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 9, weight: .bold))
+                    Text(result == nil ? "\(streak) AT RISK" : "\(streak) DAY\(streak == 1 ? "" : "S")")
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(0.6)
+                }
+                .foregroundStyle(result == nil ? Color.orange : AppColors.accent)
             }
 
             Text(Self.dayFormatter.string(from: Date()).uppercased())

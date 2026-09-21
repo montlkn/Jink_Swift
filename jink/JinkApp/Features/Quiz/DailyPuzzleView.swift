@@ -27,6 +27,16 @@ struct DailyPuzzleView: View {
     @State private var revealed = false
     @State private var finished = false
 
+    /// Choices this question's hint has struck out. Cleared per question.
+    @State private var eliminated: Set<String> = []
+    /// `qIndex` of every question the player bought a hint on, so the score
+    /// can pay those at the reduced rate and the square can be marked.
+    @State private var hintedIndices: Set<Int> = []
+    @State private var hintBusy = false
+    /// Why a hint didn't happen — insufficient XP, or signed out.
+    @State private var hintNote: String? = nil
+    @State private var economy = XPEconomy.shared
+
     private var questions: [DailyQuizQuestion] { service.questions }
     private var question: DailyQuizQuestion? {
         index < questions.count ? questions[index] : nil
@@ -149,14 +159,17 @@ struct DailyPuzzleView: View {
             ForEach(q.choices ?? [], id: \.self) { choice in
                 let isAnswer = choice.caseInsensitiveCompare(q.choiceAnswer ?? "") == .orderedSame
                 let isChosen = choice == chosenChoice
+                let isStruck = eliminated.contains(choice)
                 Button {
-                    if !revealed { chosenChoice = choice }
+                    if !revealed && !isStruck { chosenChoice = choice }
                 } label: {
                     HStack {
                         Text(q.mode == .lore ? choice : choice.capitalized)
                             .font(.appBodySemibold)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
+                            .strikethrough(isStruck)
+                            .foregroundStyle(isStruck ? Color.secondary : Color.primary)
                         Spacer()
                         if revealed && isAnswer {
                             Image(systemName: "checkmark.circle.fill")
@@ -178,10 +191,99 @@ struct DailyPuzzleView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .opacity(isStruck ? 0.45 : 1)
+                .disabled(isStruck && !revealed)
             }
             .padding(.horizontal, 20)
 
+            hintControl(q)
+
             primaryButton(enabled: chosenChoice != nil) { submitOrAdvance(q) }
+        }
+    }
+
+    /// The hint. One per question, struck out rather than removed so the
+    /// player can see what the XP bought.
+    ///
+    /// Priced against the question it helps: a hint costs 15 and a hinted
+    /// correct answer pays 5 instead of 10, so it never makes the day's XP go
+    /// up. What it buys is the STREAK — and that is the only reason anyone
+    /// spends on it, which is why the streak is printed right next to it.
+    @ViewBuilder
+    private func hintControl(_ q: DailyQuizQuestion) -> some View {
+        if !revealed {
+            VStack(spacing: 6) {
+                if let hintNote {
+                    Text(hintNote)
+                        .font(.appCaption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
+                }
+                Button { buyHint(q) } label: {
+                    HStack(spacing: 6) {
+                        if hintBusy {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "lightbulb")
+                                .font(.appCaptionBold)
+                        }
+                        Text(hintedIndices.contains(q.qIndex)
+                             ? "HINT USED"
+                             : "HINT · \(XPEconomy.Sink.quizHint.cost) XP")
+                            .font(.appMonospacedCaption(size: 12, weight: .bold))
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .overlay(Capsule().stroke(Color(.systemGray4), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(hintBusy || hintedIndices.contains(q.qIndex) || (q.choices?.count ?? 0) <= 2)
+            }
+            .padding(.top, 2)
+        }
+    }
+
+    /// Charge, then strike one wrong answer.
+    ///
+    /// The struck choice is picked at random from the wrong ones rather than
+    /// "the first wrong option": a deterministic elimination is learnable, and
+    /// a learnable hint is a free answer on the second day.
+    private func buyHint(_ q: DailyQuizQuestion) {
+        guard let choices = q.choices, let answer = q.choiceAnswer else { return }
+        let wrong = choices.filter {
+            !eliminated.contains($0) && $0.caseInsensitiveCompare(answer) != .orderedSame
+        }
+        guard let victim = wrong.randomElement() else { return }
+
+        hintBusy = true
+        hintNote = nil
+        Task { @MainActor in
+            defer { hintBusy = false }
+            let outcome = await economy.spend(
+                .quizHint,
+                userId: appState.currentUser?.id.uuidString,
+                context: "\(DailyQuizService.dayKey()):q\(q.qIndex)"
+            )
+            switch outcome {
+            case .needsAccount:
+                hintNote = "Hints cost XP, and XP needs an account."
+                return
+            case .short(let by):
+                hintNote = "\(by) XP short. A new building scan is 50."
+                return
+            case .free, .paid:
+                break
+            }
+            withAnimation(.easeOut(duration: 0.2)) {
+                _ = eliminated.insert(victim)
+                hintedIndices.insert(q.qIndex)
+                // A struck-out choice the player had already selected must not
+                // stay selected — they would lock in an answer the app has
+                // just told them is wrong.
+                if chosenChoice == victim { chosenChoice = nil }
+            }
         }
     }
 
@@ -219,11 +321,12 @@ struct DailyPuzzleView: View {
                 .font(.system(size: 30))
             Text("\(shown.correct) of \(shown.total)")
                 .font(.appDisplaySM)
-            if service.streak > 1 {
-                Text("\(service.streak) days running")
-                    .font(.appSubheadline)
-                    .foregroundStyle(.secondary)
-            }
+            // Always shown, including at one day. The streak is the thing a
+            // hint is bought to protect, so it cannot be a number that only
+            // appears once it is already worth something.
+            Text(service.streak <= 1 ? "Day 1" : "\(service.streak) days running")
+                .font(.appSubheadlineBold)
+                .foregroundStyle(AppColors.accent)
             Text("Everyone got the same five today.")
                 .font(.appSubheadline)
                 .foregroundStyle(.secondary)
@@ -276,12 +379,17 @@ struct DailyPuzzleView: View {
             latitude: q.latitude,
             longitude: q.longitude,
             answerText: q.revealedAnswer,
-            prompt: q.mode.prompt
+            prompt: q.mode.prompt,
+            hinted: hintedIndices.contains(q.qIndex)
         )
     }
 
     private func resetForCurrentQuestion() {
         revealed = false
         chosenChoice = nil
+        // Per-question state. `hintedIndices` deliberately survives — it is
+        // the record the score is paid from.
+        eliminated = []
+        hintNote = nil
     }
 }

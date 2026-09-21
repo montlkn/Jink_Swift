@@ -89,8 +89,22 @@ struct DailyQuizAnswer: Codable, Equatable {
     let longitude: Double?
     let answerText: String
     let prompt: String
+    /// Whether the player bought a hint on this question.
+    ///
+    /// Optional, not `Bool`, on purpose: results are persisted to
+    /// `UserDefaults` and days played before hints existed have no such key.
+    /// A non-optional `Bool` — even with a default — makes the synthesized
+    /// decoder throw on those rows, which would wipe every past day's squares
+    /// and the streak built on them.
+    var hinted: Bool? = nil
 
-    var shareSquare: String { correct ? "🟩" : "⬜️" }
+    /// A hinted square is marked, and deliberately not marked as a failure.
+    /// The share text is the game's whole distribution surface; a scarlet
+    /// letter for spending XP would teach people not to spend it.
+    var shareSquare: String {
+        guard correct else { return "⬜️" }
+        return hinted == true ? "🟨" : "🟩"
+    }
 }
 
 enum DailyQuizScoring {
@@ -98,6 +112,12 @@ enum DailyQuizScoring {
     /// habit, and a habit that pays more than a scan would quietly turn the
     /// game into the fastest way to farm a passport you never left home for.
     static let xpPerCorrect = 10
+
+    /// What a hinted correct answer pays. Half, so buying a hint is a real
+    /// trade rather than free money: 15 XP for a hint that turns a miss into
+    /// 5 XP is a loss on the day and a gain on the streak, which is exactly
+    /// the decision the hint is meant to be.
+    static let xpPerHintedCorrect = 5
 
     static func isCorrect(guess: String, answer: String) -> Bool {
         guess.caseInsensitiveCompare(answer) == .orderedSame
@@ -112,7 +132,14 @@ struct DailyQuizResult: Codable, Equatable {
 
     var correct: Int { answers.filter(\.correct).count }
     var total: Int { answers.count }
-    var xpEarned: Int { correct * DailyQuizScoring.xpPerCorrect }
+    var xpEarned: Int {
+        answers.reduce(0) { total, a in
+            guard a.correct else { return total }
+            return total + (a.hinted == true
+                ? DailyQuizScoring.xpPerHintedCorrect
+                : DailyQuizScoring.xpPerCorrect)
+        }
+    }
 
     /// Buildings the player got wrong. These are the debts the proximity ping
     /// redeems — a callback to something they did, never a cold offer.
@@ -120,6 +147,6 @@ struct DailyQuizResult: Codable, Equatable {
 
     var shareText: String {
         let squares = answers.sorted { $0.qIndex < $1.qIndex }.map(\.shareSquare).joined()
-        return "Jink \(day)\n\(squares) \(correct)/\(total)"
+        return "Jink \(day)\n\(squares) \(correct)/\(total)\n\(JinkLink.daily(day: day).absoluteString)"
     }
 }
