@@ -236,8 +236,7 @@ struct DossierActionStrip: View {
             address: lore.address,
             summary: lore.summary,
             heroImage: hero,
-            accent: accent,
-            path: JinkLink.pathForSaved(kind: kind, id: lore.loreEventId)
+            accent: accent
         )
         SharePresenter.present(
             image: ShareCardRenderer.image(card),

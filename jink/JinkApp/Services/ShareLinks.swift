@@ -37,7 +37,8 @@ enum JinkLink {
     static func stamp(slug: String) -> URL   { make(path(stamp: slug)) }
     static func daily(day: String) -> URL    { make(path(daily: day)) }
 
-    // Paths, for the card footer.
+    // Path components. The cards no longer print these — they exist so the
+    // deep links are ready the moment `deepPagesLive` flips.
     static func path(building bin: String) -> String { "/b/\(clean(bin))" }
     static func path(lore id: String) -> String      { "/l/\(clean(id))" }
     static func path(place id: String) -> String     { "/p/\(clean(id))" }
@@ -51,14 +52,6 @@ enum JinkLink {
         case .building: return building(bin: id)
         case .place, .venue, .raEvent: return place(id: id)
         case .lore, .plaque, .wiki: return lore(id: id)
-        }
-    }
-
-    static func pathForSaved(kind: SavedRef.Kind, id: String) -> String {
-        switch kind {
-        case .building: return path(building: id)
-        case .place, .venue, .raEvent: return path(place: id)
-        case .lore, .plaque, .wiki: return path(lore: id)
         }
     }
 }

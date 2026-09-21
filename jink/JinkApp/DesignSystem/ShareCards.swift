@@ -33,7 +33,9 @@ struct ShareCardChrome<Content: View>: View {
 }
 
 /// Wordmark left, accent square + kind label right — the same pairing the info
-/// sheet opens with, over TerminalHeader's mono wordmark.
+/// sheet opens with, over TerminalHeader's mono wordmark. This is the card's
+/// only branding: the address is in the share text beside it, so printing it
+/// again in a footer was saying the same thing twice.
 struct ShareCardHeader: View {
     let kindLabel: String
     let accent: Color
@@ -44,7 +46,7 @@ struct ShareCardHeader: View {
                 Text("JINK")
                     .font(.appMonospacedCaption(size: 14, weight: .bold))
                     .tracking(3)
-                    .foregroundStyle(AppColors.ink.primary)
+                    .foregroundStyle(AppColors.accent)
 
                 Spacer(minLength: 12)
 
@@ -65,37 +67,6 @@ struct ShareCardHeader: View {
             Rectangle()
                 .fill(AppColors.ink.primary.opacity(0.85))
                 .frame(height: 2)
-        }
-    }
-}
-
-/// jink.quest plus the entity's path, from the same `JinkLink` builder the
-/// shared URL comes from. Note the printed path is always the real one, while
-/// the shared link points at the root until the pages exist — see
-/// `JinkLink.deepPagesLive`.
-struct ShareCardFooter: View {
-    let path: String
-    let accent: Color
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Rectangle()
-                .fill(AppColors.ink.primary.opacity(0.85))
-                .frame(height: 1)
-
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(JinkLink.host)
-                    .font(.appMonospacedCaption(size: 13, weight: .bold))
-                    .tracking(1)
-                    .foregroundStyle(AppColors.ink.primary)
-                Text(path)
-                    .font(.appMonospacedCaption(size: 13, weight: .semibold))
-                    .tracking(1)
-                    .foregroundStyle(accent)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 14)
         }
     }
 }
@@ -283,7 +254,6 @@ struct BuildingShareCard: View {
             .padding(.top, 18)
             .padding(.bottom, 20)
 
-            ShareCardFooter(path: JinkLink.path(building: building.bin), accent: accent)
         }
     }
 }
@@ -297,7 +267,6 @@ struct LoreShareCard: View {
     let summary: String
     let heroImage: UIImage?
     let accent: Color
-    let path: String
 
     var body: some View {
         ShareCardChrome {
@@ -333,7 +302,6 @@ struct LoreShareCard: View {
             .padding(.top, 18)
             .padding(.bottom, 20)
 
-            ShareCardFooter(path: path, accent: accent)
         }
     }
 }
@@ -349,7 +317,6 @@ struct StampShareCard: View {
     let iconName: String
     let earnedAt: Date?
     let accent: Color
-    let slug: String
 
     private static let dateFormat: DateFormatter = {
         let f = DateFormatter()
@@ -392,7 +359,6 @@ struct StampShareCard: View {
             .padding(.top, 28)
             .padding(.bottom, 26)
 
-            ShareCardFooter(path: JinkLink.path(stamp: slug), accent: accent)
         }
     }
 

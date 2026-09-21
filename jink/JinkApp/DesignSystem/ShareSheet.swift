@@ -38,19 +38,24 @@ enum SharePresenter {
         presenter.present(vc, animated: true)
     }
 
-    /// The app's standard payload: the rendered share card plus its jink.quest
-    /// link.
+    /// The app's standard payload: the rendered share card, plus its jink.quest
+    /// link as TEXT.
     ///
-    /// Both go in as plain items. An earlier version wrapped the URL in a
-    /// UIActivityItemSource supplying LPLinkMetadata; LinkPresentation then sat
-    /// on the unreachable jink.quest host (`Cannot issue sandbox extension for
-    /// URL:`) and the sheet came up blank. There are no landing pages yet, so
-    /// there is no preview worth waiting for — the card image is the preview.
+    /// The link is deliberately a String and not a URL. A receiving extension
+    /// picks which of the offered item types it wants, and given both, Messages,
+    /// Notes and most social targets take the URL and silently drop the image —
+    /// which is why shares were arriving as a bare link. As text the address
+    /// rides along in the compose field (still auto-detected as a tappable link)
+    /// and the card image survives.
+    ///
+    /// Not wrapped in a UIActivityItemSource with LPLinkMetadata either: that
+    /// left LinkPresentation sitting on the unreachable jink.quest host
+    /// (`Cannot issue sandbox extension for URL:`) and the sheet came up blank.
     @MainActor
     static func present(image: UIImage?, url: URL) {
         var items: [Any] = []
         if let image { items.append(image) }
-        items.append(url)
+        items.append(url.absoluteString)
         present(items)
     }
 
