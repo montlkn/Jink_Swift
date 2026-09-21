@@ -279,28 +279,31 @@ private struct CommunityPostPage: View {
     @State private var editLinkUrl = ""
     @State private var isSaving = false
 
+    @State private var showComments = false
+    @State private var comments: [CommunityPostComment] = []
+    @State private var commenterNames: [String: String] = [:]
+    @State private var commentsLoaded = false
+    @State private var draftComment = ""
+    @State private var isPostingComment = false
+    @FocusState private var composerFocused: Bool
+
+    private let accent = AppColors.accent
     private var vm: PassportViewModel { appState.passportVM }
     // Compare UUIDs, not strings: Postgres renders uuid lowercase, UUID.uuidString
     // is uppercase, so string equality is never true.
     private var isOwner: Bool { appState.currentUser?.id == UUID(uuidString: post.userId) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Header — place name, like an IG post's location line.
-            if let place = post.placeName, !place.isEmpty {
-                Text(place)
-                    .font(.appFootnoteBold)
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 16)
-            }
+        VStack(alignment: .leading, spacing: 12) {
 
             let encodedUrl: URL? = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
             CachedAsyncImage(url: encodedUrl, contentMode: .fill)
                 .frame(maxWidth: .infinity)
-                .frame(height: 280)
+                .frame(height: 240)
                 .clipped()
-                .background(Color(uiColor: .secondarySystemBackground))
-                .padding(.horizontal, 12)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
 
             if isEditing {
                 VStack(alignment: .leading, spacing: 8) {
@@ -340,76 +343,167 @@ private struct CommunityPostPage: View {
                 }
                 .padding(.horizontal, 16)
             } else {
-                // Like row, then caption/link below — IG's action-row-then-caption order.
-                HStack(spacing: 14) {
-                    Button {
-                        guard !isTogglingLike, let userId = appState.currentUser?.id.uuidString else { return }
-                        isTogglingLike = true
-                        Task {
-                            if let newLiked = try? await CommunityPostService.shared.toggleLike(postId: post.id, userId: userId) {
-                                isLiked = newLiked
-                                likeCount = max(0, likeCount + (newLiked ? 1 : -1))
-                            }
-                            isTogglingLike = false
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: isLiked ? "heart.fill" : "heart")
-                                .foregroundStyle(isLiked ? .red : .secondary)
-                            if likeCount > 0 {
-                                Text("\(likeCount)")
-                                    .font(.appCaption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .disabled(isTogglingLike)
-                    Spacer()
-                    if isOwner {
-                        Menu {
-                            Button {
-                                editCaption = post.caption
-                                editPlaceName = post.placeName ?? ""
-                                editLinkUrl = post.linkUrl ?? ""
-                                isEditing = true
-                            } label: {
-                                Label("Edit", systemImage: "pencil")
-                            }
-                            Button(role: .destructive, action: onDeleteRequest) {
-                                Label("Delete", systemImage: "trash")
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.appHeadline.bold())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 16)
+                VStack(alignment: .leading, spacing: 10) {
 
-                VStack(alignment: .leading, spacing: 4) {
+                    // ── Timestamp ──────────────────────────────────────
+                    HStack(spacing: 6) {
+                        if let date = post.createdAt {
+                            Text(date, style: .relative)
+                                .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if isOwner {
+                            Menu {
+                                Button {
+                                    editCaption = post.caption
+                                    editPlaceName = post.placeName ?? ""
+                                    editLinkUrl = post.linkUrl ?? ""
+                                    isEditing = true
+                                } label: {
+                                    Label("Edit", systemImage: "pencil")
+                                }
+                                Button(role: .destructive, action: onDeleteRequest) {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.appCaptionBold)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // ── Caption as title ─────────────────────────────
                     if !post.caption.isEmpty {
                         Text(post.caption)
-                            .font(.appBody)
+                            .font(.appTitle5)
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    // ── Place name / link ─────────────────────────────
+                    if let place = post.placeName, !place.isEmpty {
+                        HStack(spacing: 5) {
+                            Image(systemName: "mappin")
+                                .font(.appCaption2)
+                                .foregroundStyle(.secondary)
+                            Text(place)
+                                .font(.appCaption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     if let linkStr = post.linkUrl, !linkStr.isEmpty, let url = URL(string: linkStr) {
                         Link(destination: url) {
                             Text(linkStr)
                                 .font(.appCaption)
-                                .foregroundStyle(AppColors.accent)
+                                .foregroundStyle(accent)
                                 .underline()
                                 .lineLimit(1)
                         }
                     }
-                    if let date = post.createdAt {
-                        Text(date.formatted(date: .abbreviated, time: .omitted))
-                            .font(.appCaption2)
-                            .foregroundStyle(.tertiary)
+
+                    // ── Divider ───────────────────────────────────────
+                    Rectangle()
+                        .fill(accent.opacity(0.3))
+                        .frame(height: 1)
+
+                    // ── Like / Comment row ────────────────────────────
+                    HStack(spacing: 18) {
+                        Button {
+                            guard !isTogglingLike, let userId = appState.currentUser?.id.uuidString else { return }
+                            isTogglingLike = true
+                            Task {
+                                if let newLiked = try? await CommunityPostService.shared.toggleLike(postId: post.id, userId: userId) {
+                                    isLiked = newLiked
+                                    likeCount = max(0, likeCount + (newLiked ? 1 : -1))
+                                }
+                                isTogglingLike = false
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: isLiked ? "heart.fill" : "heart")
+                                    .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                                Text(likeCount > 0 ? "\(likeCount)" : "Like")
+                                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                    .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                            }
+                        }
+                        .disabled(isTogglingLike)
+
+                        Button {
+                            showComments.toggle()
+                            if showComments && !commentsLoaded {
+                                Task { await loadComments() }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "text.bubble")
+                                    .foregroundStyle(AppColors.ink.secondary)
+                                Text(commentsLoaded && !comments.isEmpty ? "\(comments.count)" : "Comment")
+                                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                    .foregroundStyle(AppColors.ink.secondary)
+                            }
+                        }
+
+                        Spacer()
+                    }
+
+                    // ── Comments (expand on demand) ───────────────────
+                    if showComments {
+                        DossierSectionLabel(text: "COMMENTS", tint: AppColors.ink.tertiary)
+                            .padding(.top, 4)
+
+                        if commentsLoaded && comments.isEmpty {
+                            Text("No comments yet. Be the first.")
+                                .font(.appCaption)
+                                .foregroundStyle(AppColors.ink.tertiary)
+                                .padding(.vertical, 4)
+                        }
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(comments) { comment in
+                                CommunityCommentRow(
+                                    comment: comment,
+                                    username: commenterNames[comment.userId] ?? "Explorer",
+                                    accent: accent,
+                                    canDelete: comment.userId == appState.currentUser?.id.uuidString,
+                                    onDelete: {
+                                        Task {
+                                            try? await CommunityPostService.shared.deleteComment(id: comment.id)
+                                            comments.removeAll { $0.id == comment.id }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        HStack(spacing: 10) {
+                            TextField("Add a comment…", text: $draftComment, axis: .vertical)
+                                .font(.appCaption)
+                                .foregroundStyle(AppColors.ink.primary)
+                                .focused($composerFocused)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .background(AppColors.paper.inset, in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1)
+                                )
+
+                            Button {
+                                postComment()
+                            } label: {
+                                Image(systemName: "arrow.up.circle.fill")
+                                    .font(.system(size: 28))
+                                    .foregroundStyle(draftComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AppColors.ink.hairline : accent)
+                            }
+                            .disabled(draftComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isPostingComment)
+                        }
+                        .padding(.top, 4)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -422,6 +516,33 @@ private struct CommunityPostPage: View {
             async let count = CommunityPostService.shared.fetchLikeCount(postId: post.id)
             isLiked = (try? await liked) ?? false
             if let fresh = try? await count { likeCount = fresh }
+        }
+    }
+
+    private func loadComments() async {
+        guard let fetched = try? await CommunityPostService.shared.fetchComments(postId: post.id) else {
+            commentsLoaded = true
+            return
+        }
+        comments = fetched
+        commentsLoaded = true
+        commenterNames = (try? await CommunityPostService.shared.fetchCommenterProfiles(userIds: fetched.map { $0.userId })) ?? [:]
+    }
+
+    private func postComment() {
+        let trimmed = draftComment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let userId = appState.currentUser?.id.uuidString, !isPostingComment else { return }
+        isPostingComment = true
+        draftComment = ""
+        composerFocused = false
+        Task {
+            if let comment = try? await CommunityPostService.shared.addComment(postId: post.id, userId: userId, body: trimmed) {
+                comments.append(comment)
+                if commenterNames[userId] == nil {
+                    commenterNames[userId] = "You"
+                }
+            }
+            isPostingComment = false
         }
     }
 }

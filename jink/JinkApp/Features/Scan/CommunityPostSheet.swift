@@ -102,6 +102,15 @@ final class PlaceSearcher: NSObject, MKLocalSearchCompleterDelegate {
 }
 
 // MARK: - Community Post Compose Sheet
+
+/// What the user is filing. The photo is taken before this is chosen, because
+/// people photograph a flyer because it caught their eye, not because they set
+/// out to file an event.
+enum ComposeMode: String, CaseIterable {
+    case post = "POST"
+    case event = "EVENT"
+}
+
 struct CommunityPostSheet: View {
     let image: UIImage
     let latitude: Double
@@ -111,18 +120,47 @@ struct CommunityPostSheet: View {
     @State private var caption: String = ""
     @State private var placeName: String = ""
     @State private var linkUrl: String = ""
+    @State private var mode: ComposeMode = .post
+    @State private var eventDate: Date = Self.defaultEventDate()
+    /// A flyer that names a day but no time shouldn't claim the party starts at
+    /// midnight, so the time half of the picker is opt-in.
+    @State private var includeTime = false
+    /// One artist per row. A comma-joined string looked tidy in the DB and was
+    /// unusable for anything else — you can't link, search or filter on
+    /// "aaa, bbb, ccc".
+    @State private var lineup: [String] = []
+    @State private var lineupDraft: String = ""
+    /// The wheel is tall enough to push everything else off screen, so it stays
+    /// collapsed behind its own summary until asked for.
+    @State private var showDateWheel = false
+    @State private var isReadingFlyer = false
+    /// OCR runs once per image, on the first switch to EVENT — never on the
+    /// post path, which has nothing to read.
+    @State private var didReadFlyer = false
     @State private var isSubmitting = false
     @State private var errorMessage: String? = nil
     @State private var imageExpanded = false
     
     @State private var placeSearcher = PlaceSearcher()
     @State private var showCompletions = false
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable { case place, caption, link, lineup }
 
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack {
+            // Tap anywhere off an input to drop the keyboard. Same idiom as
+            // ContributeSheet — without it the keyboard covers the Post button
+            // with no way back.
+            Color(.systemBackground)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { dismissKeyboard() }
+
+            VStack(spacing: 0) {
             TerminalHeader(
-                title: "COMMUNITY_POST",
-                status: "SYNCED",
+                title: mode == .event ? "EVENT" : "COMMUNITY_POST",
+                status: isReadingFlyer ? "READING" : "SYNCED",
                 context: .sheet
             )
 
@@ -137,6 +175,9 @@ struct CommunityPostSheet: View {
                         .cornerRadius(12)
                         .padding(.horizontal)
                         .onTapGesture { imageExpanded = true }
+
+                    modeSwitch
+                        .padding(.horizontal)
 
                     // Place name field (Searchable)
                     VStack(alignment: .leading, spacing: 8) {
@@ -182,11 +223,18 @@ struct CommunityPostSheet: View {
                     }
                     .padding(.horizontal)
 
-                    // Caption field
+                    // Caption field — the event's name when filing an event,
+                    // so the required field stays a single required field.
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("What did you find?")
+                        Text(mode == .event ? "Event name" : "What did you find?")
                             .font(.appHeadline)
-                        TextField("An interesting detail, a memory, a hidden gem...", text: $caption)
+                        TextField(
+                            mode == .event
+                                ? "What's it called?"
+                                : "An interesting detail, a memory, a hidden gem...",
+                            text: $caption
+                        )
+                            .focused($focusedField, equals: .caption)
                             .submitLabel(.send)
                             .onSubmit {
                                 if !caption.trimmingCharacters(in: .whitespaces).isEmpty && !isSubmitting {
@@ -197,11 +245,19 @@ struct CommunityPostSheet: View {
                     }
                     .padding(.horizontal)
 
+                    if mode == .event {
+                        eventFields
+                            .padding(.horizontal)
+                    }
+
                     // Optional link field
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Link (optional)")
+                        Text(mode == .event ? "Tickets / link (optional)" : "Link (optional)")
                             .font(.appHeadline)
                         TextField("https://…", text: $linkUrl)
+                            .focused($focusedField, equals: .link)
+                            .submitLabel(.done)
+                            .onSubmit { dismissKeyboard() }
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -232,12 +288,12 @@ struct CommunityPostSheet: View {
                             .padding(.horizontal)
                     }
 
-                    Spacer()
+                    Spacer(minLength: 8)
 
                     Button(action: submitPost) {
                         HStack {
                             if isSubmitting { ProgressView().tint(.white) }
-                            Text(isSubmitting ? "Posting..." : "Post")
+                            Text(submitButtonTitle)
                                 .fontWeight(.semibold)
                         }
                         .frame(maxWidth: .infinity)
@@ -251,8 +307,8 @@ struct CommunityPostSheet: View {
                     .padding(.bottom, 20)
                 }
             }
+            }
         }
-        .background(Color(.systemBackground))
         .terminalHeaderScreenChrome()
         .fullScreenCover(isPresented: $imageExpanded) {
             FullScreenImageViewer(image: Image(uiImage: image), onDismiss: { imageExpanded = false })
@@ -270,6 +326,255 @@ struct CommunityPostSheet: View {
                     placeName = resolved
                 }
             }
+        }
+    }
+
+    // MARK: - Mode switch
+
+    /// Two states, so a segmented control would be a default iOS component
+    /// doing less than these two buttons do. POST is the default and behaves
+    /// exactly as it did before EVENT existed.
+    private var modeSwitch: some View {
+        HStack(spacing: 0) {
+            ForEach(ComposeMode.allCases, id: \.self) { candidate in
+                Button {
+                    guard mode != candidate else { return }
+                    withAnimation(.easeInOut(duration: 0.18)) { mode = candidate }
+                    if candidate == .event { readFlyerIfNeeded() }
+                } label: {
+                    Text(candidate.rawValue)
+                        .font(.appMonospacedCaption(size: 12, weight: .bold))
+                        .foregroundStyle(mode == candidate ? .white : .primary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(mode == candidate ? AppColors.accent : Color.clear)
+                }
+            }
+        }
+        .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+    }
+
+    // MARK: - Event fields
+
+    @ViewBuilder
+    private var eventFields: some View {
+        VStack(alignment: .leading, spacing: 14) {
+
+            // ── When ─────────────────────────────────────────────────
+            // A summary row that opens the wheel, rather than the wheel
+            // itself. Collapsed it costs one line; the value shown is always
+            // the one that will be submitted, so it is never a blank prompt.
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text("When")
+                        .font(.appHeadline)
+                    if isReadingFlyer {
+                        ProgressView().controlSize(.small)
+                        Text("reading flyer…")
+                            .font(.appCaption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Button {
+                    dismissKeyboard()
+                    withAnimation(.easeInOut(duration: 0.2)) { showDateWheel.toggle() }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(eventDateSummary)
+                            .font(.appMonospacedCaption(size: 12, weight: .bold))
+                            .foregroundStyle(.primary)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.down")
+                            .font(.appCaption2)
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(showDateWheel ? 180 : 0))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 11)
+                    .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+                }
+
+                if showDateWheel {
+                    DatePicker(
+                        "",
+                        selection: $eventDate,
+                        in: Self.earliestEventDate...,
+                        displayedComponents: includeTime ? [.date, .hourAndMinute] : [.date]
+                    )
+                    .datePickerStyle(.wheel)
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity)
+                    .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+
+                    Button {
+                        includeTime.toggle()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: includeTime ? "checkmark.square" : "square")
+                                .font(.appCaption)
+                            Text("Add a start time")
+                                .font(.appCaption)
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                }
+            }
+
+            // ── Lineup ───────────────────────────────────────────────
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Lineup (optional)")
+                    .font(.appHeadline)
+
+                ForEach(Array(lineup.enumerated()), id: \.offset) { index, artist in
+                    HStack(spacing: 8) {
+                        Text(artist)
+                            .font(.appCaption)
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button {
+                            lineup.remove(at: index)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.appCaption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .overlay(Rectangle().stroke(Color.primary.opacity(0.35), lineWidth: 1))
+                }
+
+                HStack(spacing: 8) {
+                    TextField("Add an artist…", text: $lineupDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($focusedField, equals: .lineup)
+                        // Return commits the row and keeps the field focused,
+                        // so a four-name lineup is four taps of return rather
+                        // than four round trips to the keyboard.
+                        .submitLabel(.next)
+                        .onSubmit {
+                            commitLineupDraft()
+                            focusedField = .lineup
+                        }
+                    Button {
+                        commitLineupDraft()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.appCaption)
+                            .foregroundStyle(canCommitLineupDraft ? .primary : .secondary)
+                            .frame(width: 34, height: 34)
+                            .overlay(Rectangle().stroke(Color.primary.opacity(0.5), lineWidth: 1))
+                    }
+                    .disabled(!canCommitLineupDraft)
+                }
+            }
+        }
+    }
+
+    private var canCommitLineupDraft: Bool {
+        !lineupDraft.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// Commit the typed name as its own row. Splitting on commas here means a
+    /// user who pastes "aaa, bbb, ccc" out of habit still gets three rows
+    /// rather than one row with commas in it.
+    private func commitLineupDraft() {
+        let parts = lineupDraft
+            .split(whereSeparator: { $0 == "," || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !parts.isEmpty else { return }
+        for part in parts where !lineup.contains(part) {
+            lineup.append(part)
+        }
+        lineupDraft = ""
+    }
+
+    /// What the collapsed row says. "TONIGHT" and "TOMORROW" beat a date for
+    /// the two cases that cover most flyers someone photographs on the street.
+    private var eventDateSummary: String {
+        let cal = Calendar.current
+        let day: String
+        if cal.isDateInToday(eventDate) {
+            day = "TONIGHT"
+        } else if cal.isDateInTomorrow(eventDate) {
+            day = "TOMORROW"
+        } else {
+            let f = DateFormatter()
+            f.dateFormat = "EEE d MMM"
+            day = f.string(from: eventDate).uppercased()
+        }
+        guard includeTime else { return day }
+        let t = DateFormatter()
+        t.dateFormat = "h:mm a"
+        return "\(day) · \(t.string(from: eventDate).uppercased())"
+    }
+
+    private var submitButtonTitle: String {
+        if isSubmitting { return mode == .event ? "Posting event..." : "Posting..." }
+        return mode == .event ? "Post event" : "Post"
+    }
+
+    /// Events can't be filed into the past — a flyer for last night is either a
+    /// misread date or a post, and both are better handled as a post.
+    private static let earliestEventDate = Calendar.current.startOfDay(for: Date())
+
+    /// Tonight, rounded to something a party would plausibly start at, so the
+    /// wheel opens on a sane value rather than the current minute.
+    private static func defaultEventDate() -> Date {
+        let cal = Calendar.current
+        return cal.date(bySettingHour: 21, minute: 0, second: 0, of: Date()) ?? Date()
+    }
+
+    private func dismissKeyboard() {
+        focusedField = nil
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil
+        )
+    }
+
+    // MARK: - Flyer OCR
+
+    /// Read the photo once, on the first switch to EVENT. Vision is on-device
+    /// and costs nothing but a moment of CPU, but there is no reason to spend
+    /// it on the post path, which has no fields to fill.
+    private func readFlyerIfNeeded() {
+        guard !didReadFlyer else { return }
+        didReadFlyer = true
+        isReadingFlyer = true
+
+        Task {
+            let draft = await FlyerParser.parse(image: image)
+            await MainActor.run {
+                isReadingFlyer = false
+                apply(draft)
+            }
+        }
+    }
+
+    /// Fill only what the user hasn't already typed. A pre-fill that overwrites
+    /// a person's own words is worse than no pre-fill at all.
+    private func apply(_ draft: EventDraft) {
+        if let title = draft.title, caption.trimmingCharacters(in: .whitespaces).isEmpty {
+            caption = title
+        }
+        if let venue = draft.venue, placeName.trimmingCharacters(in: .whitespaces).isEmpty {
+            placeName = venue
+            // Run it through the place search so a matched venue can carry a
+            // real location rather than just a string.
+            placeSearcher.query = venue
+        }
+        if let lineupText = draft.lineup, lineup.isEmpty {
+            lineup = lineupText
+                .split(whereSeparator: { ",•|/".contains($0) })
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        }
+        if let startsAt = draft.startsAt, startsAt >= Self.earliestEventDate {
+            eventDate = startsAt
+            includeTime = draft.hasTime
         }
     }
 
@@ -296,6 +601,18 @@ struct CommunityPostSheet: View {
         isSubmitting = true
         Task {
             do {
+                let isEvent = mode == .event
+                // A date-only event is stored at the start of its day, so the
+                // map can't claim a party began at midnight and the expiry
+                // check doesn't drop it hours early.
+                let startsAt: Date? = isEvent
+                    ? (includeTime ? eventDate : Calendar.current.startOfDay(for: eventDate))
+                    : nil
+                // Anything still sitting in the draft field counts — losing
+                // a name because the user didn't tap + would be silent.
+                commitLineupDraft()
+                let artists = lineup
+
                 try await CommunityPostService.shared.submitPost(
                     userId: appState.currentUser!.id.uuidString,
                     imageData: imageData,
@@ -303,9 +620,14 @@ struct CommunityPostSheet: View {
                     latitude: latitude,
                     longitude: longitude,
                     placeName: placeName.trimmingCharacters(in: .whitespaces),
-                    linkUrl: trimmedLink.isEmpty ? nil : trimmedLink
+                    linkUrl: trimmedLink.isEmpty ? nil : trimmedLink,
+                    startsAt: startsAt,
+                    startsAtHasTime: isEvent && includeTime,
+                    lineup: isEvent && !artists.isEmpty ? artists : nil
                 )
-                PostHogService.shared.capture("community_post_submitted")
+                // No XP here, deliberately. An event earns once its date has
+                // passed unflagged — see ProgressService.reconcileEventXP.
+                PostHogService.shared.capture(isEvent ? "community_event_submitted" : "community_post_submitted")
                 dismiss()
             } catch {
                 errorMessage = "Failed to post. \(error.userMessage)"
