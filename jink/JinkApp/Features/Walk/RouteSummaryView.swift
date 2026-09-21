@@ -426,7 +426,6 @@ struct RouteSummaryView: View {
             defer { rerolling = false }
             let userId = appState.currentUser?.id.uuidString
             let outcome = await economy.spend(.routeReroll, userId: userId, context: intent.rawValue)
-            var paid = false
             switch outcome {
             case .needsAccount:
                 rerollNote = "Out of free rerolls today. Sign in to spend XP on more."
@@ -434,9 +433,7 @@ struct RouteSummaryView: View {
             case .short(let by):
                 rerollNote = "\(by) XP short. A new building scan is 50."
                 return
-            case .paid:
-                paid = true
-            case .free:
+            case .paid, .free:
                 break
             }
 
@@ -447,10 +444,12 @@ struct RouteSummaryView: View {
             }
 
             guard let fresh = await onReroll(kept, rejects) else {
-                if paid { await economy.refund(.routeReroll, userId: userId) }
-                rerollNote = paid
+                // Same contract as the ping: a reroll that produced nothing
+                // costs nothing, in XP or in the day's free allowance.
+                await economy.refund(outcome, sink: .routeReroll, userId: userId)
+                rerollNote = outcome == .paid(XPEconomy.Sink.routeReroll.cost)
                     ? "Nothing else nearby to swap in — XP refunded."
-                    : "Nothing else nearby to swap in."
+                    : "Nothing else nearby to swap in. That one didn't count."
                 return
             }
 
