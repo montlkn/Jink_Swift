@@ -29,6 +29,10 @@ struct AuthView: View {
     /// True since enrolling in the paid Apple Developer Program.
     static let appleSignInAvailable = true
 
+    /// Shared sizing so Sign In, Google, and Apple buttons read as one row.
+    static let authButtonHeight: CGFloat = 50
+    static let authButtonCornerRadius: CGFloat = 12
+
     var body: some View {
         NavigationStack {
         VStack(spacing: 32) {
@@ -44,7 +48,7 @@ struct AuthView: View {
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 32)
                 } else {
-                    Text("Architecture, rediscovered.")
+                    Text("Your city, curated.")
                         .font(.appSubheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -115,17 +119,21 @@ struct AuthView: View {
             // CTA
             VStack(spacing: 12) {
                 Button(action: handleAction) {
-                    if vm.isLoading {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        Text(ctaLabel)
-                            .frame(maxWidth: .infinity)
+                    Group {
+                        if vm.isLoading {
+                            ProgressView()
+                        } else {
+                            Text(ctaLabel)
+                        }
                     }
+                    .font(.appBody.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: AuthView.authButtonHeight)
+                    .background(AppColors.accent)
+                    .foregroundStyle(.white)
+                    .clipShape(RoundedRectangle(cornerRadius: AuthView.authButtonCornerRadius))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(AppColors.accent)
                 .disabled(!ctaEnabled)
+                .opacity(ctaEnabled ? 1 : 0.5)
 
                 Button(action: {
                     Task { await vm.signInWithGoogle() }
@@ -134,11 +142,14 @@ struct AuthView: View {
                         Image(systemName: "g.circle.fill") // Placeholder for Google icon
                         Text("Sign in with Google")
                     }
-                    .frame(maxWidth: .infinity)
+                    .font(.appBody.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: AuthView.authButtonHeight)
+                    .background(Color(.systemGray5))
+                    .foregroundStyle(.primary)
+                    .clipShape(RoundedRectangle(cornerRadius: AuthView.authButtonCornerRadius))
                 }
-                .buttonStyle(.bordered)
-                .tint(.primary)
                 .disabled(vm.isLoading)
+                .opacity(vm.isLoading ? 0.5 : 1)
 
                 // Hidden until the team enrols in the paid Apple Developer Program.
                 // Personal teams cannot be issued the com.apple.developer.applesignin
@@ -153,8 +164,10 @@ struct AuthView: View {
                         Task { await vm.signInWithApple(result: result) }
                     }
                     .signInWithAppleButtonStyle(.black)
-                    .frame(height: 44)
+                    .frame(height: AuthView.authButtonHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: AuthView.authButtonCornerRadius))
                     .disabled(vm.isLoading)
+                    .opacity(vm.isLoading ? 0.5 : 1)
                 }
             }
             .padding(.horizontal)

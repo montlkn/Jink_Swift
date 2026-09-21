@@ -292,9 +292,9 @@ struct PassportHeaderView: View {
 struct ScannedBuildingCard: View {
     let building: ScannedBuilding
 
-    /// Archetype derived from the recorded style. Drives the accent so the
+    /// The pipeline's archetype for this building. Drives the accent so the
     /// list reads as a spread of the user's taste, not a grey stack.
-    private var archetype: String? { styleToArchetype(building.style) }
+    private var archetype: String? { scannedArchetype(building) }
 
     private var accent: Color {
         guard let archetype else { return AppColors.accent }

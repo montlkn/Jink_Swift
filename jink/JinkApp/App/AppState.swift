@@ -1,6 +1,7 @@
 import Auth
 import CoreLocation
 import Foundation
+import UIKit
 import Supabase
 
 @Observable
@@ -76,6 +77,17 @@ final class AppState {
 
     init() {
         PostHogService.shared.capture("app_opened")
+        // A cold launch is not the only return. Week-one retention counts
+        // distinct days with an `app_opened`, and iOS keeps the process alive
+        // for days — without this, a user who comes back every morning without
+        // the app being killed reads as a single-day user who churned.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            PostHogService.shared.capture("app_opened", properties: ["cold": false])
+        }
         // Safety fallback: mark ready after 3s even if auth stream stalls
         Task {
             try? await Task.sleep(for: .seconds(3))
@@ -109,6 +121,14 @@ final class AppState {
                     self.isLoggedIn = signedInUser != nil
                     self.isReady = true
                     ChoiceEventService.shared.currentUserId = signedInUser?.id.uuidString
+                    // `.initialSession` is how a returning user arrives — the
+                    // common case, and the one retention is measured on. Only
+                    // `.signedIn` identified before, so every event from every
+                    // already-logged-in launch was attributed to the anonymous
+                    // device id instead of the account.
+                    if let signedInUser {
+                        PostHogService.shared.identify(userId: signedInUser.id.uuidString)
+                    }
                 case .signedIn, .tokenRefreshed, .userUpdated:
                     // Minting a guest's anonymous session fires `.signedIn`.
                     // Letting it through would flip `isGuest` off, unlock every

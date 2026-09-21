@@ -45,17 +45,25 @@ enum RevealStage: Int, Comparable {
 final class RevealStore {
     static let shared = RevealStore()
 
-    /// How many *distinct* buildings must be opened before Kit offers the quiz.
+    /// How many *distinct actions* must happen before Kit offers the quiz.
     ///
-    /// One is too early: a stranger who has read a single dossier has no felt
-    /// sense of what a taste question would even be about, and the quiz costs an
-    /// account. Three is enough that the offer lands on someone who has already
-    /// chosen to look at buildings three times. Distinct, not total — opening
-    /// the same tower three times is one building, not three.
+    /// Originally this counted only opened buildings, which read the funnel too
+    /// narrowly: someone who scanned a façade, liked it and saved it had told
+    /// us far more about their taste than someone who opened three dossiers and
+    /// bounced, and yet was never offered the lens. Any deliberate act counts —
+    /// opening, liking, passing, saving, scanning.
+    ///
+    /// Distinct, not total: the token carries both the verb and the subject, so
+    /// liking the same tower twice is one action while liking it and passing on
+    /// its neighbour is two. That keeps the gate honest without making it
+    /// count keystrokes.
     private static let lensThreshold = 3
 
     private let defaults = UserDefaults.standard
-    private let openedKey = "reveal_buildings_opened_bins"
+    private let actionsKey = "reveal_actions"
+    /// Superseded by `actionsKey`. Read once, on first launch of the build that
+    /// widened the gate, so a user mid-funnel keeps the credit they earned.
+    private let legacyOpenedKey = "reveal_buildings_opened_bins"
     private let quizKey = "reveal_quiz_played"
     private let enrolledKey = "reveal_staged_enrolled"
     private let narrationKey = "reveal_pending_narration"
@@ -97,13 +105,20 @@ final class RevealStore {
 
     // MARK: - Derived stage
 
-    private var openedBins: [String] { defaults.stringArray(forKey: openedKey) ?? [] }
+    /// Distinct action tokens, each `verb:subject`.
+    private var actions: [String] {
+        let current = defaults.stringArray(forKey: actionsKey) ?? []
+        guard current.isEmpty else { return current }
+        // One-time carry-over from the opened-bins-only gate.
+        let legacy = (defaults.stringArray(forKey: legacyOpenedKey) ?? []).map { "open:\($0)" }
+        return legacy
+    }
     private var quizPlayed: Bool { defaults.bool(forKey: quizKey) }
 
     private func computedStage() -> RevealStage {
         guard isEnrolled else { return .full }
         if quizPlayed { return .full }
-        if openedBins.count >= Self.lensThreshold { return .lensOffered }
+        if actions.count >= Self.lensThreshold { return .lensOffered }
         return .cold
     }
 
@@ -140,20 +155,26 @@ final class RevealStore {
 
     /// A building dossier was opened. Called from `BuildingInfoView`, which is
     /// the single view behind every entry point (map, scan, search, lists), so
-    /// no route can advance the stage without the user having actually read a
-    /// building — and a scan counts for free, since a confirmed scan lands on
-    /// this same dossier.
-    ///
-    /// Bins are stored rather than counted so re-opening one building cannot
-    /// walk the user to the next stage. The list stops growing at the threshold;
-    /// this is a gate, not analytics.
+    /// a scan counts for free — a confirmed scan lands on this same dossier.
     func recordBuildingOpened(bin: String) {
-        let clean = bin.replacingOccurrences(of: ".0", with: "")
+        recordAction(verb: "open", subject: bin)
+    }
+
+    /// Any deliberate act that says something about taste. `verb` keeps two
+    /// different things done to one building distinct; `subject` keeps the same
+    /// thing done twice from counting twice.
+    ///
+    /// Tokens are stored rather than counted so the gate cannot be walked by
+    /// repetition. The list stops growing at the threshold; this is a gate, not
+    /// analytics.
+    func recordAction(verb: String, subject: String) {
+        let clean = subject.replacingOccurrences(of: ".0", with: "")
         guard !clean.isEmpty else { return }
-        var bins = openedBins
-        guard bins.count < Self.lensThreshold, !bins.contains(clean) else { return }
-        bins.append(clean)
-        defaults.set(bins, forKey: openedKey)
+        let token = "\(verb):\(clean)"
+        var rows = actions
+        guard rows.count < Self.lensThreshold, !rows.contains(token) else { return }
+        rows.append(token)
+        defaults.set(rows, forKey: actionsKey)
         refresh()
     }
 

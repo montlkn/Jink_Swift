@@ -1,18 +1,23 @@
 import SwiftUI
 
-/// Maps a raw style string (e.g. "Romanesque Revival") to an archetype name,
-/// mirroring the keyword logic in ExploreHelpers.archetypeColor(for:).
-func styleToArchetype(_ style: String?) -> String? {
-    let s = style?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-    guard !s.isEmpty else { return nil }
-    if s.contains("vernacular") || s.contains("local") || s.contains("rooted") || s.contains("colonial") || s.contains("revival") || s.contains("neighborhood") || s.contains("garden") { return "Vernacularist" }
-    if s.contains("classic") || s.contains("renaissance") || s.contains("beaux") || s.contains("greek") { return "Classicist" }
-    if s.contains("modern") || s.contains("international") { return "Modernist" }
-    if s.contains("brutalist") || s.contains("minimal") { return "Austerist" }
-    if s.contains("gothic") || s.contains("tudor") || s.contains("romantic") || s.contains("queen anne") { return "Romantic" }
-    if s.contains("deco") || s.contains("nouveau") { return "Stylist" }
-    if s.contains("industrial") || s.contains("factory") || s.contains("warehouse") { return "Industrialist" }
-    return nil
+/// The archetype to show for a scanned building.
+///
+/// This reads `primary_aesthetic` — the value the pipeline already computed and
+/// the one the building info sheet shows — so the two surfaces can't disagree.
+///
+/// It replaces a `styleToArchetype` keyword table that guessed from the style
+/// string. Measured against the 35k corpus that guess was right 21.7% of the
+/// time: 45% fell through to "unread" and 33% named the wrong archetype. One
+/// token did most of the damage — `revival` was tested before everything else,
+/// so "renaissance revival" (5,140 buildings, classicist) and "romanesque
+/// revival" (2,093, romantic) both read as Vernacularist. The whole "not
+/// determined" class (4,375) showed "unread" while the DB held a real value.
+func scannedArchetype(_ building: ScannedBuilding) -> String? {
+    guard let raw = building.primaryAesthetic?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !raw.isEmpty, raw != "0" else { return nil }
+    // DB codes are snake_case (`pop_culturalist`); the palette and the filter
+    // chips both speak display case ("Pop Culturalist").
+    return raw.styleDisplayLabel()
 }
 
 /// Swatch + uppercase mono label, the same read used by BuildingInfoView's
@@ -50,7 +55,7 @@ struct ScansView: View {
 
     private var filtered: [ScannedBuilding] {
         guard let arch = selectedArchetype else { return buildings }
-        return buildings.filter { styleToArchetype($0.style) == arch }
+        return buildings.filter { scannedArchetype($0) == arch }
     }
 
     var body: some View {

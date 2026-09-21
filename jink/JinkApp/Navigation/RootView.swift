@@ -52,11 +52,13 @@ struct RootView: View {
                     stage: pending,
                     onAccept: {
                         reveal.narrationShown()
-                        // The quiz needs an account to score against, so this is
-                        // also the first moment signing up visibly buys
-                        // something. `.guess` is the only stage that shows a
-                        // card — see RevealStore.refresh.
-                        if appState.requireAccount(toDo: "play") { showQuiz = true }
+                        // The quiz is playable without an account. Asking for
+                        // one here put the price before the payoff: a stranger
+                        // was shown a sign-up wall for a thing they had not yet
+                        // seen. The order is now offer -> play -> sign up to
+                        // keep the result -> Passport, so the account is asked
+                        // for at the moment it visibly buys something.
+                        showQuiz = true
                     },
                     onDismiss: { reveal.narrationShown() }
                 )
