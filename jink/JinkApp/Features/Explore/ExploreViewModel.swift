@@ -621,7 +621,7 @@ final class ExploreViewModel {
             }
             buildings = uniqueBuildings
         } catch {
-            print("[ExploreViewModel]  nearby_buildings RPC failed: \(error)")
+            print("[ExploreViewModel]  buildings_in_box RPC failed: \(error)")
             await profileFetch
             return false
         }
@@ -979,8 +979,43 @@ final class ExploreViewModel {
         let fresh = appleHits.filter { !isDuplicate($0, of: backendHits) }
         guard !fresh.isEmpty else { return backendHits }
 
-        let appleLeads = (intent == "address") || backendHits.count < 3
+        // Apple only leads when we have NOTHING. The old threshold (`< 3`) let
+        // a bare POI outrank one or two of our own rows, which is backwards:
+        // a single hit of ours carries lore, archival photos and provenance,
+        // and a thin result set is not the same thing as a wrong one.
+        let appleLeads = (intent == "address") || backendHits.isEmpty
         return appleLeads ? fresh + backendHits : backendHits + fresh
+    }
+
+    /// Drop Apple results that do not answer the query.
+    ///
+    /// `MKLocalSearch` is region-biased and always returns *something*: asked
+    /// for "empire state" near Midtown it will happily hand back the Hudson
+    /// River Greenway. With our own backend empty that POI became the entire
+    /// result list, so the app answered a landmark query with a footpath.
+    /// Requiring one shared word is crude but it is the difference between a
+    /// wrong answer and no answer, and no answer is the honest one.
+    ///
+    /// Address intent is exempt: "20 w 34th" shares no word with the name of
+    /// whatever stands there, and that is exactly the case Apple is best at.
+    static func relevantAppleHits(_ hits: [UnifiedHit], query: String, intent: String?) -> [UnifiedHit] {
+        guard intent != "address" else { return hits }
+        let terms = Set(
+            query.lowercased()
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { $0.count >= 3 }
+        )
+        guard !terms.isEmpty else { return hits }
+        return hits.filter { hit in
+            let words = Set(
+                hit.name.lowercased()
+                    .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                    .filter { !$0.isEmpty }
+            )
+            // Prefix match, not equality, so "empire" catches "Empire State
+            // Building" and "cafe" catches "Cafes".
+            return terms.contains { t in words.contains { $0.hasPrefix(t) || t.hasPrefix($0) } }
+        }
     }
 
     /// Coordinate proximity AND normalized-name equality.
@@ -1112,14 +1147,18 @@ final class ExploreViewModel {
         let scannedBins = BuildingCacheService.shared.scannedBuildings
             .map { $0.bin.replacingOccurrences(of: ".0", with: "") }
         let vector = orderedVector(userAestheticVector)
-        // HOTFIX: the backend applies this as an unbounded multiplier, not a
-        // bounded tiebreaker — any non-zero vector buries exact name matches
-        // under semantic noise (verified: "oculus" ranked Odyssey House #1,
-        // The Oculus #5). Disabled client-side until the backend caps its
-        // contribution and skips it for name-intent queries. Plumbing is kept
-        // so this is a one-line flip once that ships.
-        let sendUserVector = false
-        let hasVector = sendUserVector && vector.contains { $0 != 0 }
+        // Re-enabled 2026-09-21. The backend really was applying this as an
+        // unbounded multiplier, and the cause was that neither side of the dot
+        // product was normalized: stored profile vectors had magnitudes up to
+        // 88 (mean 65), so a 0.02 weight meant to be worth ~1 rank step was
+        // worth ~110 and personal taste outranked the whole RRF fusion — the
+        // "oculus" → Odyssey House #1, The Oculus #5 result. Both sides are
+        // L2-normalized now, so the weight means what it says.
+        //
+        // Verified against production before flipping this: "oculus" returns
+        // The Oculus #1 with no vector, with a strong vector, and with an
+        // extreme magnitude-99 vector that would have blown up the old math.
+        let hasVector = vector.contains { $0 != 0 }
 
         // Apple Maps runs CONCURRENTLY with the backend, not after it. MapKit
         // answers in a few hundred ms against unifiedSearch's 8s ceiling, so
@@ -1155,7 +1194,10 @@ final class ExploreViewModel {
             // we float the buildings whose address range contains it to the top,
             // preserving backend order otherwise. No-op for non-numeric queries.
             let rankedHits = Self.rerankByHouseNumber(response.hits, query: cleanQuery)
-            unifiedHits = Self.mergeAppleHits(appleHits, into: rankedHits, intent: response.intent)
+            unifiedHits = Self.mergeAppleHits(
+                Self.relevantAppleHits(appleHits, query: cleanQuery, intent: response.intent),
+                into: rankedHits, intent: response.intent
+            )
             searchHeader = response.header
             searchIntent = response.intent
             searchFacets = response.facets
@@ -1290,8 +1332,11 @@ final class ExploreViewModel {
             // Backend unreachable. Apple still answered, so an address or POI
             // query stays useful instead of falling back to the ILIKE-only
             // building list.
-            if !appleHits.isEmpty {
-                unifiedHits = appleHits
+            // Relevance still applies with the backend down: a wrong answer is
+            // worse than an empty one, and the empty state says so.
+            let usable = Self.relevantAppleHits(appleHits, query: cleanQuery, intent: nil)
+            if !usable.isEmpty {
+                unifiedHits = usable
             }
             kitLiveText = ""
             kitLiveStreaming = false
