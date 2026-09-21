@@ -227,6 +227,24 @@ final class AestheticService {
         return profile
     }
 
+    /// The un-lifted vector, for similarity ranking. Falls back to nil rather
+    /// than to the display profile: a caller that silently substitutes the
+    /// lift-corrected one is the bug this column exists to prevent.
+    func fetchRetrievalProfile(userId: String) async -> AestheticProfile? {
+        struct Row: Decodable {
+            let rawAffinityScores: AestheticProfile?
+            enum CodingKeys: String, CodingKey { case rawAffinityScores = "raw_affinity_scores" }
+        }
+        let rows: [Row]? = try? await SupabaseService.shared.client
+            .from("user_aesthetic_profiles")
+            .select("raw_affinity_scores")
+            .eq("user_id", value: userId)
+            .limit(1)
+            .execute()
+            .value
+        return rows?.first?.rawAffinityScores
+    }
+
     func fetchProfile(userId: String) async -> AestheticProfile? {
         struct Row: Decodable {
             let normalizedScores: AestheticProfile?

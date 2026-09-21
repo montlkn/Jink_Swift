@@ -56,6 +56,18 @@ final class AppState {
         return false
     }
     var aestheticProfile: AestheticProfile? = nil
+
+    /// The vector used for SIMILARITY, as opposed to `aestheticProfile`, which
+    /// is what the passport and orb display.
+    ///
+    /// They are not the same question. `aestheticProfile` is lift-corrected --
+    /// it expresses how much you over-index versus the corpus, which is what
+    /// makes "you are a Modernist" meaningful when 82% of NYC is romantic or
+    /// classicist. But pgvector ranking compares against buildings' RAW
+    /// aesthetic_vector, so feeding it a lift-corrected vector silently biases
+    /// every map, wheel and search result toward rare archetypes. This one
+    /// lives in the same space as the building vectors.
+    var retrievalProfile: AestheticProfile? = nil
     var loreTaste: LoreTaste? = nil
     /// How this user actually splits attention across buildings, lore and
     /// places, fitted from their own events.
@@ -146,6 +158,7 @@ final class AppState {
                     self.currentUser = nil
                     self.isLoggedIn = false
                     self.aestheticProfile = nil
+                    self.retrievalProfile = nil
                     self.loreTaste = nil
                     self.tasteAffinity = nil
                     ChoiceEventService.shared.currentUserId = nil
@@ -195,9 +208,11 @@ final class AppState {
         let updated = processed ?? fetched
         // Affinity is recomputed by the same RPC that drains the events, so it
         // is only meaningful after the process call above.
+        let retrieval = await AestheticService.shared.fetchRetrievalProfile(userId: userId)
         let affinity = await AestheticService.shared.fetchTasteAffinity()
         await MainActor.run {
             self.aestheticProfile = updated
+            self.retrievalProfile = retrieval ?? updated
             self.tasteAffinity = affinity
         }
     }
