@@ -234,8 +234,7 @@ struct StampDetailSheet: View {
             rarity: stamp.rarity,
             iconName: StampsViewModel.iconName(for: stamp.stampSlug),
             earnedAt: stamp.earnedAt,
-            accent: rarityFrameColor,
-            slug: stamp.stampSlug
+            accent: rarityFrameColor
         )
         SharePresenter.present(
             image: ShareCardRenderer.image(card),
