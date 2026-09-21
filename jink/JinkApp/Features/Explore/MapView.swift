@@ -520,7 +520,7 @@ struct MapView: View {
                         return await DiscoveryRouteService.shared.buildRoute(
                             near: coord,
                             intent: result.intent,
-                            userVector: appState.aestheticProfile?.normalizedVector,
+                            userVector: appState.retrievalProfile?.normalizedVector,
                             excluding: excluding,
                             pinned: pinned
                         )
@@ -1658,7 +1658,6 @@ struct MapView: View {
                 userId: userId,
                 context: String(format: "%.4f,%.4f", coord.latitude, coord.longitude)
             )
-            var paid = false
             switch outcome {
             case .needsAccount:
                 showSonarNote("Today's free ping is used. Sign in to spend XP on more.")
@@ -1666,9 +1665,7 @@ struct MapView: View {
             case .short(let by):
                 showSonarNote("\(by) XP short. Scan a building — that's 50.")
                 return
-            case .paid:
-                paid = true
-            case .free:
+            case .paid, .free:
                 break
             }
 
@@ -1681,14 +1678,18 @@ struct MapView: View {
             let hits = await sonar.ping(
                 near: coord,
                 userId: userId,
-                userVector: appState.aestheticProfile?.normalizedVector
+                userVector: appState.retrievalProfile?.normalizedVector
             )
 
             guard !hits.isEmpty else {
-                if paid { await economy.refund(.sonarPing, userId: userId) }
-                showSonarNote(paid
+                // Give back whatever was actually charged. A free ping that
+                // found nothing costs no XP but DOES burn the day's only free
+                // use, which is the same theft in a currency the ledger cannot
+                // see — so the allowance is handed back too.
+                await economy.refund(outcome, sink: .sonarPing, userId: userId)
+                showSonarNote(outcome == .paid(XPEconomy.Sink.sonarPing.cost)
                     ? "Nothing unscanned close by — XP refunded."
-                    : "Nothing unscanned close by. Try again after a walk.")
+                    : "Nothing unscanned close by. Your free ping is still yours.")
                 return
             }
 
@@ -2254,7 +2255,7 @@ struct MapView: View {
 
         guard let route = await DiscoveryRouteService.shared.buildRoute(
             near: coord,
-            userVector: appState.aestheticProfile?.normalizedVector
+            userVector: appState.retrievalProfile?.normalizedVector
         ) else {
             print("[DiscoveryRoute] build returned nil — not enough candidates near \(coord)")
             return
@@ -2504,7 +2505,7 @@ struct MapView: View {
         // that produces a route — it is not a mode the map sits in. Intent
         // biasing still happens, scoped to the route being built, in
         // JinkWheelView.
-        let userVector = appState.aestheticProfile?.normalizedVector
+        let userVector = appState.retrievalProfile?.normalizedVector
         guard let result = await KitCanonService.shared.fetchCanon(
             near: (lat: center.latitude, lng: center.longitude),
             radiusMeters: radiusMeters,
@@ -2652,7 +2653,10 @@ struct MapView: View {
                 )
                 // Don't assign if a newer fetch has been scheduled.
                 guard !Task.isCancelled else { return }
-                communityPosts = fetched
+                // Events expire off the map once their start has passed —
+                // nothing is deleted, so they stay in the user's Passport and
+                // stay eligible for their XP. Ordinary posts never expire.
+                communityPosts = fetched.filter { !$0.isPastEvent }
             } catch is CancellationError {
                 // Expected when the user pans faster than the network.
             } catch let urlError as URLError where urlError.code == .cancelled {
@@ -3454,13 +3458,19 @@ private extension Array {
 
 struct CommunityPostPin: View {
     let post: CommunityPost
+
+    /// Events wear the same shape as posts in a different colour, so the map
+    /// reads as one family rather than two unrelated pin systems. The flyer is
+    /// already the image, so nothing else has to say "event".
+    private var accent: Color { post.isEvent ? AppColors.accent : .yellow }
+
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
                 CachedAsyncImage(url: URL(string: post.imageUrl), contentMode: .fill)
                     .frame(width: 28, height: 28)
                     .clipShape(Circle())
-                    .overlay(Circle().stroke(Color.yellow, lineWidth: 2))
+                    .overlay(Circle().stroke(accent, lineWidth: 2))
                     .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
                 if post.likeCount > 0 {
                     Text("\(post.likeCount)")
@@ -3472,7 +3482,7 @@ struct CommunityPostPin: View {
                         .offset(x: 6, y: -6)
                 }
             }
-            Triangle().fill(Color.yellow).frame(width: 8, height: 6)
+            Triangle().fill(accent).frame(width: 8, height: 6)
         }
     }
 }
@@ -3481,6 +3491,14 @@ struct CommunityPostPin: View {
 
 struct CommunityPostDetailSheet: View {
     let post: CommunityPost
+
+    /// Date-only events were stored at the start of their day, so printing a
+    /// time for them would be inventing one.
+    static func eventDateText(_ date: Date, hasTime: Bool) -> String {
+        let f = DateFormatter()
+        f.dateFormat = hasTime ? "EEE d MMM · h:mm a" : "EEE d MMM"
+        return f.string(from: date).uppercased()
+    }
     @Environment(AppState.self) private var appState
     @State private var showReportConfirm = false
     @State private var reported = false
@@ -3489,102 +3507,208 @@ struct CommunityPostDetailSheet: View {
     @State private var likeCount = 0
     @State private var isTogglingLike = false
 
+    @State private var comments: [CommunityPostComment] = []
+    @State private var commenterNames: [String: String] = [:]
+    @State private var commentsLoaded = false
+    @State private var draftComment = ""
+    @State private var isPostingComment = false
+    @FocusState private var composerFocused: Bool
+
+    private let accent = AppColors.accent
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            // Photo — tap to expand
-            let encodedUrl = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
-            ZStack(alignment: .bottomTrailing) {
-                CachedAsyncImage(url: encodedUrl, contentMode: .fill)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 220)
-                    .clipped()
-                    .cornerRadius(12)
-                    .onTapGesture { imageExpanded = true }
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.appCaption)
-                    .foregroundStyle(.white)
-                    .padding(6)
-                    .background(.black.opacity(0.5), in: Circle())
-                    .padding(10)
-                    .allowsHitTesting(false)
-            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
 
-            // Place name + Caption
-            if let place = post.placeName, !place.isEmpty {
-                Text(place)
-                    .font(.appFootnoteBold)
-                    .foregroundStyle(AppColors.accent)
-            }
-            if !post.caption.isEmpty {
-                Text(post.caption)
-                    .font(.appBody)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            // Metadata + Like
-            HStack(spacing: 12) {
-                Image(systemName: "lightbulb.fill")
-                    .foregroundStyle(.yellow)
-                Text("Post")
-                    .font(.appCaptionBold)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if let date = post.createdAt {
-                    Text(date, style: .relative)
+                // ── Hero image — tap to expand ─────────────────────────
+                let encodedUrl = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
+                ZStack(alignment: .bottomTrailing) {
+                    CachedAsyncImage(url: encodedUrl, contentMode: .fill)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 220)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .onTapGesture { imageExpanded = true }
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.appCaption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white)
+                        .padding(6)
+                        .background(.black.opacity(0.5), in: Circle())
+                        .padding(10)
+                        .allowsHitTesting(false)
                 }
-            }
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
 
-            // Like button
-            HStack(spacing: 10) {
-                Button {
-                    guard !isTogglingLike, let userId = appState.currentUser?.id.uuidString else { return }
-                    isTogglingLike = true
-                    Task {
-                        if let newLiked = try? await CommunityPostService.shared.toggleLike(postId: post.id, userId: userId) {
-                            isLiked = newLiked
-                            likeCount = max(0, likeCount + (newLiked ? 1 : -1))
+                VStack(alignment: .leading, spacing: 14) {
+
+                    // ── Timestamp ──────────────────────────────────────
+                    // An event leads with when it happens, not when it was
+                    // filed: "posted 3 days ago" is the wrong fact to put at
+                    // the top of a party.
+                    if let startsAt = post.startsAt {
+                        HStack(spacing: 6) {
+                            Image(systemName: "music.note")
+                                .font(.appFootnote)
+                            Text(Self.eventDateText(startsAt, hasTime: post.startsAtHasTime))
+                                .font(.appMonospacedCaption(size: 11, weight: .bold))
                         }
-                        isTogglingLike = false
+                        .foregroundStyle(.primary)
+                    } else if let date = post.createdAt {
+                        Text(date, style: .relative)
+                            .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: isLiked ? "heart.fill" : "heart")
-                            .foregroundStyle(isLiked ? .red : .secondary)
-                        Text(likeCount > 0 ? "\(likeCount)" : "Like")
-                            .font(.appSubheadlineSemi)
-                            .foregroundStyle(isLiked ? .red : .secondary)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(Color(.systemGray6), in: Capsule())
-                }
-                .disabled(isTogglingLike)
-                Spacer()
-            }
 
-            // Report button
-            Button(action: { showReportConfirm = true }) {
-                Label(reported ? "Reported" : "Report", systemImage: reported ? "flag.fill" : "flag")
-                    .font(.appCaption)
-                    .foregroundStyle(reported ? Color.secondary : Color.red)
-            }
-            .disabled(reported)
-            .confirmationDialog("Report this post?", isPresented: $showReportConfirm, titleVisibility: .visible) {
-                Button("Report as inappropriate", role: .destructive) {
-                    Task {
-                        try? await CommunityPostService.shared.flagPost(id: post.id)
-                        reported = true
+                    // ── Caption as title ─────────────────────────────
+                    if !post.caption.isEmpty {
+                        Text(post.caption)
+                            .font(.appTitle2)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                }
-                Button("Cancel", role: .cancel) { }
-            }
 
-            Spacer()
+                    // ── Place name ────────────────────────────────────
+                    if let place = post.placeName, !place.isEmpty {
+                        HStack(spacing: 5) {
+                            Image(systemName: "mappin")
+                                .font(.appCaption2)
+                                .foregroundStyle(.secondary)
+                            Text(place)
+                                .font(.appCaption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    // ── Lineup ────────────────────────────────────────
+                    // One artist per row, the way it was entered — a lineup
+                    // reads as a bill, not as a sentence.
+                    if let lineup = post.lineup, !lineup.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(lineup.enumerated()), id: \.offset) { _, artist in
+                                Text(artist)
+                                    .font(.appCaption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+
+                    // ── Divider ───────────────────────────────────────
+                    Rectangle()
+                        .fill(accent.opacity(0.3))
+                        .frame(height: 1)
+
+                    // ── Like / Comment count / Report row ────────────
+                    HStack(spacing: 18) {
+                        Button {
+                            guard !isTogglingLike, let userId = appState.currentUser?.id.uuidString else { return }
+                            isTogglingLike = true
+                            Task {
+                                if let newLiked = try? await CommunityPostService.shared.toggleLike(postId: post.id, userId: userId) {
+                                    isLiked = newLiked
+                                    likeCount = max(0, likeCount + (newLiked ? 1 : -1))
+                                }
+                                isTogglingLike = false
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: isLiked ? "heart.fill" : "heart")
+                                    .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                                Text(likeCount > 0 ? "\(likeCount)" : "Like")
+                                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                    .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                            }
+                        }
+                        .disabled(isTogglingLike)
+
+                        HStack(spacing: 6) {
+                            Image(systemName: "text.bubble")
+                                .foregroundStyle(AppColors.ink.secondary)
+                            Text(comments.isEmpty ? "Comment" : "\(comments.count)")
+                                .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                .foregroundStyle(AppColors.ink.secondary)
+                        }
+
+                        Spacer()
+
+                        Button(action: { showReportConfirm = true }) {
+                            Image(systemName: reported ? "flag.fill" : "flag")
+                                .foregroundStyle(reported ? AppColors.ink.tertiary : Color.red.opacity(0.8))
+                        }
+                        .disabled(reported)
+                    }
+                    .confirmationDialog("Report this post?", isPresented: $showReportConfirm, titleVisibility: .visible) {
+                        Button("Report as inappropriate", role: .destructive) {
+                            Task {
+                                try? await CommunityPostService.shared.flagPost(id: post.id)
+                                reported = true
+                            }
+                        }
+                        Button("Cancel", role: .cancel) { }
+                    }
+
+                    // ── Comments ──────────────────────────────────────
+                    DossierSectionLabel(text: "COMMENTS", tint: AppColors.ink.tertiary)
+                        .padding(.top, 4)
+
+                    if commentsLoaded && comments.isEmpty {
+                        Text("No comments yet. Be the first.")
+                            .font(.appCaption)
+                            .foregroundStyle(AppColors.ink.tertiary)
+                            .padding(.vertical, 4)
+                    }
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(comments) { comment in
+                            CommunityCommentRow(
+                                comment: comment,
+                                username: commenterNames[comment.userId] ?? "Explorer",
+                                accent: accent,
+                                canDelete: comment.userId == appState.currentUser?.id.uuidString,
+                                onDelete: {
+                                    Task {
+                                        try? await CommunityPostService.shared.deleteComment(id: comment.id)
+                                        comments.removeAll { $0.id == comment.id }
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    // ── Composer ──────────────────────────────────────
+                    HStack(spacing: 10) {
+                        TextField("Add a comment…", text: $draftComment, axis: .vertical)
+                            .font(.appCaption)
+                            .foregroundStyle(AppColors.ink.primary)
+                            .focused($composerFocused)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(AppColors.paper.inset, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1)
+                            )
+
+                        Button {
+                            postComment()
+                        } label: {
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.system(size: 28))
+                                .foregroundStyle(draftComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AppColors.ink.hairline : accent)
+                        }
+                        .disabled(draftComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isPostingComment)
+                    }
+                    .padding(.top, 4)
+
+                    Spacer(minLength: 24)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 24)
+        .scrollContentBackground(.hidden)
         .sheet(isPresented: $imageExpanded) {
             let encodedUrl = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
             ExploreFullScreenImageViewer(url: encodedUrl, onDismiss: { imageExpanded = false })
@@ -3593,11 +3717,84 @@ struct CommunityPostDetailSheet: View {
         }
         .task {
             likeCount = post.likeCount
-            guard let userId = appState.currentUser?.id.uuidString else { return }
-            async let liked = CommunityPostService.shared.hasUserLiked(postId: post.id, userId: userId)
-            async let count = CommunityPostService.shared.fetchLikeCount(postId: post.id)
-            isLiked = (try? await liked) ?? false
-            if let fresh = try? await count { likeCount = fresh }
+            if let userId = appState.currentUser?.id.uuidString {
+                async let liked = CommunityPostService.shared.hasUserLiked(postId: post.id, userId: userId)
+                async let count = CommunityPostService.shared.fetchLikeCount(postId: post.id)
+                isLiked = (try? await liked) ?? false
+                if let fresh = try? await count { likeCount = fresh }
+            }
+            await loadComments()
+        }
+    }
+
+    private func loadComments() async {
+        guard let fetched = try? await CommunityPostService.shared.fetchComments(postId: post.id) else {
+            commentsLoaded = true
+            return
+        }
+        comments = fetched
+        commentsLoaded = true
+        let names = (try? await CommunityPostService.shared.fetchCommenterProfiles(userIds: fetched.map { $0.userId })) ?? [:]
+        commenterNames = names
+    }
+
+    private func postComment() {
+        let trimmed = draftComment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let userId = appState.currentUser?.id.uuidString, !isPostingComment else { return }
+        isPostingComment = true
+        draftComment = ""
+        composerFocused = false
+        Task {
+            if let comment = try? await CommunityPostService.shared.addComment(postId: post.id, userId: userId, body: trimmed) {
+                comments.append(comment)
+                if commenterNames[userId] == nil {
+                    commenterNames[userId] = "You"
+                }
+            }
+            isPostingComment = false
+        }
+    }
+}
+
+struct CommunityCommentRow: View {
+    let comment: CommunityPostComment
+    let username: String
+    let accent: Color
+    let canDelete: Bool
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(String(username.prefix(1)).uppercased())
+                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+                .background(accent, in: Circle())
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(username)
+                        .font(.appCaption2Bold)
+                        .foregroundStyle(AppColors.ink.primary)
+                    if let date = comment.createdAt {
+                        Text(date, style: .relative)
+                            .font(.appMonospacedCaption(size: 10, weight: .medium))
+                            .foregroundStyle(AppColors.ink.tertiary)
+                    }
+                    Spacer()
+                    if canDelete {
+                        Button(action: onDelete) {
+                            Image(systemName: "trash")
+                                .font(.appCaption2)
+                                .foregroundStyle(AppColors.ink.tertiary)
+                        }
+                    }
+                }
+                Text(comment.body)
+                    .font(.appCaption)
+                    .foregroundStyle(AppColors.ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -3717,7 +3914,12 @@ private struct ExploreSheetsModifier: ViewModifier {
                     // components is keyed by the canon row's raw bin (can carry
                     // a ".0"); selectedBuilding.bin is clean. Try both forms.
                     kitScore: kitScoreComponents[b.bin] ?? kitScoreComponents[b.bin + ".0"],
-                    nearbyLore: nearbyLore(for: b)
+                    nearbyLore: nearbyLore(for: b),
+                    isAnomalous: AnomalyBandService.shared.band(for: b.bin) == "high",
+                    anomalyReason: AnomalyBandService.shared.reason(for: b.bin),
+                    isSonarPinged: SonarService.shared.litBins.contains(
+                        b.bin.replacingOccurrences(of: ".0", with: "")
+                    )
                 )
                     .environment(appState)
                     .presentationDetents([.medium, .large])
