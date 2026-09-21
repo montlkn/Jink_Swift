@@ -95,7 +95,7 @@ final class BuildingInfoViewModel {
         if let preloadedBuilding {
             building = preloadedBuilding
             await fetchContributedMaterials()
-            if let userId { await fetchLikeState(userId: userId) }
+            if let userId { await fetchLikeState(userId: userId) } else { loadGuestVerdict() }
             return
         }
 
@@ -118,7 +118,7 @@ final class BuildingInfoViewModel {
                 ? fetched.withName(placeholderName!)
                 : fetched
             await fetchContributedMaterials()
-            if let userId { await fetchLikeState(userId: userId) }
+            if let userId { await fetchLikeState(userId: userId) } else { loadGuestVerdict() }
         } else {
             errorMessage = "Building data unavailable"
         }
@@ -195,9 +195,23 @@ final class BuildingInfoViewModel {
         }
     }
 
-    func toggleLike(userId: String, appState: AppState) {
+    /// `userId` is optional because a guest may like a building. The verdict is
+    /// held in `GuestActivityStore` and replayed on sign-up — the same contract
+    /// scans already have. Silently doing nothing without an account (which is
+    /// what a non-optional id here used to mean at the call site) turned the
+    /// most-used control in the app into a dead button.
+    func toggleLike(userId: String?, appState: AppState) {
         guard let building = building else { return }
         let bbl = (building.bbl ?? building.bin).replacingOccurrences(of: ".0", with: "")
+        RevealStore.shared.recordAction(verb: "like", subject: building.bin)
+        guard let userId else {
+            isLiked.toggle()
+            if isLiked { isDisliked = false }
+            GuestActivityStore.shared.recordOpinion(
+                bin: building.bin, bbl: bbl, verdict: isLiked ? "like" : nil
+            )
+            return
+        }
         if isLiked {
             // Un-like: remove row only, no aesthetic event
             isLiked = false
@@ -233,8 +247,18 @@ final class BuildingInfoViewModel {
         }
     }
 
-    func toggleDislike(userId: String, appState: AppState) {
+    func toggleDislike(userId: String?, appState: AppState) {
         guard let building = building else { return }
+        RevealStore.shared.recordAction(verb: "pass", subject: building.bin)
+        guard let userId else {
+            isDisliked.toggle()
+            if isDisliked { isLiked = false }
+            let bbl = (building.bbl ?? building.bin).replacingOccurrences(of: ".0", with: "")
+            GuestActivityStore.shared.recordOpinion(
+                bin: building.bin, bbl: bbl, verdict: isDisliked ? "pass" : nil
+            )
+            return
+        }
         if isDisliked {
             isDisliked = false
         } else {
@@ -242,6 +266,17 @@ final class BuildingInfoViewModel {
             isLiked = false
             PostHogService.shared.capture("building_disliked", properties: ["building_bin": building.bin])
             sendAestheticEvent(userId: userId, building: building, subtype: "dislike", appState: appState)
+        }
+    }
+
+    /// A guest's own like/pass, so the control renders their state across sheet
+    /// dismissals instead of resetting to neutral every time.
+    private func loadGuestVerdict() {
+        guard let bin = building?.bin else { return }
+        switch GuestActivityStore.shared.verdict(forBin: bin) {
+        case "like": isLiked = true;  isDisliked = false
+        case "pass": isDisliked = true; isLiked = false
+        default:     isLiked = false; isDisliked = false
         }
     }
 

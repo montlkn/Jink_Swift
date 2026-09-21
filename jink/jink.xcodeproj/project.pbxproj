@@ -25,6 +25,7 @@
 		2739F2A8A32B691BB5B2586C /* PlacesService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9474831631295B336492E563 /* PlacesService.swift */; };
 		2C00F5B39E029648765AEA27 /* ArchetypeInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C7BDE6E9D4F065FA60155C /* ArchetypeInfo.swift */; };
 		2DB996DEABCA63E3254A5822 /* ExploreSearchResultsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40F597144848943C730AF87 /* ExploreSearchResultsView.swift */; };
+		35E73B68C4917705F6B41CF6 /* XPEconomy.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0A5B05D81FAE4A34BFC5182 /* XPEconomy.swift */; };
 		3749AAA600353237CEBB4A0F /* TimeContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9431DD771F591F3738AA5B1C /* TimeContext.swift */; };
 		3D5DC10E957C40A0897A2B0A /* PassagesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3F80A51BC641499F180A66 /* PassagesView.swift */; };
 		3E4AC6E3D6230285989C6002 /* RouteSummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B40DD25313B24DAC1BC6191E /* RouteSummaryView.swift */; };
@@ -129,7 +130,7 @@
 		BFCA011A7810349AC8C0438F /* ArchetypeDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0867BDC725EBB08BD2F0C0A /* ArchetypeDetailSheet.swift */; };
 		BN0001BN0001BN0001BN0001 /* BuildingNarrativeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BN0001BN0001BN0001BN0002 /* BuildingNarrativeService.swift */; };
 		BQ02A0B1C2D3E4F506172839 /* BuildingQueryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BQ01A0B1C2D3E4F506172839 /* BuildingQueryService.swift */; };
-		C3D4E5F6A1B2C3D4E5F6A1B2 /* BuildingShareCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E5F6A1B2C3D4E5F6A1B2C3 /* BuildingShareCard.swift */; };
+		C3D4E5F6A1B2C3D4E5F6A1B2 /* ShareCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E5F6A1B2C3D4E5F6A1B2C3 /* ShareCards.swift */; };
 		C4C6788C3750A6C5FF40DECF /* SavedConversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13B1B7829F5C4516CC4B396F /* SavedConversation.swift */; };
 		C7B8A9D0E1F2334455667788 /* GuestActivityStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7B8A9D0E1F2334455667789 /* GuestActivityStore.swift */; };
 		C8C211AEB1176EC4B1D905DA /* DailyQuizService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 801BC75CFBE971B3B07FC31D /* DailyQuizService.swift */; };
@@ -159,6 +160,8 @@
 		DRPC0001AA01DRPC0001AA01 /* RoutePreviewCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DRPC0001BB01DRPC0001BB01 /* RoutePreviewCard.swift */; };
 		DRRS0001AA01DRRS0001AA01 /* RouteStop.swift in Sources */ = {isa = PBXBuildFile; fileRef = DRRS0001BB01DRRS0001BB01 /* RouteStop.swift */; };
 		DRSV0001AA01DRSV0001AA01 /* DiscoveryRouteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DRSV0001BB01DRSV0001BB01 /* DiscoveryRouteService.swift */; };
+		E29368A2C34AD244A9684173 /* SonarService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C31DF0342B2F8175561727FE /* SonarService.swift */; };
+		88A8BBF051AF621BB2BD5B59 /* AnalyticsMirror.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2BD3F18AC5009E141A56772 /* AnalyticsMirror.swift */; };
 		E47977A11E3FF3A80B113871 /* ScanQueryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 010731DB7C1A368FE69222FF /* ScanQueryService.swift */; };
 		E5B8D0526E328E4CB8156A47 /* TerminalHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31079B51DA2B47BEAB65E9C /* TerminalHeader.swift */; };
 		E7A1C002E7A1C002E7A1C002E7 /* CachedAsyncImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7A1C001E7A1C001E7A1C001E7 /* CachedAsyncImage.swift */; };
@@ -193,7 +196,6 @@
 		LORE03AA03LORE03AA03LORE /* LoreTaste.swift in Sources */ = {isa = PBXBuildFile; fileRef = LORE03BB03LORE03BB03LORE /* LoreTaste.swift */; };
 		LORE04AA04LORE04AA04LORE /* LoreTasteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LORE04BB04LORE04BB04LORE /* LoreTasteService.swift */; };
 		LOREAPI01AA01LOREAPI01AA01 /* LoreAPIService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LOREAPI01BB01LOREAPI01BB01 /* LoreAPIService.swift */; };
-		LSCX0001LSCX0001LSCX0001 /* LoreShareCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = LSCX0002LSCX0002LSCX0002 /* LoreShareCard.swift */; };
 		NS001001NS001001NS001001 /* NarrativeSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = NS001002NS001002NS001002 /* NarrativeSources.swift */; };
 		P41BF501AA01P41BF501AA01 /* SavedConversationBackfillService.swift in Sources */ = {isa = PBXBuildFile; fileRef = P41BF501BB01P41BF501BB01 /* SavedConversationBackfillService.swift */; };
 		P41PQ501AA01P41PQ501AA01 /* PullQuoteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = P41PQ501BB01P41PQ501BB01 /* PullQuoteService.swift */; };
@@ -204,6 +206,7 @@
 		RA002001AA002001AA002001 /* RAEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = RA002001BB002001BB002001 /* RAEvent.swift */; };
 		RA003001AA003001AA003001 /* RAEventPin.swift in Sources */ = {isa = PBXBuildFile; fileRef = RA003001BB003001BB003001 /* RAEventPin.swift */; };
 		RA004001AA004001AA004001 /* RAEventSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = RA004001BB004001BB004001 /* RAEventSheet.swift */; };
+		SHRL0001SHRL0001SHRL0001 /* ShareLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = SHRL0002SHRL0002SHRL0002 /* ShareLinks.swift */; };
 		SREF0001SREF0001SREF0001 /* SavedRef.swift in Sources */ = {isa = PBXBuildFile; fileRef = SREF0002SREF0002SREF0002 /* SavedRef.swift */; };
 		TRUST1BUILD1TRUST1BUILD11 /* TrustTier.swift in Sources */ = {isa = PBXBuildFile; fileRef = TRUST1REF01TRUST1REF01TR1 /* TrustTier.swift */; };
 		TUNE05AA05TUNE05AA05TUNE /* TuneKitSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = TUNE05BB05TUNE05BB05TUNE /* TuneKitSheet.swift */; };
@@ -381,6 +384,8 @@
 		BN0001BN0001BN0001BN0002 /* BuildingNarrativeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuildingNarrativeService.swift; sourceTree = "<group>"; };
 		BQ01A0B1C2D3E4F506172839 /* BuildingQueryService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingQueryService.swift; sourceTree = "<group>"; };
 		C2AC7B214B16AD9FDBC3201D /* WorkSans-Regular.ttf */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; path = "WorkSans-Regular.ttf"; sourceTree = "<group>"; };
+		C31DF0342B2F8175561727FE /* SonarService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SonarService.swift; sourceTree = "<group>"; };
+		E2BD3F18AC5009E141A56772 /* AnalyticsMirror.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AnalyticsMirror.swift; sourceTree = "<group>"; };
 		C7B8A9D0E1F2334455667789 /* GuestActivityStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuestActivityStore.swift; sourceTree = "<group>"; };
 		C8D14EF492588D16492CFC69 /* WalkNavFooter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkNavFooter.swift; sourceTree = "<group>"; };
 		CAFE000400000000000000A1 /* ARSelectionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARSelectionCard.swift; sourceTree = "<group>"; };
@@ -401,7 +406,7 @@
 		D0867BDC725EBB08BD2F0C0A /* ArchetypeDetailSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ArchetypeDetailSheet.swift; sourceTree = "<group>"; };
 		D35939A30DA94527A2A1234C /* ArchetypeOrb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchetypeOrb.swift; sourceTree = "<group>"; };
 		D451A0F1FEBA4649B56ABF08 /* AppleMapsDirectionsService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppleMapsDirectionsService.swift; sourceTree = "<group>"; };
-		D4E5F6A1B2C3D4E5F6A1B2C3 /* BuildingShareCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuildingShareCard.swift; sourceTree = "<group>"; };
+		D4E5F6A1B2C3D4E5F6A1B2C3 /* ShareCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareCards.swift; sourceTree = "<group>"; };
 		D520B2B31EE242C6A7F8D16B /* VintageStampCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VintageStampCard.swift; sourceTree = "<group>"; };
 		DASX0002DASX0002DASX0002 /* DossierActionStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DossierActionStrip.swift; sourceTree = "<group>"; };
 		DCF6AE473C5B4C5B5EC9A472 /* WorkSans-Italic.ttf */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; path = "WorkSans-Italic.ttf"; sourceTree = "<group>"; };
@@ -418,6 +423,7 @@
 		E7A1C001E7A1C001E7A1C001E7 /* CachedAsyncImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CachedAsyncImage.swift; sourceTree = "<group>"; };
 		EB001002EB001002EB001002 /* ProgressService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressService.swift; sourceTree = "<group>"; };
 		EH001002EH001002EH001002 /* ErrorHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErrorHelpers.swift; sourceTree = "<group>"; };
+		F0A5B05D81FAE4A34BFC5182 /* XPEconomy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = XPEconomy.swift; sourceTree = "<group>"; };
 		F1E2D3C4B5A6978869504133 /* FlexId.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlexId.swift; sourceTree = "<group>"; };
 		F2E1D0C9B8A7B6A5D4C3B2A1 /* KitSearchSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KitSearchSheet.swift; sourceTree = "<group>"; };
 		FB001002FB001002FB001002 /* FilteredBuildingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FilteredBuildingsView.swift; sourceTree = "<group>"; };
@@ -439,7 +445,6 @@
 		LORE03BB03LORE03BB03LORE /* LoreTaste.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreTaste.swift; sourceTree = "<group>"; };
 		LORE04BB04LORE04BB04LORE /* LoreTasteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreTasteService.swift; sourceTree = "<group>"; };
 		LOREAPI01BB01LOREAPI01BB01 /* LoreAPIService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreAPIService.swift; sourceTree = "<group>"; };
-		LSCX0002LSCX0002LSCX0002 /* LoreShareCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreShareCard.swift; sourceTree = "<group>"; };
 		NS001002NS001002NS001002 /* NarrativeSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NarrativeSources.swift; sourceTree = "<group>"; };
 		P41BF501BB01P41BF501BB01 /* SavedConversationBackfillService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedConversationBackfillService.swift; sourceTree = "<group>"; };
 		P41PQ501BB01P41PQ501BB01 /* PullQuoteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullQuoteService.swift; sourceTree = "<group>"; };
@@ -449,6 +454,7 @@
 		RA002001BB002001BB002001 /* RAEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RAEvent.swift; sourceTree = "<group>"; };
 		RA003001BB003001BB003001 /* RAEventPin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RAEventPin.swift; sourceTree = "<group>"; };
 		RA004001BB004001BB004001 /* RAEventSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RAEventSheet.swift; sourceTree = "<group>"; };
+		SHRL0002SHRL0002SHRL0002 /* ShareLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareLinks.swift; sourceTree = "<group>"; };
 		SREF0002SREF0002SREF0002 /* SavedRef.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRef.swift; sourceTree = "<group>"; };
 		TRUST1REF01TRUST1REF01TR1 /* TrustTier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustTier.swift; sourceTree = "<group>"; };
 		TUNE05BB05TUNE05BB05TUNE /* TuneKitSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuneKitSheet.swift; sourceTree = "<group>"; };
@@ -572,8 +578,7 @@
 				079AF752EA9466924A492FDA /* ShimmerInstructionText.swift */,
 				57150843F40A3A7EAAD085D4 /* AppFonts.swift */,
 				B2C3D4E5F6A1B2C3D4E5F6A1 /* ShareSheet.swift */,
-				D4E5F6A1B2C3D4E5F6A1B2C3 /* BuildingShareCard.swift */,
-				LSCX0002LSCX0002LSCX0002 /* LoreShareCard.swift */,
+				D4E5F6A1B2C3D4E5F6A1B2C3 /* ShareCards.swift */,
 				DASX0002DASX0002DASX0002 /* DossierActionStrip.swift */,
 				CTSH0002CTSH0002CTSH0002 /* ContributeSheet.swift */,
 				CCSE0002CCSE0002CCSE0002 /* CommunityContributionSection.swift */,
@@ -726,6 +731,7 @@
 				BB001001CC001001CC001001 /* JourneyArcService.swift */,
 				PH001002PH001002PH001002 /* PostHogService.swift */,
 				AA001003BB001003BB001003 /* ListStorageService.swift */,
+				SHRL0002SHRL0002SHRL0002 /* ShareLinks.swift */,
 				AE398129521FE1E061166289 /* GPSGridCacheService.swift */,
 				AA002003BB002003BB002003 /* WalkLiveActivityService.swift */,
 				671D22F6EDD07978EDAFC71B /* GPSGridCacheService.swift */,
@@ -770,6 +776,9 @@
 				8692F8BDB9AA3F13E0FC69FD /* RouteVibeService.swift */,
 				5941C4F6FCDEF28D49513657 /* VenueHoursService.swift */,
 				4D15B418E3CD518BF46155D2 /* VenueNearbyService.swift */,
+				F0A5B05D81FAE4A34BFC5182 /* XPEconomy.swift */,
+				C31DF0342B2F8175561727FE /* SonarService.swift */,
+				E2BD3F18AC5009E141A56772 /* AnalyticsMirror.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -1092,6 +1101,7 @@
 				BD66930E4F9240649EF480C5 /* ProfileDetailView.swift in Sources */,
 				AA001001AA001001AA001001 /* PassportContent.swift in Sources */,
 				AA001003AA001003AA001003 /* ListStorageService.swift in Sources */,
+				SHRL0001SHRL0001SHRL0001 /* ShareLinks.swift in Sources */,
 				AA001011AA001011AA001011 /* StampsViewModel.swift in Sources */,
 				AA001012AA001012AA001012 /* StampsView.swift in Sources */,
 				AA001031AA001031AA001031 /* ListsViewModel.swift in Sources */,
@@ -1163,8 +1173,7 @@
 				A0A20F00000000000000ED05 /* BuildingGlyph.swift in Sources */,
 				09320C32DD4843298B3D7FC8 /* ShimmerInstructionText.swift in Sources */,
 				A1B2C3D4E5F6A1B2C3D4E5F6 /* ShareSheet.swift in Sources */,
-				C3D4E5F6A1B2C3D4E5F6A1B2 /* BuildingShareCard.swift in Sources */,
-				LSCX0001LSCX0001LSCX0001 /* LoreShareCard.swift in Sources */,
+				C3D4E5F6A1B2C3D4E5F6A1B2 /* ShareCards.swift in Sources */,
 				DASX0001DASX0001DASX0001 /* DossierActionStrip.swift in Sources */,
 				CPSX0001CPSX0001CPSX0001 /* CommunityPostSheet.swift in Sources */,
 				AE6C28446BB861F93DFCCC49 /* AppFonts.swift in Sources */,
@@ -1224,6 +1233,9 @@
 				3749AAA600353237CEBB4A0F /* TimeContext.swift in Sources */,
 				65C0064D0FE8F99E18799FD6 /* VenueHoursService.swift in Sources */,
 				B97B938B1403CC444FF371C8 /* VenueNearbyService.swift in Sources */,
+				35E73B68C4917705F6B41CF6 /* XPEconomy.swift in Sources */,
+				E29368A2C34AD244A9684173 /* SonarService.swift in Sources */,
+				88A8BBF051AF621BB2BD5B59 /* AnalyticsMirror.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

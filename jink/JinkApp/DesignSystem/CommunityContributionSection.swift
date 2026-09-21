@@ -26,20 +26,6 @@ struct CommunityContributionSection: View {
 
     @State private var contributeField: ContributableField? = nil
     @State private var showContribute = false
-    /// Whether this section is rendered inside a NavigationStack, which decides
-    /// push vs. self-hosted stack for the contribute screen.
-    @State private var insideNavigationStack = false
-
-    /// One flag, routed to whichever presentation this host supports.
-    private var pushBinding: Binding<Bool> {
-        Binding(get: { showContribute && insideNavigationStack },
-                set: { if !$0 { showContribute = false } })
-    }
-    private var modalBinding: Binding<Bool> {
-        Binding(get: { showContribute && !insideNavigationStack },
-                set: { if !$0 { showContribute = false } })
-    }
-
     @ViewBuilder
     private var contributeScreen: some View {
         ContributeSheet(
@@ -137,9 +123,16 @@ struct CommunityContributionSection: View {
         // parent content. Hosts without a stack get one wrapped around the
         // pushed screen instead, so the chevron still pops rather than
         // dismissing a modal layer.
-        .background(NavigationStackProbe { insideNavigationStack = $0 })
-        .navigationDestination(isPresented: pushBinding) { contributeScreen }
-        .sheet(isPresented: modalBinding) {
+        // Always modal. This used to probe for an enclosing NavigationStack and
+        // push when it found one, but `.navigationDestination(isPresented:)`
+        // does not survive being declared inside a lazy container — this
+        // section is rendered in the dossier's scroll view — and its failure
+        // mode is pushing a BLANK screen rather than erroring. The user saw an
+        // empty white sheet with no header at all, which is the giveaway:
+        // `ContributeSheet` renders its TerminalHeader unconditionally, so a
+        // headerless result means the destination never built the view.
+        // One presentation, in a stack of its own, works from every host.
+        .sheet(isPresented: $showContribute) {
             NavigationStack { contributeScreen }
         }
     }

@@ -328,7 +328,7 @@ enum KitSuggestedPrompts {
     private static func archetypePrompt(_ arch: String, subject: String) -> String {
         switch arch {
         case "Classicist":     return "How does \(subject) handle proportion and order?"
-        case "Romantic":       return "What's the human drama woven into \(subject)?"
+        case "Romantic":       return "Any drama here?"
         case "Stylist":        return "What makes \(subject) feel of its moment stylistically?"
         case "Modernist":      return "How does \(subject) treat ornament, form, and structure?"
         case "Industrialist":  return "How does the engineering of \(subject) show through?"
@@ -922,7 +922,6 @@ private struct MessageActions: View {
     @State private var feedback: Feedback? = nil
     @State private var copied = false
     @State private var saved = false
-    @State private var showShare = false
 
     enum Feedback { case up, down }
 
@@ -999,14 +998,11 @@ private struct MessageActions: View {
 
             // Share
             Button {
-                showShare = true
+                SharePresenter.present([strippedText(text)])
             } label: {
                 Image(systemName: "square.and.arrow.up")
                     .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(Color.primary.opacity(0.3))
-            }
-            .sheet(isPresented: $showShare) {
-                ShareSheet(items: [strippedText(text)])
             }
 
             // Save Conversation

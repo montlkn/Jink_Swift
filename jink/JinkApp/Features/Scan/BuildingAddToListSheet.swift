@@ -22,6 +22,7 @@ struct AddToListSheet: View {
                     title: "ADD_TO_LIST",
                     status: "SYNCED",
                     backAction: { dismiss() },
+                    context: .sheet,
                     rightView: { AnyView(Button("Done") { dismiss() }) }
                 )
                 

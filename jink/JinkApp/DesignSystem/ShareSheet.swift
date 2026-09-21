@@ -1,56 +1,75 @@
 import SwiftUI
+import UIKit
 import PhotosUI
-import LinkPresentation
 
-struct ShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
-}
-
-// MARK: - Rich Link Share Item
+// MARK: - Share presentation
 //
-// Shares a jink.quest URL as a native link preview card — the building's real
-// photo, its name as the title, and the jink.quest domain underneath. Tapping
-// the card opens the link naturally. This replaces rendering an alien "share
-// card" image; recipients get the familiar iMessage/social link-preview UI.
-final class BuildingLinkShareItem: NSObject, UIActivityItemSource {
-    let url: URL
-    let title: String
-    let image: UIImage?
+// UIActivityViewController is a *presentation* controller, not sheet content.
+// Wrapped in a UIViewControllerRepresentable and handed to SwiftUI's `.sheet`
+// it renders as a blank white sheet — which is exactly what every share in the
+// app used to do. It has to be presented by a real view controller instead.
+enum SharePresenter {
 
-    init(url: URL, title: String, image: UIImage?) {
-        self.url = url
-        self.title = title
-        self.image = image
+    /// Presents the system share sheet from whatever is currently on screen.
+    @MainActor
+    static func present(_ items: [Any]) {
+        guard !items.isEmpty else { return }
+        // A share is almost always fired from inside a sheet that may still be
+        // settling, and presenting on a controller mid-transition silently does
+        // nothing. One runloop turn is enough to land after it.
+        DispatchQueue.main.async { show(items) }
     }
 
-    func activityViewControllerPlaceholderItem(_ controller: UIActivityViewController) -> Any {
-        url
-    }
+    @MainActor
+    private static func show(_ items: [Any]) {
+        guard let presenter = topViewController() else { return }
 
-    func activityViewController(_ controller: UIActivityViewController,
-                                itemForActivityType activityType: UIActivity.ActivityType?) -> Any? {
-        url
-    }
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
 
-    func activityViewController(_ controller: UIActivityViewController,
-                                subjectForActivityType activityType: UIActivity.ActivityType?) -> String {
-        title
-    }
-
-    func activityViewControllerLinkMetadata(_ controller: UIActivityViewController) -> LPLinkMetadata? {
-        let metadata = LPLinkMetadata()
-        metadata.title = title
-        metadata.originalURL = url
-        metadata.url = url
-        if let image {
-            metadata.imageProvider = NSItemProvider(object: image)
-            metadata.iconProvider = NSItemProvider(object: image)
+        // iPad presents this as a popover and will crash without an anchor.
+        if let pop = vc.popoverPresentationController {
+            pop.sourceView = presenter.view
+            pop.sourceRect = CGRect(x: presenter.view.bounds.midX,
+                                    y: presenter.view.bounds.midY,
+                                    width: 0, height: 0)
+            pop.permittedArrowDirections = []
         }
-        return metadata
+
+        presenter.present(vc, animated: true)
+    }
+
+    /// The app's standard payload: the rendered share card plus its jink.quest
+    /// link.
+    ///
+    /// Both go in as plain items. An earlier version wrapped the URL in a
+    /// UIActivityItemSource supplying LPLinkMetadata; LinkPresentation then sat
+    /// on the unreachable jink.quest host (`Cannot issue sandbox extension for
+    /// URL:`) and the sheet came up blank. There are no landing pages yet, so
+    /// there is no preview worth waiting for — the card image is the preview.
+    @MainActor
+    static func present(image: UIImage?, url: URL) {
+        var items: [Any] = []
+        if let image { items.append(image) }
+        items.append(url)
+        present(items)
+    }
+
+    @MainActor
+    private static func topViewController() -> UIViewController? {
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+            ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+
+        guard var top = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController
+                ?? scene?.windows.first?.rootViewController else { return nil }
+
+        // Walk to the frontmost controller — shares are almost always fired
+        // from inside a sheet, and presenting on a covered controller is a no-op.
+        while let presented = top.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+        }
+        return top
     }
 }
 
