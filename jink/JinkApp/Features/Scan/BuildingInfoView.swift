@@ -32,6 +32,18 @@ struct BuildingInfoView: View {
     /// which already has the lore layer loaded. Mentioned only — it never
     /// enters the ranking that chose this building.
     var nearbyLore: KitCanonService.ScoreComponents.NearbyLore? = nil
+    /// True when this building is in the map's "high" anomaly band right now.
+    /// Drives the pulse caption below Kit's read — never a claim invented
+    /// here, just a mirror of `AnomalyBandService.band(for:) == "high"`.
+    var isAnomalous: Bool = false
+    /// The server's own sentence for why this building reads as an outlier
+    /// (`AnomalyBandService.reason(for:)`). Nil for the ~1,360 buildings with
+    /// no neighbours recorded, in which case the caption falls back to a
+    /// generic, still-true line rather than fabricating a stat.
+    var anomalyReason: String? = nil
+    /// True when this building is one of the five sonar just lit up —
+    /// mirrors `SonarService.shared.litBins.contains(bin)`.
+    var isSonarPinged: Bool = false
     /// Opt-in circular close control. Off by default: every current presentation
     /// of this view already carries its own dismissal affordance (a sheet
     /// grabber, or a push with edge-swipe back), and a second X on top of the
@@ -41,6 +53,21 @@ struct BuildingInfoView: View {
 
     /// True when opened from the map — drives the map-only chrome above.
     private var fromMap: Bool { matchScore != nil }
+
+    /// Short, factual line for whichever pulse is active on the map right
+    /// now. Sonar outranks anomaly (same priority order the pin itself
+    /// uses) since a paid, expiring ping is a stronger claim than ambient
+    /// texture. No LLM: every branch here reflects a real flag/column
+    /// already on the building or sonar state, never a generated stat.
+    private var pulseCaption: String? {
+        if isSonarPinged {
+            return "Matches your taste, unscanned nearby"
+        }
+        if isAnomalous {
+            return anomalyReason ?? "Stands out structurally from nearby buildings"
+        }
+        return nil
+    }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -292,6 +319,15 @@ struct BuildingInfoView: View {
         .onAppear {
             viewStartTime = Date()
             lastForegroundTime = Date()
+            // Verify's proximity gate reads smoothedLocation/location, which
+            // stay nil until something starts CLLocationManager. If the map
+            // or scan tab hasn't already kicked it off, browsing straight
+            // into this sheet leaves verify permanently greyed out. Only
+            // start when we have no fix yet, so an active high-power session
+            // (scan/walk) is never downgraded.
+            if locationService.location == nil {
+                locationService.startLowPowerUpdating()
+            }
             if SpotlightCoachOverlay.shouldShow("dossier") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                     showDossierCoach = true
@@ -371,7 +407,10 @@ struct BuildingInfoView: View {
     // MARK: - Verify proximity gate (map-origin VERIFY action)
 
     /// Same proximity gate WalkNavView / the retired BuildingDetailSheet use.
-    private let verifyRangeMeters: Double = 150
+    /// Matches LoreProximity.nearMeters, the app's existing "nearby" radius —
+    /// wide enough to cover across-the-street on a broad NYC avenue plus GPS
+    /// error margin, without being so loose it verifies the wrong block.
+    private let verifyRangeMeters: Double = 300
 
     /// Distance from the user to this building in metres, or nil if either
     /// coordinate is unavailable.
@@ -773,6 +812,15 @@ struct BuildingInfoView: View {
                 Text("Kit's read: \(line)")
                     .font(.appMonospacedCaption(size: 12, weight: .regular))
                     .foregroundStyle(.primary.opacity(0.78))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // ── Pulse caption (why this building is glowing/lit on the map) ──
+            if let pulseCaption {
+                Text(pulseCaption.uppercased())
+                    .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                    .tracking(1)
+                    .foregroundStyle(accentColor.opacity(0.85))
                     .fixedSize(horizontal: false, vertical: true)
             }
 
