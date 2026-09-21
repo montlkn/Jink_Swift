@@ -140,7 +140,7 @@ struct JinkWheelView: View {
             return
         }
         let userVector = IntentInterpreter.blend(
-            userVector: appState.aestheticProfile?.normalizedVector,
+            userVector: appState.retrievalProfile?.normalizedVector,
             intent: selection
         )
         let route = await DiscoveryRouteService.shared.buildRoute(
