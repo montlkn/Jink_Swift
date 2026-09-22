@@ -22,17 +22,41 @@ struct CommunityPost: Identifiable, Decodable {
     /// True when `startsAt` carries a real clock time rather than just a day,
     /// so the UI can say "Sat 27" instead of claiming a party starts at 00:00.
     let startsAtHasTime: Bool
+    /// Optional event end. May land on the day AFTER `startsAt` — a party that
+    /// starts on the 10th at 9pm and ends at 4am ends on the 11th — so it is a
+    /// full timestamp, not a time-of-day laid over the start's date.
+    let endsAt: Date?
     /// One artist per entry. Stored as a Postgres text[] so it can be linked,
     /// searched and filtered later — a comma-joined string could not be.
     let lineup: [String]?
 
     var isEvent: Bool { startsAt != nil }
 
-    /// An event is over once its start has passed. Used to drop expired events
-    /// off the map without deleting anything.
+    /// When this post stops being shown on the map. Nil for ordinary posts —
+    /// they never expire.
+    ///
+    /// An event with an end expires at that end. Without one it needs a guess,
+    /// and the guess is made from the event's own start rather than when it was
+    /// posted, so a flyer photographed a week early doesn't vanish before the
+    /// party. A start with a clock time gets 24 hours, which carries a 9pm show
+    /// through to the following evening. A date-only event is stored at
+    /// midnight, so 24h would kill it at the stroke of its own night — it gets
+    /// until 6am the next morning instead.
+    var expiresAt: Date? {
+        guard let startsAt else { return nil }
+        if let endsAt { return endsAt }
+        let hours = startsAtHasTime ? 24 : Self.dateOnlyGraceHours
+        return startsAt.addingTimeInterval(hours * 3600)
+    }
+
+    /// 6am the morning after a date-only event's midnight.
+    private static let dateOnlyGraceHours: TimeInterval = 30
+
+    /// An event is over once its end (real or inferred) has passed. Used to
+    /// drop expired events off the map without deleting anything.
     var isPastEvent: Bool {
-        guard let startsAt else { return false }
-        return startsAt < Date()
+        guard let expiresAt else { return false }
+        return expiresAt < Date()
     }
 
     enum CodingKeys: String, CodingKey {
@@ -49,6 +73,7 @@ struct CommunityPost: Identifiable, Decodable {
         case linkUrl = "link_url"
         case startsAt = "starts_at"
         case startsAtHasTime = "starts_at_has_time"
+        case endsAt = "ends_at"
         case lineup
     }
 
@@ -68,6 +93,7 @@ struct CommunityPost: Identifiable, Decodable {
         linkUrl = try c.decodeIfPresent(String.self, forKey: .linkUrl)
         startsAt = try c.decodeIfPresent(Date.self, forKey: .startsAt)
         startsAtHasTime = try c.decodeIfPresent(Bool.self, forKey: .startsAtHasTime) ?? false
+        endsAt = try c.decodeIfPresent(Date.self, forKey: .endsAt)
         lineup = try c.decodeIfPresent([String].self, forKey: .lineup)
     }
 }
@@ -82,7 +108,7 @@ class CommunityPostService {
     static let postColumns = """
     id, user_id, image_url, caption, latitude, longitude, building_bbl, \
     created_at, is_flagged, place_name, like_count, link_url, starts_at, \
-    starts_at_has_time, lineup
+    starts_at_has_time, ends_at, lineup
     """
 
     func fetchPosts(minLat: Double, maxLat: Double, minLng: Double, maxLng: Double) async throws -> [CommunityPost] {
@@ -154,6 +180,7 @@ class CommunityPostService {
         linkUrl: String? = nil,
         startsAt: Date? = nil,
         startsAtHasTime: Bool = false,
+        endsAt: Date? = nil,
         lineup: [String]? = nil
     ) async throws -> String {
         let fileName = "\(UUID().uuidString).jpg"
@@ -183,6 +210,10 @@ class CommunityPostService {
         if let startsAt {
             payload["starts_at"] = .string(Self.timestampFormatter.string(from: startsAt))
             payload["starts_at_has_time"] = .bool(startsAtHasTime)
+        }
+        // Only meaningful alongside a start, and the DB CHECK agrees.
+        if let endsAt, startsAt != nil {
+            payload["ends_at"] = .string(Self.timestampFormatter.string(from: endsAt))
         }
         if let lineup, !lineup.isEmpty {
             payload["lineup"] = .array(lineup.map { .string($0) })

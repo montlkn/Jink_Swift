@@ -125,6 +125,12 @@ struct CommunityPostSheet: View {
     /// A flyer that names a day but no time shouldn't claim the party starts at
     /// midnight, so the time half of the picker is opt-in.
     @State private var includeTime = false
+    /// Only the clock time is meaningful here — the day is derived from the
+    /// start, because an end is always "that party, later", and asking for a
+    /// second date invites someone to file a 4am finish on the wrong night.
+    @State private var endTime: Date = Self.defaultEventEndTime()
+    /// Optional. Without it the event still expires, just on a guess.
+    @State private var includeEnd = false
     /// One artist per row. A comma-joined string looked tidy in the DB and was
     /// unusable for anything else — you can't link, search or filter on
     /// "aaa, bbb, ccc".
@@ -133,6 +139,7 @@ struct CommunityPostSheet: View {
     /// The wheel is tall enough to push everything else off screen, so it stays
     /// collapsed behind its own summary until asked for.
     @State private var showDateWheel = false
+    @State private var showEndWheel = false
     @State private var isReadingFlyer = false
     /// OCR runs once per image, on the first switch to EVENT — never on the
     /// post path, which has nothing to read.
@@ -410,6 +417,7 @@ struct CommunityPostSheet: View {
 
                     Button {
                         includeTime.toggle()
+                        if !includeTime { includeEnd = false; showEndWheel = false }
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: includeTime ? "checkmark.square" : "square")
@@ -418,6 +426,60 @@ struct CommunityPostSheet: View {
                                 .font(.appCaption)
                         }
                         .foregroundStyle(.primary)
+                    }
+                }
+
+                // ── Ends (optional) ──────────────────────────────
+                // An end is what keeps the pin honest: with one, the event
+                // leaves the map when it's actually over instead of at the
+                // moment it begins. Offered only once there's a start time,
+                // since "ends at 4am" means nothing against a bare date.
+                if includeTime {
+                    Button {
+                        dismissKeyboard()
+                        if includeEnd {
+                            withAnimation(.easeInOut(duration: 0.2)) { showEndWheel.toggle() }
+                        } else {
+                            includeEnd = true
+                            withAnimation(.easeInOut(duration: 0.2)) { showEndWheel = true }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: includeEnd ? "checkmark.square" : "square")
+                                .font(.appCaption)
+                            Text(includeEnd ? "Ends \(eventEndSummary)" : "Add an end time")
+                                .font(.appCaption)
+                            Spacer(minLength: 8)
+                            if includeEnd {
+                                Image(systemName: "chevron.down")
+                                    .font(.appCaption2)
+                                    .foregroundStyle(.secondary)
+                                    .rotationEffect(.degrees(showEndWheel ? 180 : 0))
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                    }
+
+                    if includeEnd && showEndWheel {
+                        DatePicker(
+                            "",
+                            selection: $endTime,
+                            displayedComponents: [.hourAndMinute]
+                        )
+                        .datePickerStyle(.wheel)
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity)
+                        .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+
+                        Button {
+                            includeEnd = false
+                            withAnimation(.easeInOut(duration: 0.2)) { showEndWheel = false }
+                        } label: {
+                            Text("Remove end time")
+                                .font(.appCaption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -512,6 +574,31 @@ struct CommunityPostSheet: View {
         return "\(day) · \(t.string(from: eventDate).uppercased())"
     }
 
+    /// The end as the row shows it. "+1" is the whole point of the line: a
+    /// party that starts at 9pm and ends at 4am ends the NEXT day, and the
+    /// user needs to see that we understood that.
+    private var eventEndSummary: String {
+        guard let end = resolvedEndsAt else { return "" }
+        let t = DateFormatter()
+        t.dateFormat = "h:mm a"
+        let text = t.string(from: end).uppercased()
+        return Calendar.current.isDate(end, inSameDayAs: eventDate) ? text : "\(text) (+1)"
+    }
+
+    /// The chosen clock time hung on the event's own day, rolled to the next
+    /// day when it lands at or before the start. That rollover is what makes
+    /// 9pm → 4am mean tomorrow morning rather than an end 17 hours before the
+    /// start, and it never touches the start date the user set.
+    private var resolvedEndsAt: Date? {
+        guard mode == .event, includeTime, includeEnd else { return nil }
+        let cal = Calendar.current
+        let hm = cal.dateComponents([.hour, .minute], from: endTime)
+        guard let sameDay = cal.date(
+            bySettingHour: hm.hour ?? 0, minute: hm.minute ?? 0, second: 0, of: eventDate
+        ) else { return nil }
+        return sameDay > eventDate ? sameDay : cal.date(byAdding: .day, value: 1, to: sameDay)
+    }
+
     private var submitButtonTitle: String {
         if isSubmitting { return mode == .event ? "Posting event..." : "Posting..." }
         return mode == .event ? "Post event" : "Post"
@@ -526,6 +613,13 @@ struct CommunityPostSheet: View {
     private static func defaultEventDate() -> Date {
         let cal = Calendar.current
         return cal.date(bySettingHour: 21, minute: 0, second: 0, of: Date()) ?? Date()
+    }
+
+    /// Only the hour and minute are read off this. 2am is the ordinary answer
+    /// for the flyers this sheet exists to photograph.
+    private static func defaultEventEndTime() -> Date {
+        let cal = Calendar.current
+        return cal.date(bySettingHour: 2, minute: 0, second: 0, of: Date()) ?? Date()
     }
 
     private func dismissKeyboard() {
@@ -588,19 +682,26 @@ struct CommunityPostSheet: View {
             errorMessage = "Not signed in"
             return
         }
-        let resized = image.resizedToFit(maxDimension: 1920)
-        guard let imageData = resized.jpegData(compressionQuality: 0.75) else {
-            errorMessage = "Image error"
-            return
-        }
         let trimmedLink = linkUrl.trimmingCharacters(in: .whitespaces)
         if !trimmedLink.isEmpty && !Self.isPlausibleURL(trimmedLink) {
             errorMessage = "That link doesn't look valid."
             return
         }
         isSubmitting = true
+        let source = image
         Task {
             do {
+                // Resize + JPEG encode off the main actor. On the main thread a
+                // 12MP encode froze the button for the better part of a second
+                // before anything appeared to happen.
+                let imageData: Data = try await Task.detached(priority: .userInitiated) {
+                    let resized = source.resizedToFit(maxDimension: 1920)
+                    guard let data = resized.jpegData(compressionQuality: 0.75) else {
+                        throw CommunityPostImageError.encodeFailed
+                    }
+                    return data
+                }.value
+
                 let isEvent = mode == .event
                 // A date-only event is stored at the start of its day, so the
                 // map can't claim a party began at midnight and the expiry
@@ -623,6 +724,7 @@ struct CommunityPostSheet: View {
                     linkUrl: trimmedLink.isEmpty ? nil : trimmedLink,
                     startsAt: startsAt,
                     startsAtHasTime: isEvent && includeTime,
+                    endsAt: isEvent ? resolvedEndsAt : nil,
                     lineup: isEvent && !artists.isEmpty ? artists : nil
                 )
                 // No XP here, deliberately. An event earns once its date has
@@ -635,6 +737,11 @@ struct CommunityPostSheet: View {
             }
         }
     }
+}
+
+enum CommunityPostImageError: LocalizedError {
+    case encodeFailed
+    var errorDescription: String? { "The photo could not be prepared." }
 }
 
 // MARK: - Full Screen Image Viewer
