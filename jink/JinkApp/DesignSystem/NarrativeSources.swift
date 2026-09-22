@@ -145,6 +145,16 @@ func narrativeParagraphs(_ prose: String) -> [String] {
     return groupSentences(single, perParagraph: 2)
 }
 
+/// True when a tokenizer-produced "sentence" clearly runs on into the next —
+/// it ends on a personal initial, or leaves a markdown emphasis span open.
+private func endsMidSentence(_ s: String) -> Bool {
+    if s.range(of: #"(^|[\s(\*_"“])[A-Z]\.[\*_]*$"#, options: .regularExpression) != nil {
+        return true
+    }
+    if s.components(separatedBy: "**").count % 2 == 0 { return true }
+    return false
+}
+
 /// Break a single block of prose into sentences and regroup them into
 /// paragraphs of `perParagraph` sentences. Uses the platform sentence
 /// tokenizer so abbreviations ("St.", "Mr.", "1984.") don't mis-split.
@@ -158,6 +168,28 @@ private func groupSentences(_ text: String, perParagraph: Int) -> [String] {
         }
     }
     // Fallback if the tokenizer yielded nothing usable.
+    if sentences.count <= 1 { return [text] }
+
+    // Repair boundaries the tokenizer got wrong. It handles "St."/"Mr." on its
+    // own, but an initial wrapped in markdown ("the **J. Ottman Lithographic
+    // Company**") hides the abbreviation from it: it sees "**J." , calls that a
+    // sentence end, and the Puck Building's writeup rendered as "...also housed
+    // the J." followed by a paragraph starting "Ottman Lithographic Company".
+    // Mid-name breaks like that read as truncated content, so the narrative
+    // looks half-missing when the stored text is whole.
+    //
+    // Two tells that a break is spurious, both cheap: the fragment ends on a
+    // lone capital initial, or it carries an odd number of `**` markers and so
+    // has an emphasis span still open. Either way, glue it to the next.
+    var merged: [String] = []
+    for sentence in sentences {
+        if let previous = merged.last, endsMidSentence(previous) {
+            merged[merged.count - 1] = previous + " " + sentence
+        } else {
+            merged.append(sentence)
+        }
+    }
+    sentences = merged
     if sentences.count <= 1 { return [text] }
 
     var paragraphs: [String] = []

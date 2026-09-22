@@ -192,7 +192,12 @@ enum BuildingNarrativeService {
             // backend chain gave us real designation-report text, serving it
             // plainly beats serving nothing — it is dry, but it is true and
             // cited. Better a plain answer than an empty dossier.
-            if let loreContext {
+            // `synthesized` is the gate. In material mode this text is OCR'd
+            // designation typescript and raw fetched page text — serving it
+            // would put hearing boilerplate on screen AS the building's story,
+            // and `cache_grok_narrative` is first-write-wins, so it would stay
+            // there. Only finished backend prose is ever servable here.
+            if let loreContext, loreContext.synthesized {
                 let fallback = LoreAPIService.withSourcesBlock(loreContext)
                 if isUsable(fallback) {
                     print("[JINKDIAG] narrative bin=\(bin) SOURCE=lore-api-fallback tier=\(loreContext.tier) — Kit unavailable")
@@ -261,6 +266,9 @@ enum BuildingNarrativeService {
         // cross-contaminating each other's narrative, so they never touch the
         // in-memory map, the in-flight dedup, or the grok_narratives row.
         let cacheable = Building.isValidBin(bin)
+        // Backend designation-report material, when this building has any.
+        // Declared out here so the stream below can hand it to Kit.
+        var loreContext: LoreAPIService.Result?
 
         if cacheable {
             if let inMem = await cache.get(bin) {
@@ -308,27 +316,37 @@ enum BuildingNarrativeService {
             // residence preserves the scale of an earlier Brooklyn"). Same
             // building, same model — one had the report and one had nothing.
             //
-            // Delivered whole rather than streamed: it is already written, so
-            // there is nothing to reveal progressively. Instant beats a fake
-            // typing animation.
-            if let apiResult = await LoreAPIService.fetch(bin: bin) {
-                let withSources = LoreAPIService.withSourcesBlock(apiResult)
-                if isUsable(withSources) {
-                    print("[JINKDIAG] narrative-stream bin=\(bin) SOURCE=lore-api tier=\(apiResult.tier) sources=\(apiResult.sources.count)")
-                    await cache.set(bin, withSources)
-                    persistInBackground(bin: bin, narrative: withSources, building: building)
-                    onComplete(.narrative(withSources))
-                    return
-                }
+            // Fetched as SOURCE MATERIAL and handed to Kit below — NOT served
+            // as prose, and never persisted on its own.
+            //
+            // This path used to return the backend's text directly and cache it.
+            // `cache_grok_narrative` is first-write-wins, so that permanently
+            // locked the building out of a real narrative — the exact outcome
+            // the non-streaming path's comment warns about, committed here by
+            // the one path a tap actually takes. Washington Arch is the proof:
+            // three sentences restating architect, style and year, plus the
+            // comparative line, cached forever, on the most recognisable
+            // structure in the dataset. A designation report is the best raw
+            // material we have and the worst finished prose.
+            loreContext = await LoreAPIService.fetch(bin: bin)
+            if let loreContext {
+                print("[JINKDIAG] narrative-stream bin=\(bin) lore-api tier=\(loreContext.tier) len=\(loreContext.lore.count) sources=\(loreContext.sources.count) — feeding Kit")
+                PostHogService.shared.capture("narrative_tier", properties: [
+                    "bin": bin, "tier": loreContext.tier
+                ])
             }
         }
 
         // Genuine cold path. Run the stream; only a real BIN caches/persists.
+        // Bound to a `let` before capture: the closure is `@Sendable`, so it
+        // cannot close over the mutable `loreContext` directly.
+        let loreMaterial = loreContext
         let runStream: @Sendable () async -> Outcome = {
             var streamedAny = false
             var result: Outcome = .failed
             await KitAIService.streamBuildingNarrative(
                 for: building, perception: perception, aesthetic: aesthetic,
+                loreContext: loreMaterial,
                 onStatus: onStatus,
                 onChunk: { chunk in
                     streamedAny = true

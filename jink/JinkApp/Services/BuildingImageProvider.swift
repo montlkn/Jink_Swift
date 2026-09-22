@@ -51,6 +51,7 @@ actor BuildingImageProvider {
     private var wikimediaHits = 0
     private var geosearchHits = 0
     private var architectSiteHits = 0
+    private var userPhotoHits = 0
     private var lookAroundHits = 0
     private var aerialHits = 0
     private var unavailableCount = 0
@@ -58,10 +59,11 @@ actor BuildingImageProvider {
     private init() {}
 
     func stats() -> (resolves: Int, hits: Int, entries: Int,
-                     wikimedia: Int, geosearch: Int, architectSite: Int, lookAround: Int,
-                     aerial: Int, unavailable: Int) {
+                     wikimedia: Int, geosearch: Int, architectSite: Int, userPhoto: Int,
+                     lookAround: Int, aerial: Int, unavailable: Int) {
         (resolveCount, cacheHitCount, cache.count,
-         wikimediaHits, geosearchHits, architectSiteHits, lookAroundHits, aerialHits, unavailableCount)
+         wikimediaHits, geosearchHits, architectSiteHits, userPhotoHits,
+         lookAroundHits, aerialHits, unavailableCount)
     }
 
     func image(for bin: String, name: String? = nil, address: String?, borough: String? = nil, lat: Double?, lng: Double?, architect: String? = nil) async -> BuildingImage {
@@ -90,7 +92,8 @@ actor BuildingImageProvider {
             //     first resolve (name nil) permanently pins the wrong neighbour
             //     Look Around even after "Vessel"/"Little Island" arrives.
             let canUpgrade = (haveArchitect && hit.source != .architectSite)
-                || (haveName && hit.source != .wikimedia && hit.source != .geosearch && hit.source != .architectSite)
+                || (haveName && hit.source != .wikimedia && hit.source != .geosearch
+                    && hit.source != .architectSite && hit.source != .userPhoto)
             if !canUpgrade {
                 cacheHitCount += 1
                 print("[JINKDIAG] resolve CACHE-HIT bin=\(key) source=\(hit.source)")
@@ -116,6 +119,7 @@ actor BuildingImageProvider {
         case .wikimedia: wikimediaHits += 1
         case .geosearch: geosearchHits += 1
         case .architectSite: architectSiteHits += 1
+        case .userPhoto: userPhotoHits += 1
         case .lookAround: lookAroundHits += 1
         case .aerial: aerialHits += 1
         case .none: unavailableCount += 1
@@ -129,7 +133,7 @@ actor BuildingImageProvider {
         }
     }
 
-    private enum ImageSource: Equatable { case wikimedia, geosearch, architectSite, lookAround, aerial, none }
+    private enum ImageSource: Equatable { case wikimedia, geosearch, architectSite, userPhoto, lookAround, aerial, none }
 
     // MARK: - Resolution
 
@@ -192,19 +196,45 @@ actor BuildingImageProvider {
             return (.bytes(img), .geosearch)
         }
 
-        // 3. Look Around. MKLookAroundScene can't be aimed, so the only lever is
+        // 3. A photo a user took of this building.
+        //
+        // Ranked above every coordinate-derived source and below the two
+        // verified editorial ones. The distinction that matters: Look Around
+        // and the aerial are guesses ABOUT a location, while a confirmed scan
+        // photo is definitionally of THIS building — someone stood in front of
+        // it and pointed a camera. It is also the only source here that gets
+        // better as the app is used rather than costing more per building.
+        //
+        // Cross-user on purpose (`scan_photos_for_bin_public`): the best shot
+        // of a building should surface regardless of who took it. Candidates
+        // rather than one URL because many rows still point at R2's `scans/`
+        // prefix, which carries a 3-day expiry — those objects are long gone,
+        // and an older surviving photo beats a dead link rendering as a stuck
+        // spinner. Same probe-then-load shape `BuildingInfoViewModel` uses.
+        if bin.allSatisfy(\.isNumber), !bin.isEmpty {
+            let candidates = await ScanQueryService.shared.photoCandidates(bin: bin, limit: 5)
+            for candidate in candidates {
+                guard let url = URL(string: candidate) else { continue }
+                if let img = await RemoteImageCache.loadImage(from: url) {
+                    print("[JINKDIAG] resolve bin=\(bin) userPhoto HIT")
+                    return (.bytes(img), .userPhoto)
+                }
+            }
+        }
+
+        // 4. Look Around. MKLookAroundScene can't be aimed, so the only lever is
         //    the request coordinate. Try the address-snapped mapItem (Apple's own
         //    street snap), then an across-the-street offset point, then centroid.
         if let address, !address.trimmingCharacters(in: .whitespaces).isEmpty,
            let lat, let lng,
            let mapItem = await searchMapItem(address: address, borough: borough, lat: lat, lng: lng) {
             let req = MKLookAroundSceneRequest(mapItem: mapItem)
-            if let scene = try? await req.scene {
+            if let scene = try? await req.scene, await panoShowsBuilding(scene, label: "mapItem") {
                 return (.lookAround(scene), .lookAround)
             }
             if let snapped = mapItem.placemark.location?.coordinate {
                 let coordReq = MKLookAroundSceneRequest(coordinate: snapped)
-                if let scene = try? await coordReq.scene {
+                if let scene = try? await coordReq.scene, await panoShowsBuilding(scene, label: "snapped") {
                     return (.lookAround(scene), .lookAround)
                 }
             }
@@ -215,13 +245,13 @@ actor BuildingImageProvider {
             // its default pose looks back across at the building.
             for coord in acrossStreetCandidates(lat: lat, lng: lng) {
                 let req = MKLookAroundSceneRequest(coordinate: coord)
-                if let scene = try? await req.scene {
+                if let scene = try? await req.scene, await panoShowsBuilding(scene, label: "across-street") {
                     return (.lookAround(scene), .lookAround)
                 }
             }
         }
 
-        // 3. R2 aerial top-down — last resort before placeholder. Keyed by real
+        // 5. R2 aerial top-down — last resort before placeholder. Keyed by real
         // BIN only: coordinate-keyed callers (venues/POIs with no BIN) carry a
         // synthetic "geo:lat,lng" key that would build a guaranteed-404 URL and
         // burn two round-trips before falling through.
@@ -294,6 +324,110 @@ actor BuildingImageProvider {
         }
         print("[JINKDIAG] facade image_url=\(imgStr) loadImage=OK")
         return img
+    }
+
+
+    // MARK: - Look Around quality gate
+
+    /// Reject a Look Around pano that plainly isn't showing a building.
+    ///
+    /// `MKLookAroundScene` is opaque: heading and pitch cannot be set in code,
+    /// so there is no way to aim the camera at the façade. The request
+    /// coordinate is the only lever and it is not enough — the Puck Building
+    /// resolved to a frame filled by a bright green junk-removal dumpster.
+    /// Since we cannot steer the shot, we judge it and move on.
+    ///
+    /// Two cheap signals, both computed on a 32x32 downsample:
+    ///   (a) Saturation. Façades are overwhelmingly low-chroma — brick, stone,
+    ///       concrete, glass. A frame where a single strong hue owns a large
+    ///       share of pixels is a vehicle, a dumpster, an awning or foliage.
+    ///   (b) Edge structure. Buildings carry strong vertical and horizontal
+    ///       lines (window heads, sills, piers). A frame with very little edge
+    ///       energy is sky, a blank wall, or an out-of-focus obstruction.
+    ///
+    /// Deliberately permissive: a mediocre façade shot beats the grey aerial
+    /// we fall through to, so this only fires on frames that are clearly not
+    /// architecture. It runs during resolve, which `prime()` already drives off
+    /// the critical path, so the snapshot cost lands on prefetch rather than on
+    /// the tap.
+    private static func panoShowsBuilding(_ scene: MKLookAroundScene, label: String) async -> Bool {
+        let opts = MKLookAroundSnapshotter.Options()
+        // Small: this frame is judged, never shown. `LookAroundThumb` takes its
+        // own full-size snapshot for display.
+        opts.size = CGSize(width: 256, height: 192)
+        opts.pointOfInterestFilter = .excludingAll
+        let snapshotter = MKLookAroundSnapshotter(scene: scene, options: opts)
+        guard let snap = try? await snapshotter.snapshot else {
+            // Can't judge it — don't discard a scene over a snapshot failure.
+            return true
+        }
+        guard let verdict = frameLooksArchitectural(snap.image) else { return true }
+        if !verdict.pass {
+            print("[JINKDIAG] lookAround REJECT (\(label)) hueShare=\(String(format: "%.2f", verdict.dominantHueShare)) edge=\(String(format: "%.3f", verdict.edgeEnergy))")
+        }
+        return verdict.pass
+    }
+
+    /// Measure the two gate signals. Returns nil when the bitmap can't be read,
+    /// which the caller treats as "don't judge".
+    private static func frameLooksArchitectural(
+        _ img: UIImage
+    ) -> (pass: Bool, dominantHueShare: Double, edgeEnergy: Double)? {
+        let side = 32
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
+        let thumb = renderer.image { _ in
+            img.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
+        }
+        guard let cg = thumb.cgImage,
+              let provider = cg.dataProvider,
+              let raw = provider.data,
+              let ptr = CFDataGetBytePtr(raw) else { return nil }
+        let bpp = max(cg.bitsPerPixel / 8, 3)
+
+        var luma = [Double](repeating: 0, count: side * side)
+        // 12 hue bins, counted only for pixels with real chroma.
+        var hueBins = [Int](repeating: 0, count: 12)
+        let total = side * side
+
+        for i in 0..<total {
+            let o = i * bpp
+            let r = Double(ptr[o]) / 255.0
+            let g = Double(ptr[o + 1]) / 255.0
+            let b = Double(ptr[o + 2]) / 255.0
+            luma[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+            let maxC = max(r, g, b), minC = min(r, g, b)
+            let delta = maxC - minC
+            let sat = maxC <= 0.001 ? 0 : delta / maxC
+            // Only strongly-coloured, non-shadow pixels vote on hue.
+            guard sat > 0.45, maxC > 0.15, delta > 0.001 else { continue }
+            var hue: Double
+            if maxC == r { hue = 60 * (((g - b) / delta).truncatingRemainder(dividingBy: 6)) }
+            else if maxC == g { hue = 60 * (((b - r) / delta) + 2) }
+            else { hue = 60 * (((r - g) / delta) + 4) }
+            if hue < 0 { hue += 360 }
+            hueBins[min(Int(hue / 30), 11)] += 1
+        }
+
+        let dominantHueShare = Double(hueBins.max() ?? 0) / Double(total)
+
+        // Mean absolute gradient, horizontal + vertical. Architecture has
+        // sustained edge energy; sky and blurred foreground do not.
+        var edgeSum = 0.0
+        var edgeCount = 0
+        for y in 0..<side {
+            for x in 0..<side {
+                let i = y * side + x
+                if x + 1 < side { edgeSum += abs(luma[i] - luma[i + 1]); edgeCount += 1 }
+                if y + 1 < side { edgeSum += abs(luma[i] - luma[i + side]); edgeCount += 1 }
+            }
+        }
+        let edgeEnergy = edgeCount == 0 ? 0 : edgeSum / Double(edgeCount)
+
+        // Thresholds set to fire only on clear failures: a third of the frame
+        // in one saturated hue, or a nearly featureless frame.
+        let pass = dominantHueShare < 0.33 && edgeEnergy > 0.012
+        return (pass, dominantHueShare, edgeEnergy)
     }
 
     // MARK: - Wikimedia

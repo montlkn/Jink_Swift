@@ -516,8 +516,17 @@ enum KitAIService {
         // those buildings the richest context AND the house voice.
         var loreMessages: [[String: Any]] = []
         if let loreContext {
+            // In material mode this block is UNPROCESSED: OCR'd designation
+            // typescript plus the raw text of pages the backend fetched. It
+            // opens with hearing procedure — "Six witnesses spoke in favor of
+            // designation. There were no speakers in opposition." — and carries
+            // OCR noise and page furniture. The model has to be told that, or
+            // it treats the boilerplate as the building's story.
+            let materialNote = loreContext.synthesized ? "" : """
+            \n\nThis is UNEDITED source text: OCR'd designation-report typescript             and raw page text. Ignore hearing procedure, witness lists, OCR             garbage, addresses of record and page furniture — none of that is the             building's story. Take the facts and the incident; leave the paperwork.
+            """
             loreMessages.append(["role": "system", "content": """
-            Landmarks Preservation Commission designation report for THIS building             (tier: \(loreContext.tier)). Treat every claim here as verified and             citable — it outranks anything web search returns. It is raw material:             do NOT summarise it, do not adopt its register, and never reproduce its             sentences. Mine it for the hook, the names, the dates and the money, then             write in your own voice under the rules above.
+            Landmarks Preservation Commission designation report for THIS building             (tier: \(loreContext.tier)). Treat every claim here as verified and             citable — it outranks anything web search returns. It is raw material:             do NOT summarise it, do not adopt its register, and never reproduce its             sentences. Mine it for the hook, the names, the dates and the money, then             write in your own voice under the rules above.\(materialNote)
 
             \(loreContext.lore)
             """])
@@ -630,7 +639,13 @@ enum KitAIService {
         // A miss is not fatal: the model still has the building's own fields and
         // writes a shorter, ungrounded narrative — the same contract the backend
         // lore chain uses when its search tier comes back empty.
-        let web = await WebSourceService.fetch(
+        // Skipped entirely when the backend already handed us material. Its
+        // landmark and Wikipedia tiers each run a Brave fan-out and READ the
+        // pages they find, so running ours too billed two separate searches
+        // over the same building to produce one narrative. The backend's
+        // material is the better of the two — it carries the designation
+        // report, which no web query returns.
+        let web = loreContext?.synthesized == false ? nil : await WebSourceService.fetch(
             buildingName: building.name,
             address: building.address,
             architect: building.architect,
@@ -780,20 +795,33 @@ enum KitAIService {
         for building: Building,
         perception: KitAIContext.PerceptionAttributes? = nil,
         aesthetic: AestheticProfile? = nil,
+        loreContext: LoreAPIService.Result? = nil,
         onStatus: (@Sendable (String) -> Void)? = nil,
         onChunk: @escaping @Sendable (String) -> Void,
         onComplete: @escaping @Sendable (String) -> Void,
         onError: @escaping @Sendable () -> Void
     ) async {
         guard let token = await accessToken() else { onError(); return }
-        var messages = await narrativeMessages(for: building, perception: perception, aesthetic: aesthetic)
+        // `loreContext` is raw material for the model, exactly as in the
+        // non-streaming sibling — never prose to serve. This parameter did not
+        // exist before, so the tapped surface reached the designation report and
+        // then threw it away: the caller served the backend's own summary
+        // instead of writing from it. Washington Arch cached as three flat
+        // sentences of restated metadata because of that.
+        var messages = await narrativeMessages(
+            for: building, perception: perception, aesthetic: aesthetic, loreContext: loreContext
+        )
 
         // Grounded from the SAME capped Brave fan-out as the non-streaming
         // sibling. These two paths write the same building and their output is
         // cached in the same column, so if only one were web-grounded a
         // building's story would depend on which surface opened it first.
-        onStatus?("Searching sources…")
-        let web = await WebSourceService.fetch(
+        // See the non-streaming sibling: when the backend supplied material it
+        // already paid for the web search, so this fan-out would be the second
+        // one for the same building.
+        let haveMaterial = loreContext?.synthesized == false
+        if !haveMaterial { onStatus?("Searching sources…") }
+        let web = haveMaterial ? nil : await WebSourceService.fetch(
             buildingName: building.name,
             address: building.address,
             architect: building.architect,
@@ -943,7 +971,10 @@ enum KitAIService {
             //
             // The completed payload is still preferred for the TEXT, since it
             // carries the whole message rather than reassembled deltas.
-            let braveSources = web?.sources ?? []
+            // Designation-report citations lead, web corroborates — same
+            // ordering as the non-streaming path, so a building's SOURCES block
+            // can't depend on which surface opened it.
+            let braveSources = (loreContext?.sources ?? []) + (web?.sources ?? [])
             let finalText: String
             if let completedPayload, let parsed = parseResponses(completedPayload) {
                 print("[JINKDIAG] narrative-stream bin=\(building.bin) braveSources=\(braveSources.count) — completed-event shape confirmed")

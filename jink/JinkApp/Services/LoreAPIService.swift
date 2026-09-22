@@ -41,6 +41,12 @@ enum LoreAPIService {
         /// from neighbouring buildings' own cached narratives. Nil until a
         /// block has enough documented neighbours to say anything true.
         let comparative: String?
+        /// False when the backend returned assembled SOURCE MATERIAL rather
+        /// than finished prose. Material must never be shown to a user: it is
+        /// OCR'd designation-report typescript and fetched page text, and it
+        /// carries hearing boilerplate ("Six witnesses spoke in favor of
+        /// designation"). It exists to be written FROM.
+        let synthesized: Bool
         /// Every citation the chain produced, primary first. Carries the
         /// architect's own project page, which the tier that answered cannot
         /// supply on its own — the chain short-circuits before the search tier,
@@ -57,6 +63,7 @@ enum LoreAPIService {
         /// against a deploy that predates it.
         let sources: [String]?
         let comparative: String?
+        let synthesized: Bool?
     }
 
     /// Fetch lore for a BIN. Returns nil on any failure, on an empty answer, or
@@ -82,15 +89,28 @@ enum LoreAPIService {
     /// `storytelling` column or returns nothing, and never runs the billed
     /// chain. That is the contract prefetching needs — warming a tap is worth a
     /// cache read, never worth paying to generate a building nobody opened.
+    /// `material: true` asks the backend for assembled SOURCE MATERIAL instead
+    /// of finished prose.
+    ///
+    /// This is what stops the app paying for the same web search twice. The
+    /// backend's landmark and Wikipedia tiers each ran a Brave fan-out, and
+    /// `KitAIService` then ran its OWN fan-out over the same building — two
+    /// billed searches for one writeup. In material mode the backend does the
+    /// retrieval once and hands over what it found; the client skips its own
+    /// fan-out and spends its single LLM call writing from that.
     static func fetch(bin: String,
                       generate: Bool = true,
+                      material: Bool = true,
                       timeout: TimeInterval = 30) async -> Result? {
         let clean = bin.replacingOccurrences(of: ".0", with: "")
             .trimmingCharacters(in: .whitespaces)
         guard !clean.isEmpty, clean.allSatisfy(\.isNumber) else { return nil }
-        // Only send the parameter when it changes behaviour, so the common URL
-        // stays byte-identical to what any HTTP cache already holds.
-        let suffix = generate ? "" : "?generate=false"
+        // Only send parameters that change behaviour, so the common URL stays
+        // byte-identical to what any HTTP cache already holds.
+        var params: [String] = []
+        if !generate { params.append("generate=false") }
+        if material { params.append("material=true") }
+        let suffix = params.isEmpty ? "" : "?" + params.joined(separator: "&")
         guard let url = URL(string: "\(baseURLString)/api/lore/\(clean)\(suffix)")
         else { return nil }
 
@@ -128,7 +148,9 @@ enum LoreAPIService {
         let all = decoded.sources ?? [decoded.source].compactMap { $0 }
         return Result(lore: lore, tier: tier,
                       specificity: decoded.specificity, source: decoded.source,
-                      comparative: decoded.comparative, sources: all)
+                      comparative: decoded.comparative,
+                      synthesized: decoded.synthesized ?? true,
+                      sources: all)
     }
 
     /// Append a `SOURCES:` block, in the format `NarrativeParser.split` expects.
