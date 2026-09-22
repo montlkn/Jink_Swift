@@ -1095,7 +1095,11 @@ final class ExploreViewModel {
         return (lo, lo)
     }
 
-    func search(query: String, center: CLLocationCoordinate2D? = nil) async {
+    /// - Parameter areaRadiusMeters: set by "search this area". Bounds every
+    ///   result to that radius around `center` (the visible viewport), and
+    ///   keeps the current results on screen until the new ones land, the way
+    ///   Maps does, instead of blanking the list and re-framing the camera.
+    func search(query: String, center: CLLocationCoordinate2D? = nil, areaRadiusMeters: Double? = nil) async {
         guard !query.isEmpty else { return }
 
         // Cancel any in-flight search — prevents stale results overwriting fresh ones
@@ -1105,6 +1109,8 @@ final class ExploreViewModel {
 
         isLoading = true
         defer { if currentToken == token { isLoading = false } }
+        let isAreaSearch = areaRadiusMeters != nil
+        if !isAreaSearch {
         poiOnlyItems = []
         venueHits = []
         matchedLoreIds = []
@@ -1119,6 +1125,7 @@ final class ExploreViewModel {
         // (with the old query's KitSearchSurface still mounted) throughout
         // the whole refine window, silently stale.
         unifiedHits = []
+        }
 
         let searchCenter = center ?? loadCenter ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
         let cleanQuery = query.trimmingCharacters(in: .whitespaces)
@@ -1128,12 +1135,14 @@ final class ExploreViewModel {
         // match already used by quickSearch. Renders immediately so the sheet
         // never looks stalled while the network call is in flight.
         isRefining = true
-        let provisional = provisionalMatches(for: cleanQuery)
+        // Area searches skip the name-prefix first paint: it is citywide, and
+        // would briefly replace the list with places outside the viewport.
+        let provisional = isAreaSearch ? [] : provisionalMatches(for: cleanQuery)
         // Unconditional, even when empty: a semantic query ("futuristic
         // buildings") has no name-prefix provisional match, and without this
         // the PREVIOUS query's building set (and its now-stale KitSearchSurface)
         // would keep showing through the whole refine window.
-        if currentToken == token {
+        if currentToken == token, !isAreaSearch {
             searchResults = provisional
             buildings = provisional
         }
@@ -1171,17 +1180,27 @@ final class ExploreViewModel {
         let response = await SearchService.shared.unifiedSearch(
             query: cleanQuery,
             center: searchCenter,
-            radiusMeters: 4000,
+            radiusMeters: areaRadiusMeters ?? 4000,
             filters: activeFilters,
             userVector: hasVector ? vector : nil,
             scannedBins: scannedBins.isEmpty ? nil : scannedBins,
             // 40 was a quota the backend filled with whatever the corpus had,
             // because no relevance floor existed. The floor now trims the tail
             // server-side, so this is a genuine ceiling on a good list.
-            limit: 18
+            limit: 18,
+            areaOnly: isAreaSearch
         )
 
-        let appleHits = await appleHitsTask
+        var appleHits = await appleHitsTask
+        if let areaRadiusMeters {
+            // Apple answers around a centre with no radius; hold it to the
+            // same viewport the backend was held to.
+            let here = CLLocation(latitude: searchCenter.latitude, longitude: searchCenter.longitude)
+            appleHits = appleHits.filter { hit in
+                guard let c = hit.coordinate else { return false }
+                return here.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude)) <= areaRadiusMeters
+            }
+        }
 
         guard currentToken == token else { return }
 

@@ -94,6 +94,17 @@ struct MapView: View {
     /// resume and write into the current one's meta.
     @State private var anomalyFoldTask: Task<Void, Never>? = nil
     @State private var showSearchHere = false
+    /// The viewport a search last ran against. Kept apart from
+    /// `lastLoadCenter`, which drives the building archive loader: sharing
+    /// it made a search mark its centre as "archive loaded" and stranded the
+    /// archive empty there.
+    @State private var searchAnchor: MKCoordinateRegion? = nil
+    /// An area search must not re-frame the camera: the user just chose the
+    /// frame by moving the map.
+    @State private var suppressSearchFit = false
+    /// Shown in place of the button when an area search finds nothing, so an
+    /// empty viewport reads as "nothing here", not as a broken search.
+    @State private var areaSearchNote: String? = nil
     @State private var searchText = ""
     @State private var mapItems: [MapItem] = []
     // Precomputed legend rows. Derived once when mapItems changes (in
@@ -869,7 +880,12 @@ struct MapView: View {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         })
         .onChange(of: hasSearchResults) { _, hasResults in
-            if hasResults { fitCameraToTopSearchHits() }
+            if hasResults && !suppressSearchFit {
+                fitCameraToTopSearchHits()
+                // The fitted frame IS where the search is anchored; otherwise
+                // the fit itself reads as a pan and raises the button at once.
+                searchAnchor = region
+            }
         }
     }
 
@@ -911,16 +927,35 @@ struct MapView: View {
             recenter(to: coords[0], span: MKCoordinateSpan(latitudeDelta: 0.006, longitudeDelta: 0.006))
             return
         }
-        var minLat = coords[0].latitude, maxLat = coords[0].latitude
-        var minLng = coords[0].longitude, maxLng = coords[0].longitude
+        // Frame the BEST hit, not the average of everything.
+        //
+        // This fitted the bounding box of the top 10, so one far result blew
+        // the frame open: "spooky spot" returned hits from Columbus Circle to
+        // Peck Slip, ~8km apart, and the map zoomed out across the Hudson to
+        // hold them — reported as "we're zooming out to include NJ". No New
+        // Jersey result was involved; a wide enough frame simply contains New
+        // Jersey.
+        //
+        // A semantic query legitimately returns results all over the city, so
+        // this is normal for exactly the searches where losing your bearings
+        // hurts most. The cap keeps the map at a walkable scale and the user
+        // can still pan; the list already carries the rest.
+        let maxSpan = 0.035   // ~3.9km lat, ~3km lng at this latitude
+        let anchor = coords[0]
+        var minLat = anchor.latitude, maxLat = anchor.latitude
+        var minLng = anchor.longitude, maxLng = anchor.longitude
         for c in coords {
+            // Ignore hits that would drag the frame past the cap — they are
+            // still in the list and still pinned, just not framed.
+            guard abs(c.latitude - anchor.latitude) <= maxSpan / 2,
+                  abs(c.longitude - anchor.longitude) <= maxSpan / 2 else { continue }
             minLat = min(minLat, c.latitude); maxLat = max(maxLat, c.latitude)
             minLng = min(minLng, c.longitude); maxLng = max(maxLng, c.longitude)
         }
         let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLng + maxLng) / 2)
         let span = MKCoordinateSpan(
-            latitudeDelta: max(0.006, (maxLat - minLat) * 1.4),
-            longitudeDelta: max(0.006, (maxLng - minLng) * 1.4)
+            latitudeDelta: min(maxSpan, max(0.006, (maxLat - minLat) * 1.4)),
+            longitudeDelta: min(maxSpan, max(0.006, (maxLng - minLng) * 1.4))
         )
         recenter(to: center, span: span)
     }
@@ -1040,7 +1075,7 @@ struct MapView: View {
     /// once at gesture end. (Also do NOT dismiss the keyboard here — this fires
     /// on programmatic recenters too and was stealing search focus.)
     private func handleCameraChangeLive(_ liveRegion: MKCoordinateRegion) {
-        updateSearchHereVisibility(liveCenter: liveRegion.center)
+        updateSearchHereVisibility(liveRegion: liveRegion)
     }
 
     /// Gesture-end camera handler: the heavy state sync.
@@ -1267,13 +1302,27 @@ struct MapView: View {
         // Search Here button
         // Lens mode keeps the chrome quiet — canon refetches on pan by itself,
         // so "search this area" only earns its place once the archive is open.
-        if showArchive && (showSearchHere || vm.isLoading) {
+        // Also offered while RESULTS are up, not only in archive mode: a
+        // search is anchored to the centre it ran from, so panning away
+        // silently leaves the list describing somewhere the user is no longer
+        // looking. Re-running the same query at the new centre is the whole
+        // point of moving the map.
+        if (showArchive || hasSearchResults || areaSearchNote != nil) && (showSearchHere || vm.isLoading || areaSearchNote != nil) {
             let searchAreaBg: AnyShapeStyle = showSearchHere ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial)
             Button {
                 guard !vm.isLoading else { return }
                 Task {
                     showSearchHere = false
                     let coord = region.center
+                    // With a query active, "search this area" means RE-RUN
+                    // THAT QUERY, bounded to what is on screen -- not reload
+                    // the building archive, which would drop the results the
+                    // user is looking at. The camera stays put.
+                    let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if searchAnchor != nil && !q.isEmpty {
+                        runAreaSearch(query: q)
+                        return
+                    }
                     lastLoadCenter = coord
                     let userId = appState.currentUser?.id.uuidString
                     await vm.load(near: coord, userId: userId)
@@ -1283,6 +1332,8 @@ struct MapView: View {
                     if vm.isLoading {
                         ProgressView().scaleEffect(0.7).tint(.primary)
                         Text("SEARCHING…").font(.appMonospacedCaption(size: 12, weight: .bold))
+                    } else if let note = areaSearchNote, !showSearchHere {
+                        Text(note).font(.appMonospacedCaption(size: 12, weight: .bold))
                     } else {
                         Image(systemName: "magnifyingglass").font(.appCaptionSemi)
                         Text("SEARCH THIS AREA").font(.appMonospacedCaption(size: 12, weight: .bold))
@@ -2197,6 +2248,9 @@ struct MapView: View {
     /// Clear search entirely — same effect whether triggered from
     /// KitSearchSurface's own X or by tapping the orb while results are up.
     private func closeSearch() {
+        searchAnchor = nil
+        areaSearchNote = nil
+        suppressSearchFit = false
         searchText = ""
         vm.clearSearchState()
         photosByBin = [:]
@@ -2215,6 +2269,11 @@ struct MapView: View {
         }
         vm.recordRecentSearch(query)
         searchTask?.cancel()
+        // Anchor drift detection to where this search ran, so panning or
+        // zooming away raises "SEARCH THIS AREA".
+        searchAnchor = region
+        suppressSearchFit = false
+        areaSearchNote = nil
         searchTask = Task {
             vm.searchSuggestions = []
             vm.suggestedCompletions = []
@@ -2232,9 +2291,44 @@ struct MapView: View {
         programmaticMoveToken += 1
     }
 
-    private func updateSearchHereVisibility(liveCenter: CLLocationCoordinate2D? = nil) {
+    /// "Search this area": re-run the current query bounded to the visible
+    /// viewport, keeping the camera where the user put it.
+    private func runAreaSearch(query: String) {
+        let area = region
+        searchAnchor = area
+        suppressSearchFit = true
+        areaSearchNote = nil
+        // Half the viewport diagonal covers the corners; the floor keeps a
+        // street-level zoom from asking for a 90m circle.
+        let radius = min(max(Self.viewportHalfDiagonalMeters(area.span), 350), 12_000)
+        searchTask?.cancel()
+        searchTask = Task {
+            await vm.search(query: query, center: area.center, areaRadiusMeters: radius)
+            guard !Task.isCancelled else { return }
+            if !hasSearchResults {
+                withAnimation { areaSearchNote = "NOTHING HERE FOR “\(query.uppercased())”" }
+            }
+        }
+    }
+
+    private func updateSearchHereVisibility(liveRegion: MKCoordinateRegion? = nil) {
+        let live = liveRegion ?? region
+        // While a search is up, staleness is measured against the viewport
+        // the search ran in, and a ZOOM counts as much as a pan: zooming out
+        // from Midtown to the whole island is a new question, like in Maps.
+        if let anchor = searchAnchor, hasSearchResults || areaSearchNote != nil {
+            let a = CLLocation(latitude: anchor.center.latitude, longitude: anchor.center.longitude)
+            let b = CLLocation(latitude: live.center.latitude, longitude: live.center.longitude)
+            let viewport = Self.viewportHalfDiagonalMeters(anchor.span)
+            let panned = b.distance(from: a) > max(250, viewport * 0.35)
+            let ratio = live.span.latitudeDelta / max(anchor.span.latitudeDelta, 1e-6)
+            let zoomed = ratio > 1.6 || ratio < 0.6
+            let stale = panned || zoomed
+            if stale != showSearchHere { withAnimation { showSearchHere = stale } }
+            return
+        }
         guard let last = lastLoadCenter else { return }
-        let centerCoord = liveCenter ?? region.center
+        let centerCoord = live.center
         let current = CLLocation(latitude: centerCoord.latitude, longitude: centerCoord.longitude)
         let loaded = CLLocation(latitude: last.latitude, longitude: last.longitude)
         let drifted = current.distance(from: loaded) > 300
@@ -4139,6 +4233,14 @@ struct ContributePickerWrapper: UIViewControllerRepresentable {
         /// single file URL feeds both the EXIF read and a downsampled decode,
         /// and the bitmap handed back is already the size we display.
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            // Dismiss the picker itself before the decode callback fires. On a
+            // cold Photos-framework start (first pick of the session), the file
+            // load below can take noticeably longer, and leaving the dismissal
+            // to the SwiftUI binding flip in onPick races the still-settling
+            // UIKit sheet transition — the white screen that only showed up on
+            // the first use.
+            picker.dismiss(animated: true)
+
             guard let provider = results.first?.itemProvider else {
                 onCancel()
                 return
