@@ -4144,6 +4144,11 @@ private struct ExploreSheetsModifier: ViewModifier {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             }
+            .onChange(of: vm.pendingLoreItem?.id) { _, id in
+                guard id != nil, let item = vm.pendingLoreItem else { return }
+                selectedLoreItem = item
+                vm.pendingLoreItem = nil
+            }
             .sheet(item: $selectedLoreItem) { item in
                 LoreDetailSheet(item: item)
                     .environment(appState)

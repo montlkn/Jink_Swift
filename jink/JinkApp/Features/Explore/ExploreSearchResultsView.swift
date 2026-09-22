@@ -59,6 +59,9 @@ func handleUnifiedHitTap(
     case "venue", "apple":
         if let c = hit.coordinate { onRecenter(c) }
         vm.selectedVenue = VenueHit(hit: hit)
+    case "wiki":
+        if let c = hit.coordinate { onRecenter(c) }
+        vm.pendingLoreItem = hit.wikiLoreItem
     default:
         // lore / plaque / contribution. The pin now always exists (rendered
         // from the hit itself), so recentring lands on something visible even
@@ -385,6 +388,7 @@ struct LoreHitRow: View {
         switch hit.type {
         case "plaque": return "seal"
         case "contribution": return "person.crop.circle.badge.plus"
+        case "wiki": return "text.book.closed"
         default: return "book.closed"
         }
     }

@@ -48,6 +48,10 @@ struct UnifiedHit: Decodable, Identifiable {
     /// IS present it is what lets the server look the same place up and get its
     /// opening hours.
     var appleId: String? = nil
+    /// Wikipedia hits only (type "wiki"): the article link and its intro
+    /// extract, so a tap can open the same sheet as the Wikipedia map layer.
+    var url: String? = nil
+    var summary: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case type, id, score, name, why, year, style, category, lat, lng
@@ -55,6 +59,18 @@ struct UnifiedHit: Decodable, Identifiable {
         case loreStatus = "lore_status", snippet
         case matchPct = "match_pct"
         case appleId = "apple_id"
+        case url, summary
+    }
+
+    /// A Wikipedia hit as the LoreItem the Wikipedia layer's sheet expects.
+    var wikiLoreItem: LoreItem? {
+        guard type == "wiki", let coordinate, let url, let pageURL = URL(string: url) else { return nil }
+        return LoreItem(
+            id: id, source: .wikipedia, title: name,
+            summary: summary ?? snippet ?? "",
+            thumbnailURL: nil, imageURLs: [],
+            coordinate: coordinate, pageURL: pageURL
+        )
     }
 
     var coordinate: CLLocationCoordinate2D? {

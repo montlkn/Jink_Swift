@@ -65,6 +65,9 @@ final class ExploreViewModel {
     /// always reliable, unlike the old silent recenter that failed under the
     /// search sheet.
     var selectedVenue: VenueHit? = nil
+    /// A Wikipedia search hit the user tapped; MapView presents it in the
+    /// Wikipedia layer's own sheet and clears it.
+    var pendingLoreItem: LoreItem? = nil
     var isLoading = false
     /// True between the instant S+D early paint and the interpreter-refined
     /// merge — drives the "refining…" shimmer so the list reads as alive, not
