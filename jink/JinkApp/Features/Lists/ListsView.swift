@@ -4,6 +4,8 @@ struct ListsView: View {
     @State private var vm = ListsViewModel()
     @State private var selectedList: DisplayList? = nil
     @State private var editMode = false
+    @State private var showRoutes = false
+    @State private var routeStore = SavedRouteService.shared
     @Environment(\.dismiss) private var dismiss
 
     let columns = [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)]
@@ -39,6 +41,11 @@ struct ListsView: View {
                         .tracking(1)
                         .padding(.vertical, 8)
                 }
+
+                // Routes sit above the grid as ONE fixed row, not as another
+                // card in it: there is exactly one route list, the user never
+                // makes or names it, and it holds walks rather than places.
+                routesRow
 
                 Group {
                     if vm.isLoading {
@@ -89,10 +96,46 @@ struct ListsView: View {
         .sheet(isPresented: $vm.showCreateSheet) {
             CreateListSheet(vm: vm)
         }
+        .navigationDestination(isPresented: $showRoutes) {
+            SavedRoutesView()
+        }
         .navigationDestination(item: $selectedList) { list in
             ListDetailView(listId: list.id, vm: vm)
         }
         .onAppear { vm.load() }
+    }
+
+    private var routesRow: some View {
+        Button { showRoutes = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+                    .font(.appCalloutBold)
+                    .foregroundStyle(AppColors.accent)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("ROUTES")
+                        .font(.appMonospacedCaption(size: 12, weight: .black))
+                        .tracking(1.5)
+                        .foregroundStyle(AppColors.ink.primary)
+                    Text(routeStore.routes.isEmpty
+                         ? "Walks you keep from the wheel"
+                         : "\(routeStore.routes.count) saved")
+                        .font(.appCaption)
+                        .foregroundStyle(AppColors.ink.tertiary)
+                }
+
+                Spacer(minLength: 0)
+
+                Image(systemName: "chevron.right")
+                    .font(.appCaptionBold)
+                    .foregroundStyle(AppColors.ink.tertiary)
+            }
+            .padding(14)
+            .dossierCard(radius: 10)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
     }
 
     private var emptyState: some View {

@@ -179,6 +179,10 @@ struct MapView: View {
     /// one-shot RPC fallback). Anchors the pin chat + the "add to map" contribution.
     @State private var droppedPinBuilding: Building? = nil
     @State private var showLayersPanel = false
+    /// First-run tour of this screen. The map is the one surface where nothing
+    /// is self-evident: a pill, a dot and a bloom are three different claims
+    /// and none of them announces itself.
+    @State private var showMapCoach = false
     @State private var showContributeFlow = false
     @State private var contributePickedImage: UIImage? = nil
     @State private var contributeImageCoord: CLLocationCoordinate2D? = nil
@@ -427,22 +431,36 @@ struct MapView: View {
                     recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
                 }
             ))
-            .sheet(isPresented: $showContributeFlow) {
-                if let coord = locationService.location?.coordinate {
-                    ContributePickerWrapper(
-                        onPick: { image, location in
-                            contributePickedImage = image
-                            contributeImageCoord = location
-                            showContributeFlow = false
-                            Task {
-                                try? await Task.sleep(nanoseconds: 400_000_000)
-                                showContributeCompose = true
-                            }
-                        },
-                        onCancel: { showContributeFlow = false }
+            .overlay {
+                if showMapCoach {
+                    SpotlightCoachOverlay(
+                        surfaceKey: "map",
+                        steps: mapCoachSteps,
+                        isPresented: $showMapCoach
                     )
-                    .ignoresSafeArea()
                 }
+            }
+            // No location gate here. It used to be wrapped in
+            // `if let coord = locationService.location?.coordinate`, so a user
+            // who tapped + before the first fix landed got a presented sheet
+            // with nothing in it — the permanent white screen. The coordinate
+            // is only needed by the composer below, which already falls back.
+            //
+            // The composer is raised from this sheet's onDismiss rather than
+            // after a fixed 400ms sleep: the delay was both a visible stall and
+            // a race, because a slow dismissal ate the second presentation.
+            .sheet(isPresented: $showContributeFlow, onDismiss: {
+                if contributePickedImage != nil { showContributeCompose = true }
+            }) {
+                ContributePickerWrapper(
+                    onPick: { image, location in
+                        contributePickedImage = image
+                        contributeImageCoord = location
+                        showContributeFlow = false
+                    },
+                    onCancel: { showContributeFlow = false }
+                )
+                .ignoresSafeArea()
             }
             .sheet(isPresented: $showContributeCompose, onDismiss: {
                 contributePickedImage = nil
@@ -479,7 +497,14 @@ struct MapView: View {
                 OnboardingQuizView(isPresented: $showQuiz)
                     .environment(appState)
             }
-            .onAppear { refreshLensOffer() }
+            .onAppear {
+                refreshLensOffer()
+                // A saved route handed over from the Passport. Checked on
+                // appear as well as on change because the tab switch and the
+                // assignment land in the same run loop turn.
+                consumePendingWalkRoute()
+            }
+            .onChange(of: appState.pendingWalkRoute?.id) { _, _ in consumePendingWalkRoute() }
             .onChange(of: reveal.pendingNarration) { _, _ in refreshLensOffer() }
             .onChange(of: showQuiz) { _, isShowing in
                 // Played it — the offer is spent. Clear it rather than leaving
@@ -599,6 +624,15 @@ struct MapView: View {
                 // coordinates for spatial dedup; the area brief needs both.
                 await loadLensLorePicks()
                 recomputeMapItems()
+
+                // Tour the map only once it has something on it. Run before
+                // the greeting bubble so a first-time user isn't reading Kit's
+                // line about a map they can't yet parse; the bubble is still
+                // there when the tour closes.
+                if SpotlightCoachOverlay.shouldShow("map"), !vm.buildings.isEmpty {
+                    showMapCoach = true
+                }
+
                 await loadAreaBrief()
                 // First-launch greeting from Kit. Locked copy. On the very
                 // first launch of the lens-by-default build, Kit explains the
@@ -1342,6 +1376,44 @@ struct MapView: View {
         .animation(.easeInOut(duration: 0.25), value: isTierKeyZoom)
     }
 
+    /// The map tour. Six cards, each naming a control that is actually on
+    /// screen — the labels are read off the same values the controls render
+    /// (`sonarBadge`, the live layer count) so the copy can't drift from the UI.
+    private var mapCoachSteps: [CoachStep] {
+        [
+            CoachStep(
+                icon: "magnifyingglass",
+                title: "Search by vibe",
+                body: "The bar at the top is not an address field. Ask for \"cast iron with fire escapes\" or \"somewhere gloomy and grand\" and it searches on meaning, not on spelling."
+            ),
+            CoachStep(
+                icon: "hand.tap.fill",
+                title: "Hold anywhere to ask",
+                body: "Press and hold a spot on the map to drop a pin and ask Kit about it — what stood there, who built it, what happened on that corner."
+            ),
+            CoachStep(
+                icon: "mappin.and.ellipse",
+                title: "What the marks mean",
+                body: "A named pill is a pick chosen for your taste. The small tinted marks are context — the faintest are famous but unendorsed. A dark centre means you have already scanned it, and a soft bloom underneath means the building is an outlier for its block."
+            ),
+            CoachStep(
+                icon: "square.grid.2x2.fill",
+                title: "Colour is archetype",
+                body: "Every mark is tinted by its architectural archetype. Tap LAYERS to switch what the map is drawing\(activeLayerCount > 0 ? "; \(activeLayerCount) on right now" : ""), and Legend to see which colour is which."
+            ),
+            CoachStep(
+                icon: "dot.radiowaves.left.and.right",
+                title: "Plus and sonar",
+                body: "+ files what you found: a photo, a flyer, a correction, pinned where you stood. The sonar pings the area around you and lights up what is worth a detour. The first one each day is free."
+            ),
+            CoachStep(
+                icon: "circle.hexagongrid.fill",
+                title: "Tap the orb for the wheel",
+                body: "Kit's orb sits bottom right. Tap it to spin the wheel: pick an intent and it builds a walk out of places that match your taste, not a top-ten list."
+            ),
+        ]
+    }
+
     private var activeLayerCount: Int {
         [showArchive, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor, vm.showPlaces]
             .filter { $0 }.count
@@ -1544,6 +1616,11 @@ struct MapView: View {
                 // action on this screen, so it sits permanently between LAYERS
                 // and locate and wears the same chrome as both.
                 Button {
+                    // Asked here, not at submit. A guest could compose a whole
+                    // post — photo, caption, place, lineup — and only then be
+                    // told "Not signed in", with the draft dying inside a sheet
+                    // that can't raise the auth prompt over itself.
+                    guard appState.requireAccount(toDo: "post what you find") else { return }
                     if locationService.location != nil {
                         // Photo post, tagged to where the user is standing.
                         showContributeFlow = true
@@ -2304,6 +2381,15 @@ struct MapView: View {
 
     /// The wheel's route and Kit's offered route enter the walk the same way —
     /// there is one engine, and it already takes an arbitrary stop list.
+    /// Start a route the Passport saved. Same engine as the wheel's — there is
+    /// one walk, and a saved route is just a stop list that arrived earlier.
+    private func consumePendingWalkRoute() {
+        guard let route = appState.pendingWalkRoute else { return }
+        appState.pendingWalkRoute = nil
+        appState.discoveryRoute = route
+        startDiscoveryWalk(route)
+    }
+
     private func startWheelWalk(_ route: DiscoveryRoute) {
         startDiscoveryWalk(route)
     }
@@ -2653,7 +2739,8 @@ struct MapView: View {
                 )
                 // Don't assign if a newer fetch has been scheduled.
                 guard !Task.isCancelled else { return }
-                // Events expire off the map once their start has passed —
+                // Events expire off the map once their end has passed (or the
+                // inferred end, for an event filed without one) —
                 // nothing is deleted, so they stay in the user's Passport and
                 // stay eligible for their XP. Ordinary posts never expire.
                 communityPosts = fetched.filter { !$0.isPastEvent }
@@ -3499,6 +3586,17 @@ struct CommunityPostDetailSheet: View {
         f.dateFormat = hasTime ? "EEE d MMM · h:mm a" : "EEE d MMM"
         return f.string(from: date).uppercased()
     }
+
+    /// The end, appended to the start line. A party that runs past midnight
+    /// ends on the next day, so the day is repeated only when it differs —
+    /// "9:00 PM – 4:00 AM" reads wrong without the "SAT 11" on a 4am finish.
+    static func eventEndText(start: Date, end: Date) -> String {
+        let f = DateFormatter()
+        f.dateFormat = Calendar.current.isDate(end, inSameDayAs: start)
+            ? "h:mm a"
+            : "EEE d MMM · h:mm a"
+        return f.string(from: end).uppercased()
+    }
     @Environment(AppState.self) private var appState
     @State private var showReportConfirm = false
     @State private var reported = false
@@ -3552,6 +3650,13 @@ struct CommunityPostDetailSheet: View {
                                 .font(.appFootnote)
                             Text(Self.eventDateText(startsAt, hasTime: post.startsAtHasTime))
                                 .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            if let endsAt = post.endsAt {
+                                Text("–")
+                                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                                Text(Self.eventEndText(start: startsAt, end: endsAt))
+                                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            }
                         }
                         .foregroundStyle(.primary)
                     } else if let date = post.createdAt {
@@ -4024,42 +4129,76 @@ struct ContributePickerWrapper: UIViewControllerRepresentable {
             self.onCancel = onCancel
         }
 
+        /// One pass over the file, not two.
+        ///
+        /// This used to call `loadDataRepresentation` (full original bytes —
+        /// an iCloud photo downloads here) and then `loadObject` on top of it,
+        /// which downloads and decodes the whole thing a *second* time at full
+        /// resolution. A 48MP HEIC therefore cost two transfers and a ~200MB
+        /// decode before the composer could show a 200pt thumbnail. Now a
+        /// single file URL feeds both the EXIF read and a downsampled decode,
+        /// and the bitmap handed back is already the size we display.
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-            guard let provider = results.first?.itemProvider,
-                  provider.canLoadObject(ofClass: UIImage.self) else {
+            guard let provider = results.first?.itemProvider else {
                 onCancel()
                 return
             }
 
-            // Try to load the raw data for EXIF extraction
-            provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, error in
-                var location: CLLocationCoordinate2D? = nil
-                if let data = data,
-                   let source = CGImageSourceCreateWithData(data as CFData, nil),
-                   let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
-                   let gps = properties[kCGImagePropertyGPSDictionary as String] as? [String: Any] {
-
-                    if let lat = gps[kCGImagePropertyGPSLatitude as String] as? Double,
-                       let latRef = gps[kCGImagePropertyGPSLatitudeRef as String] as? String,
-                       let lon = gps[kCGImagePropertyGPSLongitude as String] as? Double,
-                       let lonRef = gps[kCGImagePropertyGPSLongitudeRef as String] as? String {
-
-                        let latitude = latRef == "N" ? lat : -lat
-                        let longitude = lonRef == "E" ? lon : -lon
-                        location = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-                    }
+            provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] url, _ in
+                guard let self else { return }
+                guard let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+                    self.fallbackLoad(provider)
+                    return
                 }
 
-                provider.loadObject(ofClass: UIImage.self) { [weak self] image, _ in
-                    DispatchQueue.main.async {
-                        if let image = image as? UIImage {
-                            self?.onPick(image, location)
-                        } else {
-                            self?.onCancel()
-                        }
+                let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
+                let location = Self.coordinate(from: properties)
+
+                // 2048px is above what we ever upload (1920) and far above the
+                // preview, so nothing visible is lost.
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 2048,
+                ]
+                guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                    self.fallbackLoad(provider)
+                    return
+                }
+                let image = UIImage(cgImage: cg)
+                DispatchQueue.main.async { self.onPick(image, location) }
+            }
+        }
+
+        /// Non-image providers and anything Image I/O can't open.
+        private func fallbackLoad(_ provider: NSItemProvider) {
+            guard provider.canLoadObject(ofClass: UIImage.self) else {
+                DispatchQueue.main.async { self.onCancel() }
+                return
+            }
+            provider.loadObject(ofClass: UIImage.self) { [weak self] image, _ in
+                DispatchQueue.main.async {
+                    if let image = image as? UIImage {
+                        self?.onPick(image, nil)
+                    } else {
+                        self?.onCancel()
                     }
                 }
             }
+        }
+
+        private static func coordinate(from properties: [String: Any]?) -> CLLocationCoordinate2D? {
+            guard let gps = properties?[kCGImagePropertyGPSDictionary as String] as? [String: Any],
+                  let lat = gps[kCGImagePropertyGPSLatitude as String] as? Double,
+                  let latRef = gps[kCGImagePropertyGPSLatitudeRef as String] as? String,
+                  let lon = gps[kCGImagePropertyGPSLongitude as String] as? Double,
+                  let lonRef = gps[kCGImagePropertyGPSLongitudeRef as String] as? String
+            else { return nil }
+            return CLLocationCoordinate2D(
+                latitude: latRef == "N" ? lat : -lat,
+                longitude: lonRef == "E" ? lon : -lon
+            )
         }
     }
 }
