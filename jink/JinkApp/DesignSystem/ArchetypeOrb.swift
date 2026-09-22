@@ -107,7 +107,7 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
                         .frame(width: size + 40, height: size + 40)
                         .blur(radius: 30)
                         .scaleEffect(pulse ? 1.06 : 0.95)
-                        .opacity(pulse ? 0.20 : 0.10)
+                        .opacity(pulse ? 0.14 : 0.07)
                         .animation(.easeInOut(duration: 5.0).repeatForever(autoreverses: true), value: pulse)
 
                     // Layer 2: Mid glow, secondary tint for the two-tone read,
@@ -117,7 +117,7 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
                         .frame(width: size + 18, height: size + 18)
                         .blur(radius: 18)
                         .scaleEffect(pulse ? 1.03 : 0.98)
-                        .opacity(pulse ? 0.26 : 0.14)
+                        .opacity(pulse ? 0.18 : 0.10)
                         .animation(.easeInOut(duration: 3.2).repeatForever(autoreverses: true), value: pulse)
                 } else {
                     // Static halo — docked map orb. Single soft blur, no
@@ -135,7 +135,7 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
                              paused: !isOnScreen || scenePhase != .active)
                     .frame(width: size, height: size)
                     .clipShape(Circle())
-                    .shadow(color: dominantColor.opacity(0.15), radius: 20, x: 0, y: 4)
+                    .shadow(color: dominantColor.opacity(0.10), radius: 14, x: 0, y: 4)
                     .shadow(color: Color.black.opacity(0.12), radius: 10, x: 0, y: 6)
                     .scaleEffect(orbScale)
             }

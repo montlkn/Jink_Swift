@@ -84,6 +84,11 @@ final class AppState {
     /// qualifying app-open. Lives here so the greeting survives tab switches.
     /// Serving a new area's route replaces it — the old one is gone forever.
     var discoveryRoute: DiscoveryRoute? = nil
+
+    /// A saved route the Passport asked the map to walk. The walk engine lives
+    /// on the map tab, so the Passport hands the route over and switches tabs
+    /// rather than growing a second way to start a walk.
+    var pendingWalkRoute: DiscoveryRoute? = nil
     var passportVM = PassportViewModel()
     var stampsVM = StampsViewModel()
 
@@ -190,6 +195,9 @@ final class AppState {
                     // then fold legacy saved-lore bookmarks into the default list.
                     await ListStorageService.shared.attachUser(userId)
                     await ListStorageService.shared.migrateSavedLore(userId: userId)
+                    // Saved wheel routes, same merge contract: cloud copy down,
+                    // anything saved on this device while signed out up.
+                    await SavedRouteService.shared.attachUser(userId)
                     Task.detached(priority: .background) {
                         await SavedConversationBackfillService.run(userId: userId)
                         await SavedConversationBinBackfillService.run(userId: userId)
