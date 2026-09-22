@@ -271,6 +271,20 @@ actor BuildingImageProvider {
 
     // MARK: - Architect site (Cloudflare Worker)
 
+    /// Percent-encoding for a query VALUE, which is not the same set as a
+    /// query string. `.urlQueryAllowed` permits `&`, `=` and `+`, because they
+    /// are legal in a query — they are its syntax. Encoding a value with it
+    /// silently truncates that value at the first `&`: the architect
+    /// "Skidmore, Owings & Merrill" went out as `architect=Skidmore, Owings`
+    /// with ` Merrill` parsed as a separate parameter, so the Worker searched
+    /// for half a firm name. That hits most historical NYC practices —
+    /// McKim, Mead & White; Shreve, Lamb & Harmon; Carrère & Hastings — and
+    /// the failure is invisible, because a truncated name simply returns no
+    /// result rather than erroring.
+    private static let queryValueAllowed: CharacterSet = {
+        CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+?#"))
+    }()
+
     /// Ask the nyc-archive-proxy Worker's `/facade` route for the façade photo
     /// from the architect's own project page. The Worker runs a keyless web
     /// search, finds the firm-domain result, scrapes its og:image, and caches
@@ -281,8 +295,8 @@ actor BuildingImageProvider {
         // reason to require a locally-running Worker just to see hero images in
         // the simulator (unlike the archive routes, which devs run locally).
         let base = "https://nyc-archive-proxy.archivalimages.workers.dev"
-        guard let a = architect.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let s = subject.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+        guard let a = architect.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed),
+              let s = subject.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed),
               let url = URL(string: "\(base)/facade?architect=\(a)&name=\(s)")
         else { print("[JINKDIAG] facade URL build FAILED"); return nil }
 
