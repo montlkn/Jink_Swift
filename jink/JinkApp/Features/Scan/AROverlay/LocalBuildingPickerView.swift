@@ -36,6 +36,17 @@ struct LocalBuildingPickerView: View {
     @State private var frozenUser: CLLocationCoordinate2D?
     @State private var frozenHeading: Double?
     @State private var didFreeze = false
+    /// The ranked list, computed ONCE per (freeze, direction mode) and held.
+    ///
+    /// Freezing the inputs wasn't enough. `shown` was a computed property over
+    /// another computed property, and it is read by the header count, the map's
+    /// polygons, the map's numbered annotations, every card, the card's "n/total"
+    /// and `fitCamera` — so one SwiftUI pass ran the whole facade + occlusion
+    /// solve half a dozen times, and every pass handed `Map` a brand-new set of
+    /// polygon and annotation values. That churn is what read as the picker
+    /// flickering and the map fighting your pan: MapKit was being told its
+    /// contents had changed while you were dragging it.
+    @State private var shown: [Ranked] = []
 
     private static let forwardSectorDegrees = 70.0
     private static let forwardCount = 6
@@ -67,10 +78,12 @@ struct LocalBuildingPickerView: View {
                 frozenHeading = headingDegrees
                 didFreeze = true
             }
+            recomputeShown()
             if selectedBin == nil { selectedBin = shown.first?.candidate.bin }
             fitCamera()
         }
         .onChange(of: showAllDirections) {
+            recomputeShown()
             selectedBin = shown.first?.candidate.bin
             fitCamera()
         }
@@ -88,6 +101,10 @@ struct LocalBuildingPickerView: View {
         /// Sorted last so it never wins the front card, but kept selectable.
         let occluded: Bool
         var id: String { candidate.bin }
+    }
+
+    private func recomputeShown() {
+        shown = computeShown()
     }
 
     private var ranked: [Ranked] {
@@ -127,7 +144,7 @@ struct LocalBuildingPickerView: View {
 
     /// What's on screen right now. Forward mode keeps the facing sector but
     /// pads with nearest others so there are NEVER fewer than four options.
-    private var shown: [Ranked] {
+    private func computeShown() -> [Ranked] {
         let all = ranked
         if showAllDirections || frozenHeading == nil {
             // Nearest first, but a building hidden behind a nearer one drops

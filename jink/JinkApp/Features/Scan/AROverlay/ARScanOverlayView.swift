@@ -69,12 +69,14 @@ struct ARScanOverlayView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                         .padding(.bottom, 16)
                     } else {
+                        referenceStrip
                         trustBanner
                         if allowContribute { communityAffordance }
                         pickerAffordance
                     }
                 }
                 .animation(.spring(response: 0.35, dampingFraction: 0.85), value: pendingCandidate)
+                .animation(.easeInOut(duration: 0.25), value: controller.focusedCandidate?.bin)
 
                 if showCoach {
                     SpotlightCoachOverlay(
@@ -96,7 +98,7 @@ struct ARScanOverlayView: View {
             }
             .sheet(isPresented: $showPicker) {
                 LocalBuildingPickerView(
-                    candidates: vm.candidates,
+                    candidates: vm.pickerCandidates,
                     userLocation: (locationService.smoothedLocation ?? locationService.location)?.coordinate,
                     headingDegrees: controller.arHeadingDegrees ?? locationService.smoothedHeading,
                     occluderFootprints: vm.occluderFootprints,
@@ -133,6 +135,9 @@ struct ARScanOverlayView: View {
                 )
             }
             .sheet(isPresented: $showCommunityPost) {
+                // Both conditions failing used to present an empty sheet — a
+                // white screen with no way to tell whether it was loading or
+                // broken. A post needs a location, so say so instead.
                 if let image = communityPhoto,
                    let loc = locationService.smoothedLocation ?? locationService.location {
                     CommunityPostSheet(
@@ -142,6 +147,9 @@ struct ARScanOverlayView: View {
                     )
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
+                } else {
+                    WaitingForFixView(onCancel: { showCommunityPost = false })
+                        .presentationDetents([.large])
                 }
             }
         }
@@ -488,6 +496,57 @@ struct ARScanOverlayView: View {
         }
     }
 
+    /// The visual reference the pins can't carry.
+    ///
+    /// A pin is a name floating in the air, so the one question the AR view
+    /// couldn't answer was "is that the building I'm actually looking at?".
+    /// This answers it with a photo of whatever the overlay is steadily
+    /// pointed at. It rides the controller's debounced focus, not the raw
+    /// dominant pin, so panning across a block doesn't strobe a thumbnail —
+    /// the building has to hold the sightline for ~0.9s to appear here, and a
+    /// momentary loss doesn't take it away.
+    @ViewBuilder
+    private var referenceStrip: some View {
+        if let focused = controller.focusedCandidate {
+            HStack(spacing: 10) {
+                LookAroundThumb(
+                    bin: focused.bin,
+                    name: focused.hasRealName ? focused.displayName : nil,
+                    address: focused.address,
+                    borough: nil,
+                    lat: focused.footprint.centroid.latitude,
+                    lng: focused.footprint.centroid.longitude
+                )
+                .frame(width: 54, height: 54)
+                .clipped()
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("LOOKING AT")
+                        .font(.appMonospacedCaption(size: 9, weight: .semibold))
+                        .tracking(1.2)
+                        .foregroundStyle(.secondary)
+                    Text(focused.displayName)
+                        .font(.appSubheadlineSemi)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    if let d = distanceTo(focused) {
+                        Text("\(Int(d.rounded()))M AWAY")
+                            .font(.appMonospacedCaption(size: 9, weight: .semibold))
+                            .tracking(1)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(8)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.15), lineWidth: 1))
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            .transition(.opacity)
+        }
+    }
+
     @ViewBuilder
     private var trustBanner: some View {
         switch controller.trust {
@@ -547,6 +606,9 @@ struct ARScanOverlayView: View {
     /// post-compose sheet, pinning the find to the user's current location.
     private var communityAffordance: some View {
         Button(action: {
+            // Same reason as the map's "+": ask before the compose sheet, not
+            // after the user has filled it in.
+            guard appState.requireAccount(toDo: "post what you find") else { return }
             guard let buffer = controller.captureFrame() else { return }
             Task {
                 communityPhoto = await controller.renderPhoto(from: buffer)
@@ -577,7 +639,7 @@ struct ARScanOverlayView: View {
                     .padding(.vertical, 9)
                     .background(.black.opacity(0.5), in: Capsule())
             }
-            .disabled(vm.candidates.isEmpty)
+            .disabled(vm.pickerCandidates.isEmpty)
             .padding(.bottom, 20)
         }
     }
@@ -589,6 +651,16 @@ struct ARScanOverlayView: View {
 @Observable
 final class ScanOverlayViewModel {
     private(set) var candidates: [OverlayCandidate] = []
+    /// What the PICKER gets: every nearby footprint, labelable or not.
+    ///
+    /// `candidates` is the AR-label subset, and it has to be — a building with
+    /// neither a name nor an address can't carry a floating pill that says
+    /// anything. But that is exactly the building someone opens the picker to
+    /// find, and the picker was being handed the filtered set, so "the one I'm
+    /// standing in front of isn't in the list" had no recovery anywhere in the
+    /// app. (The old comment claimed these stayed "reachable through the map
+    /// picker"; nothing implemented it.)
+    private(set) var pickerCandidates: [OverlayCandidate] = []
     /// Every footprint tile near the user, before the labelable filter. Used
     /// as the occluder set so anonymous buildings still block what's behind.
     private(set) var occluderFootprints: [FootprintBuilding] = []
@@ -632,24 +704,27 @@ final class ScanOverlayViewModel {
         // is the labelable subset only.
         occluderFootprints = tiles.filter { !$0.rings.isEmpty }
 
-        candidates = tiles.compactMap { fp in
+        pickerCandidates = tiles.map { fp in
             let cached = GPSGridCacheService.shared.findByBIN(fp.bin)
             let realName: String? = {
                 if let n = cached?.name, !n.isEmpty, n != "0" { return n }
                 if let n = fp.name, !n.isEmpty, n != "0" { return n }
                 return nil
             }()
-            let address = cached?.address
-            guard let display = realName ?? address, !display.isEmpty else { return nil }
+            let address = cached?.address.flatMap { $0.isEmpty ? nil : $0 }
             return OverlayCandidate(
                 footprint: fp,
-                displayName: display,
+                displayName: realName ?? address ?? "Unnamed building",
                 hasRealName: realName != nil,
                 aesthetic: cached?.primaryAesthetic,
                 address: address
             )
         }
-        print("[AROverlay] candidates=\(candidates.count) (tiles=\(tiles.count)) around \(coord.latitude),\(coord.longitude)")
+
+        // The label set: something to actually say on the pill.
+        candidates = pickerCandidates.filter { $0.hasRealName || $0.address != nil }
+
+        print("[AROverlay] candidates=\(candidates.count) picker=\(pickerCandidates.count) (tiles=\(tiles.count)) around \(coord.latitude),\(coord.longitude)")
     }
 }
 
@@ -665,4 +740,33 @@ private struct AROverlayContainer: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: ARSCNView, context: Context) {}
+}
+
+
+/// Shown in place of the community composer while there is still no GPS fix.
+/// Never a blank sheet: the user gets a reason and a way out.
+private struct WaitingForFixView: View {
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TerminalHeader(title: "COMMUNITY_POST", status: "NO_FIX", context: .sheet)
+            Spacer()
+            VStack(spacing: 14) {
+                ProgressView()
+                Text("Waiting for a location fix.")
+                    .font(.appHeadline)
+                Text("A post is pinned where you stood, so it needs one before it can be filed.")
+                    .font(.appCaption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 32)
+            }
+            Spacer()
+            Button("Cancel", action: onCancel)
+                .font(.appHeadline)
+                .padding(.bottom, 28)
+        }
+        .terminalHeaderScreenChrome()
+    }
 }

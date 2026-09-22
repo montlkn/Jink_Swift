@@ -3,6 +3,7 @@ import ARKit
 import SceneKit
 import CoreLocation
 import UIKit
+import SwiftUI
 
 /// One building the overlay can label: footprint geometry + the display
 /// metadata joined from the buildings cache.
@@ -141,6 +142,37 @@ final class ARBuildingOverlayController: NSObject {
     // MARK: Visible-set stability
     /// The bin currently held by the dominant-target pass, for its hysteresis.
     private var lastDominantBin: String? = nil
+
+    // MARK: Steady focus (reference strip)
+    //
+    // The pins carry no image, so "am I pointed at the right building?" has no
+    // answer in the viewfinder. The UI answers it with a photo — but a photo
+    // that re-fetched every time the dominant pin flickered would be worse
+    // than none, so what the UI observes is not `lastDominantBin`. It is a
+    // deliberately sticky version of it: a bin has to hold focus for
+    // `focusDwellSeconds` before it is published, and once published it is
+    // only released after `focusReleaseSeconds` of absence. Brief flips
+    // straight back to the same bin therefore change nothing at all.
+    private(set) var focusedCandidate: OverlayCandidate? = nil
+    private var focusPendingBin: String? = nil
+    private var focusPendingSince: TimeInterval = 0
+    private var focusLastSeen: TimeInterval = 0
+    private let focusDwellSeconds: TimeInterval = 0.9
+    private let focusReleaseSeconds: TimeInterval = 1.6
+
+    // MARK: Focus footprint outline
+    //
+    // The geometric half of the "which building is that?" answer: the focused
+    // building's actual footprint, drawn on the ground in its archetype
+    // colour. A photo says what it looks like; this says which shape in front
+    // of you it is — the thing a floating name can never do. Driven by the
+    // same debounced focus as the reference strip, so it appears and leaves
+    // once rather than blinking with every dominance flip.
+    private var outlineNode: SCNNode?
+    private var outlineBin: String?
+    /// Ground-level, camera-independent offset of the outline's anchor
+    /// (the footprint centroid), re-based exactly like a label node.
+    private var outlineLocalOffset: SCNVector3?
     /// Consecutive refreshes a shown bin has been absent from the visible set.
     private var missCounts: [String: Int] = [:]
     /// Misses required before a node is actually removed (×refreshInterval).
@@ -661,12 +693,14 @@ final class ARBuildingOverlayController: NSObject {
             let dominates = next.map { lead.distance / $0.distance < ratioGate } ?? true
             if centred && dominates {
                 lastDominantBin = lead.candidate.bin
+                updateFocus(bin: lead.candidate.bin)
                 applyVisibleSet([(lead.candidate, lead.distance, confidence(lead, dominant: true))],
                                 cameraWorld: cameraWorld)
                 return
             }
         }
         lastDominantBin = nil
+        updateFocus(bin: nil)
 
         var chosen: [Placed] = []
         for p in prioritized {
@@ -679,6 +713,122 @@ final class ARBuildingOverlayController: NSObject {
 
         applyVisibleSet(chosen.map { ($0.candidate, $0.distance, confidence($0)) },
                         cameraWorld: cameraWorld)
+    }
+
+    /// Debounce the dominant bin into a publishable focus. Entry costs a
+    /// dwell, exit costs a grace period, and re-entry inside the grace period
+    /// is free — the three rules that keep a thumbnail from strobing while the
+    /// user pans across a block.
+    private func updateFocus(bin: String?) {
+        let now = CACurrentMediaTime()
+
+        guard let bin else {
+            // Hold the current focus through a brief loss of dominance.
+            if focusedCandidate != nil, now - focusLastSeen < focusReleaseSeconds { return }
+            focusedCandidate = nil
+            focusPendingBin = nil
+            rebuildFocusOutline()
+            return
+        }
+
+        focusLastSeen = now
+
+        // Already published and unchanged: nothing to do.
+        if focusedCandidate?.bin == bin { return }
+
+        if focusPendingBin != bin {
+            focusPendingBin = bin
+            focusPendingSince = now
+            return
+        }
+        if now - focusPendingSince >= focusDwellSeconds {
+            focusedCandidate = candidatesByBin[bin]
+            rebuildFocusOutline()
+        }
+    }
+
+    /// Draw (or clear) the ground outline for the currently focused building.
+    ///
+    /// Vertices are expressed relative to the footprint centroid, so the whole
+    /// ring is one node with one offset — it re-registers against VIO drift
+    /// through the same path as a label instead of needing per-vertex
+    /// bookkeeping.
+    private func rebuildFocusOutline() {
+        let target = focusedCandidate
+        guard outlineBin != target?.bin else { return }
+
+        outlineNode?.removeFromParentNode()
+        outlineNode = nil
+        outlineBin = target?.bin
+        outlineLocalOffset = nil
+
+        guard let target,
+              let user = anchorGPS?.coordinate,
+              let root = labelRoot,
+              let ring = target.footprint.rings.first,
+              ring.count >= 3
+        else { return }
+
+        let centroid = target.footprint.centroid
+        var vertices: [SCNVector3] = ring.map { coord in
+            let (e, n) = GeoProjection.enuOffset(from: centroid, to: coord)
+            // Same north correction the labels get, applied about the centroid.
+            var east = e, north = n
+            if northCorrectionDeg != 0 {
+                let c = northCorrectionDeg * .pi / 180
+                let e2 = east * cos(c) - north * sin(c)
+                let n2 = east * sin(c) + north * cos(c)
+                east = e2; north = n2
+            }
+            return SCNVector3(Float(east), 0, -Float(north))
+        }
+        // Close the loop only if the source ring doesn't already.
+        if let first = vertices.first, let last = vertices.last,
+           abs(first.x - last.x) > 0.01 || abs(first.z - last.z) > 0.01 {
+            vertices.append(first)
+        }
+
+        var indices: [Int32] = []
+        for i in 0..<(vertices.count - 1) {
+            indices.append(Int32(i))
+            indices.append(Int32(i + 1))
+        }
+
+        let source = SCNGeometrySource(vertices: vertices)
+        let element = SCNGeometryElement(indices: indices, primitiveType: .line)
+        let geometry = SCNGeometry(sources: [source], elements: [element])
+        let material = SCNMaterial()
+        material.diffuse.contents = UIColor(AppColors.archetypeColor(for: target.aesthetic ?? ""))
+        material.lightingModel = .constant
+        material.isDoubleSided = true
+        // The outline is a claim about the ground, so it must not paint over
+        // the building it is outlining — but it also can't z-fight the camera
+        // feed, which has no depth. Constant shading + no depth writes keeps
+        // it a clean line on top of the video.
+        material.writesToDepthBuffer = false
+        geometry.materials = [material]
+
+        let node = SCNNode(geometry: geometry)
+        node.renderingOrder = 99   // under the labels, which sit at 100
+        node.opacity = 0
+        outlineLocalOffset = SCNVector3(GeoProjection.worldPosition(
+            target: centroid,
+            cameraGeo: user,
+            cameraWorld: SIMD3<Float>(repeating: 0),
+            altitudeAboveGround: 0,
+            northCorrectionDeg: northCorrectionDeg
+        ))
+        if let off = outlineLocalOffset, let cam = lastCamWorld {
+            node.position = SCNVector3(cam.x + off.x, cam.y + off.y, cam.z + off.z)
+        }
+        root.addChildNode(node)
+        outlineNode = node
+
+        // Fade in rather than pop: the outline lands under a building the user
+        // is already looking at, and an instant hard line reads as a glitch.
+        let fade = SCNAction.fadeOpacity(to: 0.85, duration: 0.3)
+        fade.timingMode = .easeOut
+        node.runAction(fade)
     }
 
     /// Honest-ish registration confidence for one shown label, derived from
@@ -824,9 +974,27 @@ final class ARBuildingOverlayController: NSObject {
                                        node.position.y + sy,
                                        node.position.z + sz)
         }
+
+        // The outline rides the same correction. No deadband: it is one node
+        // and a ground line that lags its building is worse than one that
+        // tracks continuously.
+        if let node = outlineNode, let off = outlineLocalOffset {
+            let tx = cw.x + off.x, ty = cw.y + off.y, tz = cw.z + off.z
+            node.position = SCNVector3(
+                node.position.x + (tx - node.position.x) * reRegisterLerpK,
+                node.position.y + (ty - node.position.y) * reRegisterLerpK,
+                node.position.z + (tz - node.position.z) * reRegisterLerpK
+            )
+        }
     }
 
     private func clearAllNodes() {
+        outlineNode?.removeFromParentNode()
+        outlineNode = nil
+        outlineBin = nil
+        outlineLocalOffset = nil
+        focusedCandidate = nil
+        focusPendingBin = nil
         for node in shownNodes.values { node.removeFromParentNode() }
         shownNodes = [:]
         nodeSettled = [:]
