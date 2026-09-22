@@ -137,8 +137,22 @@ enum LoreAPIService {
         // `cache` carries no specificity of its own — it is whatever tier wrote
         // it — so it is allowed through; it was gated when first generated.
         let tier = decoded.tier ?? "unknown"
-        if tier != "cache" && decoded.specificity != "building" {
-            print("[LoreAPI] bin=\(clean) tier=\(tier) REJECTED district-level — falling back")
+        let synthesized = decoded.synthesized ?? true
+        // The district rejection applies to PROSE, not to material.
+        //
+        // Serving district text as a building's story hands every building on
+        // the block the same paragraph — that is what this gate exists to stop.
+        // Material is the opposite case: it is never shown, it is written FROM,
+        // and a designation report's district section is legitimate context for
+        // a building inside that district. Rejecting it here cost Washington
+        // Arch 7,615 characters of material — including its own full Wikipedia
+        // article, which the backend's fan-out had already fetched and paid for
+        // — and sent the writer to a cold ungrounded call instead.
+        //
+        // The flag still travels with it, so the prompt can mark which part is
+        // about the district rather than the building.
+        if tier != "cache", synthesized, decoded.specificity != "building" {
+            print("[LoreAPI] bin=\(clean) tier=\(tier) REJECTED district-level prose — falling back")
             return nil
         }
 

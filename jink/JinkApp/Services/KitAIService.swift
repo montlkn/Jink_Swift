@@ -522,11 +522,18 @@ enum KitAIService {
             // designation. There were no speakers in opposition." — and carries
             // OCR noise and page furniture. The model has to be told that, or
             // it treats the boilerplate as the building's story.
+            // District-level material is context, not biography. Without this
+            // line the model reads the report's district section as though it
+            // described THIS building and writes the neighbourhood's story
+            // under the building's name.
+            let districtNote = (loreContext.specificity == "building") ? "" : """
+            \n\nPart of the report text below describes the HISTORIC DISTRICT,             not this building. Use it only as background for the block. Anything             specific — names, dates, incidents — must come from the sections and             web sources that name this building.
+            """
             let materialNote = loreContext.synthesized ? "" : """
             \n\nThis is UNEDITED source text: OCR'd designation-report typescript             and raw page text. Ignore hearing procedure, witness lists, OCR             garbage, addresses of record and page furniture — none of that is the             building's story. Take the facts and the incident; leave the paperwork.
             """
             loreMessages.append(["role": "system", "content": """
-            Landmarks Preservation Commission designation report for THIS building             (tier: \(loreContext.tier)). Treat every claim here as verified and             citable — it outranks anything web search returns. It is raw material:             do NOT summarise it, do not adopt its register, and never reproduce its             sentences. Mine it for the hook, the names, the dates and the money, then             write in your own voice under the rules above.\(materialNote)
+            Landmarks Preservation Commission designation report for THIS building             (tier: \(loreContext.tier)). Treat every claim here as verified and             citable — it outranks anything web search returns. It is raw material:             do NOT summarise it, do not adopt its register, and never reproduce its             sentences. Mine it for the hook, the names, the dates and the money, then             write in your own voice under the rules above.\(materialNote)\(districtNote)
 
             \(loreContext.lore)
             """])
