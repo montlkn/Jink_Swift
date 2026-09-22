@@ -1,6 +1,7 @@
 import SwiftUI
 import Supabase
 import GoogleSignIn
+import Sentry
 
 @main
 struct JinkApp: App {
@@ -11,14 +12,52 @@ struct JinkApp: App {
     init() {
         SupabaseService.shared.configure()
         PostHogService.shared.configure()
-        // Sentry init — add sentry-cocoa via SPM then uncomment:
-        // if let dsn = Bundle.main.infoDictionary?["SENTRY_DSN"] as? String, !dsn.isEmpty {
-        //     SentrySDK.start { options in
-        //         options.dsn = dsn
-        //         options.tracesSampleRate = 0.2
-        //         options.enableSwiftAsyncStacktrace = true
-        //     }
-        // }
+        // Crash reporting. This sat commented out with the SDK never added,
+        // so the app shipped with no crash reporting at all while looking
+        // configured — SENTRY_DSN was in Secrets.xcconfig and documented in
+        // CLAUDE.md. Same failure mode as the PostHog stub. If this stops
+        // importing Sentry, that regression is back.
+        if let dsn = Bundle.main.infoDictionary?["SENTRY_DSN"] as? String, !dsn.isEmpty {
+            SentrySDK.start { options in
+                options.dsn = dsn
+                // Distinguishes a tester's crash from a desk build in the same
+                // way `AnalyticsMirror` tags its events.
+                #if DEBUG
+                options.environment = "debug"
+                #else
+                options.environment = "beta"
+                #endif
+                options.releaseName = [
+                    Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
+                    Bundle.main.infoDictionary?["CFBundleVersion"] as? String,
+                ]
+                .compactMap { $0 }
+                .joined(separator: "+")
+                // Performance traces are sampled; crashes never are.
+                options.tracesSampleRate = 0.2
+                options.swiftAsyncStacktraces = true
+                // The scan path is the one flow worth knowing is slow, and
+                // these two catch the launch and view costs around it.
+                options.enableAutoPerformanceTracing = true
+                // Breadcrumbs from network calls would carry Supabase URLs with
+                // query parameters into Sentry. The building ids are harmless;
+                // an access token in a header is not, and the SDK cannot tell
+                // them apart.
+                options.enableNetworkBreadcrumbs = false
+                options.enableCaptureFailedRequests = false
+                // PII off: no IP addresses, no device names. A beta does not
+                // need to identify people to read its own crashes.
+                options.sendDefaultPii = false
+            }
+        } else {
+            // Loud, like SupabaseService and PostHogService. A silent analytics
+            // no-op is precisely what cost the first batch of data.
+            print("[Sentry] No SENTRY_DSN — crash reporting disabled")
+        }
+        // After every configure(), before anything else can mask a dead
+        // client. Reports through AnalyticsMirror, so "is Sentry actually
+        // running on testers' phones" is a SQL query, not a guess.
+        IntegrationHealth.report()
         WalkViewModel.cleanUpOrphanedWalk()
         // Hydrate the building cache from disk so the map paints the last-seen
         // constellation instantly on cold start, before any network fetch.

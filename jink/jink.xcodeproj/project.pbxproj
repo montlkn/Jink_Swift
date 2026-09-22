@@ -98,6 +98,9 @@
 		AA001011AA001011AA001011 /* StampsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001011BB001011BB001011 /* StampsViewModel.swift */; };
 		AA001012AA001012AA001012 /* StampsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001012BB001012BB001012 /* StampsView.swift */; };
 		AA001031AA001031AA001031 /* ListsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001031BB001031BB001031 /* ListsViewModel.swift */; };
+		SVRT0001SVRT0001SVRT0001 /* SavedRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = SVRT0002SVRT0002SVRT0002 /* SavedRoute.swift */; };
+		SVRS0001SVRS0001SVRS0001 /* SavedRouteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = SVRS0002SVRS0002SVRS0002 /* SavedRouteService.swift */; };
+		SVRV0001SVRV0001SVRV0001 /* SavedRoutesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SVRV0002SVRV0002SVRV0002 /* SavedRoutesView.swift */; };
 		AA001032AA001032AA001032 /* ListsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001032BB001032BB001032 /* ListsView.swift */; };
 		AA001033AA001033AA001033 /* ListDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001033BB001033BB001033 /* ListDetailView.swift */; };
 		AA001060AA001060AA001060 /* BuildingInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001060BB001060BB001060 /* BuildingInfoView.swift */; };
@@ -161,6 +164,7 @@
 		DRRS0001AA01DRRS0001AA01 /* RouteStop.swift in Sources */ = {isa = PBXBuildFile; fileRef = DRRS0001BB01DRRS0001BB01 /* RouteStop.swift */; };
 		DRSV0001AA01DRSV0001AA01 /* DiscoveryRouteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DRSV0001BB01DRSV0001BB01 /* DiscoveryRouteService.swift */; };
 		E29368A2C34AD244A9684173 /* SonarService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C31DF0342B2F8175561727FE /* SonarService.swift */; };
+		IH02A0B1C2D3E4F506172839 /* IntegrationHealth.swift in Sources */ = {isa = PBXBuildFile; fileRef = IH01A0B1C2D3E4F506172839 /* IntegrationHealth.swift */; };
 		88A8BBF051AF621BB2BD5B59 /* AnalyticsMirror.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2BD3F18AC5009E141A56772 /* AnalyticsMirror.swift */; };
 		E47977A11E3FF3A80B113871 /* ScanQueryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 010731DB7C1A368FE69222FF /* ScanQueryService.swift */; };
 		E5B8D0526E328E4CB8156A47 /* TerminalHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31079B51DA2B47BEAB65E9C /* TerminalHeader.swift */; };
@@ -345,6 +349,9 @@
 		AA001011BB001011BB001011 /* StampsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StampsViewModel.swift; sourceTree = "<group>"; };
 		AA001012BB001012BB001012 /* StampsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StampsView.swift; sourceTree = "<group>"; };
 		AA001031BB001031BB001031 /* ListsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListsViewModel.swift; sourceTree = "<group>"; };
+		SVRT0002SVRT0002SVRT0002 /* SavedRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRoute.swift; sourceTree = "<group>"; };
+		SVRS0002SVRS0002SVRS0002 /* SavedRouteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRouteService.swift; sourceTree = "<group>"; };
+		SVRV0002SVRV0002SVRV0002 /* SavedRoutesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRoutesView.swift; sourceTree = "<group>"; };
 		AA001032BB001032BB001032 /* ListsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListsView.swift; sourceTree = "<group>"; };
 		AA001033BB001033BB001033 /* ListDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListDetailView.swift; sourceTree = "<group>"; };
 		AA001060BB001060BB001060 /* BuildingInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuildingInfoView.swift; sourceTree = "<group>"; };
@@ -386,6 +393,7 @@
 		BQ01A0B1C2D3E4F506172839 /* BuildingQueryService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingQueryService.swift; sourceTree = "<group>"; };
 		C2AC7B214B16AD9FDBC3201D /* WorkSans-Regular.ttf */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; path = "WorkSans-Regular.ttf"; sourceTree = "<group>"; };
 		C31DF0342B2F8175561727FE /* SonarService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SonarService.swift; sourceTree = "<group>"; };
+		IH01A0B1C2D3E4F506172839 /* IntegrationHealth.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IntegrationHealth.swift; sourceTree = "<group>"; };
 		E2BD3F18AC5009E141A56772 /* AnalyticsMirror.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AnalyticsMirror.swift; sourceTree = "<group>"; };
 		C7B8A9D0E1F2334455667789 /* GuestActivityStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuestActivityStore.swift; sourceTree = "<group>"; };
 		C8D14EF492588D16492CFC69 /* WalkNavFooter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkNavFooter.swift; sourceTree = "<group>"; };
@@ -684,6 +692,7 @@
 				E3C7BDE6E9D4F065FA60155C /* ArchetypeInfo.swift */,
 				BB990011BB990011BB990011 /* CommunityPost.swift */,
 				LL001001BB001001BB001001 /* LoreItem.swift */,
+				SVRT0002SVRT0002SVRT0002 /* SavedRoute.swift */,
 				SREF0002SREF0002SREF0002 /* SavedRef.swift */,
 				F1E2D3C4B5A6978869504133 /* FlexId.swift */,
 				CCMD0002CCMD0002CCMD0002 /* CommunityContribution.swift */,
@@ -766,6 +775,7 @@
 				WEBSRC01BB01WEBSRC01BB01 /* WebSourceService.swift */,
 				P41BF501BB01P41BF501BB01 /* SavedConversationBackfillService.swift */,
 				P42SB501BB01P42SB501BB01 /* SavedConversationBinsService.swift */,
+				SVRS0002SVRS0002SVRS0002 /* SavedRouteService.swift */,
 				W1SH01BB01W1SH01BB01W1SH /* WishlistService.swift */,
 				WPXM0002WPXM0002WPXM0002 /* WishlistProximityService.swift */,
 				W1SH02BB02W1SH02BB02W1SH /* SavedConversationBinBackfillService.swift */,
@@ -781,6 +791,7 @@
 				4D15B418E3CD518BF46155D2 /* VenueNearbyService.swift */,
 				F0A5B05D81FAE4A34BFC5182 /* XPEconomy.swift */,
 				C31DF0342B2F8175561727FE /* SonarService.swift */,
+				IH01A0B1C2D3E4F506172839 /* IntegrationHealth.swift */,
 				E2BD3F18AC5009E141A56772 /* AnalyticsMirror.swift */,
 			);
 			path = Services;
@@ -859,6 +870,7 @@
 			isa = PBXGroup;
 			children = (
 				AA001031BB001031BB001031 /* ListsViewModel.swift */,
+				SVRV0002SVRV0002SVRV0002 /* SavedRoutesView.swift */,
 				AA001032BB001032BB001032 /* ListsView.swift */,
 				AA001033BB001033BB001033 /* ListDetailView.swift */,
 			);
@@ -949,6 +961,7 @@
 			packageProductDependencies = (
 				552C5CB12F4D50CD00F48FA7 /* Supabase */,
 				PH02A0B1C2D3E4F506172839 /* PostHog */,
+				SN02A0B1C2D3E4F506172839 /* Sentry */,
 				5593949D2F89BAF50027FCD1 /* GoogleSignIn */,
 				5593949F2F89BAF70027FCD1 /* GoogleSignInSwift */,
 			);
@@ -1007,6 +1020,7 @@
 				552C5CB02F4D50C300F48FA7 /* XCRemoteSwiftPackageReference "supabase-swift" */,
 				559394922F89B3B40027FCD1 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
 				PH01A0B1C2D3E4F506172839 /* XCRemoteSwiftPackageReference "posthog-ios" */,
+				SN01A0B1C2D3E4F506172839 /* XCRemoteSwiftPackageReference "sentry-cocoa" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 5592A7F82F4D493D006AD44E /* Products */;
@@ -1108,6 +1122,9 @@
 				AA001011AA001011AA001011 /* StampsViewModel.swift in Sources */,
 				AA001012AA001012AA001012 /* StampsView.swift in Sources */,
 				AA001031AA001031AA001031 /* ListsViewModel.swift in Sources */,
+				SVRT0001SVRT0001SVRT0001 /* SavedRoute.swift in Sources */,
+				SVRS0001SVRS0001SVRS0001 /* SavedRouteService.swift in Sources */,
+				SVRV0001SVRV0001SVRV0001 /* SavedRoutesView.swift in Sources */,
 				AA001032AA001032AA001032 /* ListsView.swift in Sources */,
 				AA001033AA001033AA001033 /* ListDetailView.swift in Sources */,
 				AA001060AA001060AA001060 /* BuildingInfoView.swift in Sources */,
@@ -1239,6 +1256,7 @@
 				B97B938B1403CC444FF371C8 /* VenueNearbyService.swift in Sources */,
 				35E73B68C4917705F6B41CF6 /* XPEconomy.swift in Sources */,
 				E29368A2C34AD244A9684173 /* SonarService.swift in Sources */,
+				IH02A0B1C2D3E4F506172839 /* IntegrationHealth.swift in Sources */,
 				88A8BBF051AF621BB2BD5B59 /* AnalyticsMirror.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1586,6 +1604,14 @@
 				minimumVersion = 3.69.0;
 			};
 		};
+		SN01A0B1C2D3E4F506172839 /* XCRemoteSwiftPackageReference "sentry-cocoa" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/getsentry/sentry-cocoa";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 8.44.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -1608,6 +1634,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = PH01A0B1C2D3E4F506172839 /* XCRemoteSwiftPackageReference "posthog-ios" */;
 			productName = PostHog;
+		};
+		SN02A0B1C2D3E4F506172839 /* Sentry */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = SN01A0B1C2D3E4F506172839 /* XCRemoteSwiftPackageReference "sentry-cocoa" */;
+			productName = Sentry;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

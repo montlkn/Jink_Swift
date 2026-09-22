@@ -14,7 +14,9 @@ import PostHog
 final class PostHogService {
     static let shared = PostHogService()
 
-    private var isConfigured = false
+    /// Read by `IntegrationHealth`. Not just "a key exists" — true only
+    /// once `PostHogSDK.setup` has actually run.
+    private(set) var isConfigured = false
     /// Mirrors `SupabaseService.configurationError` so a misconfigured build is
     /// inspectable rather than merely quiet.
     private(set) var configurationError: String?
