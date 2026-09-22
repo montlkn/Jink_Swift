@@ -123,18 +123,17 @@ private struct ComposeFlow: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-        .sheet(isPresented: $showPhotoPicker) {
+        // The composer is raised from onDismiss, not after a fixed sleep —
+        // same handoff the map control uses. A timed hand-off both stalled
+        // visibly and raced a slow dismissal.
+        .sheet(isPresented: $showPhotoPicker, onDismiss: {
+            if pickedImage != nil { showPostCompose = true }
+        }) {
             ContributePickerWrapper(
                 onPick: { image, location in
                     pickedImage = image
                     pickedCoord = location
                     showPhotoPicker = false
-                    // Let the picker finish dismissing before the composer
-                    // presents, same handoff the map control uses.
-                    Task {
-                        try? await Task.sleep(nanoseconds: 400_000_000)
-                        showPostCompose = true
-                    }
                 },
                 onCancel: { showPhotoPicker = false }
             )

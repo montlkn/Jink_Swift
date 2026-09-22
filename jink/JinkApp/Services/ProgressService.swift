@@ -517,6 +517,7 @@ final class ProgressService {
         struct EventRow: Decodable {
             let id: String
             let starts_at: String?
+            let ends_at: String?
             let is_flagged: Bool?
         }
 
@@ -524,7 +525,7 @@ final class ProgressService {
         do {
             rows = try await SupabaseService.shared.client
                 .from("community_posts")
-                .select("id, starts_at, is_flagged")
+                .select("id, starts_at, ends_at, is_flagged")
                 .eq("user_id", value: userId)
                 .not("starts_at", operator: .is, value: "null")
                 .lt("starts_at", value: Self.isoFormatter.string(from: Date()))
@@ -536,8 +537,15 @@ final class ProgressService {
             return 0
         }
 
+        // An event that names an end isn't over until that end passes, so a
+        // party still running at 11pm doesn't pay out on its 9pm start.
+        let now = Date()
         var totalAwarded = 0
         for row in rows where row.is_flagged != true {
+            if let endsAt = row.ends_at.flatMap({ Self.isoFormatter.date(from: $0) }),
+               endsAt > now {
+                continue
+            }
             let reason = Self.eventXPReason(postId: row.id)
 
             // Same guard the contribution award uses: `award_xp` has no

@@ -69,6 +69,11 @@ struct RouteSummaryView: View {
     @State private var revealed: Set<String> = []
 
     @Environment(LocationService.self) private var locationService
+    @State private var savedRoutes = SavedRouteService.shared
+
+    /// Tracks the route ON SCREEN, so a reroll drops the saved state with the
+    /// stops it belonged to instead of claiming the new chain is already kept.
+    private var isSaved: Bool { savedRoutes.contains(routeId: shown.id) }
 
     /// Walking pace, matching DiscoveryRouteService so the summary and the
     /// route's own header can never quote different numbers for the same walk.
@@ -125,9 +130,28 @@ struct RouteSummaryView: View {
                 title: (TimeContext().resolvedNoun(for: intent) ?? intent.label).uppercased(),
                 context: .sheet,
                 rightView: {
-                    AnyView(Button("Close", action: onDismiss)
-                        .font(.appCaptionBold)
-                        .foregroundStyle(.secondary))
+                    AnyView(HStack(spacing: 14) {
+                        // Keeping the route is a header action, not a footer
+                        // one: the footer is the commitment (GO), and saving
+                        // is the opposite — the way out that isn't losing it.
+                        Button {
+                            savedRoutes.toggle(shown, intent: intent)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
+                                    .font(.appCaptionBold)
+                                Text(isSaved ? "SAVED" : "SAVE")
+                                    .font(.appMonospacedCaption(size: 10, weight: .black))
+                                    .tracking(1)
+                            }
+                            .foregroundStyle(isSaved ? AppColors.accent : .secondary)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button("Close", action: onDismiss)
+                            .font(.appCaptionBold)
+                            .foregroundStyle(.secondary)
+                    })
                 }
             )
 

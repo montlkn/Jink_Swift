@@ -32,6 +32,15 @@ struct ProfileDetailView: View {
         aestheticProfile.all.sorted { $0.score > $1.score }
     }
 
+    /// The top score, used to scale the ranked bars.
+    ///
+    /// Drawing each bar as a fraction of the FULL width made the tail unreadable:
+    /// with a top archetype near 30%, the bottom four rendered as four identical
+    /// slivers even though their values differ. Scaling to the leader keeps the
+    /// bars proportional to each other -- the percentage beside each one is still
+    /// the absolute value, so nothing is overstated.
+    private var topScore: Double { max(sortedArchetypes.first?.score ?? 0, 0.0001) }
+
     private var summaryText: String {
         guard let dom = sortedArchetypes.first else {
             return "Your architectural sensibility is taking shape. Scan buildings and take the quiz to refine it."
@@ -175,15 +184,15 @@ struct ProfileDetailView: View {
                                                 .frame(height: 2)
                                             Rectangle()
                                                 .fill(arch.color)
-                                                .frame(width: geo.size.width * arch.score, height: 2)
+                                                .frame(width: geo.size.width * (arch.score / topScore), height: 2)
                                         }
                                         .frame(maxHeight: .infinity)
                                     }
                                     .frame(width: 60, height: 16)
-                                    Text(String(format: "%.0f%%", arch.score * 100))
+                                    Text(String(format: "%.1f%%", arch.score * 100))
                                         .font(.system(.caption, design: .monospaced))
                                         .foregroundStyle(.secondary)
-                                        .frame(width: 34, alignment: .trailing)
+                                        .frame(width: 44, alignment: .trailing)
                                 }
                                 .padding(.horizontal, AppMetrics.hPad)
                                 .padding(.vertical, 12)
