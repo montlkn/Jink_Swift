@@ -341,7 +341,10 @@ struct VenueResultRow: View {
             // Apple-sourced results are labelled, so a result the app knows
             // nothing about doesn't read as a gap in our own data.
             accentLine: hit.isApple ? "APPLE MAPS" : nil,
-            whyLine: hit.year == nil ? hit.why : nil
+            // The backend's why is evidence now ("In the Seagram Building ·
+            // 1958 international style"), never a repeat of the year, so it
+            // is shown whenever it is non-empty.
+            whyLine: hit.why
         ) {
             venueThumb
         } action: {
