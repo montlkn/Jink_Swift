@@ -1317,27 +1317,40 @@ final class ExploreViewModel {
         // appearing alongside a full unified results list.
         let thinResults = (unifiedHits.isEmpty ? searchResults.count : unifiedHits.count) < 2
         if thinResults {
-            let loreContext = searchedLoreEvents.prefix(3).map { $0.title }
-            let eventContext = searchedRAEvents.prefix(3).map { "\($0.title) at \($0.venue.name)" }
-            startGroundedLiveCard(
-                query: cleanQuery,
-                center: searchCenter,
-                venues: venueHits,
-                buildings: searchResults,
-                loreTitles: Array(loreContext),
-                events: Array(eventContext),
-                token: token
-            )
-        } else {
-            // Backend unreachable. Apple still answered, so an address or POI
-            // query stays useful instead of falling back to the ILIKE-only
-            // building list.
-            // Relevance still applies with the backend down: a wrong answer is
-            // worse than an empty one, and the empty state says so.
+            // Apple as a RESCUE for a near-empty result set — never as a
+            // replacement for a good one.
+            //
+            // These two branches were inverted, and it was the whole bug
+            // behind "the Apple POI comes up before ours". The Apple
+            // substitution sat in the `else`, so it ran when results were
+            // PLENTIFUL: a search for "chrysler building" fetched 18 correct
+            // buildings (confirmed server-side: 18 results in 1000ms) and then
+            // threw all of them away for Apple Maps' single card.
+            //
+            // It only looked intermittent because it depended on Apple: for
+            // "jenga tower" and "spooky spots" MKLocalSearch has no
+            // word-overlapping POI, so `usable` came back empty, the
+            // assignment was skipped, and the real results survived. Every
+            // query Apple happened to know was replaced.
             let usable = Self.relevantAppleHits(appleHits, query: cleanQuery, intent: nil)
             if !usable.isEmpty {
                 unifiedHits = usable
+                kitLiveText = ""
+                kitLiveStreaming = false
+            } else {
+                let loreContext = searchedLoreEvents.prefix(3).map { $0.title }
+                let eventContext = searchedRAEvents.prefix(3).map { "\($0.title) at \($0.venue.name)" }
+                startGroundedLiveCard(
+                    query: cleanQuery,
+                    center: searchCenter,
+                    venues: venueHits,
+                    buildings: searchResults,
+                    loreTitles: Array(loreContext),
+                    events: Array(eventContext),
+                    token: token
+                )
             }
+        } else {
             kitLiveText = ""
             kitLiveStreaming = false
         }
