@@ -218,16 +218,16 @@ function parseBingResults(html: string): string[] {
  *  So: try DDG, and if it yields nothing, retry on Bing HTML. Returns [] only
  *  when BOTH are empty (a genuine no-result). */
 async function webSearchResults(query: string): Promise<string[]> {
-  const ddgHtml = await fetchText(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, 7000);
-  if (ddgHtml) {
-    const ddg = parseDuckDuckGoResults(ddgHtml);
-    if (ddg.length > 0) return ddg;
+  const ddg = await fetchText(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, 7000);
+  if (ddg) {
+    const hits = parseDuckDuckGoResults(ddg.html);
+    if (hits.length > 0) return hits;
   }
   // DDG anomaly (captcha / empty) — fall back to Bing.
-  const bingHtml = await fetchText(`https://www.bing.com/search?q=${encodeURIComponent(query)}`, 7000);
-  if (bingHtml) {
-    const bing = parseBingResults(bingHtml);
-    if (bing.length > 0) return bing;
+  const bing = await fetchText(`https://www.bing.com/search?q=${encodeURIComponent(query)}`, 7000);
+  if (bing) {
+    const hits = parseBingResults(bing.html);
+    if (hits.length > 0) return hits;
   }
   return [];
 }
@@ -274,7 +274,10 @@ function extractOgImage(html: string, pageUrl: string): string | null {
   return null;
 }
 
-async function fetchText(target: string, timeoutMs = 7000): Promise<string | null> {
+async function fetchText(
+  target: string,
+  timeoutMs = 7000
+): Promise<{ html: string; finalUrl: string } | null> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -284,11 +287,32 @@ async function fetchText(target: string, timeoutMs = 7000): Promise<string | nul
       cf: { cacheEverything: true, cacheTtl: 86400 }
     } as RequestInit);
     if (!resp.ok) return null;
-    return await resp.text();
+    return { html: await resp.text(), finalUrl: resp.url || target };
   } catch {
     return null;
   } finally {
     clearTimeout(t);
+  }
+}
+
+/**
+ * True when a deep project URL has redirected to the site root.
+ *
+ * Firms reorganise their sites and the search index goes stale: the
+ * herzogdemeuron.com page for 56 Leonard 302s to the homepage. Scraping that
+ * yields the firm's brand image — a confidently wrong hero for whatever
+ * building was asked about. The logo guard catches the common case, but a firm
+ * whose homepage image is a project photo would sail through it attached to the
+ * wrong building entirely.
+ */
+function redirectedToRoot(requested: string, final: string): boolean {
+  try {
+    const a = new URL(requested);
+    const b = new URL(final);
+    const depth = (u: URL) => u.pathname.split("/").filter(Boolean).length;
+    return depth(a) >= 2 && depth(b) === 0;
+  } catch {
+    return false;
   }
 }
 
@@ -351,11 +375,25 @@ async function handleFacade(url: URL, _request: Request): Promise<Response> {
     }
 
     // 3. Fetch the firm project page and pull its og:image.
-    const pageHtml = await fetchText(pageUrl, 7000);
-    if (!pageHtml) {
+    const page = await fetchText(pageUrl, 7000);
+    if (!page) {
       return json(404, { error: "firm page fetch failed", bin, page_url: pageUrl }, 1800);
     }
-    const imageUrl = extractOgImage(pageHtml, pageUrl);
+    // A stale deep link that lands on the homepage describes no building.
+    if (redirectedToRoot(pageUrl, page.finalUrl)) {
+      return json(404, { error: "firm page redirected to site root", bin, page_url: pageUrl, final_url: page.finalUrl }, 21600);
+    }
+    // og:image first — it is the page's own editorial choice. The <img> scan is
+    // the fallback for the many firm sites that set no meta tags at all.
+    // og:image ONLY, deliberately. Falling back to the first content <img> was
+    // tried and rejected: shoparc.com's American Copper Buildings page leads
+    // with a ferry-deck photo in which the building is a distant silhouette,
+    // and its EXIF still says "American Copper Buildings" because the whole
+    // shoot was tagged that way. Project pages open with context shots, and
+    // HTML carries no signal for which image is the façade — so a scan of
+    // <img> tags buys hit rate by paying in confidently wrong heroes, which is
+    // the exact failure this chain exists to avoid.
+    const imageUrl = extractOgImage(page.html, page.finalUrl);
     if (!imageUrl) {
       return json(404, { error: "no og:image or only logo-like image on firm page", bin, page_url: pageUrl }, 21600);
     }
