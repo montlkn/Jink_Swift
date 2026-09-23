@@ -38,7 +38,12 @@ final class WishlistProximityService: NSObject {
     /// to grant background location to watch for zero places — a prompt with no
     /// visible cause, which is how you train someone to say no. There has to be
     /// at least one saved place before the escalation is worth asking for.
+    /// The Settings opt-in. Off by default: the map's foreground bubble works
+    /// without it, and this is what asks for Always location.
+    static let enabledKey = "notify_nearby_enabled"
+
     func start() {
+        guard UserDefaults.standard.bool(forKey: Self.enabledKey) else { return }
         guard !isMonitoring else { return }
         guard hasAnythingToMonitor else { return }
         // These alerts are the only notifications the app sends, so this is the

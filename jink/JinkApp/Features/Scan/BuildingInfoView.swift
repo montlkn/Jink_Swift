@@ -805,12 +805,12 @@ struct BuildingInfoView: View {
             }
 
             // ── Quiz redemption ───────────────────────────────────────
-            // Only shows up when Kit's proximity bubble sent the user here —
-            // never a cold spoiler on a building they haven't been pinged
-            // about. Kept regardless of settledAt so the answer still shows
-            // after the debt is paid.
+            // Only after the proximity ping has fired for this building.
+            // settledAt is set exactly when that ping is delivered, so an
+            // unsettled miss opened from search or the map stays a secret.
             if let miss = QuizMissStore.shared.misses.first(where: {
                 $0.bin == building.bin.replacingOccurrences(of: ".0", with: "")
+                    && $0.settledAt != nil
             }) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("TODAY'S QUIZ")

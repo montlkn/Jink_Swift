@@ -68,6 +68,7 @@
 		7892A495E2716D3D6A2FDDBF /* RevealStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 985FBFBC3C906DD60CE69BA1 /* RevealStage.swift */; };
 		79FB55DDF480C8D2FDBEDD30 /* IntentWheel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B07DAB47BBE5CEB441D4DE3 /* IntentWheel.swift */; };
 		C37E48BAE7180567FDC77279 /* RatingDial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F3D8151A39E019D91081F33 /* RatingDial.swift */; };
+		A0D52CFF541549CF8D2529F4 /* JinkSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 652E91486D144A3592AA7FEE /* JinkSwitch.swift */; };
 		8BC62AE20C164941B340D78E /* PlaquePin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B489FD96BC042F1840456F0 /* PlaquePin.swift */; };
 		93D4F621F099C74D566BFF49 /* TypewriterText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F4A181E9FEF9104BD7F177D /* TypewriterText.swift */; };
 		96DDCE7ACAE2497FBE9B5FB0 /* GyroParallaxHeroView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE32846B67614A8FB3975816 /* GyroParallaxHeroView.swift */; };
@@ -261,6 +262,7 @@
 		2A85AC39E9824D7AA6FDF993 /* PerforatedStampShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerforatedStampShape.swift; sourceTree = "<group>"; };
 		2B07DAB47BBE5CEB441D4DE3 /* IntentWheel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IntentWheel.swift; sourceTree = "<group>"; };
 		5F3D8151A39E019D91081F33 /* RatingDial.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RatingDial.swift; sourceTree = "<group>"; };
+		652E91486D144A3592AA7FEE /* JinkSwitch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JinkSwitch.swift; sourceTree = "<group>"; };
 		30A4098B6BFFB7DBD2FB75CE /* BuildingInfoViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingInfoViewModel.swift; sourceTree = "<group>"; };
 		39102CAF462A4EAFA38646F1 /* PostsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PostsView.swift; sourceTree = "<group>"; };
 		3A7E7EE11F04CF36E0054730 /* DailyPuzzleCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DailyPuzzleCard.swift; sourceTree = "<group>"; };
@@ -603,6 +605,7 @@
 				BCF63BDF1364C05A8F058708 /* KitRevealCard.swift */,
 				2B07DAB47BBE5CEB441D4DE3 /* IntentWheel.swift */,
 				5F3D8151A39E019D91081F33 /* RatingDial.swift */,
+				652E91486D144A3592AA7FEE /* JinkSwitch.swift */,
 				5F4A181E9FEF9104BD7F177D /* TypewriterText.swift */,
 			);
 			path = DesignSystem;
@@ -1257,6 +1260,7 @@
 				09396DCC3846C7D6E4241F8D /* QuizMissStore.swift in Sources */,
 				79FB55DDF480C8D2FDBEDD30 /* IntentWheel.swift in Sources */,
 				C37E48BAE7180567FDC77279 /* RatingDial.swift in Sources */,
+				A0D52CFF541549CF8D2529F4 /* JinkSwitch.swift in Sources */,
 				3E4AC6E3D6230285989C6002 /* RouteSummaryView.swift in Sources */,
 				4C96CEAAF903371DEBDDE8B2 /* RouteRatingViews.swift in Sources */,
 				0D2FEBDEFE26BF93520F2A59 /* JinkWheelView.swift in Sources */,

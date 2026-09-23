@@ -173,6 +173,15 @@ final class RouteRatingService {
         save()
     }
 
+    /// Sign-out and account deletion. The pending route and any unsent rows
+    /// belong to the account that is leaving.
+    func resetForSignOut() {
+        session = nil
+        save()
+        outbox = []
+        saveOutbox()
+    }
+
     // MARK: - Queries
 
     /// The session for a walk over exactly these stops, if it came from the wheel.
@@ -252,10 +261,18 @@ final class RouteRatingService {
             context: context.rawValue,
             updated_at: ISO8601DateFormatter().string(from: Date())
         )
-        outbox.removeAll { $0.route_session_id == row.route_session_id && $0.stop_id == row.stop_id }
-        outbox.append(row)
-        saveOutbox()
-        Task { await flushOutbox() }
+        Task {
+            // Stamp the rater now, not at upload: an outbox row that waits out
+            // a sign-out must never upload under whoever signs in next. A
+            // guest with no session yet stays nil and gets the anonymous uid
+            // minted at flush.
+            var stamped = row
+            stamped.user_id = try? await SupabaseService.shared.client.auth.session.user.id.uuidString
+            outbox.removeAll { $0.route_session_id == stamped.route_session_id && $0.stop_id == stamped.stop_id }
+            outbox.append(stamped)
+            saveOutbox()
+            await flushOutbox()
+        }
     }
 
     /// Done with this route: every stop the user chose to rate is in.
@@ -306,11 +323,20 @@ final class RouteRatingService {
         guard let uid = try? await SupabaseService.shared.client.auth.session.user.id.uuidString else {
             return
         }
-        let batch = outbox.map { row -> Row in
-            var r = row
-            r.user_id = uid
-            return r
+        // Unstamped rows are this session's guest ratings. Rows stamped with
+        // another uid can never be sent (RLS scopes inserts to auth.uid()),
+        // so they are dropped rather than retried forever.
+        outbox = outbox.compactMap { row -> Row? in
+            guard let owner = row.user_id else {
+                var r = row
+                r.user_id = uid
+                return r
+            }
+            return owner == uid ? row : nil
         }
+        saveOutbox()
+        let batch = outbox
+        guard !batch.isEmpty else { return }
         do {
             try await SupabaseService.shared.client
                 .from("route_stop_ratings")

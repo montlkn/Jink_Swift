@@ -1317,8 +1317,16 @@ final class ExploreViewModel {
             unifiedHits = []
             searchHeader = nil
             searchIntent = nil
-            let fallback = await SearchService.shared.fallbackSearch(query: cleanQuery) ?? []
+            var fallback = await SearchService.shared.fallbackSearch(query: cleanQuery) ?? []
             guard currentToken == token else { return }
+            // The ILIKE path is city-wide. "Search this area" promised the
+            // viewport, so keep only what falls inside it.
+            if let areaRadiusMeters {
+                fallback = fallback.filter { b in
+                    guard let lat = b.latitude, let lng = b.longitude else { return false }
+                    return searchCenter.distance(to: CLLocationCoordinate2D(latitude: lat, longitude: lng)) <= areaRadiusMeters
+                }
+            }
             let deduped = fallback.dedupedByLot()
             searchResults = deduped
             buildings = deduped

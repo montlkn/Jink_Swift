@@ -23,7 +23,7 @@ struct ProfileDetailView: View {
     /// The background (Always) upgrade — off by default, since it's the
     /// permission escalation, not the feature itself. The foreground map
     /// bubble works without this at all.
-    @State private var notifyNearbyEnabled = UserDefaults.standard.bool(forKey: "notify_nearby_enabled")
+    @State private var notifyNearbyEnabled = UserDefaults.standard.bool(forKey: WishlistProximityService.enabledKey)
 
     private static let legalBaseURL = "https://www.jink.quest/legal/"
     private static let legalLinks: [(title: String, path: String)] = [
@@ -240,21 +240,23 @@ struct ProfileDetailView: View {
                             .buttonStyle(.plain)
                             Divider()
 
-                            Toggle(isOn: $notifyNearbyEnabled) {
+                            HStack(alignment: .center, spacing: 12) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("Notify me when I'm near")
                                         .font(.appSubheadlineBold)
-                                    Text("A quiz building you missed, or one on your list — even with the app closed.")
+                                    Text("A quiz building you missed, or one on your list, even with the app closed.")
                                         .font(.appCaption)
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
+                                Spacer(minLength: 0)
+                                JinkSwitch(isOn: $notifyNearbyEnabled)
+                                    .accessibilityLabel("Notify me when I'm near")
                             }
-                            .tint(AppColors.accent)
                             .padding(.horizontal, AppMetrics.hPad)
                             .padding(.vertical, AppMetrics.rowGap)
                             .onChange(of: notifyNearbyEnabled) { _, on in
-                                UserDefaults.standard.set(on, forKey: "notify_nearby_enabled")
+                                UserDefaults.standard.set(on, forKey: WishlistProximityService.enabledKey)
                                 if on {
                                     // Own manager, not the map's — a permission
                                     // request only needs one to exist, and
