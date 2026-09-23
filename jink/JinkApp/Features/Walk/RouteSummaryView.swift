@@ -177,6 +177,8 @@ struct RouteSummaryView: View {
         let lines = await RouteVibeService.lines(for: shown.stops, intent: intent)
         guard !lines.isEmpty else { return }
         vibes = lines
+        // What the rating log will quote back as "what Kit said".
+        RouteRatingService.shared.updateShown(route: shown, pitches: lines)
         // Paced off the line's own length so stops type one after another
         // rather than all at once. Four lines typing in parallel reads as a
         // glitch, not as Kit working down the list.
@@ -479,6 +481,7 @@ struct RouteSummaryView: View {
 
             rejectedIds = rejects
             withAnimation(.easeOut(duration: 0.25)) { liveRoute = fresh }
+            RouteRatingService.shared.updateShown(route: fresh, pitches: [:])
             // Kit's per-stop lines belong to the stops that are gone. Clear
             // and refetch rather than leave a reason attached to a stop it
             // was never written about.

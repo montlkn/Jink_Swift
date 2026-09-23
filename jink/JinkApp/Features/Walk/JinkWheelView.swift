@@ -28,6 +28,10 @@ struct JinkWheelView: View {
     /// sat there for seconds and said nothing about which of several stages
     /// the user was waiting on.
     @State private var status: String? = nil
+    /// The last wheel route, if it is still owed a rating. Asked here, where
+    /// the next spin starts, since spinning again is what clears it.
+    @State private var routeRatings = RouteRatingService.shared
+    @State private var ratingContext: RouteRatingContext? = nil
     private let clock = TimeContext()
 
     /// Hint plus, when the user is hours away from New York, the city's own
@@ -51,6 +55,10 @@ struct JinkWheelView: View {
 
             VStack(spacing: 0) {
                 HStack {
+                    if routeRatings.showsRateTab {
+                        RateLastRouteTab { ratingContext = routeRatings.tabContext }
+                            .transition(.opacity)
+                    }
                     Spacer()
                     Button { dismiss() } label: {
                         Image(systemName: "xmark")
@@ -123,6 +131,11 @@ struct JinkWheelView: View {
             }
         }
         .navigationBarHidden(true)
+        .sheet(item: $ratingContext) { ctx in
+            RouteRatingSheet(context: ctx, onClose: { ratingContext = nil })
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
         .onAppear { if let seededIntent { selection = seededIntent } }
         .onChange(of: selection) { _, _ in failure = nil }
     }

@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreLocation
 // `appState.currentUser` is a Supabase `Auth.User`; reaching `.id` needs its
 // defining module in scope (same as CommunityContributionSection/ContributeSheet).
 import Auth
@@ -19,6 +20,10 @@ struct ProfileDetailView: View {
     @State private var showDeleteAccountConfirm = false
     @State private var isDeletingAccount = false
     @State private var deleteAccountError: String? = nil
+    /// The background (Always) upgrade — off by default, since it's the
+    /// permission escalation, not the feature itself. The foreground map
+    /// bubble works without this at all.
+    @State private var notifyNearbyEnabled = UserDefaults.standard.bool(forKey: "notify_nearby_enabled")
 
     private static let legalBaseURL = "https://www.jink.quest/legal/"
     private static let legalLinks: [(title: String, path: String)] = [
@@ -233,6 +238,35 @@ struct ProfileDetailView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            Divider()
+
+                            Toggle(isOn: $notifyNearbyEnabled) {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Notify me when I'm near")
+                                        .font(.appSubheadlineBold)
+                                    Text("A quiz building you missed, or one on your list — even with the app closed.")
+                                        .font(.appCaption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .tint(AppColors.accent)
+                            .padding(.horizontal, AppMetrics.hPad)
+                            .padding(.vertical, AppMetrics.rowGap)
+                            .onChange(of: notifyNearbyEnabled) { _, on in
+                                UserDefaults.standard.set(on, forKey: "notify_nearby_enabled")
+                                if on {
+                                    // Own manager, not the map's — a permission
+                                    // request only needs one to exist, and
+                                    // wiring this to the map's LocationService
+                                    // would mean threading it through the
+                                    // environment just for this one call.
+                                    CLLocationManager().requestAlwaysAuthorization()
+                                    WishlistProximityService.shared.start()
+                                } else {
+                                    WishlistProximityService.shared.stop()
+                                }
+                            }
                             Divider()
 
                             Button {

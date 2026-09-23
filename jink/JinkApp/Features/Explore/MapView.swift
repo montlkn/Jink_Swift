@@ -222,6 +222,10 @@ struct MapView: View {
         var id: String { route.id }
     }
     @State private var wheelResult: WheelResult? = nil
+    /// The last wheel route's rating loop (map tab + end-of-walk sheet).
+    @State private var routeRatings = RouteRatingService.shared
+    /// Non-nil presents the full route rating sheet under that context.
+    @State private var ratingSheetContext: RouteRatingContext? = nil
     /// In-flight semantic search. Stored here (the View owns the Task that runs
     /// the VM's async `search`) so a new search cancels the prior one — without
     /// this, rapid submits each held an 8s backend timeout open and stale
@@ -531,6 +535,8 @@ struct MapView: View {
             .fullScreenCover(isPresented: $showWheel) {
                 JinkWheelView(seededIntent: nil) { route, intent in
                     showWheel = false
+                    // A new spin replaces any rating still owed on the last one.
+                    routeRatings.begin(route: route, intent: intent)
                     wheelResult = WheelResult(route: route, intent: intent)
                     MapFunnel.log("wheel_route_built")
                 }
@@ -542,11 +548,21 @@ struct MapView: View {
                     route: result.route,
                     intent: result.intent,
                     onStart: { live in
+                        // The walk needs an account; a guest's GO goes nowhere,
+                        // so their route counts as unwalked.
+                        if appState.currentUser != nil {
+                            routeRatings.markWalking(route: live)
+                        } else {
+                            routeRatings.markAbandoned()
+                        }
                         appState.discoveryRoute = live
                         wheelResult = nil
                         startWheelWalk(live)
                     },
-                    onDismiss: { wheelResult = nil },
+                    onDismiss: {
+                        routeRatings.markAbandoned()
+                        wheelResult = nil
+                    },
                     // The rebuild lives here rather than in the summary: it
                     // needs the user's position and taste vector, and the
                     // summary is a screen about a route, not a thing that goes
@@ -825,6 +841,19 @@ struct MapView: View {
             guard loc != nil, !discoveryCheckRan else { return }
             Task { await checkDiscoveryRoute() }
         }
+        // Quiz-miss / wishlist redemption — no background permission needed,
+        // this only runs while the map is open and already receiving updates.
+        // The service's own per-item cooldown (shared with the background
+        // push) keeps it from re-firing every time the map redraws.
+        .onChange(of: locationService.location) { _, loc in
+            guard let coord = loc?.coordinate,
+                  let hit = WishlistProximityService.shared.checkForegroundRedemption(from: coord)
+            else { return }
+            let text = hit.kind == .quizMiss
+                ? "You missed this one in today's quiz."
+                : "This one's on your list."
+            showKitBubble(text, bin: hit.bin, duration: 8.0)
+        }
         // Back from the walk cover. A QUIT (walk no longer active, route
         // still pending) re-offers the route — it's cached, not gone.
         .onChange(of: showDiscoveryWalk) { _, showing in
@@ -833,6 +862,32 @@ struct MapView: View {
                   appState.discoveryRoute != nil else { return }
             showKitBubble("Your route's still here if you want another go.", persistent: true)
             kitBubbleIsRoute = true
+        }
+        // Wheel route rating: a quit walk leaves the "rate it" tab; a finished
+        // one with unrated stops asks now, once the walk cover is gone.
+        .onChange(of: showDiscoveryWalk) { _, showing in
+            guard !showing, discoveryWalkVM?.isWalkActive != true,
+                  let session = routeRatings.session else { return }
+            switch session.phase {
+            case .walking:
+                routeRatings.markAbandoned()
+            case .finished:
+                if session.unratedStops.isEmpty {
+                    routeRatings.finishRating()
+                } else {
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(650))
+                        ratingSheetContext = .postRoute
+                    }
+                }
+            case .previewing, .abandoned:
+                break
+            }
+        }
+        .sheet(item: $ratingSheetContext) { ctx in
+            RouteRatingSheet(context: ctx, onClose: { ratingSheetContext = nil })
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
         }
         .onChange(of: routePreviewIndex) { _, newIndex in
             guard routePreviewActive,
@@ -845,6 +900,7 @@ struct MapView: View {
             if let walkVM = discoveryWalkVM {
                 NavigationStack {
                     WalkNavView(vm: walkVM, isLight: true, onWalkComplete: {
+                        routeRatings.markFinished()
                         appState.discoveryRoute = nil
                         discoveryWalkVM = nil
                         showDiscoveryWalk = false
@@ -2498,6 +2554,7 @@ struct MapView: View {
             }
             guard walkVM.isWalkActive else {
                 print("[DiscoveryRoute] startCustomWalk failed: \(walkVM.errorMessage ?? "unknown")")
+                routeRatings.markAbandoned()
                 showKitBubble(walkVM.errorMessage ?? "Couldn't start the walk — try again.", duration: 6.0)
                 return
             }

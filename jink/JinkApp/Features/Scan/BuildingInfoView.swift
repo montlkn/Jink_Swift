@@ -804,6 +804,28 @@ struct BuildingInfoView: View {
                 }
             }
 
+            // ── Quiz redemption ───────────────────────────────────────
+            // Only shows up when Kit's proximity bubble sent the user here —
+            // never a cold spoiler on a building they haven't been pinged
+            // about. Kept regardless of settledAt so the answer still shows
+            // after the debt is paid.
+            if let miss = QuizMissStore.shared.misses.first(where: {
+                $0.bin == building.bin.replacingOccurrences(of: ".0", with: "")
+            }) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("TODAY'S QUIZ")
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(1.5)
+                        .foregroundStyle(AppColors.accent)
+                    Text("\(miss.prompt) \(miss.answerText)")
+                        .font(.appMonospacedCaption(size: 12, weight: .regular))
+                        .foregroundStyle(.primary.opacity(0.78))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .background(AppColors.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            }
+
             // ── Kit's read (deterministic, map-origin only) ──────────
             // No LLM — composed from the building's own facts via
             // ScoreComponents.kitReadLine. Hidden when there isn't enough

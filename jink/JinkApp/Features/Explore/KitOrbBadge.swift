@@ -13,6 +13,9 @@ import CoreLocation
 /// centre must be 36pt from their trailing edge to point straight down at it.
 enum KitBubbleMetrics {
     static let cardWidth: CGFloat = 300
+    /// The one-liner bubble specifically — smaller than the brief card. It's a
+    /// caption Kit tosses out while you pan the map, not a paragraph.
+    static let bubbleWidth: CGFloat = 220
     static let nubWidth: CGFloat = 18
     static let nubHeight: CGFloat = 10
     /// Trailing inset of the nub inside the card, so nub centre == orb centre.
@@ -52,41 +55,38 @@ struct KitBubble: View {
     // narrowest supported iPhone width, so the card can never overflow the
     // leading edge. The nub's trailing inset is measured from the card's
     // trailing edge, so widening the card does not move the tail off the orb.
-    private let cardW: CGFloat = KitBubbleMetrics.cardWidth
+    private let cardW: CGFloat = KitBubbleMetrics.bubbleWidth
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
                 // KIT — masthead, monospaced like the Terminal Header
                 Text("KIT —")
-                    .font(.appMonospacedCaption(size: 11, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(.appMonospacedCaption(size: 9, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.85))
 
-                Divider().background(Color.white.opacity(0.3))
-
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(text)
-                        .font(.appSubheadline)
+                        .font(.appCaption)
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.leading)
-                        .lineSpacing(1)
-                        .lineLimit(4)
+                        .lineLimit(2)
                         .truncationMode(.tail)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if tappable {
                         Image(systemName: "arrow.up.right")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.85))
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
             .frame(width: cardW, alignment: .leading)
-            .background(AppColors.accent, in: RoundedRectangle(cornerRadius: 14))
+            .background(AppColors.accent, in: RoundedRectangle(cornerRadius: 12))
             .overlay(
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: 12)
                     .stroke(
                         emphasized ? Color.white.opacity(0.6) : Color.white.opacity(0.12),
                         lineWidth: emphasized ? 1.5 : 1

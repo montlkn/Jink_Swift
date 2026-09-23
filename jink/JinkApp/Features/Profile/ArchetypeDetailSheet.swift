@@ -1,3 +1,4 @@
+import Supabase
 import SwiftUI
 
 // MARK: - Archetype Reading Cache
@@ -45,6 +46,69 @@ enum ArchetypeReadingCache {
     }
 }
 
+// MARK: - Quiz Reference Images
+
+/// Reference photos for an archetype, taken from the aesthetic quiz deck.
+///
+/// The quiz option whose `aesthetic_scores` vector is strongest for the
+/// archetype is the best visual definition of it we have, and the images are
+/// already hand-curated. Filtering and ordering run in PostgREST, so the
+/// client only receives image URLs in rank order, never the score vectors
+/// (see `QuestionOption`: the vector is the quiz answer key).
+enum ArchetypeQuizImages {
+
+    /// Minimum score (0...5 scale on `question_options`) for a card to count
+    /// as a reference for the archetype.
+    static let minScore = 3
+    static let limit = 8
+
+    struct Ref: Decodable, Identifiable {
+        let id: Int
+        let imageUrl: String
+        let optionText: String?
+        enum CodingKeys: String, CodingKey {
+            case id
+            case imageUrl = "image_url"
+            case optionText = "option_text"
+        }
+        var url: URL? { URL(string: imageUrl) }
+    }
+
+    @MainActor private static var cache: [String: [Ref]] = [:]
+
+    /// DB keys are snake_case (`pop_culturalist`); display names are spaced.
+    static func key(for archetype: String) -> String {
+        archetype.lowercased()
+            .replacingOccurrences(of: " ", with: "_")
+            .replacingOccurrences(of: "-", with: "_")
+    }
+
+    @MainActor
+    static func fetch(archetype: String) async -> [Ref] {
+        let k = key(for: archetype)
+        if let hit = cache[k] { return hit }
+        let path = "aesthetic_scores->\(k)"
+        do {
+            let rows: [Ref] = try await SupabaseService.shared.client
+                .from("question_options")
+                .select("id, image_url, option_text")
+                .eq("is_joke", value: false)
+                .neq("image_url", value: "")
+                .gte(path, value: minScore)
+                .order(path, ascending: false)
+                .order("id", ascending: true)
+                .limit(limit)
+                .execute()
+                .value
+            let clean = rows.filter { $0.url != nil }
+            cache[k] = clean
+            return clean
+        } catch {
+            return []
+        }
+    }
+}
+
 // MARK: - Archetype Detail Sheet
 
 struct ArchetypeDetailSheet: View {
@@ -54,88 +118,85 @@ struct ArchetypeDetailSheet: View {
 
     @State private var personalBio: String? = nil
     @State private var loadingBio = false
+    @State private var refs: [ArchetypeQuizImages.Ref] = []
+    @State private var refsLoaded = false
 
     /// Accent is always derived from the archetype name so every surface
     /// (map pins, AR labels, this sheet) agrees on the same hue.
     private var accent: Color { AppColors.archetypeColor(for: info.name) }
 
+    private static let tileSize = CGSize(width: 150, height: 200)
+
     var body: some View {
         VStack(spacing: 0) {
-
-            // ── HEADER ──────────────────────────────────────────
-            VStack(spacing: 0) {
-                Divider()
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(info.tagline.uppercased())
-                            .font(.appCaptionBold)
-                            .foregroundStyle(.secondary)
-                            .kerning(2)
-                        Text(info.name.uppercased())
-                            .font(.system(size: 30, weight: .black))
-                            .tracking(-0.5)
-                    }
-                    Spacer()
+            TerminalHeader(
+                title: info.name.uppercased(),
+                context: .sheet
+            ) {
+                AnyView(
                     Text(String(format: "%.0f%%", info.score * 100))
-                        .font(.system(size: 42, weight: .black, design: .monospaced))
+                        .font(.appMonospacedCaption(size: 14, weight: .bold))
                         .foregroundStyle(accent)
-                }
-                .padding(.horizontal, AppMetrics.hPad)
-                .padding(.top, AppMetrics.sectionVPad)
-                .padding(.bottom, 14)
-
-                // Affinity bar sits directly under the score it belongs to,
-                // so it no longer needs a section of its own.
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Rectangle()
-                            .fill(Color(.systemFill))
-                            .frame(height: 3)
-                        Rectangle()
-                            .fill(accent)
-                            .frame(width: geo.size.width * info.score, height: 3)
-                    }
-                }
-                .frame(height: 3)
-                .padding(.horizontal, AppMetrics.hPad)
-                .padding(.bottom, AppMetrics.sectionVPad)
-
-                Divider()
+                )
             }
 
             ScrollView {
-                VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
 
-                    // ── OVERVIEW (always visible) ────────────────
-                    // The description opens the sheet so it never reads empty.
+                    // ── TAGLINE + AFFINITY ───────────────────────
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(info.tagline.uppercased())
+                            .font(.appCaptionBold)
+                            .kerning(2)
+                            .foregroundStyle(.secondary)
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.08))
+                                Rectangle()
+                                    .fill(accent)
+                                    .frame(width: geo.size.width * max(0, min(1, info.score)))
+                            }
+                        }
+                        .frame(height: 3)
+                    }
+                    .padding(.horizontal, AppMetrics.hPad)
+                    .padding(.top, 4)
+                    .padding(.bottom, AppMetrics.sectionVPad)
+
+                    // ── VISUAL REFERENCES (quiz deck) ────────────
+                    referenceStrip
+                        .padding(.bottom, AppMetrics.sectionVPad)
+
+                    // ── DEFINITION + TAGS ────────────────────────
                     VStack(alignment: .leading, spacing: AppMetrics.labelGap) {
                         Text(info.coreConcept.withoutEmDashes)
                             .font(.appBody)
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
 
-                        // Vibe tags wrap under the description instead of
-                        // occupying a collapsible of their own.
                         FlowLayout(spacing: 6) {
                             ForEach(info.vibes, id: \.self) { vibe in
                                 Text(vibe.uppercased())
                                     .font(.appCaptionBold)
                                     .kerning(1.2)
-                                    .padding(.horizontal, 10)
+                                    .padding(.horizontal, 9)
                                     .padding(.vertical, 5)
-                                    .overlay(Rectangle().stroke(accent, lineWidth: 1))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .stroke(accent, lineWidth: 1)
+                                    )
                                     .foregroundStyle(accent)
                             }
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, AppMetrics.hPad)
-                    .padding(.vertical, AppMetrics.sectionVPad)
-                    Divider()
+                    .padding(.bottom, AppMetrics.sectionVPad)
 
-                    // ── YOUR READING (always visible) ────────────
-                    if info.score > 0 {
-                        VStack(alignment: .leading, spacing: AppMetrics.labelGap) {
+                    // ── YOUR READING (short, personal) ───────────
+                    if info.score > 0, personalBio != nil || loadingBio {
+                        Divider()
+                        VStack(alignment: .leading, spacing: 8) {
                             Text("YOUR READING")
                                 .font(.appCaptionBold)
                                 .kerning(2)
@@ -145,23 +206,19 @@ struct ArchetypeDetailSheet: View {
                                     .font(.appBody)
                                     .foregroundStyle(.primary)
                                     .fixedSize(horizontal: false, vertical: true)
-                            } else if loadingBio {
-                                Text("...")
-                                    .font(.system(.body, design: .monospaced))
-                                    .foregroundStyle(.quaternary)
                             } else {
-                                Text("Nothing here yet.")
-                                    .font(.appCaption)
+                                Text("...")
+                                    .font(.appMonoFootnote)
                                     .foregroundStyle(.tertiary)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, AppMetrics.hPad)
                         .padding(.vertical, AppMetrics.sectionVPad)
-                        Divider()
                     }
 
-                    // ── CORE QUALITIES (open by default) ─────────
+                    // ── CORE QUALITIES (open) ────────────────────
+                    Divider()
                     CollapsibleSection(
                         label: "CORE QUALITIES",
                         trailing: "\(info.coreQualities.count)",
@@ -170,11 +227,9 @@ struct ArchetypeDetailSheet: View {
                         VStack(alignment: .leading, spacing: AppMetrics.rowGap) {
                             ForEach(info.coreQualities.indices, id: \.self) { i in
                                 let q = info.coreQualities[i]
-                                // Fixed-width gutter keeps index, title and
-                                // description on one alignment edge.
                                 HStack(alignment: .top, spacing: 0) {
                                     Text(String(format: "%02d", i + 1))
-                                        .font(.system(.caption, design: .monospaced))
+                                        .font(.appMonoFootnote)
                                         .foregroundStyle(.tertiary)
                                         .frame(width: AppMetrics.bulletGutter, alignment: .leading)
                                     VStack(alignment: .leading, spacing: 4) {
@@ -182,7 +237,7 @@ struct ArchetypeDetailSheet: View {
                                             .font(.appCaptionBold)
                                             .kerning(1)
                                         Text(q.description.withoutEmDashes)
-                                            .font(.appCaption)
+                                            .font(.appSubheadline)
                                             .foregroundStyle(.secondary)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
@@ -191,46 +246,33 @@ struct ArchetypeDetailSheet: View {
                             }
                         }
                     }
-                    Divider()
 
-                    // ── IN THE CITY ──────────────────────────────
-                    // Movements pills and urban expression were two thin
-                    // sections; merged into one denser block.
+                    // ── IN THE CITY (collapsed) ──────────────────
+                    Divider()
                     CollapsibleSection(
                         label: "IN THE CITY",
                         trailing: "\(info.movements.count)",
-                        initiallyExpanded: true
+                        initiallyExpanded: false
                     ) {
                         VStack(alignment: .leading, spacing: AppMetrics.rowGap) {
                             Text(info.urbanExpression.withoutEmDashes)
                                 .font(.appBody)
                                 .foregroundStyle(.primary)
                                 .fixedSize(horizontal: false, vertical: true)
-
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("MOVEMENTS")
-                                    .font(.appCaptionBold)
-                                    .kerning(2)
-                                    .foregroundStyle(.tertiary)
-                                FlowLayout(spacing: 6) {
-                                    ForEach(info.movements, id: \.self) { m in
-                                        Text(m)
-                                            .font(.appCaption)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(Color(.secondarySystemBackground))
-                                            .foregroundStyle(.primary)
-                                    }
-                                }
-                            }
+                            tagGroup(label: "MOVEMENTS", items: info.movements)
                         }
                     }
+                    Divider()
 
                     Spacer().frame(height: AppMetrics.scrollBottomInset)
                 }
             }
         }
         .terminalHeaderScreenChrome()
+        .task(id: "refs-\(info.name)") {
+            refs = await ArchetypeQuizImages.fetch(archetype: info.name)
+            refsLoaded = true
+        }
         .task(id: info.name) {
             guard info.score > 0 else { return }
 
@@ -260,6 +302,61 @@ struct ArchetypeDetailSheet: View {
                 ArchetypeReadingCache.store(
                     generated, userId: userId, archetype: info.name, score: info.score
                 )
+            }
+        }
+    }
+
+    // MARK: - Pieces
+
+    @ViewBuilder
+    private var referenceStrip: some View {
+        if refsLoaded && refs.isEmpty {
+            EmptyView()
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if refs.isEmpty {
+                        ForEach(0..<3, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(Color.primary.opacity(0.06))
+                                .frame(width: Self.tileSize.width, height: Self.tileSize.height)
+                        }
+                    } else {
+                        ForEach(refs) { ref in
+                            CachedAsyncImage(url: ref.url)
+                                .frame(width: Self.tileSize.width, height: Self.tileSize.height)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+                                )
+                                .accessibilityLabel(ref.optionText ?? "\(info.name) reference")
+                        }
+                    }
+                }
+                .padding(.horizontal, AppMetrics.hPad)
+            }
+        }
+    }
+
+    private func tagGroup(label: String, items: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label)
+                .font(.appCaptionBold)
+                .kerning(2)
+                .foregroundStyle(.tertiary)
+            FlowLayout(spacing: 6) {
+                ForEach(items, id: \.self) { item in
+                    Text(item)
+                        .font(.appSubheadline)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(Color.primary.opacity(0.06))
+                        )
+                        .foregroundStyle(.primary)
+                }
             }
         }
     }

@@ -314,8 +314,14 @@ struct CommunityPostSheet: View {
                     .padding(.bottom, 20)
                 }
             }
+            // The ScrollView covers nearly the whole screen and sits above the
+            // background in the ZStack, so the tap-to-dismiss gesture up there
+            // never actually receives most taps. Put it here too, where taps
+            // outside a field land.
+            .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .terminalHeaderScreenChrome()
         .fullScreenCover(isPresented: $imageExpanded) {
             FullScreenImageViewer(image: Image(uiImage: image), onDismiss: { imageExpanded = false })

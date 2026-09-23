@@ -327,7 +327,22 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
                 // glass between the two. Feathering it out over a WIDE band is
                 // what used to leave bare base tint inside the rim and read as
                 // a white halo, so the margin stays narrow.
-                d *= smoothstep(0.995, 0.925, pl);
+                d *= smoothstep(0.90, 0.80, pl);
+
+                // THE COLOURED BODY IS SMOKE, NOT GLASS. The orb's hue used to
+                // come from an opaque tinted ground painted in the composite
+                // pass, which coloured the glass itself: shell, rim and all.
+                // The glass is now clear, so the colour lives here as a thin
+                // haze of the same medium the wisps are made of. It thins out
+                // before the shell, leaving a band of clear glass at the rim,
+                // and it is what keeps sparse smoke reading as the orb's hue
+                // instead of letting the cream page wash it out.
+                // Modulated by the same low-frequency field as the wisps so it
+                // reads as a body of smoke with thicker and thinner parts, not
+                // as a uniformly tinted fluid.
+                float haze = 0.50 * smoothstep(0.86, 0.52, pl) * (0.25 + 0.75 * f1);
+                float wispD = d;
+                d = wispD + haze;
                 if (d <= 0.001) continue;
 
                 float3 toL   = lightP - pos;
@@ -338,9 +353,14 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
                 // Two zones, as in the reference: a pale lit region around the
                 // light and a deep body falling away from it. A single falloff
                 // gives one flat mid-tone everywhere instead.
-                float3 sampleCol = mix(deepC, midC, smoothstep(0.04, 0.20, lum));
-                sampleCol = mix(sampleCol, hotC, smoothstep(0.24, 0.62, lum));
-                sampleCol += hotC * exp(-dist2 * 13.0) * 0.45;
+                float3 wispCol = mix(deepC, midC, smoothstep(0.04, 0.20, lum));
+                wispCol = mix(wispCol, hotC, smoothstep(0.24, 0.62, lum));
+                wispCol += hotC * exp(-dist2 * 13.0) * 0.45;
+                // The haze stays in the deep-to-body range: it is the coloured
+                // medium, and letting it reach the hot stop near the light
+                // blows the whole middle of the orb out to white.
+                float3 hazeCol = mix(deepC, midC, smoothstep(0.10, 0.55, lum));
+                float3 sampleCol = mix(hazeCol, wispCol, wispD / d);
 
                 // Front-to-back compositing in its self-limiting form. The
                 // naive `acc += trans*col*dens*dt` is unbounded, so raising
@@ -379,9 +399,12 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             float  rays = spikes * exp(-lr * 9.0) * 0.55;
             float  glow = exp(-lr * lr * 26.0);
             float  core = exp(-lr * lr * 1500.0);
-            float  occl = 0.12 + 0.88 * litAtLight;
-            float3 starTint = mix(hotC, float3(1.0), 0.35);
-            float3 starCol = (starTint * (glow * 0.50 + rays)
+            float  occl = 0.40 + 0.60 * litAtLight;
+            // The rays are the light itself, so they are white. The soft glow
+            // around them is that light scattering in the smoke, so it takes
+            // the smoke's colour.
+            float3 glowTint = mix(midC, hotC, 0.5);
+            float3 starCol = (glowTint * glow * 0.50 + float3(1.0, 0.99, 0.97) * rays
                            + float3(1.0, 0.99, 0.97) * core * 1.10) * occl;
 
             // Volume with the star composited over it, premultiplied. The star
@@ -406,9 +429,10 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
 
             float3 L = normalize(float3(-0.45 + u.tilt.x*3.0, 0.55 + u.tilt.y*2.5, 0.62));
 
-            float3 pale  = float3(0.96, 0.97, 0.99);
-            float  inkT  = smoothstep(0.0, 1.0, u.colorReveal);
-            float3 deepC = mix(pale, ramp[0].rgb, inkT);
+            // Nothing in this pass reads the ramp. Everything drawn here is
+            // GLASS, and the glass is clear: neutral contours, white
+            // highlights. The orb's colour arrives only through the volume
+            // texture, i.e. the smoke.
 
             // === REFRACTED INTERIOR ===
             // A thick sphere is a ball lens: it compresses everything behind it
@@ -445,15 +469,14 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             // Thin dark refractive contour at the silhouette. Narrow — a wide
             // gradient here is what read as a taupe bevel ring sitting on top of
             // the orb instead of an edge belonging to it.
-            float3 band = float3(smoothstep(0.972, 0.999, r),
-                                 smoothstep(0.978, 1.000, r),
-                                 smoothstep(0.984, 1.000, r));
+            float3 band = float3(smoothstep(0.950, 0.999, r),
+                                 smoothstep(0.956, 1.000, r),
+                                 smoothstep(0.962, 1.000, r));
             band = pow(band, float3(1.5));
-            // Desaturated toward a cool neutral. Tinting the rim with the orb
-            // colour directly is what made the glass edge read as brown plastic;
-            // real glass at a grazing angle is closer to neutral.
-            float3 rimPigment = mix(deepC * 0.55, float3(0.20, 0.22, 0.28), 0.35)
-                              + float3(0.012, 0.014, 0.020);
+            // Neutral. Clear glass at a grazing angle is grey, not the colour
+            // of whatever is inside it; tinting the rim with the orb colour is
+            // what made the shell read as coloured glass.
+            float3 rimPigment = float3(0.22, 0.23, 0.25);
             rimPigment += noise(uv * 60.0 + u.time * 0.15) * 0.028;
             float3 rimA = clamp(band * (0.80 - 0.20 * litSide) * (0.95 + 0.05*ebb), 0.0, 0.92);
             float avgRim = (rimA.r + rimA.g + rimA.b) / 3.0;
@@ -463,15 +486,15 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             // the single most legible thickness cue and the thing a one-gradient
             // rim has no equivalent of. Kept on the LIT side so it doesn't fight
             // the total-internal-reflection arc opposite the key light.
-            float inner = pow(clamp(1.0 - abs(r - 0.885) / 0.030, 0.0, 1.0), 1.6);
+            float inner = pow(clamp(1.0 - abs(r - 0.835) / 0.034, 0.0, 1.0), 1.6);
             inner *= 0.25 + 0.75 * clamp(litSide, 0.0, 1.0);
-            float3 innerCol = mix(deepC, float3(0.10, 0.11, 0.14), 0.55);
-            float  innerA   = inner * 0.26;
+            float3 innerCol = float3(0.12, 0.13, 0.15);
+            float  innerA   = inner * 0.38;
 
             // Thin-film iridescence. One spectral sweep only — more than about
             // one cycle stacks into concentric CD-style rings. Angular terms are
             // periodic so there is no hue seam at atan2's +/-pi wrap.
-            float rimT = clamp((r - 0.820) / 0.125, 0.0, 1.0);
+            float rimT = clamp((r - 0.780) / 0.170, 0.0, 1.0);
             float2 dir = normalize(uv + float2(0.0001, 0.0001));
             float filmPhase = rimT * 1.45
                             + 0.10 * noise(dir * 2.2 + float2(u.time * 0.04, 0.0))
@@ -524,16 +547,28 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
                            * pow(clamp(litSide, 0.0, 1.0), 1.5);
             float3 edgeSpecCol = float3(1.0, 0.99, 0.97) * edgeSpec * 0.70;
 
+            // CAUSTIC. A thick shell focuses the key light onto its own far
+            // wall: a soft bright crescent inside the glass, opposite the
+            // light. Thin glass has none, so it is the other big thickness cue
+            // next to the double contour.
+            float caustic = pow(clamp(1.0 - abs(r - 0.895) / 0.070, 0.0, 1.0), 2.0)
+                          * pow(clamp(-litSide, 0.0, 1.0), 2.2);
+            float3 causticCol = float3(1.0, 0.99, 0.97) * caustic * 0.55;
+
             // === COMPOSITE ===
-            // SATURATED DARK-ISH INTERIOR GROUND.
-            // Load-bearing on a light background. With a pale body, thin patches
-            // of volume let the cream page show through, so sparse smoke reads
-            // LIGHT and dense smoke reads DARK — inverted from the reference,
-            // where thin is dark and lit smoke is bright. The ground is the
-            // ramp's own deep stop, so it is a dark VERSION of the orb's hue
-            // (built in OKLab, chroma intact) rather than a muddy multiple of it.
-            float3 baseTint = deepC;
-            float baseAlpha = (0.96 - 0.02 * ebb) * (1.0 - avgRim * 0.30);
+            float shellBody = smoothstep(0.80, 0.86, r);
+            // CLEAR GLASS BODY. This used to be an opaque ground in the ramp's
+            // deep stop, which is what tinted the glass: the shell, the band
+            // inside the rim and every thin patch of smoke all showed the orb
+            // colour as if it were in the glass. It is now a faint neutral
+            // film, so the page shows through the clear band at the rim and
+            // the colour comes only from the smoke (whose haze term keeps
+            // sparse regions from washing out to cream).
+            // Thickens toward the silhouette, where the path through the glass
+            // is longest: a neutral grey that darkens the page slightly, which
+            // is how clear glass reads as glass rather than as a hole.
+            float3 baseTint = mix(float3(0.80, 0.81, 0.83), float3(0.62, 0.64, 0.67), shellBody);
+            float baseAlpha = (0.04 + 0.18 * Fs + 0.08 * shellBody + 0.01 * ebb) * (1.0 - avgRim * 0.30);
 
             float3 outCol = baseTint * baseAlpha;
             float  outA   = baseAlpha;
@@ -545,7 +580,8 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             outCol = outCol * (1.0 - innerA) + innerCol * innerA;
 
             // Grazing-angle whitening of the shell body.
-            outCol = mix(outCol, float3(1.0, 0.995, 0.990), Fw);
+            outCol = outCol * (1.0 - Fw) + float3(1.0, 0.995, 0.990) * Fw;
+            outA   = outA * (1.0 - Fw) + Fw;
 
             // NOTE: no broad Lambert term here. Glass has no matte dark side —
             // the light/dark structure comes from the volume and the shell.
@@ -558,11 +594,17 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             outCol += edgeSpecCol;
             outA    = clamp(outA + edgeSpec * 0.60, 0.0, 1.0);
 
-            outCol += arcCol;
-            outA    = clamp(outA + arc * 0.45, 0.0, 1.0);
+            outCol += causticCol;
+            outA    = clamp(outA + caustic * 0.40, 0.0, 1.0);
 
-            outCol = outCol * (1.0 - sheetAmt * 0.74) + float3(1.0, 0.995, 0.985) * (sheetAmt * 0.74);
-            outA   = clamp(outA + sheetAmt * 0.80, 0.0, 1.0);
+            outCol += arcCol;
+            outA    = clamp(outA + arc * 0.24, 0.0, 1.0);
+
+            // Premultiplied "over": the colour and alpha terms must match, or a
+            // white highlight on a clear body reads as a grey sticker.
+            float sA = sheetAmt * 0.74;
+            outCol = outCol * (1.0 - sA) + float3(1.0, 0.995, 0.985) * sA;
+            outA   = outA * (1.0 - sA) + sA;
 
             float edgeAlpha = smoothstep(1.0, 0.985, r);
             return float4(outCol * edgeAlpha, outA * edgeAlpha);

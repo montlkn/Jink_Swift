@@ -36,6 +36,9 @@ struct WalkNavView: View {
     @State private var showVerifyScan = false
     @State private var showWalkCoach = false
     @State private var showQuitConfirm = false
+    /// Wheel routes only: the stop just checked in, awaiting a 1-5 rating.
+    @State private var ratingPromptStop: WheelRatingSession.Stop? = nil
+    @State private var routeRatings = RouteRatingService.shared
 
     private let arProximityThreshold: Double = 150 // metres
     /// Auto-complete distance for non-building (lore/wiki) stops.
@@ -90,6 +93,30 @@ struct WalkNavView: View {
                 .opacity(flashOpacity)
                 .allowsHitTesting(false)
 
+            // Per-stop rating for wheel routes. Dismissable; anything skipped
+            // is asked again on the full sheet when the route ends.
+            if let stop = ratingPromptStop {
+                VStack {
+                    Spacer()
+                    StopRatingPrompt(
+                        stop: stop,
+                        onSave: { value in
+                            routeRatings.rate(stopId: stop.id, rating: value, note: nil, context: .inRoute)
+                            withAnimation(.easeOut(duration: 0.2)) { ratingPromptStop = nil }
+                        },
+                        onSkip: {
+                            routeRatings.markPrompted(stopId: stop.id)
+                            withAnimation(.easeOut(duration: 0.2)) { ratingPromptStop = nil }
+                        }
+                    )
+                    .id(stop.id)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 24)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(10)
+            }
+
             // Walk coach overlay — fires once ever on first Jink
             if showWalkCoach {
                 SpotlightCoachOverlay(
@@ -136,6 +163,9 @@ struct WalkNavView: View {
                 isVerifyCooldown = true
                 vm.showARProximity = true
             }
+        }
+        .onChange(of: vm.visitedBuildingIds) { old, new in
+            promptRating(for: new.subtracting(old))
         }
         .onChange(of: vm.showARProximity) { _, show in
             // Only clear cooldown if AR was dismissed without a successful verification
@@ -206,6 +236,29 @@ struct WalkNavView: View {
             // path — finished, paused, or abandoned. Clear the mood here so it
             // can never linger past the walk it was scoped to. (completeWalk()
             // also clears, but a paused/abandoned walk never reaches it.)
+        }
+    }
+
+    /// Ask for a rating on a stop that was just checked in, when this walk is
+    /// a wheel route and the stop has not been rated or waved off yet.
+    private func promptRating(for newlyVisited: Set<String>) {
+        guard !newlyVisited.isEmpty,
+              let session = routeRatings.walkingSession(stopIds: vm.buildings.map(\.id)),
+              let stop = session.stops.first(where: {
+                  newlyVisited.contains($0.id)
+                      && session.ratings[$0.id] == nil
+                      && !session.prompted.contains($0.id)
+              }) else { return }
+        // Let the check-in celebration land before asking for anything.
+        Task {
+            try? await Task.sleep(for: .milliseconds(1_200))
+            // A still-open prompt for an earlier stop counts as skipped.
+            if let pending = ratingPromptStop, pending.id != stop.id {
+                routeRatings.markPrompted(stopId: pending.id)
+            }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                ratingPromptStop = stop
+            }
         }
     }
 

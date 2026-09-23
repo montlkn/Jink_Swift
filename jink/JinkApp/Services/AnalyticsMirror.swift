@@ -22,6 +22,9 @@ final class AnalyticsMirror {
     /// `identifierForVendor` is not stable across a full app removal either but
     /// is a device identifier we have no reason to collect.
     private let installId: String
+    /// Read-only copy for other logs that need to join back to `app_events`
+    /// cohorts (route stop ratings carry it for the guest->account uid change).
+    var currentInstallId: String { installId }
     /// Per process launch. Sessions, not devices.
     private let sessionId = UUID().uuidString
     private let appVersion: String

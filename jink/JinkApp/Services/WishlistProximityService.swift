@@ -145,6 +145,49 @@ final class WishlistProximityService: NSObject {
         }
     }
 
+    // MARK: - Foreground redemption (map/AR open, no Always permission needed)
+
+    /// What the map found nearby, for a Kit bubble rather than a system
+    /// notification. Same cooldown keys as the background push, so whichever
+    /// path fires first is the one that counts — no double redemption.
+    struct NearbyRedemption {
+        enum Kind { case quizMiss, wishlist }
+        let kind: Kind
+        let bin: String
+        let title: String
+    }
+
+    /// Checked on every location update while the map is open. Deliberately
+    /// silent about the answer — the bubble is a "you owe this one a look,"
+    /// not a spoiler; the answer lives in the building sheet once tapped.
+    func checkForegroundRedemption(from coordinate: CLLocationCoordinate2D) -> NearbyRedemption? {
+        for miss in QuizMissStore.shared.outstanding {
+            let distM = coordinate.distance(to: miss.coordinate)
+            guard distM <= triggerRadiusMeters else { continue }
+            let key = "quiz_miss_\(miss.bin)"
+            guard !isOnCooldown(key: key) else { continue }
+            markCooldown(key: key)
+            // Settled on delivery, same rule as the background push: standing
+            // in front of it pays the debt, whether or not the bubble is
+            // tapped afterward.
+            QuizMissStore.shared.settle(bin: miss.bin)
+            return NearbyRedemption(kind: .quizMiss, bin: miss.bin, title: miss.name)
+        }
+        // Building-kind only here — the bin is what opens a building sheet on
+        // tap, and lore/plaque/wiki wishlist items don't have one.
+        for ref in WishlistService.shared.wishlisted where ref.kind == .building {
+            guard let coord = ref.coordinate else { continue }
+            let distM = coordinate.distance(to: coord)
+            guard distM <= triggerRadiusMeters else { continue }
+            let key = "wishlist_\(ref.key)"
+            guard !isOnCooldown(key: key) else { continue }
+            markCooldown(key: key)
+            let name = ref.title.isEmpty ? (ref.address ?? "a saved place") : ref.title
+            return NearbyRedemption(kind: .wishlist, bin: ref.refId, title: name)
+        }
+        return nil
+    }
+
     private func scheduleNotification(identifier: String, title: String, body: String) {
         let content = UNMutableNotificationContent()
         content.title = title
