@@ -270,11 +270,12 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             float3 midC  = mix(pale, ramp[1].rgb, inkT);
             float3 hotC  = mix(pale, ramp[2].rgb, inkT);
 
-            // === INTERNAL LIGHT ===
-            // Sits inside the volume, upper-left, slightly toward the viewer. It
-            // lights the smoke from within, which is what produces the bright
-            // core and the dark pockets behind it.
-            float3 lightP = float3(-0.20 + u.tilt.x*0.25, 0.18 + u.tilt.y*0.25, 0.22);
+            float ang = u.time * 0.07;
+            float2x2 swirl = float2x2(cos(ang),-sin(ang),sin(ang),cos(ang));
+            // Contents run almost to the silhouette. A glass sphere's interior
+            // is visible right up to the rim — fading it early is what made the
+            // orb read as a soft cloud instead of something enclosed.
+            float edgeFade = 1.0 - smoothstep(0.88, 0.995, r);
 
             // === VOLUMETRIC RAYMARCH (front -> back) ===
             float3 acc   = float3(0.0);
@@ -387,173 +388,113 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             float volAlpha = clamp(1.0 - trans, 0.0, 1.0);
             float3 volCol  = acc;   // premultiplied
 
-            // === STAR: the light seen directly, occluded by the smoke in front
-            // of it. Screen-space because it is a bloom around a point, not a
-            // volume element. Tight and warm — a wide one blows the middle of
-            // the orb out to white and eats the smoke.
-            float2 lp = uv - lightP.xy;
-            float  lr = length(lp);
-            float  ang = atan2(lp.y, lp.x);
-            float  spikes = pow(abs(cos(ang * 4.0)), 14.0)
-                          + 0.55 * pow(abs(cos(ang * 8.0 + 0.4)), 26.0);
-            float  rays = spikes * exp(-lr * 9.0) * 0.55;
-            float  glow = exp(-lr * lr * 26.0);
-            float  core = exp(-lr * lr * 1500.0);
-            float  occl = 0.40 + 0.60 * litAtLight;
-            // The rays are the light itself, so they are white. The soft glow
-            // around them is that light scattering in the smoke, so it takes
-            // the smoke's colour.
-            float3 glowTint = mix(midC, hotC, 0.5);
-            float3 starCol = (glowTint * glow * 0.50 + float3(1.0, 0.99, 0.97) * rays
-                           + float3(1.0, 0.99, 0.97) * core * 1.10) * occl;
-
-            // Volume with the star composited over it, premultiplied. The star
-            // lives here rather than in the composite pass because it is
-            // occluded by the smoke in front of it, and `litAtLight` only
-            // exists inside the march.
-            float3 vOut = volCol + starCol;
-            float  vA   = clamp(volAlpha + (core * 1.10 + glow * 0.34) * occl, 0.0, 1.0);
-            return float4(vOut, vA);
-        }
-
-        // PASS 2 — full resolution. Samples the reduced-res volume and lays the
-        // sharp glass features over it.
-        fragment float4 fragComposite(VertOut in [[stage_in]],
-                             constant Uniforms &u [[buffer(0)]],
-                             constant float4  *ramp[[buffer(1)]],
-                             texture2d<float> volTex [[texture(0)]],
-                             sampler volSamp [[sampler(0)]]) {
-            float2 uv = in.uv;
-            float  r  = length(uv);
-            if(r > 1.0) return float4(0);
-
-            float3 L = normalize(float3(-0.45 + u.tilt.x*3.0, 0.55 + u.tilt.y*2.5, 0.62));
-
-            // Nothing in this pass reads the ramp. Everything drawn here is
-            // GLASS, and the glass is clear: neutral contours, white
-            // highlights. The orb's colour arrives only through the volume
-            // texture, i.e. the smoke.
-
-            // === REFRACTED INTERIOR ===
-            // A thick sphere is a ball lens: it compresses everything behind it
-            // toward the silhouette. Pushing the sample point outward with a
-            // high power of r does exactly that for two ALU ops, and it is most
-            // of what makes the glass read THICK rather than painted on.
-            float  rr  = min(1.0, r + 0.10 * pow(r, 6.0));
-            float2 ruv = uv * (rr / max(r, 1e-4));
-            // Four taps, half a texel out in each diagonal — a 3x3 tent once
-            // the hardware's own bilinear is counted. The march's stratified
-            // jitter leaves a fine speckle in the volume, and three extra
-            // full-res taps cost far less than the extra march steps it would
-            // take to integrate that speckle away.
-            float2 texel = 0.75 / float2(volTex.get_width(), volTex.get_height());
-            float2 suv = ruv * 0.5 + 0.5;
-            float4 vol = (volTex.sample(volSamp, suv + texel * float2(-1.0, -1.0))
-                        + volTex.sample(volSamp, suv + texel * float2( 1.0, -1.0))
-                        + volTex.sample(volSamp, suv + texel * float2(-1.0,  1.0))
-                        + volTex.sample(volSamp, suv + texel * float2( 1.0,  1.0))) * 0.25;
-            float3 volCol   = vol.rgb;
-            float  volAlpha = vol.a;
-
-            // === GLASS SHELL ===
+            // === LAYER 2: GLASS SHELL — REFRACTIVE RIM ===
+            // The app background is near-white (#FAF7F1). A *bright* Fresnel rim
+            // is therefore invisible against it and the silhouette dissolves,
+            // which is what made the orb read as an airbrushed blob. Real glass
+            // on a light ground reads the opposite way: the rim bends light away
+            // from the eye and goes DARK, with the R/G/B bands separating at
+            // slightly different radii to give the iridescent fringe.
             float ebb = 0.5 + 0.5 * sin(u.time * 1.0);
+
             float2 rimDir = normalize(uv + float2(0.001, 0.001));
             float litSide = clamp(dot(rimDir, normalize(L.xy)), -1.0, 1.0);
 
-            // Fresnel. On a cream page this is how glass reads thick without
-            // going dark: the grazing third of the sphere whitens.
-            float zc = sqrt(max(0.0, 1.0 - r*r));
-            float Fw = pow(1.0 - zc, 3.4) * 0.22;
-            float Fs = pow(1.0 - zc, 2.0);
+            // Per-channel rim bands, staggered so red turns down before blue.
+            // Alpha is deliberately low and the ramp exponent high: a strong,
+            // early-starting band stops being a refractive shell and becomes an
+            // opaque bevel with a visible inner boundary against the smoke.
+            float3 band = float3(smoothstep(0.900, 0.999, r),
+                                 smoothstep(0.915, 1.000, r),
+                                 smoothstep(0.930, 1.000, r));
+            band = pow(band, float3(2.1));
 
-            // Thin dark refractive contour at the silhouette. Narrow — a wide
-            // gradient here is what read as a taupe bevel ring sitting on top of
-            // the orb instead of an edge belonging to it.
-            float3 band = float3(smoothstep(0.950, 0.999, r),
-                                 smoothstep(0.956, 1.000, r),
-                                 smoothstep(0.962, 1.000, r));
-            band = pow(band, float3(1.5));
-            // Neutral. Clear glass at a grazing angle is grey, not the colour
-            // of whatever is inside it; tinting the rim with the orb colour is
-            // what made the shell read as coloured glass.
-            float3 rimPigment = float3(0.22, 0.23, 0.25);
-            rimPigment += noise(uv * 60.0 + u.time * 0.15) * 0.028;
-            float3 rimA = clamp(band * (0.80 - 0.20 * litSide) * (0.95 + 0.05*ebb), 0.0, 0.92);
+            // Rim pigment stays IN the archetype family. The old version mixed
+            // in a neutral grey, which is what read as a taupe ring sitting on
+            // top of the orb rather than as the orb's own edge.
+            float3 rimPigment = archCol * 0.42 + float3(0.020, 0.018, 0.030);
+            float microNoise = noise(uv * 60.0 + u.time * 0.15) * 0.030;
+            rimPigment += microNoise;
+
+            float3 rimA = band * (0.62 - 0.16 * litSide) * (0.95 + 0.05 * ebb);
+            rimA = clamp(rimA, 0.0, 0.80);
             float avgRim = (rimA.r + rimA.g + rimA.b) / 3.0;
 
-            // INNER SHELL CONTOUR — the shell's inner surface seen through the
-            // glass. The double edge (this line plus the silhouette contour) is
-            // the single most legible thickness cue and the thing a one-gradient
-            // rim has no equivalent of. Kept on the LIT side so it doesn't fight
-            // the total-internal-reflection arc opposite the key light.
-            float inner = pow(clamp(1.0 - abs(r - 0.835) / 0.034, 0.0, 1.0), 1.6);
-            inner *= 0.25 + 0.75 * clamp(litSide, 0.0, 1.0);
-            float3 innerCol = float3(0.12, 0.13, 0.15);
-            float  innerA   = inner * 0.38;
-
-            // Thin-film iridescence. One spectral sweep only — more than about
-            // one cycle stacks into concentric CD-style rings. Angular terms are
-            // periodic so there is no hue seam at atan2's +/-pi wrap.
-            float rimT = clamp((r - 0.780) / 0.170, 0.0, 1.0);
+            // === THIN-FILM IRIDESCENCE ===
+            // Real dispersion, not just an R/G/B radius stagger — that stagger is
+            // far too subtle to ever read as colour. This is the soap-film model:
+            // path length through the shell grows toward the silhouette, so the
+            // wavelength that constructively interferes sweeps through the
+            // spectrum, giving the rainbow fringe.
+            float rimT = clamp((r - 0.820) / 0.180, 0.0, 1.0);
+            // Angular terms must be PERIODIC. Feeding atan2's theta in directly
+            // puts a hue discontinuity at the +/-pi wrap, which showed up as a
+            // hard seam at 9 o'clock. Sampling the noise on the unit circle and
+            // using sin(theta) for the drift keeps the band continuous.
             float2 dir = normalize(uv + float2(0.0001, 0.0001));
-            float filmPhase = rimT * 1.45
+            float filmPhase = rimT * 1.55
                             + 0.10 * noise(dir * 2.2 + float2(u.time * 0.04, 0.0))
                             + 0.10 * sin(atan2(dir.y, dir.x))
                             + 0.24;
             float3 irid = 0.5 + 0.5 * cos(6.28318 * (filmPhase + float3(0.0, 0.33, 0.67)));
-            irid = mix(irid, float3(1.0), 0.45);
-            // Broken into 2-3 ARCS. A continuous band of even saturation all the
-            // way round reads as chromatic aberration — a renderer bug — because
-            // that is precisely where a renderer's own fringing appears. Real
-            // film iridescence shows up in patches where the film thins, so the
-            // angular mask has NO floor: most angles get exactly zero.
-            float arcNoise = noise(dir * 1.7 + float2(u.time * 0.018, 0.0));
-            float arcMask = smoothstep(0.46, 0.72, arcNoise);
-            float fringeMask = pow(rimT, 2.2)
-                             * (1.0 - smoothstep(0.930, 0.988, r))
-                             * arcMask
-                             * (0.45 + 0.55 * Fs)
-                             * (0.35 + 0.65 * (1.0 - abs(litSide)));
-            float3 iridCol = irid * fringeMask * 1.30;
+            // Fringe lives in the outer band only, and fades at the very edge so
+            // it doesn't fight the silhouette.
+            float fringeMask = pow(rimT, 2.6) * (1.0 - smoothstep(0.985, 1.0, r));
+            float3 iridCol = irid * fringeMask * (0.20 + 0.18 * clamp(litSide, 0.0, 1.0));
 
-            // Window reflection: a bent pane plus a smaller one stacked below
-            // it. The bend follows the sphere's curvature — a straight blob
-            // reads as a sticker, the curve is most of what sells the roundness.
-            float sca = cos(-0.95), ssa = sin(-0.95);
+            // === LAYER 3: REFLECTION SHEET ===
+            // The single strongest "this is glass" cue: a broad, hard-edged
+            // window reflection sitting ON the surface, upper-left. Gaussians
+            // alone look like a glow — the smoothstep gives it a defined border,
+            // which is what separates a reflection from a light source.
+            // Bent into a crescent that follows the curvature: the reflection of
+            // a flat window on a sphere is never a straight blob, and that bend
+            // is most of what sells the roundness.
             float2 sheetC = uv - float2(-0.33, 0.40) - u.tilt * 0.22;
-            float2 sheetR = float2(sca*sheetC.x - ssa*sheetC.y, ssa*sheetC.x + sca*sheetC.y);
-            sheetR.y += sheetR.x * sheetR.x * 0.45;
-            sheetR /= float2(0.36, 0.092);
-            float sheet = smoothstep(0.26, 0.74, exp(-dot(sheetR, sheetR)));
+            float sca = cos(-0.95), ssa = sin(-0.95);
+            float2 sheetR = float2(sca * sheetC.x - ssa * sheetC.y,
+                                   ssa * sheetC.x + sca * sheetC.y);
+            sheetR.y += sheetR.x * sheetR.x * 0.45;      // curvature bend
+            sheetR /= float2(0.40, 0.150);
+            float sheet = smoothstep(0.22, 0.72, exp(-dot(sheetR, sheetR)));
 
-            float2 s2C = uv - float2(-0.29, 0.155) - u.tilt * 0.20;
-            float2 s2R = float2(sca*s2C.x - ssa*s2C.y, ssa*s2C.x + sca*s2C.y);
-            s2R.y += s2R.x * s2R.x * 0.45;
-            s2R /= float2(0.20, 0.060);
-            float sheet2 = smoothstep(0.28, 0.76, exp(-dot(s2R, s2R))) * 0.50;
+            // Small companion catch-light, kept well clear of the main sheet —
+            // when they touch they merge into a tadpole instead of reading as
+            // two separate panes of a window.
+            float2 sheet2C = (uv - float2(-0.63, -0.08) - u.tilt * 0.18) / float2(0.085, 0.130);
+            float sheet2 = smoothstep(0.28, 0.82, exp(-dot(sheet2C, sheet2C))) * 0.45;
 
             float sheetAmt = clamp(sheet + sheet2, 0.0, 1.0) * (1.0 - smoothstep(0.86, 0.99, r));
+            float3 sheetCol = float3(1.0, 0.995, 0.985);
 
-            // Total internal reflection arc, strongest opposite the key light.
-            // Narrow and weak. A wide bright ring here is what turns the whole
-            // sphere into a bowl: dark band, bright lip, flat middle.
-            float arc = pow(clamp(1.0 - abs(r - 0.952) / 0.030, 0.0, 1.0), 1.9);
-            arc *= pow(clamp(-litSide, 0.0, 1.0), 1.8);
-            float3 arcCol = float3(1.0, 0.985, 0.955) * arc * 0.24;
+            // === LAYER 4: TOTAL INTERNAL REFLECTION ARC ===
+            // Thin bright arc just inside the rim, strongest opposite the key
+            // light — light that entered the front face, hit the far wall and
+            // came back. This is what makes the shell feel like it has a far side.
+            float arc = pow(clamp(1.0 - abs(r - 0.900) / 0.075, 0.0, 1.0), 1.9);
+            float away = clamp(-litSide, 0.0, 1.0);
+            arc *= 0.34 + 0.66 * away;
+            float3 arcCol = float3(1.0, 0.985, 0.955) * arc * 0.52;
 
-            // Bright specular line right at the silhouette on the lit side —
-            // the outer surface catching the key. One or two pixels wide.
-            float edgeSpec = pow(clamp(1.0 - abs(r - 0.988) / 0.018, 0.0, 1.0), 1.4)
-                           * pow(clamp(litSide, 0.0, 1.0), 1.5);
-            float3 edgeSpecCol = float3(1.0, 0.99, 0.97) * edgeSpec * 0.70;
+            // Grazing highlight ON the rim itself, lit side. Glass catches the
+            // key light at the silhouette too; without this the shell is dark
+            // the whole way round and reads as a painted bevel.
+            float rimSpec = pow(clamp(1.0 - abs(r - 0.955) / 0.045, 0.0, 1.0), 1.5)
+                          * pow(clamp(litSide, 0.0, 1.0), 1.6);
+            float3 rimSpecCol = float3(1.0, 0.99, 0.97) * rimSpec * 0.60;
 
-            // CAUSTIC. A thick shell focuses the key light onto its own far
-            // wall: a soft bright crescent inside the glass, opposite the
-            // light. Thin glass has none, so it is the other big thickness cue
-            // next to the double contour.
-            float caustic = pow(clamp(1.0 - abs(r - 0.895) / 0.070, 0.0, 1.0), 2.0)
-                          * pow(clamp(-litSide, 0.0, 1.0), 2.2);
-            float3 causticCol = float3(1.0, 0.99, 0.97) * caustic * 0.55;
+            // === LAYER 5: CAUSTIC POOL ===
+            // Light focused through the sphere and pooling on the inside of the
+            // lower-right wall, opposite the highlight.
+            float2 causC = (uv - float2(0.26, -0.52) - u.tilt * 0.14) / float2(0.40, 0.20);
+            float caustic = exp(-dot(causC, causC) * 1.3) * (1.0 - smoothstep(0.80, 0.98, r));
+            float3 causticCol = mix(float3(1.0), archCol, 0.45) * caustic * 0.34;
+
+            // === GLASS BASE TINT ===
+            // Raised from the old near-zero alpha: against a cream background the
+            // body needs actual density or the sphere has no interior at all.
+            float3 baseTint = mix(float3(0.90, 0.91, 0.94), archCol, 0.18);
+            float baseAlpha = (0.11 + 0.03 * ebb) * (1.0 - avgRim * 0.5);
 
             // === COMPOSITE ===
             float shellBody = smoothstep(0.80, 0.86, r);
@@ -576,36 +517,50 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             outCol = outCol * (1.0 - volAlpha) + volCol;
             outA   = clamp(outA + volAlpha, 0.0, 1.0);
 
-            // Inner surface of the shell sits INSIDE the glass, over the volume.
-            outCol = outCol * (1.0 - innerA) + innerCol * innerA;
+            // === BODY SHADE — applied to the interior only, BEFORE the surface
+            // reflections go on. A transparent sphere has no matte dark side, so
+            // this is a gentle depth gradient, not the old 0.34 terminator that
+            // was crushing the bottom half into an opaque crescent.
+            float lam = dot(norm, L);
+            float shade = 0.80 + 0.26 * smoothstep(-0.35, 0.85, lam);
+            // Radial falloff on top of the directional term. Without it the
+            // interior is a flat wash of one colour and the sphere reads as a
+            // disc no matter how good the rim is.
+            shade *= 1.10 - 0.26 * smoothstep(0.15, 0.98, r);
+            outCol *= shade;
 
-            // Grazing-angle whitening of the shell body.
-            outCol = outCol * (1.0 - Fw) + float3(1.0, 0.995, 0.990) * Fw;
-            outA   = outA * (1.0 - Fw) + Fw;
-
-            // NOTE: no broad Lambert term here. Glass has no matte dark side —
-            // the light/dark structure comes from the volume and the shell.
+            // Refractive rim — per-channel so the fringe survives compositing.
             outCol = outCol * (1.0 - rimA) + rimPigment * rimA;
             outA   = clamp(outA + avgRim * 0.92, 0.0, 1.0);
 
             outCol += iridCol;
-            outA    = clamp(outA + fringeMask * 0.25, 0.0, 1.0);
+            outA    = clamp(outA + fringeMask * 0.30, 0.0, 1.0);
 
-            outCol += edgeSpecCol;
-            outA    = clamp(outA + edgeSpec * 0.60, 0.0, 1.0);
+            outCol += rimSpecCol;
+            outA    = clamp(outA + rimSpec * 0.55, 0.0, 1.0);
 
+            // Caustic pool (inside the glass, under the surface)
             outCol += causticCol;
-            outA    = clamp(outA + caustic * 0.40, 0.0, 1.0);
+            outA    = clamp(outA + caustic * 0.20, 0.0, 1.0);
 
+            // Total internal reflection arc
             outCol += arcCol;
-            outA    = clamp(outA + arc * 0.24, 0.0, 1.0);
+            outA    = clamp(outA + arc * 0.45, 0.0, 1.0);
 
-            // Premultiplied "over": the colour and alpha terms must match, or a
-            // white highlight on a clear body reads as a grey sticker.
-            float sA = sheetAmt * 0.74;
-            outCol = outCol * (1.0 - sA) + float3(1.0, 0.995, 0.985) * sA;
-            outA   = outA * (1.0 - sA) + sA;
+            // Reflection sheet — ON the surface, so it overwrites rather than
+            // adds. Additive would let the smoke show through the reflection and
+            // it would stop reading as a solid surface.
+            outCol = outCol * (1.0 - sheetAmt * 0.92) + sheetCol * (sheetAmt * 0.92);
+            outA   = clamp(outA + sheetAmt * 0.85, 0.0, 1.0);
 
+            // === SPECULAR HOTSPOT: tight, near-white, the brightest thing in
+            // the render — added last so nothing dims it.
+            float3 H = normalize(L + float3(0.0, 0.0, 1.0));
+            float spec = pow(max(0.0, dot(norm, H)), 240.0);
+            outCol += float3(1.0, 0.99, 0.96) * spec * 0.55;
+            outA = clamp(outA + spec * 0.40, 0.0, 1.0);
+
+            // Razor-sharp outer edge
             float edgeAlpha = smoothstep(1.0, 0.985, r);
             return float4(outCol * edgeAlpha, outA * edgeAlpha);
         }
