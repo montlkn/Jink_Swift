@@ -322,18 +322,182 @@ struct UnifiedFallbackRow: View {
         } action: {
             action()
         }
-        let cleanBin = bin.replacingOccurrences(of: ".0", with: "")
-        let rows: [ScanRow]? = try? await SupabaseService.shared.buildingsClient
-            .from("scans")
-            .select("user_photo_url")
-            .eq("user_id", value: userId)
-            .eq("confirmed_bin", value: cleanBin)
-            .not("user_photo_url", operator: .is, value: "null")
-            .order("created_at", ascending: false)
-            .limit(1)
-            .execute()
-            .value
-        let url = rows?.first?.userPhotoUrl
-        return url
+    }
+}
+
+struct VenueResultRow: View {
+    let hit: UnifiedHit
+    let action: () -> Void
+
+    private var metaText: String? {
+        var parts: [String] = []
+        if let cat = hit.category, !cat.isEmpty { parts.append(cat.uppercased()) }
+        if let year = hit.year { parts.append("\(year)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        CompactHitRow(
+            title: hit.name,
+            metaDotColor: VenueCategory.color(for: hit.category),
+            metaText: metaText,
+            // Apple-sourced results are labelled, so a result the app knows
+            // nothing about doesn't read as a gap in our own data.
+            accentLine: hit.isApple ? "APPLE MAPS" : nil,
+            // The backend's why is evidence now ("In the Seagram Building ·
+            // 1958 international style"), never a repeat of the year, so it
+            // is shown whenever it is non-empty.
+            whyLine: hit.why
+        ) {
+            venueThumb
+        } action: {
+            action()
+        }
+    }
+
+    @ViewBuilder
+    private var venueThumb: some View {
+        if let photo = hit.photoUrl, let url = URL(string: photo) {
+            CachedFirstAvailableImage(urls: [url], contentMode: .fill) { buildingBorrowThumb }
+        } else {
+            buildingBorrowThumb
+        }
+    }
+
+    private var buildingBorrowThumb: some View {
+        LookAroundThumb(bin: hit.bin ?? "", name: hit.name, address: nil, borough: nil, lat: hit.lat, lng: hit.lng) {
+            VenueTilePlaceholder(category: hit.category, glyphSize: 22)
+        }
+    }
+}
+
+/// Row for lore / plaque / contribution hits. Shows a status badge
+/// (DEMOLISHED/UNBUILT/TRANSFORMED) when the lore status isn't extant, and the
+/// lore's own photo when the backend supplies one, before falling back to a
+/// category glyph tile.
+struct LoreHitRow: View {
+    let hit: UnifiedHit
+    let action: () -> Void
+
+    private var statusBadge: String? {
+        guard let status = hit.loreStatus?.lowercased(), status != "extant", !status.isEmpty else { return nil }
+        return status.uppercased()
+    }
+
+    private var glyph: String {
+        switch hit.type {
+        case "plaque": return "seal"
+        case "contribution": return "person.crop.circle.badge.plus"
+        case "wiki": return "text.book.closed"
+        default: return "book.closed"
+        }
+    }
+
+    private var metaText: String? {
+        var parts: [String] = []
+        if let badge = statusBadge { parts.append(badge) }
+        if let year = hit.year { parts.append("\(year)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        CompactHitRow(title: hit.name, metaText: metaText, whyLine: hit.why) {
+            glyphThumb
+        } action: {
+            action()
+        }
+    }
+
+    @ViewBuilder
+    private var glyphThumb: some View {
+        if let photo = hit.photoUrl, let url = URL(string: photo) {
+            CachedFirstAvailableImage(urls: [url], contentMode: .fill) { glyphTile }
+        } else {
+            glyphTile
+        }
+    }
+
+    private var glyphTile: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10).fill(Color(.systemGray5))
+            Image(systemName: glyph).font(.system(size: 20)).foregroundStyle(AppColors.accent.opacity(0.7))
+        }
+    }
+}
+
+// MARK: - RA event row (real Resident Advisor event matching the search)
+
+struct RAEventResultRow: View {
+    let event: RAEvent
+    let action: () -> Void
+
+    var body: some View {
+        CompactHitRow(
+            title: event.title,
+            metaText: event.venue.name.uppercased(),
+            accentLine: "RESIDENT ADVISOR"
+        ) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10).fill(Color.black)
+                Image(systemName: "headphones").font(.system(size: 20)).foregroundStyle(.white)
+            }
+        } action: {
+            action()
+        }
+    }
+}
+
+// MARK: - Venue tile placeholder
+//
+// Shown when neither a venue photo nor a building Look Around is available.
+// A designed, category-tinted tile so a no-coverage venue reads as intentional.
+
+struct VenueTilePlaceholder: View {
+    let category: String?
+    var glyphSize: CGFloat = 22
+
+    private var tint: Color { VenueCategory.color(for: category) }
+    private var glyph: String { VenueCategory.glyph(for: category) }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [tint.opacity(0.22), tint.opacity(0.08)],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+            Color(.systemGray6).opacity(0.4)
+            Image(systemName: glyph)
+                .font(.system(size: glyphSize, weight: .light))
+                .foregroundStyle(tint.opacity(0.85))
+        }
+    }
+}
+
+/// Category → color/glyph mapping for venues. Derived from the FSQ category
+/// string; no hardcoded venue list. Shared by rows and the detail sheet.
+enum VenueCategory {
+    static func glyph(for category: String?) -> String {
+        let c = (category ?? "").lowercased()
+        if c.contains("bar") || c.contains("speakeasy") || c.contains("lounge") || c.contains("wine") || c.contains("pub") || c.contains("cocktail") { return "wineglass" }
+        if c.contains("coffee") || c.contains("café") || c.contains("cafe") { return "cup.and.saucer" }
+        if c.contains("book") { return "books.vertical" }
+        if c.contains("restaurant") || c.contains("food") || c.contains("dining") { return "fork.knife" }
+        if c.contains("club") || c.contains("music") { return "music.note" }
+        if c.contains("theater") || c.contains("theatre") || c.contains("cinema") || c.contains("movie") { return "theatermasks" }
+        if c.contains("gallery") || c.contains("museum") || c.contains("art") { return "paintpalette" }
+        if c.contains("retail") || c.contains("shop") || c.contains("store") { return "bag" }
+        return "mappin.and.ellipse"
+    }
+
+    static func color(for category: String?) -> Color {
+        let c = (category ?? "").lowercased()
+        if c.contains("bar") || c.contains("speakeasy") || c.contains("lounge") || c.contains("wine") || c.contains("pub") || c.contains("cocktail") { return AppColors.accent }
+        if c.contains("coffee") || c.contains("café") || c.contains("cafe") { return Color(hex: "#8B5E34") }
+        if c.contains("restaurant") || c.contains("food") || c.contains("dining") { return Color(hex: "#C0392B") }
+        if c.contains("club") || c.contains("music") { return Color(hex: "#8E44AD") }
+        if c.contains("theater") || c.contains("theatre") || c.contains("cinema") || c.contains("movie") { return Color(hex: "#2C3E50") }
+        if c.contains("gallery") || c.contains("museum") || c.contains("art") { return Color(hex: "#16A085") }
+        if c.contains("retail") || c.contains("shop") || c.contains("store") { return Color(hex: "#2980B9") }
+        return AppColors.accent
     }
 }

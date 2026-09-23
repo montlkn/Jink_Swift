@@ -18,7 +18,56 @@ struct BuildingInfoView: View {
     var scanPhoto: UIImage? = nil
     var scanId: String? = nil
     var confirmedBin: String? = nil
-    var asSheet: Bool = false
+    var detectedPOI: String? = nil
+    var allScanMatches: [ScanMatch] = []
+    var scanPerception: KitAIContext.PerceptionAttributes? = nil
+    /// Map-origin extras. When `matchScore` is non-nil the view was opened from
+    /// the Explore map (replacing the old BuildingDetailSheet), so it renders
+    /// the "% MATCH" datum, Kit's deterministic "read" line, and the
+    /// proximity-gated AR VERIFY action. Nil for scan/list/passport callers,
+    /// which render exactly as before.
+    var matchScore: Double? = nil
+    var kitScore: KitCanonService.ScoreComponents? = nil
+    /// A lore event close enough to name in Kit's read. Supplied by the map,
+    /// which already has the lore layer loaded. Mentioned only — it never
+    /// enters the ranking that chose this building.
+    var nearbyLore: KitCanonService.ScoreComponents.NearbyLore? = nil
+    /// True when this building is in the map's "high" anomaly band right now.
+    /// Drives the pulse caption below Kit's read — never a claim invented
+    /// here, just a mirror of `AnomalyBandService.band(for:) == "high"`.
+    var isAnomalous: Bool = false
+    /// The server's own sentence for why this building reads as an outlier
+    /// (`AnomalyBandService.reason(for:)`). Nil for the ~1,360 buildings with
+    /// no neighbours recorded, in which case the caption falls back to a
+    /// generic, still-true line rather than fabricating a stat.
+    var anomalyReason: String? = nil
+    /// True when this building is one of the five sonar just lit up —
+    /// mirrors `SonarService.shared.litBins.contains(bin)`.
+    var isSonarPinged: Bool = false
+    /// Opt-in circular close control. Off by default: every current presentation
+    /// of this view already carries its own dismissal affordance (a sheet
+    /// grabber, or a push with edge-swipe back), and a second X on top of the
+    /// hero image is redundant chrome. Pass `true` only from a container that
+    /// offers no way out at all.
+    var showsCloseButton: Bool = false
+
+    /// True when opened from the map — drives the map-only chrome above.
+    private var fromMap: Bool { matchScore != nil }
+
+    /// Short, factual line for whichever pulse is active on the map right
+    /// now. Sonar outranks anomaly (same priority order the pin itself
+    /// uses) since a paid, expiring ping is a stronger claim than ambient
+    /// texture. No LLM: every branch here reflects a real flag/column
+    /// already on the building or sonar state, never a generated stat.
+    private var pulseCaption: String? {
+        if isSonarPinged {
+            return "Matches your taste, unscanned nearby"
+        }
+        if isAnomalous {
+            return anomalyReason ?? "Stands out structurally from nearby buildings"
+        }
+        return nil
+    }
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -55,16 +104,7 @@ struct BuildingInfoView: View {
                 VStack(spacing: 0) {
                     // Top Image Section
                     carouselSection
-                        .background(
-                            GeometryReader { geo in
-                                Color.clear.preference(key: ScrollOffsetPreferenceKey.self, value: geo.frame(in: .global).minY)
-                            }
-                        )
-                        .overlay(alignment: .topTrailing) {
-                            if asSheet {
-                                sheetActionPill
-                            }
-                        }
+                    Rectangle().fill(Color.primary).frame(height: 2)  // hard plate rule
 
                     if vm.isLoading {
                         ProgressView()
@@ -84,15 +124,7 @@ struct BuildingInfoView: View {
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .ignoresSafeArea(edges: .top)
-            .onPreferenceChange(ScrollOffsetPreferenceKey.self) { value in
-                scrollOffset = value
-            }
-
-            // Header fades in once carousel scrolls off screen (push-nav only)
-            if !asSheet {
-                headerOverlay
-                    .opacity(headerOpacity)
-            }
+            .clipped()
 
             // Photo save banner — shown when scan has a scanId (photo was uploaded to backend)
             if showPhotoBanner && !photoBannerDismissed {
@@ -217,36 +249,14 @@ struct BuildingInfoView: View {
         }
         .sheet(item: $showFilter) { filter in
             FilteredBuildingsView(filter: filter)
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
         }
         .task {
-            if let match = scanMatch { vm.loadFromMatch(match) }
-            if let lat = latitude, let lng = longitude {
-                vm.buildStreetViewUrl(latitude: lat, longitude: lng)
-            }
-            let userId = appState.currentUser?.id.uuidString
-            async let loadTask: () = vm.load(
-                bin: bin.isEmpty ? nil : bin,
-                name: name, latitude: latitude, longitude: longitude,
-                userId: userId
-            )
-            async let photoTask: () = {
-                if !fromScan, let uid = userId, !bin.isEmpty {
-                    await vm.fetchUserPhotoUrl(userId: uid, bin: bin)
-                }
-            }()
-            _ = await (loadTask, photoTask)
-            // If lat/lng weren't passed in (e.g. from passport/lists), derive
-            // Street View URL from the loaded building so the carousel has a
-            // fallback when R2 aerials are missing.
-            if vm.streetViewUrl == nil,
-               let lat = vm.building?.latitude, let lng = vm.building?.longitude {
-                vm.buildStreetViewUrl(latitude: lat, longitude: lng)
-            }
-            await vm.fetchGrokNarrative()
-            // Show photo banner if this is a scan with a backend scanId
-            if fromScan, scanId != nil {
+            // Independent of the load/narrative chain below so it isn't
+            // delayed by a slow (uncached) Grok call eating into its own
+            // auto-dismiss window.
+            // Only offer the save when there is actually a photo to save —
+            // picker-confirmed scans carry none.
+            if fromScan, scanId != nil, scanPhoto != nil {
                 withAnimation { showPhotoBanner = true }
                 // Auto-dismiss after 20s — defaults to Keep Private
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
@@ -463,31 +473,17 @@ struct BuildingInfoView: View {
             ))
         }
         // Card 1b: user photo URL from DB (fromScan=false)
-        if !fromScan {
-            if let urlStr = vm.userPhotoUrl, let url = URL(string: urlStr) {
-                cards.append(AnyView(
-                    CachedAsyncImage(url: url, contentMode: .fill)
-                        .frame(height: 380)
-                        .clipped()
-                ))
-            } else if vm.isLoading {
-                cards.append(AnyView(imagePlaceholder))
-            }
-        }
-        // Card 2: Google Street View static image
-        if let svUrl = vm.streetViewUrl, let url = URL(string: svUrl) {
+        if !fromScan, let urlStr = vm.userPhotoUrl, let url = URL(string: urlStr) {
             cards.append(AnyView(
                 CachedAsyncImage(url: url, contentMode: .fill)
-                    .frame(height: 380)
+                    .frame(height: 340)
                     .clipped()
             ))
-        } else if vm.isLoading {
-            cards.append(AnyView(imagePlaceholder))
         }
-        // Card 3: R2 CDN → heroImageUrl → placeholder (always present)
-        let currentBin = vm.building?.bin ?? bin
-        let r2Url = URL(string: "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(currentBin)/0deg_40pitch.jpg")
-        let heroUrl = vm.building?.heroImageUrl.flatMap(URL.init)
+        // Card 2: top-down provider (Look Around → R2 → placeholder)
+        let currentBin = (vm.building?.bin ?? bin).replacingOccurrences(of: ".0", with: "")
+        let lat = vm.building?.latitude ?? latitude
+        let lng = vm.building?.longitude ?? longitude
         cards.append(AnyView(
             LookAroundThumb(
                 bin: currentBin,
@@ -522,11 +518,16 @@ struct BuildingInfoView: View {
     }
 
     private var imagePlaceholder: some View {
-        Color(.systemGray5).frame(height: 380)
+        Color.gray.opacity(0.15).frame(height: 340)
             .overlay {
-                Image(systemName: "building.columns.fill")
-                    .font(.appNumericSM)
-                    .foregroundStyle(.tertiary)
+                VStack(spacing: 8) {
+                    Image(systemName: "building.columns.fill")
+                        .font(.appNumericSM)
+                        .foregroundStyle(.secondary)
+                    Text("No image")
+                        .font(.appCaption)
+                        .foregroundStyle(.secondary)
+                }
             }
     }
 
@@ -741,60 +742,6 @@ struct BuildingInfoView: View {
             .background(active ? onColor.opacity(0.07) : Color.clear)
         }
         .buttonStyle(.plain)
-    }
-
-    private var sheetActionPill: some View {
-        HStack(spacing: 4) {
-            Button(action: {
-                if let userId = appState.currentUser?.id.uuidString { vm.toggleLike(userId: userId, appState: appState) }
-            }) {
-                Image(systemName: vm.isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                    .font(.appSubheadline)
-                    .foregroundStyle(vm.isLiked ? AppColors.success : Color.primary)
-                    .frame(width: 40, height: 40)
-            }
-            .accessibilityLabel(vm.isLiked ? "Remove like" : "Like")
-
-            Button(action: {
-                if let userId = appState.currentUser?.id.uuidString { vm.toggleDislike(userId: userId, appState: appState) }
-            }) {
-                Image(systemName: vm.isDisliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                    .font(.appSubheadline)
-                    .foregroundStyle(vm.isDisliked ? AppColors.error : Color.primary)
-                    .frame(width: 40, height: 40)
-            }
-            .accessibilityLabel(vm.isDisliked ? "Remove dislike" : "Dislike")
-
-            Button(action: { Task { await shareBuilding() } }) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.appSubheadline)
-                    .foregroundStyle(Color.primary)
-                    .frame(width: 40, height: 40)
-            }
-            .accessibilityLabel("Share")
-
-            Menu {
-                Button(action: { showAddToList = true }) {
-                    Label("Save to List", systemImage: "list.bullet.below.rectangle")
-                }
-                Button(action: { showSimilar = true }) {
-                    Label("Find Similar Buildings", systemImage: "square.on.square")
-                }
-                Button(action: { openInMaps() }) {
-                    Label("Open in Maps", systemImage: "map")
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.appBodyBold)
-                    .foregroundStyle(Color.primary)
-                    .frame(width: 40, height: 40)
-            }
-        }
-        .padding(.horizontal, 4)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
-        .padding(.trailing, 12)
-        .padding(.top, 12)
     }
 
     private func buildingContent(_ building: Building) -> some View {

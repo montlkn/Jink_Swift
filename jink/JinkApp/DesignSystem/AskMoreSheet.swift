@@ -687,14 +687,8 @@ struct AskMoreSheet: View {
         }()
 
         Task {
-            var ctx = context.systemContext
-            if case .building(let name, _, _, _, _, _) = context {
-                if let rag = await GrokService.fetchRAGContext(for: name) {
-                    ctx += "\nArchival Landmark Context:\n\(rag)"
-                }
-            }
-            
-            await GrokService.streamResponse(
+            let ctx = await context.resolvedSystemContext()
+            await KitAIService.streamResponse(
                 messages: history,
                 contextMessage: ctx,
                 memoryMessage: cachedMemory,

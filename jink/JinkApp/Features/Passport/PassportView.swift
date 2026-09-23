@@ -20,147 +20,14 @@ struct PassportView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                Group {
-                    if vm.isLoading && vm.profile == nil {
-                        ProgressView("Loading passport…")
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if let profile = vm.profile {
-                        ScrollView {
-                            VStack(spacing: 24) {
-                            // Passport Header
-                            HStack(alignment: .top) {
-                                PassportHeaderView(vm: vm, onScanTap: { showScannedBuildings = true })
-                                Spacer()
-                                Button {
-                                    showSignOutConfirm = true
-                                } label: {
-                                    Image(systemName: "rectangle.portrait.and.arrow.right")
-                                        .font(.appCalloutSemi)
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 36, height: 36)
-                                        .background(Color(.systemGray5), in: Circle())
-                                }
-                                .padding(.trailing, 20)
-                                .padding(.top, 12)
-                                .confirmationDialog("Sign Out?", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
-                                    Button("Sign Out", role: .destructive) {
-                                        Task { try? await appState.signOut() }
-                                    }
-                                    Button("Cancel", role: .cancel) { }
-                                }
-                            }
-
-                            // Archetype Orb — use live profile from AppState, fall back to VM, then default
-                            let orbAesthetic = appState.aestheticProfile ?? vm.aestheticProfile ?? AestheticProfile.default
-                            ArchetypeOrb(aesthetic: orbAesthetic, tapAction: { showProfileDetail = true })
-                                .navigationDestination(isPresented: $showProfileDetail) {
-                                    ProfileDetailView(profile: profile, aestheticProfile: orbAesthetic)
-                                }
-
-                            // Getting started CTA for new users
-                            if vm.scanCount == 0 && vm.walkSummaries.isEmpty {
-                                VStack(spacing: 16) {
-                                    Text("Your passport is empty.")
-                                        .font(.appTitle5)
-                                        .multilineTextAlignment(.center)
-                                    Text("Scan your first building to claim it.")
-                                        .font(.appSubheadline)
-                                        .foregroundStyle(.secondary)
-                                        .multilineTextAlignment(.center)
-                                    Button {
-                                        appState.requestedTab = "scan"
-                                    } label: {
-                                        Label("Open Scanner", systemImage: "camera.viewfinder")
-                                            .font(.appSubheadlineSemi)
-                                            .foregroundStyle(.white)
-                                            .padding(.horizontal, 24)
-                                            .padding(.vertical, 12)
-                                            .background(AppColors.accent, in: Capsule())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .padding(.horizontal, 32)
-                                .padding(.vertical, 24)
-                                .frame(maxWidth: .infinity)
-                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20))
-                                .padding(.horizontal)
-                            }
-
-                            // Stat strip
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    NavigationLink(destination: StampsView()) {
-                                        StatStripItem(icon: "mappin.circle.fill", text: "\(vm.stampCount) Stamps", color: AppColors.passport.stamp)
-                                    }
-                                    .buttonStyle(.plain)
-                                    NavigationLink(destination: AchievementsView()) {
-                                        StatStripItem(icon: "trophy.fill", text: "\(vm.achievementCount) Achievements", color: AppColors.passport.achievement)
-                                    }
-                                    .buttonStyle(.plain)
-                                    NavigationLink(destination: ListsView()) {
-                                        StatStripItem(icon: "list.bullet", text: "Lists", color: AppColors.accent)
-                                    }
-                                    .buttonStyle(.plain)
-                                    NavigationLink(destination: SavedConversationsView()) {
-                                        StatStripItem(icon: "message.fill", text: "Conversations", color: AppColors.accent)
-                                    }
-                                    .buttonStyle(.plain)
-                                    Button { showContributions = true } label: {
-                                        StatStripItem(icon: "camera.badge.plus", text: "\(vm.contributions.count) Contributions", color: .orange)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .padding(.horizontal)
-                            }
-
-                            // Daily Featured Landmark
-                            if let featured = vm.featuredBuilding {
-                                DailyFeaturedCard(building: featured) {
-                                    selectedFeaturedBuilding = featured
-                                }
-                            }
-
-                            // Past Jinks
-                            if !vm.walkSummaries.isEmpty {
-                                VStack(spacing: 10) {
-                                    Text("PAST JINKS")
-                                        .font(.appMonospacedCaption(size: 10, weight: .black))
-                                        .foregroundStyle(.tertiary)
-                                        .tracking(1.5)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal)
-
-                                    VStack(spacing: 8) {
-                                        ForEach(vm.walkSummaries.prefix(3)) { walk in
-                                            Button { selectedWalk = walk } label: {
-                                                WalkRichCard(walk: walk)
-                                            }
-                                            .buttonStyle(.plain)
-                                        }
-                                        if vm.walkSummaries.count > 3 {
-                                            Button {
-                                                // show all — expand state could be added later
-                                            } label: {
-                                                Text("See all \(vm.walkSummaries.count) jinks ›")
-                                                    .font(.appFootnoteBold)
-                                                    .foregroundStyle(AppColors.accent)
-                                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                            }
-                                            .buttonStyle(.plain)
-                                        }
-                                    }
-                                    .padding(.horizontal)
-                                }
-                                .sheet(item: $selectedWalk) { walk in
-                                    WalkSummaryDetailSheet(walk: walk, vm: vm)
-                                        .environment(appState)
-                                }
-                            }
-
-                        }
-                        .padding(.vertical, 16)
-
+            passportContent
+                .overlay {
+                    if showCoach {
+                        SpotlightCoachOverlay(
+                            surfaceKey: "passport",
+                            steps: passportCoachSteps,
+                            isPresented: $showCoach
+                        )
                     }
                 }
                 .navigationDestination(isPresented: $showProfileDetail) {
@@ -417,101 +284,6 @@ struct PassportHeaderView: View {
     }
 }
 
-// MARK: - Scanned Buildings Sheet
-private let archetypeFilterNames = [
-    "Classicist", "Romantic", "Stylist", "Modernist", "Industrialist",
-    "Visionary", "Pop Culturalist", "Vernacularist", "Austerist"
-]
-
-/// Maps a raw style string (e.g. "Romanesque Revival") to an archetype name,
-/// mirroring the keyword logic in ExploreHelpers.archetypeColor(for:).
-private func styleToArchetype(_ style: String?) -> String? {
-    let s = style?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-    guard !s.isEmpty else { return nil }
-    if s.contains("vernacular") || s.contains("local") || s.contains("rooted") || s.contains("colonial") || s.contains("revival") || s.contains("neighborhood") || s.contains("garden") { return "Vernacularist" }
-    if s.contains("classic") || s.contains("renaissance") || s.contains("beaux") || s.contains("greek") { return "Classicist" }
-    if s.contains("modern") || s.contains("international") { return "Modernist" }
-    if s.contains("brutalist") || s.contains("minimal") { return "Austerist" }
-    if s.contains("gothic") || s.contains("tudor") || s.contains("romantic") || s.contains("queen anne") { return "Romantic" }
-    if s.contains("deco") || s.contains("nouveau") { return "Stylist" }
-    if s.contains("industrial") || s.contains("factory") || s.contains("warehouse") { return "Industrialist" }
-    return nil
-}
-
-struct ScannedBuildingsSheet: View {
-    let buildings: [ScannedBuilding]
-    @State private var selectedBuilding: ScannedBuilding? = nil
-    @State private var selectedArchetype: String? = nil
-
-    private var filtered: [ScannedBuilding] {
-        guard let arch = selectedArchetype else { return buildings }
-        return buildings.filter { styleToArchetype($0.style) == arch }
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            TerminalHeader(
-                title: "SCANNED_STRUCTURES",
-                count: buildings.count,
-                status: "SYNCED",
-                context: .sheet
-            )
-
-            if buildings.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "building.2")
-                        .font(.appLargeTitle)
-                        .foregroundStyle(.secondary)
-                    Text("No scanned buildings yet")
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    // Archetype filter pills
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            FilterPill(label: "All", isSelected: selectedArchetype == nil, color: .secondary) {
-                                selectedArchetype = nil
-                            }
-                            ForEach(archetypeFilterNames, id: \.self) { arch in
-                                FilterPill(
-                                    label: arch,
-                                    isSelected: selectedArchetype == arch,
-                                    color: AppColors.archetypeColor(for: arch)
-                                ) {
-                                    selectedArchetype = selectedArchetype == arch ? nil : arch
-                                }
-                            }
-                        }
-                        .padding(.horizontal)
-                        .padding(.vertical, 8)
-                    }
-
-                    LazyVStack(spacing: 12) {
-                        ForEach(filtered) { building in
-                            Button {
-                                selectedBuilding = building
-                            } label: {
-                                ScannedBuildingCard(building: building)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal)
-                    .padding(.top, 4)
-                    .padding(.bottom, 12)
-                }
-            }
-        }
-        .sheet(item: $selectedBuilding) { building in
-            BuildingInfoView(bin: building.bin, name: building.displayName, address: building.address ?? "", asSheet: true)
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-        }
-    }
-}
-
 // MARK: - Scanned Building Card
 
 /// Full-page list row for a scanned building. Shares the Passages card
@@ -636,19 +408,25 @@ struct ScannedBuildingCard: View {
     private var thumbnailImage: some View {
         let cleanBin = building.bin.replacingOccurrences(of: ".0", with: "")
         let userUrl: URL? = {
-            guard let urlStr = building.photoUrl else { return nil }
+            // Same stale `/scans/` guard as the other surfaces once lived here;
+            // it suppressed every saved photo. Keepers are shown as-is.
+            guard let urlStr = building.photoUrl, !urlStr.isEmpty else { return nil }
             return URL(string: urlStr) ?? URL(string: urlStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
         }()
         let heroUrl: URL? = building.heroImageUrl.flatMap { URL(string: $0) }
         let userContentUrls = [userUrl, heroUrl].compactMap { $0 }
 
-        return CachedFirstAvailableImage(urls: urls, contentMode: .fill) {
-            Color(.systemGray5)
-                .overlay {
-                    Image(systemName: "building.columns")
-                        .font(.appBody)
-                        .foregroundStyle(.tertiary)
+        // User photo / curated hero take priority. If neither resolves,
+        // fall through to BuildingImageProvider (Apple Look Around → R2),
+        // which dedupes across every thumbnail site in the app.
+        return Group {
+            if !userContentUrls.isEmpty {
+                CachedFirstAvailableImage(urls: userContentUrls, contentMode: .fill) {
+                    LookAroundThumb(bin: cleanBin, address: building.address, lat: building.latitude, lng: building.longitude)
                 }
+            } else {
+                LookAroundThumb(bin: cleanBin, address: building.address, lat: building.latitude, lng: building.longitude)
+            }
         }
         .frame(width: 64, height: 64)
         .clipShape(RoundedRectangle(cornerRadius: 10))
