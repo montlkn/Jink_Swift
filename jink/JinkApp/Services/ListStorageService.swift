@@ -144,6 +144,17 @@ final class ListStorageService {
         loadFromDisk()
     }
 
+    /// Sign-out and account deletion. The on-device copy is the leaving
+    /// account's cloud data; kept, it would show to whoever uses the phone next
+    /// and be pushed up as "local-only" into the next account on sign-in.
+    func signOutReset() {
+        userId = nil
+        lists = []
+        buildingsByListId = [:]
+        loreByListId = [:]
+        saveToDisk()
+    }
+
     // MARK: - Read
 
     func getAllLists() -> [StoredList] {

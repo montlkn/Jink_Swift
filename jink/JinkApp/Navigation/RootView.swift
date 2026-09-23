@@ -3,7 +3,6 @@ import Supabase
 
 struct RootView: View {
     @Environment(AppState.self) private var appState
-    @Environment(\.scenePhase) private var scenePhase
     @State private var locationService = LocationService()
     @State private var selectedTab: Tab = .map
     @State private var showManifesto = false
@@ -109,19 +108,12 @@ struct RootView: View {
                 appState.requestedTab = nil
             }
         }
-        .onChange(of: scenePhase) { _, newPhase in
-            guard newPhase == .background,
-                  let walkId = UserDefaults.standard.string(forKey: "active_walk_id") else { return }
-            UserDefaults.standard.removeObject(forKey: "active_walk_id")
-            UserDefaults.standard.removeObject(forKey: "active_walk_user_id")
-            Task.detached {
-                try? await SupabaseService.shared.client
-                    .from("walks")
-                    .update(["ended_at": AnyJSON.string(ISO8601DateFormatter().string(from: Date()))])
-                    .eq("id", value: walkId)
-                    .execute()
-            }
-        }
+        // No walk teardown on backgrounding. Locking the phone mid-walk is the
+        // normal case (the walk has a Live Activity for exactly that), and
+        // ending the row here made the real finish fail as "already
+        // completed", so the walk's XP was shown but never awarded. A walk
+        // whose app is actually killed is closed on next launch by
+        // `WalkViewModel.cleanUpOrphanedWalk`.
         // No permission prompts here. Cold launch used to fire the location and
         // notification dialogs on the same frame, before the user had seen a
         // single building — two system alerts standing between a stranger and

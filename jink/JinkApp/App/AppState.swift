@@ -235,6 +235,9 @@ final class AppState {
         WishlistProximityService.shared.stop()
         WishlistService.shared.clear()
         RouteRatingService.shared.resetForSignOut()
+        ListStorageService.shared.signOutReset()
+        SavedRouteService.shared.signOutReset()
+        QuizMissStore.shared.clear()
         try await SupabaseService.shared.client.auth.signOut()
     }
 
@@ -260,6 +263,9 @@ final class AppState {
         WishlistProximityService.shared.stop()
         WishlistService.shared.clear()
         RouteRatingService.shared.resetForSignOut()
+        ListStorageService.shared.signOutReset()
+        SavedRouteService.shared.signOutReset()
+        QuizMissStore.shared.clear()
         try? await SupabaseService.shared.client.auth.signOut()
     }
 

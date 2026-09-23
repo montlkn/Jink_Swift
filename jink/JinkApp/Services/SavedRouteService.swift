@@ -89,6 +89,15 @@ final class SavedRouteService {
         userId = nil
     }
 
+    /// Sign-out and account deletion: same reason as
+    /// `ListStorageService.signOutReset`, the next account must not inherit
+    /// these on sign-in.
+    func signOutReset() {
+        userId = nil
+        routes = []
+        persist()
+    }
+
     private func push(_ saved: SavedRoute) {
         guard let userId else { return }
         let row = Row(
