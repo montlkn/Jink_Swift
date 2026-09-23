@@ -60,7 +60,19 @@ final class BuildingInfoViewModel {
             guard let url = URL(string: candidate) else { continue }
             if await Self.resourceExists(url) { resolved = candidate; break }
         }
-        await MainActor.run { self.userPhotoUrl = resolved }
+        let cleanBin = bin.replacingOccurrences(of: ".0", with: "")
+        let rows: [ScanRow]? = try? await SupabaseService.shared.buildingsClient
+            .from("scans")
+            .select("user_photo_url")
+            .eq("user_id", value: userId)
+            .eq("confirmed_bin", value: cleanBin)
+            .not("user_photo_url", operator: .is, value: "null")
+            .order("created_at", ascending: false)
+            .limit(1)
+            .execute()
+            .value
+        let url = rows?.first?.userPhotoUrl
+        await MainActor.run { self.userPhotoUrl = url }
     }
 
     /// Cheap HEAD probe. Photo hosting is a plain public bucket, so a dead

@@ -13,6 +13,18 @@ enum RemoteImageCache {
         )
     }()
 
+    /// Negative cache — URLs we've already seen 404 / fail. Skipped on re-fetch.
+    private static var failed: Set<String> = []
+    private static let failedQueue = DispatchQueue(label: "jink.remoteImageCache.failed")
+
+    static func isKnownFailed(_ url: URL) -> Bool {
+        failedQueue.sync { failed.contains(url.absoluteString) }
+    }
+
+    private static func markFailed(_ url: URL) {
+        failedQueue.sync { _ = failed.insert(url.absoluteString) }
+    }
+
     static func cachedUIImage(for url: URL) -> UIImage? {
         let req = URLRequest(url: url, cachePolicy: .returnCacheDataDontLoad, timeoutInterval: 30)
         guard let hit = shared.cachedResponse(for: req) else { return nil }
@@ -28,17 +40,25 @@ enum RemoteImageCache {
 
     /// Loads from cache or network; stores successful responses in `shared`.
     static func loadImage(from url: URL) async -> UIImage? {
+        if isKnownFailed(url) { return nil }
         let req = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 45)
         if let hit = shared.cachedResponse(for: req), let img = UIImage(data: hit.data), img.size.width > 0 {
             return img
         }
         do {
-            let (data, response) = try await session.data(for: req)
-            guard let http = response as? HTTPURLResponse, (200 ..< 300).contains(http.statusCode) else { return nil }
-            guard let img = UIImage(data: data), img.size.width > 0 else { return nil }
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200 ..< 400).contains(http.statusCode) else {
+                markFailed(url)
+                return nil
+            }
+            guard let img = UIImage(data: data), img.size.width > 0 else {
+                markFailed(url)
+                return nil
+            }
             shared.storeCachedResponse(CachedURLResponse(response: response, data: data), for: req)
             return img
         } catch {
+            markFailed(url)
             return nil
         }
     }
@@ -89,11 +109,11 @@ struct CachedAsyncImage: View {
                 loadedKey = key
                 return
             }
-            image = nil
-            image = await withImageTimeout(seconds: 3) {
+            if RemoteImageCache.isKnownFailed(url) { return }
+            let loaded = await withImageTimeout(seconds: 4) {
                 await RemoteImageCache.loadImage(from: url)
             }
-            loadedKey = key
+            if let loaded { image = loaded }
         }
     }
 }
@@ -162,11 +182,15 @@ struct CachedFirstAvailableImage<Placeholder: View>: View {
                     return
                 }
             }
-            image = await withImageTimeout(seconds: 3) {
-                for url in urls {
-                    if let loaded = await RemoteImageCache.loadImage(from: url) { return loaded }
+            for url in urls {
+                if RemoteImageCache.isKnownFailed(url) { continue }
+                let loaded = await withImageTimeout(seconds: 4) {
+                    await RemoteImageCache.loadImage(from: url)
                 }
-                return nil
+                if let loaded {
+                    image = loaded
+                    return
+                }
             }
             isLoading = false
             loadedKey = key

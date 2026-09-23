@@ -46,15 +46,40 @@ final class FilteredBuildingsViewModel {
             // Map human-facing field names to DB column names
             let column = Self.columnName(for: field)
 
-            // `column` is chosen at runtime and `columnName(for:)` falls
-            // through to `field.lowercased()`, so the column name is
-            // effectively caller-supplied. The RPC whitelists it server-side
-            // rather than trusting that this view only ever passes the six it
-            // currently knows about. year_built stays an exact match; the rest
-            // are substring, same as before.
-            rows = try await BuildingQueryService.shared
-                .buildings(facet: column, value: value, exact: column == "year_built", limit: 100)
-                .map { FilteredRow(building: $0, distanceM: nil) }
+            let data: PostgrestResponse<[Building]>
+            if column == "year_built" {
+                // year_built is numeric — use eq rather than ilike
+                data = try await SupabaseService.shared.buildingsClient
+                    .from("buildings_full_merge_scanning")
+                    .select("bin, building_name, address, geocoded_lat, geocoded_lng")
+                    .eq(column, value: value)
+                    .not("building_name", operator: .is, value: AnyJSON.null)
+                    .neq("building_name", value: "")
+                    .neq("building_name", value: "0")
+                    .limit(100)
+                    .execute()
+            } else {
+                // Normalise value: lowercase, trim, and for multi-valued fields
+                // (e.g. materials "Brick, Stone") match the first token so we find
+                // rows where the token is one of many. Wrap in %…% so the match
+                // tolerates trailing qualifiers ("Neo-Renaissance Revival").
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                let firstToken = trimmed.split(separator: ",").first.map(String.init) ?? trimmed
+                let needle = firstToken.trimmingCharacters(in: .whitespaces).lowercased()
+                let pattern = "%\(needle)%"
+                data = try await SupabaseService.shared.buildingsClient
+                    .from("buildings_full_merge_scanning")
+                    .select("bin, building_name, address, geocoded_lat, geocoded_lng")
+                    .ilike(column, pattern: pattern)
+                    .not("building_name", operator: .is, value: AnyJSON.null)
+                    .neq("building_name", value: "")
+                    .neq("building_name", value: "0")
+                    .limit(100)
+                    .execute()
+            }
+
+            let decoder = JSONDecoder()
+            buildings = try decoder.decode([Building].self, from: data.data)
         } catch {
             errorMessage = error.userMessage
             print("[FilteredBuildingsViewModel] Error: \(error)")
@@ -130,95 +155,45 @@ struct FilteredBuildingsView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                TerminalHeader(
+                BottomSheetHeader(
                     title: filter.field.uppercased(),
-                    count: vm.rows.isEmpty ? nil : vm.rows.count,
-                    backAction: { dismiss() },
-                    context: .sheet
+                    subtitle: filter.value.uppercased(),
+                    showBackButton: false
                 )
 
-                // The filter value as a call-sign line under the header, with
-                // the ranking rule spelled out so the order is never a mystery.
-                HStack(spacing: 6) {
-                    if filter.field == "Archetype" {
-                        Circle()
-                            .fill(AppColors.archetypeColor(for: filter.value))
-                            .frame(width: 6, height: 6)
-                    }
-                    Text(filter.value.uppercased())
-                        .font(.appMonospacedCaption(size: 9, weight: .bold))
-                        .tracking(1)
+                if vm.isLoading {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.top, 40)
+                } else if vm.buildings.isEmpty {
+                    Text("No records found.")
+                        .font(.appCaption.monospaced())
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer()
-                    if filter.field == "Archetype" {
-                        Text("STRONGEST FIRST")
-                            .font(.appMonospacedCaption(size: 8, weight: .bold))
-                            .tracking(1)
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 6)
-
-                content
-            }
-            .background(Color(.systemBackground))
-            .toolbar(.hidden, for: .navigationBar)
-        }
-        .task {
-            let coord = locationService.location?.coordinate
-            await vm.load(
-                field: filter.field, value: filter.value,
-                userLat: coord?.latitude, userLng: coord?.longitude
-            )
-        }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        if vm.isLoading {
-            DossierLoadingRegister(caption: "READING THE RECORD — 35K STRUCTURES")
-        } else if vm.rows.isEmpty {
-            VStack(spacing: 8) {
-                Text("NOTHING ON FILE")
-                    .font(.appMonospacedCaption(size: 11, weight: .bold))
-                    .tracking(1.5)
-                    .foregroundStyle(.secondary)
-                Text("No structures in the record match this entry.")
-                    .font(.appCaption)
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 40)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(vm.rows.enumerated()), id: \.element.id) { index, row in
-                        Group {
-                            NavigationLink {
-                                BuildingInfoView(
-                                    bin: row.building.bin,
-                                    name: row.building.displayName,
-                                    address: row.building.address ?? "",
-                                    latitude: row.building.latitude,
-                                    longitude: row.building.longitude
-                                )
-                            } label: {
-                                DossierBuildingRow(
-                                    building: row.building,
-                                    distanceM: row.distanceM
-                                )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.top, 40)
+                } else {
+                    List(vm.buildings) { building in
+                        NavigationLink(destination: BuildingInfoView(
+                            bin: building.bin,
+                            name: building.displayName,
+                            address: building.address ?? "",
+                            latitude: building.latitude,
+                            longitude: building.longitude
+                        )) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(building.displayName)
+                                    .font(.appSubheadlineBold)
+                                if let addr = building.address, !addr.isEmpty {
+                                    Text(addr)
+                                        .font(.appCaption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
-                            .buttonStyle(.plain)
-
-                            Divider()
+                            .padding(.vertical, 4)
                         }
-                        .staggeredReveal(index: index)
                     }
+                    .listStyle(.plain)
                 }
-                .padding(.horizontal, 16)
             }
         }
     }
