@@ -64,7 +64,12 @@ enum IntegrationHealth {
         [
             Status(
                 name: "sentry",
-                keyPresent: hasInfoKey("SENTRY_DSN"),
+                // A DSN written as `https://...` in an xcconfig is cut at
+                // `//` (a comment there) and arrives as "https:". The SDK then
+                // starts with no host and drops every event, while
+                // `isEnabled` still reads true. Require a real host.
+                keyPresent: hasInfoKey("SENTRY_DSN")
+                    && URL(string: Bundle.main.infoDictionary?["SENTRY_DSN"] as? String ?? "")?.host != nil,
                 // The Objective-C class is only present when sentry-cocoa is
                 // linked, so this catches the exact regression that shipped:
                 // the init compiled away behind a comment with no package.
