@@ -5,9 +5,9 @@ import MetalKit
 import CoreMotion
 
 // MARK: - Shared device-motion source
-// Every orb used to run its own CMMotionManager at 60Hz. That's one sensor
-// loop per visible orb. Route them all through a single 30Hz manager instead,
-// ref-counted so it stops the moment the last live orb pauses.
+// One CMMotionManager for every orb on screen, ref-counted so it stops the
+// moment the last live orb pauses. 60Hz: the renderer smooths the signal, and
+// a 30Hz feed under a 30fps draw loop aliased into visible steps on tilt.
 final class SharedOrbMotion {
     static let shared = SharedOrbMotion()
     private let manager = CMMotionManager()
@@ -20,7 +20,7 @@ final class SharedOrbMotion {
     func start() {
         refCount += 1
         guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
-        manager.deviceMotionUpdateInterval = 1.0 / 30.0
+        manager.deviceMotionUpdateInterval = 1.0 / 60.0
         manager.startDeviceMotionUpdates(to: .main) { [weak self] m, _ in
             guard let m = m else { return }
             self?.gravity = SIMD3<Float>(Float(m.gravity.x), Float(m.gravity.y), Float(m.gravity.z))
@@ -104,6 +104,10 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     /// far less often than the display refreshes.
     private var idleFrames: Int = 0
     private var lastTilt = SIMD2<Float>(0, 0)
+    /// The pose the phone is being held in. Tilt is measured against this,
+    /// not against "flat on a table", and it re-centres slowly.
+    private var gravityRest = SIMD3<Float>(0, 0, 0)
+    private var hasGravityRest = false
     // Shared across ALL orb instances so smoke state is identical on every screen
     private static let sharedStartTime: Date = Date()
     private var orbColors: [SIMD4<Float>] = []
@@ -121,8 +125,6 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     private var setupTime: Double = 0
     private var motionActive = false
     private var tilt = SIMD2<Float>(0, 0)
-    private var rawTilt = SIMD2<Float>(0, 0)   // gyro-integrated accumulator
-    private var tiltVel = SIMD2<Float>(0, 0)   // second-order smoothing velocity
     private var lastDrawTime: Double = 0
     // Touch-driven sphere rotation (yaw, pitch) with inertia + idle settle
     private var rotCurrent = SIMD2<Float>(0, 0)
@@ -222,8 +224,7 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
         // Normalised by the amplitude sum so the output range is independent of
         // the octave count. Without this, the size-adaptive octave setting shifts
         // the field's distribution, and a fixed density threshold then lands in a
-        // different part of it — so a small orb renders as a visibly DIFFERENT
-        // orb (blotchier, darker), not merely a lower-detail one.
+        // different part of it, so a small orb renders as a visibly DIFFERENT orb.
         float fbm3(float3 p, int oct){
             float v = 0.0, a = 0.5, norm = 0.0;
             for(int i=0;i<oct;i++){
@@ -232,7 +233,14 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             }
             return v / norm;
         }
+        // `fbm3` clusters tightly around 0.5. Stretch it to span [0,1] before
+        // any threshold or ridge, or every sample lands on the same value and
+        // the smoke renders as flat paint.
+        float stretch(float v){ return saturate((v - 0.5) * 3.4 + 0.5); }
 
+        // `tilt` is the smoothed device tilt, roughly [-1, 1] per axis, relative
+        // to the pose the phone is being held in. It drives the key light, the
+        // view ray (refraction + parallax) and the smoke's orientation.
         struct Uniforms { float time; float2 tilt; float colorReveal; float2 rot; };
 
         float3 rotateP(float3 n, float2 rot) {
@@ -242,182 +250,145 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             return float3(n.x, cx*n.y - sx*n.z, sx*n.y + cx*n.z);
         }
 
-        // PASS 1 — volume only, rendered at reduced resolution.
-        // The raymarch is ~90% of the fragment cost and is also the blurriest
-        // thing on screen, so it is the one layer that can lose resolution
-        // without anyone noticing. The crisp features (rim, iridescence, window
-        // reflection) stay in the full-res pass below.
+        // Key light. Upper-left and in front, swung by tilt so the highlight
+        // visibly travels across the ball as the phone moves.
+        float3 keyLight(float2 tilt) {
+            return normalize(float3(-0.42 + tilt.x * 0.70, 0.50 + tilt.y * 0.70, 0.78));
+        }
+
+        // The view ray. Tilting the phone tilts the ray, which moves both the
+        // refraction and the parallax between near and far smoke.
+        float3 viewDir(float2 tilt) {
+            return normalize(float3(-tilt * 0.34, -1.0));
+        }
+
+        // PASS 1: the refracted volume, rendered at reduced resolution.
         //
-        // `ramp` is THREE VALUE STOPS OF ONE HUE — deep, mid, hot — blended on
-        // the CPU in OKLab. The shader no longer knows about archetypes at all.
-        // The previous version painted three separate hue REGIONS from the top
-        // three archetype colours; at reduced resolution those regions blur into
-        // each other and any two distinct hues meeting in linear RGB average to
-        // brown. One hue with a value ramp is what the reference actually is.
+        // Each pixel enters the ball at its surface point, BENDS by Snell's law
+        // (glass, n = 1.45) and marches the chord to the far wall. That bend is
+        // what a crystal ball does: the centre is magnified, and rays near the
+        // limb swing inward and cross a long path of smoke, so the smoke is
+        // compressed toward the edge instead of thinning out to a bare ring.
+        //
+        // `ramp` is THREE VALUE STOPS OF ONE HUE (deep, mid, hot), blended on the
+        // CPU in OKLCh. The shader never sees archetypes.
         fragment float4 fragVolume(VertOut in [[stage_in]],
                              constant Uniforms &u [[buffer(0)]],
                              constant float4  *ramp[[buffer(1)]]) {
             float2 uv = in.uv;
             float  r  = length(uv);
-            if(r > 1.0) return float4(0);
+            // Keep evaluating just past the silhouette at the rim value. The
+            // composite pass samples this texture bilinearly, and a hard zero
+            // outside the disk would bleed a dark/empty ring into the edge.
+            if (r > 0.995) { uv *= 0.995 / r; r = 0.995; }
 
-            float  z = sqrt(max(0.0, 1.0 - r*r));
+            float3 N = float3(uv, sqrt(max(0.0, 1.0 - r*r)));
 
-            // Ink-in-water reveal: the ramp fades up out of pale.
             float3 pale  = float3(0.96, 0.97, 0.99);
             float  inkT  = smoothstep(0.0, 1.0, u.colorReveal);
             float3 deepC = mix(pale, ramp[0].rgb, inkT);
             float3 midC  = mix(pale, ramp[1].rgb, inkT);
             float3 hotC  = mix(pale, ramp[2].rgb, inkT);
 
-            // === INTERNAL LIGHT ===
-            // Sits inside the volume, upper-left, slightly toward the viewer. It
-            // lights the smoke from within, which is what produces the bright
-            // core and the dark pockets behind it.
-            float3 lightP = float3(-0.20 + u.tilt.x*0.25, 0.18 + u.tilt.y*0.25, 0.22);
+            float3 V  = viewDir(u.tilt);
+            float3 R  = refract(V, N, 1.0 / 1.45);
+            // Unit sphere, ray starting ON it: exit distance is -2 N.R.
+            float  chord = max(0.08, -2.0 * dot(N, R));
+            float  dt = chord / float(\(steps));
+            float  jitter = noise(in.uv * 253.1) * dt;
 
-            // === VOLUMETRIC RAYMARCH (front -> back) ===
+            float3 L = keyLight(u.tilt);
+            // Internal glow: a soft light source inside the smoke, offset
+            // toward the key light. It gives the core its lit-from-within read.
+            float3 glowP = float3(L.xy * 0.26, 0.10);
+
+            // The smoke stays put in the world while the glass turns: tilt
+            // counter-rotates the field. This is the parallax the eye reads.
+            float2 fieldRot = u.rot + float2(-u.tilt.x * 0.55, u.tilt.y * 0.45);
+
+            // Slow rigid swirl plus a breathing shear, so the interior churns
+            // rather than scrolling as one flat texture.
+            float swirl = u.time * 0.16;
+            float3 flow = float3(0.0, u.time * 0.21, u.time * 0.13);
+
             float3 acc   = float3(0.0);
             float  trans = 1.0;
-            float  litAtLight = 1.0;       // transmittance in front of the light
-
-            float zEnter = z;
-            float dt = (2.0 * zEnter) / float(\(steps));
-            float jitter = noise(uv * 253.1) * dt * 0.75;  // stratified dither vs slice aliasing
 
             for (int i = 0; i < \(steps); i++) {
-                float3 pos = float3(uv, zEnter - (float(i) * dt + jitter));
-                float pl = length(pos);
-                if (pl > 1.0) continue;
+                float t = float(i) * dt + jitter;
+                if (t > chord) break;
+                float3 pos = N + R * t;
+                float  pl  = min(length(pos), 1.0);
 
-                float3 q = rotateP(pos, u.rot);
-                // Slow internal churn. Advecting on z as well as time keeps the
-                // motion from looking like a flat scrolling texture. Features
-                // are ~1/3.1 units across, so this drifts one feature width
-                // every ~3s: alive when watched, never busy.
-                float3 flow = float3(0.0, u.time * 0.115, u.time * 0.070);
+                float3 q = rotateP(pos, fieldRot);
+                float  sh = swirl + 0.55 * sin(u.time * 0.23 + pl * 3.1);
+                float  cs = cos(sh), sn = sin(sh);
+                q = float3(cs*q.x - sn*q.z, q.y, sn*q.x + cs*q.z);
 
-                // Real VECTOR domain warp. Adding a scalar to the sample point
-                // offsets all three axes identically — a diagonal slide of the
-                // field, not a warp — which is what reads as mottling.
-                float3 wp = q * 1.65 + flow * 0.55;
+                // Vector domain warp. A scalar offset only slides the field
+                // diagonally, which reads as mottling rather than smoke.
+                float3 wp = q * 1.55 + flow * 0.55;
                 float3 warp = float3(noise3(wp),
                                      noise3(wp + float3(19.3,  7.1,  3.7)),
                                      noise3(wp + float3( 5.2, 23.9, 11.4))) - 0.5;
-                float3 qw = q + warp * 0.95;
+                float3 qw = q + warp * 1.05;
 
-                // Anisotropic sampling: compressing one axis stretches features
-                // into sheets and tendrils instead of round lumps.
-                float3 aniso = float3(2.70, 1.45, 2.70);
-
-                // CONTRAST-STRETCH BEFORE RIDGING. `fbm3` is amplitude-
-                // normalised, so its output clusters tightly around 0.5. Feed
-                // that straight into a ridge transform (`1 - |2x-1|`) and it
-                // returns ~0.86 for nearly every sample — which is how the
-                // sphere ends up filled with flat paint instead of smoke.
-                // Stretching the field to span [0,1] first is what makes the
-                // ridge carve thin crests with genuinely empty space between.
-                float f1 = saturate((fbm3(qw * aniso + flow, \(volOct)) - 0.5) * 3.4 + 0.5);
-                float f2 = saturate((fbm3(qw * aniso * 2.1 - flow * 1.2, \(volOct)) - 0.5) * 3.4 + 0.5);
+                // Anisotropic sampling stretches features into sheets and
+                // tendrils instead of round lumps.
+                float3 aniso = float3(3.0, 1.6, 3.0);
+                float f1 = stretch(fbm3(qw * aniso + flow, \(volOct)));
+                float f2 = stretch(fbm3(qw * aniso * 2.1 - flow * 1.3, \(volOct)));
+                // Squared ridge: thin bright crests with real gaps between them.
                 float ridge = 1.0 - abs(f2 * 2.0 - 1.0);
-                float d = f1 * (0.25 + 0.95 * ridge);
-                d = smoothstep(0.40, 0.92, d);
+                ridge *= ridge;
+                float wisp = smoothstep(0.26, 0.80, f1 * (0.25 + 1.00 * ridge));
 
-                // Stop the smoke a little short of the shell so there is clear
-                // glass between the two. Feathering it out over a WIDE band is
-                // what used to leave bare base tint inside the rim and read as
-                // a white halo, so the margin stays narrow.
-                d *= smoothstep(0.90, 0.80, pl);
+                // Dense core, wispy all the way out. The only fade is right at
+                // the wall, so the whole ball reads as full of smoke. The haze
+                // is the coloured medium the wisps float in: it fills the gaps
+                // so no part of the ball reads as empty page.
+                float core = 1.0 - pl * pl;
+                float haze = (0.20 + 0.80 * f1) * (0.10 + 0.50 * core);
+                float wD   = wisp * (0.85 + 1.10 * core);
+                float d = (wD + haze) * smoothstep(1.0, 0.955, pl);
+                if (d <= 0.002) continue;
 
-                // THE COLOURED BODY IS SMOKE, NOT GLASS. The orb's hue used to
-                // come from an opaque tinted ground painted in the composite
-                // pass, which coloured the glass itself: shell, rim and all.
-                // The glass is now clear, so the colour lives here as a thin
-                // haze of the same medium the wisps are made of. It thins out
-                // before the shell, leaving a band of clear glass at the rim,
-                // and it is what keeps sparse smoke reading as the orb's hue
-                // instead of letting the cream page wash it out.
-                // Modulated by the same low-frequency field as the wisps so it
-                // reads as a body of smoke with thicker and thinner parts, not
-                // as a uniformly tinted fluid.
-                float haze = 0.50 * smoothstep(0.86, 0.52, pl) * (0.25 + 0.75 * f1);
-                float wispD = d;
-                d = wispD + haze;
-                if (d <= 0.001) continue;
+                // Lighting. `sunT` is the analytic path length from this sample
+                // to the wall along the key light: samples deep behind the core
+                // are shadowed, samples near the lit face glow.
+                float bL   = dot(pos, L);
+                float sunT = -bL + sqrt(max(0.0, bL*bL - dot(pos,pos) + 1.0));
+                float lit  = exp(-sunT * 1.9);
+                float3 toG = glowP - pos;
+                float  g2  = dot(toG, toG);
+                float  glow = 1.0 / (1.0 + g2 * 7.0);
+                float  lum = lit * 0.90 + glow * 0.80;
 
-                float3 toL   = lightP - pos;
-                float  dist2 = dot(toL, toL);
-                float  lum   = 1.0 / (1.0 + dist2 * 3.5);
+                // Haze stays in the deep-to-body range, wisps run body-to-hot.
+                // That split is the contrast that reads as smoke with depth
+                // rather than a uniformly tinted fluid.
+                float3 hazeCol = mix(deepC * 0.80, midC, smoothstep(0.20, 0.95, lum));
+                float3 wispCol = mix(midC, hotC, smoothstep(0.25, 1.00, lum));
+                wispCol = mix(deepC, wispCol, 0.55 + 0.45 * lit);
+                float3 col = mix(hazeCol, wispCol, wD / (wD + haze + 1e-4));
 
-                // One hue, three values: deep pockets -> body -> hot lit wisps.
-                // Two zones, as in the reference: a pale lit region around the
-                // light and a deep body falling away from it. A single falloff
-                // gives one flat mid-tone everywhere instead.
-                float3 wispCol = mix(deepC, midC, smoothstep(0.04, 0.20, lum));
-                wispCol = mix(wispCol, hotC, smoothstep(0.24, 0.62, lum));
-                wispCol += hotC * exp(-dist2 * 13.0) * 0.45;
-                // The haze stays in the deep-to-body range: it is the coloured
-                // medium, and letting it reach the hot stop near the light
-                // blows the whole middle of the orb out to white.
-                float3 hazeCol = mix(deepC, midC, smoothstep(0.10, 0.55, lum));
-                float3 sampleCol = mix(hazeCol, wispCol, wispD / d);
-
-                // Front-to-back compositing in its self-limiting form. The
-                // naive `acc += trans*col*dens*dt` is unbounded, so raising
-                // density just overexposes the whole volume to milk instead of
-                // making it denser. Here the step opacity is derived from the
-                // density and the same value drives both accumulation and the
-                // transmittance, so `acc` can never exceed the brightest sample.
-                // Path-length compensation: this projection is orthographic, so
-                // the ray through the silhouette is nearly zero-length and
-                // accumulates nothing — leaving a pale ring where the background
-                // shows through. A real sphere refracts those grazing rays into
-                // long paths through the medium, which is why reference photos
-                // have dark, dense rims. Scaling density with radius stands in
-                // for that compression.
-                float dens = d * (1.0 + 0.45 * pow(r, 3.0));
-                float a = 1.0 - exp(-dens * 4.2 * dt);
-                acc   += trans * sampleCol * a;
+                // Self-limiting front-to-back compositing: the same step opacity
+                // drives accumulation and transmittance, so raising density makes
+                // the smoke thicker, never overexposed.
+                float a = 1.0 - exp(-d * 2.8 * dt);
+                acc   += trans * col * a;
                 trans *= (1.0 - a);
-
-                if (pos.z > lightP.z) litAtLight = trans;
-                if (trans < 0.012) break;
+                if (trans < 0.015) break;
             }
 
-            float volAlpha = clamp(1.0 - trans, 0.0, 1.0);
-            float3 volCol  = acc;   // premultiplied
-
-            // === STAR: the light seen directly, occluded by the smoke in front
-            // of it. Screen-space because it is a bloom around a point, not a
-            // volume element. Tight and warm — a wide one blows the middle of
-            // the orb out to white and eats the smoke.
-            float2 lp = uv - lightP.xy;
-            float  lr = length(lp);
-            float  ang = atan2(lp.y, lp.x);
-            float  spikes = pow(abs(cos(ang * 4.0)), 14.0)
-                          + 0.55 * pow(abs(cos(ang * 8.0 + 0.4)), 26.0);
-            float  rays = spikes * exp(-lr * 9.0) * 0.55;
-            float  glow = exp(-lr * lr * 26.0);
-            float  core = exp(-lr * lr * 1500.0);
-            float  occl = 0.40 + 0.60 * litAtLight;
-            // The rays are the light itself, so they are white. The soft glow
-            // around them is that light scattering in the smoke, so it takes
-            // the smoke's colour.
-            float3 glowTint = mix(midC, hotC, 0.5);
-            float3 starCol = (glowTint * glow * 0.50 + float3(1.0, 0.99, 0.97) * rays
-                           + float3(1.0, 0.99, 0.97) * core * 1.10) * occl;
-
-            // Volume with the star composited over it, premultiplied. The star
-            // lives here rather than in the composite pass because it is
-            // occluded by the smoke in front of it, and `litAtLight` only
-            // exists inside the march.
-            float3 vOut = volCol + starCol;
-            float  vA   = clamp(volAlpha + (core * 1.10 + glow * 0.34) * occl, 0.0, 1.0);
-            return float4(vOut, vA);
+            float volAlpha = saturate(1.0 - trans);
+            return float4(acc, volAlpha);
         }
 
-        // PASS 2 — full resolution. Samples the reduced-res volume and lays the
-        // sharp glass features over it.
+        // PASS 2: full resolution. The refracted smoke from pass 1, under a
+        // clear glass surface: Fresnel reflection, specular, a secondary
+        // reflection and a thin iridescent edge. Nothing in here darkens: clear
+        // glass on a light page has no dark outline.
         fragment float4 fragComposite(VertOut in [[stage_in]],
                              constant Uniforms &u [[buffer(0)]],
                              constant float4  *ramp[[buffer(1)]],
@@ -425,189 +396,97 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
                              sampler volSamp [[sampler(0)]]) {
             float2 uv = in.uv;
             float  r  = length(uv);
-            if(r > 1.0) return float4(0);
+            float  aa = max(fwidth(r), 1e-4);
+            float  edgeAlpha = saturate((1.0 - r) / aa);
+            if (edgeAlpha <= 0.0) return float4(0);
 
-            float3 L = normalize(float3(-0.45 + u.tilt.x*3.0, 0.55 + u.tilt.y*2.5, 0.62));
+            float  rc = min(r, 0.9999);
+            float3 N  = float3(uv * (rc / max(r, 1e-4)), sqrt(max(0.0, 1.0 - rc*rc)));
+            float3 V  = viewDir(u.tilt);
+            float3 L  = keyLight(u.tilt);
+            float  NdV = saturate(-dot(N, V));
 
-            // Nothing in this pass reads the ramp. Everything drawn here is
-            // GLASS, and the glass is clear: neutral contours, white
-            // highlights. The orb's colour arrives only through the volume
-            // texture, i.e. the smoke.
-
-            // === REFRACTED INTERIOR ===
-            // A thick sphere is a ball lens: it compresses everything behind it
-            // toward the silhouette. Pushing the sample point outward with a
-            // high power of r does exactly that for two ALU ops, and it is most
-            // of what makes the glass read THICK rather than painted on.
-            float  rr  = min(1.0, r + 0.10 * pow(r, 6.0));
-            float2 ruv = uv * (rr / max(r, 1e-4));
-            // Four taps, half a texel out in each diagonal — a 3x3 tent once
-            // the hardware's own bilinear is counted. The march's stratified
-            // jitter leaves a fine speckle in the volume, and three extra
-            // full-res taps cost far less than the extra march steps it would
-            // take to integrate that speckle away.
+            // Four taps, half a texel out on each diagonal: a tent filter that
+            // hides the march's per-pixel jitter.
             float2 texel = 0.75 / float2(volTex.get_width(), volTex.get_height());
-            float2 suv = ruv * 0.5 + 0.5;
+            float2 suv = float2(uv.x, -uv.y) * 0.5 + 0.5;
             float4 vol = (volTex.sample(volSamp, suv + texel * float2(-1.0, -1.0))
                         + volTex.sample(volSamp, suv + texel * float2( 1.0, -1.0))
                         + volTex.sample(volSamp, suv + texel * float2(-1.0,  1.0))
                         + volTex.sample(volSamp, suv + texel * float2( 1.0,  1.0))) * 0.25;
-            float3 volCol   = vol.rgb;
-            float  volAlpha = vol.a;
 
-            // === GLASS SHELL ===
-            float ebb = 0.5 + 0.5 * sin(u.time * 1.0);
-            float2 rimDir = normalize(uv + float2(0.001, 0.001));
-            float litSide = clamp(dot(rimDir, normalize(L.xy)), -1.0, 1.0);
+            // A faint clear-glass floor so any thin patch still reads as glass,
+            // not as a hole. White, not grey: grey is what made a dark ring.
+            float3 col = vol.rgb + float3(0.97, 0.98, 1.0) * 0.06 * (1.0 - vol.a);
+            float  a   = vol.a + 0.06 * (1.0 - vol.a);
 
-            // Fresnel. On a cream page this is how glass reads thick without
-            // going dark: the grazing third of the sphere whitens.
-            float zc = sqrt(max(0.0, 1.0 - r*r));
-            float Fw = pow(1.0 - zc, 3.4) * 0.22;
-            float Fs = pow(1.0 - zc, 2.0);
+            // --- Fresnel reflection of a soft studio environment -------------
+            // Schlick, n = 1.45. The environment is brighter above than below,
+            // so the rim is a bright lip that fades toward the bottom rather
+            // than a uniform halo.
+            float  F   = 0.035 + 0.965 * pow(1.0 - NdV, 5.0);
+            float3 Rf  = reflect(V, N);
+            float  sky = smoothstep(-0.6, 0.9, Rf.y + u.tilt.y * 0.35);
+            float3 env = mix(float3(0.80, 0.82, 0.86), float3(1.0, 1.0, 1.0), sky);
+            float  Fr  = saturate(F * 1.25);
+            col = col * (1.0 - Fr) + env * Fr;
+            a   = a * (1.0 - Fr) + Fr;
 
-            // Thin dark refractive contour at the silhouette. Narrow — a wide
-            // gradient here is what read as a taupe bevel ring sitting on top of
-            // the orb instead of an edge belonging to it.
-            float3 band = float3(smoothstep(0.950, 0.999, r),
-                                 smoothstep(0.956, 1.000, r),
-                                 smoothstep(0.962, 1.000, r));
-            band = pow(band, float3(1.5));
-            // Neutral. Clear glass at a grazing angle is grey, not the colour
-            // of whatever is inside it; tinting the rim with the orb colour is
-            // what made the shell read as coloured glass.
-            float3 rimPigment = float3(0.22, 0.23, 0.25);
-            rimPigment += noise(uv * 60.0 + u.time * 0.15) * 0.028;
-            float3 rimA = clamp(band * (0.80 - 0.20 * litSide) * (0.95 + 0.05*ebb), 0.0, 0.92);
-            float avgRim = (rimA.r + rimA.g + rimA.b) / 3.0;
+            // --- Iridescent fringe ------------------------------------------
+            // Thin-film colour where the glass is grazing, broken into arcs by
+            // angle and nudged by tilt so it shimmers as the phone moves. Kept
+            // light: it tints the bright rim, it is not a coloured ring.
+            float2 dir = uv / max(r, 1e-4);
+            float rimT = smoothstep(0.80, 0.985, r) * (1.0 - smoothstep(0.985, 1.0, r));
+            float phase = rimT * 1.2 + 0.18 * sin(atan2(dir.y, dir.x) * 2.0 + u.time * 0.25)
+                        + dot(dir, u.tilt) * 0.30 + 0.15;
+            float3 irid = 0.5 + 0.5 * cos(6.28318 * (phase + float3(0.0, 0.33, 0.67)));
+            float arcs = 0.35 + 0.65 * smoothstep(0.35, 0.75, noise(dir * 1.8 + float2(u.time * 0.03, 0.0)));
+            float3 fringe = (irid - 0.5) * rimT * arcs * 0.20;
+            col += fringe * a;
 
-            // INNER SHELL CONTOUR — the shell's inner surface seen through the
-            // glass. The double edge (this line plus the silhouette contour) is
-            // the single most legible thickness cue and the thing a one-gradient
-            // rim has no equivalent of. Kept on the LIT side so it doesn't fight
-            // the total-internal-reflection arc opposite the key light.
-            float inner = pow(clamp(1.0 - abs(r - 0.835) / 0.034, 0.0, 1.0), 1.6);
-            inner *= 0.25 + 0.75 * clamp(litSide, 0.0, 1.0);
-            float3 innerCol = float3(0.12, 0.13, 0.15);
-            float  innerA   = inner * 0.38;
+            // Chromatic edge: the rim splits very slightly, blue inside and
+            // warm outside, like the dispersion at the edge of a real lens.
+            float edgeR = exp(-pow((r - 0.990) / 0.010, 2.0));
+            float edgeB = exp(-pow((r - 0.972) / 0.012, 2.0));
+            float litSide = saturate(dot(dir, normalize(L.xy + float2(1e-4))) * 0.5 + 0.5);
+            float3 edge = float3(1.0, 0.97, 0.94) * edgeR * (0.35 + 0.55 * litSide)
+                        + float3(0.80, 0.90, 1.0) * edgeB * 0.22;
+            col = col + edge * (1.0 - col * 0.5);
+            a   = saturate(a + (edgeR * 0.5 + edgeB * 0.15));
 
-            // Thin-film iridescence. One spectral sweep only — more than about
-            // one cycle stacks into concentric CD-style rings. Angular terms are
-            // periodic so there is no hue seam at atan2's +/-pi wrap.
-            float rimT = clamp((r - 0.780) / 0.170, 0.0, 1.0);
-            float2 dir = normalize(uv + float2(0.0001, 0.0001));
-            float filmPhase = rimT * 1.45
-                            + 0.10 * noise(dir * 2.2 + float2(u.time * 0.04, 0.0))
-                            + 0.10 * sin(atan2(dir.y, dir.x))
-                            + 0.24;
-            float3 irid = 0.5 + 0.5 * cos(6.28318 * (filmPhase + float3(0.0, 0.33, 0.67)));
-            irid = mix(irid, float3(1.0), 0.45);
-            // Broken into 2-3 ARCS. A continuous band of even saturation all the
-            // way round reads as chromatic aberration — a renderer bug — because
-            // that is precisely where a renderer's own fringing appears. Real
-            // film iridescence shows up in patches where the film thins, so the
-            // angular mask has NO floor: most angles get exactly zero.
-            float arcNoise = noise(dir * 1.7 + float2(u.time * 0.018, 0.0));
-            float arcMask = smoothstep(0.46, 0.72, arcNoise);
-            float fringeMask = pow(rimT, 2.2)
-                             * (1.0 - smoothstep(0.930, 0.988, r))
-                             * arcMask
-                             * (0.45 + 0.55 * Fs)
-                             * (0.35 + 0.65 * (1.0 - abs(litSide)));
-            float3 iridCol = irid * fringeMask * 1.30;
+            // --- Specular -----------------------------------------------------
+            // A tight hot spot plus a broader sheen, both following the key.
+            float3 H   = normalize(L - V);
+            float  NdH = saturate(dot(N, H));
+            float  spec = smoothstep(0.9972, 0.9994, NdH) * 0.95 + pow(NdH, 500.0) * 0.45 + pow(NdH, 48.0) * 0.16;
 
-            // Window reflection: a bent pane plus a smaller one stacked below
-            // it. The bend follows the sphere's curvature — a straight blob
-            // reads as a sticker, the curve is most of what sells the roundness.
-            float sca = cos(-0.95), ssa = sin(-0.95);
-            float2 sheetC = uv - float2(-0.33, 0.40) - u.tilt * 0.22;
-            float2 sheetR = float2(sca*sheetC.x - ssa*sheetC.y, ssa*sheetC.x + sca*sheetC.y);
-            sheetR.y += sheetR.x * sheetR.x * 0.45;
-            sheetR /= float2(0.36, 0.092);
-            float sheet = smoothstep(0.26, 0.74, exp(-dot(sheetR, sheetR)));
+            // Window reflection: a curved pane near the key light. The curve
+            // follows the sphere, which sells the roundness more than a blob.
+            float2 lc  = L.xy * 0.62 + float2(0.05, -0.10);
+            float  ca = cos(-0.95), sa = sin(-0.95);
+            float2 sc  = uv - lc;
+            float2 sr  = float2(ca*sc.x - sa*sc.y, sa*sc.x + ca*sc.y);
+            sr.y += sr.x * sr.x * 0.55;
+            sr /= float2(0.26, 0.045);
+            float pane = smoothstep(0.25, 0.85, exp(-dot(sr, sr))) * 0.42
+                       * (1.0 - smoothstep(0.88, 0.99, r));
 
-            float2 s2C = uv - float2(-0.29, 0.155) - u.tilt * 0.20;
-            float2 s2R = float2(sca*s2C.x - ssa*s2C.y, ssa*s2C.x + sca*s2C.y);
-            s2R.y += s2R.x * s2R.x * 0.45;
-            s2R /= float2(0.20, 0.060);
-            float sheet2 = smoothstep(0.28, 0.76, exp(-dot(s2R, s2R))) * 0.50;
+            // Secondary reflection: light that crossed the ball and focused on
+            // the far wall, opposite the key. Tinted by the smoke it passed
+            // through, which is what makes it read as a marble, not a bubble.
+            float3 Ls  = normalize(float3(-L.x, -L.y, 0.30));
+            float  sec = pow(saturate(dot(N, Ls)), 9.0) * smoothstep(0.45, 0.93, r)
+                       * (1.0 - smoothstep(0.95, 1.0, r));
+            float3 hotC = mix(float3(0.96, 0.97, 0.99), ramp[2].rgb, smoothstep(0.0, 1.0, u.colorReveal));
+            col += mix(hotC, float3(1.0), 0.35) * sec * 0.42;
 
-            float sheetAmt = clamp(sheet + sheet2, 0.0, 1.0) * (1.0 - smoothstep(0.86, 0.99, r));
+            float hl = saturate(spec + pane);
+            col = col * (1.0 - hl) + float3(1.0, 0.995, 0.985) * hl;
+            a   = saturate(a * (1.0 - hl) + hl);
 
-            // Total internal reflection arc, strongest opposite the key light.
-            // Narrow and weak. A wide bright ring here is what turns the whole
-            // sphere into a bowl: dark band, bright lip, flat middle.
-            float arc = pow(clamp(1.0 - abs(r - 0.952) / 0.030, 0.0, 1.0), 1.9);
-            arc *= pow(clamp(-litSide, 0.0, 1.0), 1.8);
-            float3 arcCol = float3(1.0, 0.985, 0.955) * arc * 0.24;
-
-            // Bright specular line right at the silhouette on the lit side —
-            // the outer surface catching the key. One or two pixels wide.
-            float edgeSpec = pow(clamp(1.0 - abs(r - 0.988) / 0.018, 0.0, 1.0), 1.4)
-                           * pow(clamp(litSide, 0.0, 1.0), 1.5);
-            float3 edgeSpecCol = float3(1.0, 0.99, 0.97) * edgeSpec * 0.70;
-
-            // CAUSTIC. A thick shell focuses the key light onto its own far
-            // wall: a soft bright crescent inside the glass, opposite the
-            // light. Thin glass has none, so it is the other big thickness cue
-            // next to the double contour.
-            float caustic = pow(clamp(1.0 - abs(r - 0.895) / 0.070, 0.0, 1.0), 2.0)
-                          * pow(clamp(-litSide, 0.0, 1.0), 2.2);
-            float3 causticCol = float3(1.0, 0.99, 0.97) * caustic * 0.55;
-
-            // === COMPOSITE ===
-            float shellBody = smoothstep(0.80, 0.86, r);
-            // CLEAR GLASS BODY. This used to be an opaque ground in the ramp's
-            // deep stop, which is what tinted the glass: the shell, the band
-            // inside the rim and every thin patch of smoke all showed the orb
-            // colour as if it were in the glass. It is now a faint neutral
-            // film, so the page shows through the clear band at the rim and
-            // the colour comes only from the smoke (whose haze term keeps
-            // sparse regions from washing out to cream).
-            // Thickens toward the silhouette, where the path through the glass
-            // is longest: a neutral grey that darkens the page slightly, which
-            // is how clear glass reads as glass rather than as a hole.
-            float3 baseTint = mix(float3(0.80, 0.81, 0.83), float3(0.62, 0.64, 0.67), shellBody);
-            float baseAlpha = (0.04 + 0.18 * Fs + 0.08 * shellBody + 0.01 * ebb) * (1.0 - avgRim * 0.30);
-
-            float3 outCol = baseTint * baseAlpha;
-            float  outA   = baseAlpha;
-
-            outCol = outCol * (1.0 - volAlpha) + volCol;
-            outA   = clamp(outA + volAlpha, 0.0, 1.0);
-
-            // Inner surface of the shell sits INSIDE the glass, over the volume.
-            outCol = outCol * (1.0 - innerA) + innerCol * innerA;
-
-            // Grazing-angle whitening of the shell body.
-            outCol = outCol * (1.0 - Fw) + float3(1.0, 0.995, 0.990) * Fw;
-            outA   = outA * (1.0 - Fw) + Fw;
-
-            // NOTE: no broad Lambert term here. Glass has no matte dark side —
-            // the light/dark structure comes from the volume and the shell.
-            outCol = outCol * (1.0 - rimA) + rimPigment * rimA;
-            outA   = clamp(outA + avgRim * 0.92, 0.0, 1.0);
-
-            outCol += iridCol;
-            outA    = clamp(outA + fringeMask * 0.25, 0.0, 1.0);
-
-            outCol += edgeSpecCol;
-            outA    = clamp(outA + edgeSpec * 0.60, 0.0, 1.0);
-
-            outCol += causticCol;
-            outA    = clamp(outA + caustic * 0.40, 0.0, 1.0);
-
-            outCol += arcCol;
-            outA    = clamp(outA + arc * 0.24, 0.0, 1.0);
-
-            // Premultiplied "over": the colour and alpha terms must match, or a
-            // white highlight on a clear body reads as a grey sticker.
-            float sA = sheetAmt * 0.74;
-            outCol = outCol * (1.0 - sA) + float3(1.0, 0.995, 0.985) * sA;
-            outA   = outA * (1.0 - sA) + sA;
-
-            float edgeAlpha = smoothstep(1.0, 0.985, r);
-            return float4(outCol * edgeAlpha, outA * edgeAlpha);
+            col = min(col, float3(a));   // keep it valid premultiplied
+            return float4(col * edgeAlpha, a * edgeAlpha);
         }
         """
 
@@ -702,19 +581,29 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
         }
 
         do {
-            // Use gravity vector for absolute device attitude — no drift or
-            // accumulation. Scale and clamp to a tiny range so the highlight
-            // barely moves; it only shifts noticeably with deliberate tilts.
+            // Tilt RELATIVE to the pose the phone is held in.
+            //
+            // This used to read absolute gravity, scaled and clamped to +/-0.35.
+            // Held at a normal reading angle g.y is about -0.75, so the pitch
+            // axis already sat at 0.30 of its 0.35 clamp: tilting one way hit
+            // the wall, tilting the other barely moved. Downstream the shader
+            // then multiplied tilt by 0.22-0.25, so the whole response was under
+            // a tenth of the orb's radius. Now: deviation from a slowly
+            // re-centring rest pose, a real gain, and a soft (tanh) limit.
             let g = SharedOrbMotion.shared.gravity
-            let target = SIMD2<Float>(
-                min(0.35, max(-0.35, g.x * 0.45)),
-                min(0.35, max(-0.35, -g.y * 0.40))
-            )
+            if simd_length(g) > 0.5 {
+                if !hasGravityRest { gravityRest = g; hasGravityRest = true }
+                // ~3s re-centre: a held tilt reads fully, then eases home, so
+                // the orb stays centred whatever angle the phone lives at.
+                gravityRest += (g - gravityRest) * (1 - exp(-dt / 3.0))
+            }
+            let dg = hasGravityRest ? g - gravityRest : SIMD3<Float>(0, 0, 0)
+            let gain: Float = 2.4
+            let target = SIMD2<Float>(tanhf(dg.x * gain), tanhf(-dg.y * gain))
 
-            // Single-pole low-pass: alpha controls lag. Lower = snappier —
-            // the highlight eases toward the new angle over a few hundred ms.
-            let alpha: Float = 0.85
-            tilt = tilt * alpha + target * (1.0 - alpha)
+            // Frame-rate-independent critically-smoothed follow (~90ms), so
+            // the response is the same at 20fps idle and 60fps drag.
+            tilt += (target - tilt) * (1 - exp(-dt / 0.09))
         }
 
         // --- Adaptive refresh -------------------------------------------------
@@ -725,10 +614,13 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
         // and restore it the instant the user touches or tilts.
         let moving = isDraggingOrb
             || simd_length(rotVel) > 0.05
-            || simd_length(tilt - lastTilt) > 0.0025
+            || simd_length(tilt - lastTilt) > 0.003
         lastTilt = tilt
         idleFrames = moving ? 0 : min(idleFrames + 1, 1000)
-        let activeFPS = size <= 120 ? 24 : 30
+        // Tilt and drag now move the highlight, the refraction and the smoke
+        // itself, so they get a smooth rate while they happen. The smoke alone
+        // drifts slowly and keeps the cheaper rates.
+        let activeFPS = moving ? (size <= 120 ? 30 : 60) : (size <= 120 ? 24 : 30)
         view.preferredFramesPerSecond = idleFrames > 45 ? (size <= 120 ? 14 : 20) : activeFPS
 
         if drawableSize == .zero { drawableSize = view.drawableSize }
