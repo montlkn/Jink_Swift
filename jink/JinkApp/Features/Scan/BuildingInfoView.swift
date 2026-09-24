@@ -1007,12 +1007,24 @@ struct BuildingInfoView: View {
     /// the filter FIELD (passed to `BuildingFilter`) must stay an exact
     /// column-mapped name ("Architect", "Style", "Materials", "Use", "Year Built").
     private func ledgerFacts(_ building: Building) -> [(String, String)] {
-        [
-            ("ARCHITECT", building.architect),
-            ("STYLE", building.style),
-            ("MATERIALS", building.materials ?? vm.contributedMaterials),
-            ("USE", building.use),
-            ("BUILT", building.yearBuilt?.replacingOccurrences(of: ".0", with: "")),
+        // The newest community correction wins over the canonical column. The
+        // canonical value can be wrong for good (Kit's backfill only ever
+        // fills blanks, so its first value sticks), and a correction that only
+        // appeared further down the sheet left the wrong fact in the ledger.
+        let corrections = CommunityContributionService.shared.grouped(
+            entityType: SavedRef.Kind.building.rawValue,
+            entityId: building.bin
+        )
+        func corrected(_ key: String, _ canonical: String?) -> String? {
+            let latest = corrections[key]?.first?.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (latest?.isEmpty == false) ? latest : canonical
+        }
+        return [
+            ("ARCHITECT", corrected("architect", building.architect)),
+            ("STYLE", corrected("style", building.style)),
+            ("MATERIALS", corrected("materials", building.materials ?? vm.contributedMaterials)),
+            ("USE", corrected("use", building.use)),
+            ("BUILT", corrected("year_built", building.yearBuilt?.replacingOccurrences(of: ".0", with: ""))),
         ].compactMap { label, val -> (String, String)? in
             guard let v = val, !v.isEmpty else { return nil }
             let lower = v.lowercased().trimmingCharacters(in: .whitespaces)
