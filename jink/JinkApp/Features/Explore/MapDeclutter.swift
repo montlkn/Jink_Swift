@@ -82,9 +82,11 @@ struct DeclutterCandidate {
     let weight: Int
     /// Named, editorial marks that keep their own pin when they win a group.
     let isHeadliner: Bool
-    /// Background texture (default-landmark dots). Collides and is absorbed
-    /// like anything else, but is never counted in a +N badge: "+14" on a
-    /// building dot would be announcing that fourteen unnamed walk-ups exist.
+    /// Background texture: building dots (demoted, ghost, default) and
+    /// Wikipedia stubs. Collides and is absorbed like anything else, but is
+    /// never counted in a +N badge and never reserves room for one. A badge
+    /// only appears when it is hiding real content; "+14" meaning fourteen
+    /// unnamed walk-ups is noise.
     let isAmbient: Bool
 }
 
@@ -100,7 +102,7 @@ enum MapDeclutter {
     /// the group ends up rendering.
     static let clusterFootprint = MarkFootprint(width: 58, height: 26)
     /// Room a +N badge needs at the top-right of its host mark.
-    static let badgeSize = CGSize(width: 24, height: 16)
+    static let badgeSize = CGSize(width: 20, height: 13)
     /// Breathing room between reserved boxes.
     static let padding: CGFloat = 3
     /// City register: how many named headliners may carry a label over the
@@ -341,9 +343,15 @@ struct MapClusterMark: View {
     }
 }
 
-final class MapClusterAnnotationView: MKAnnotationView {
+final class MapClusterAnnotationView: MKAnnotationView, HUDMaskable {
     static let reuseID = "MapCluster"
     private var host: UIHostingController<MapClusterMark>?
+    var hudHidden = false {
+        didSet {
+            host?.view.isHidden = hudHidden
+            isUserInteractionEnabled = !hudHidden
+        }
+    }
 
     func configure(cluster: MapClusterAnnotation) {
         self.annotation = cluster
@@ -370,27 +378,33 @@ final class MapClusterAnnotationView: MKAnnotationView {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        hudHidden = false
         host?.view.frame = .zero
     }
 }
 
 // MARK: - +N badge
 
-/// Ink capsule with a mono "+N". Hosted by pin views that won a collision at
-/// block zoom (or a headliner at neighborhood zoom). Plain UIKit: it rides on
-/// the CALayer dot tier too, which must stay free of SwiftUI hosting.
+/// Quiet +N tag: paper ticket, ink hairline, mono ink count, in the same
+/// printed system as the cluster mark. Carried by pins that won a collision
+/// at block zoom (or a headliner at neighborhood zoom). Plain UIKit: it rides
+/// on the CALayer dot tier too, which must stay free of SwiftUI hosting.
 final class MapStackBadge: UIView {
     private let label = UILabel()
     var onTap: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = UIColor(AppColors.ink.primary)
-        layer.cornerRadius = MapDeclutter.badgeSize.height / 2
-        layer.borderWidth = 1
-        layer.borderColor = UIColor(AppColors.paper.card).cgColor
-        label.font = UIFont.monospacedSystemFont(ofSize: 9, weight: .bold)
-        label.textColor = UIColor(AppColors.paper.card)
+        backgroundColor = UIColor(AppColors.paper.card)
+        layer.cornerRadius = 3
+        layer.borderWidth = 0.75
+        layer.borderColor = UIColor(AppColors.ink.primary).withAlphaComponent(0.55).cgColor
+        layer.shadowColor = UIColor(AppColors.ink.primary).cgColor
+        layer.shadowOpacity = 0.12
+        layer.shadowRadius = 1
+        layer.shadowOffset = CGSize(width: 0, height: 0.5)
+        label.font = UIFont.monospacedSystemFont(ofSize: 8, weight: .bold)
+        label.textColor = UIColor(AppColors.ink.primary)
         label.textAlignment = .center
         addSubview(label)
         isUserInteractionEnabled = true
@@ -401,7 +415,7 @@ final class MapStackBadge: UIView {
     func set(count: Int) {
         label.text = "+\(MapClusterMark.label(for: count))"
         let textW = ceil(label.intrinsicContentSize.width)
-        let w = max(MapDeclutter.badgeSize.width, textW + 8)
+        let w = max(MapDeclutter.badgeSize.width, textW + 6)
         bounds = CGRect(x: 0, y: 0, width: w, height: MapDeclutter.badgeSize.height)
         label.frame = bounds
     }
@@ -433,6 +447,9 @@ extension MapStackBadgeHosting {
             stackBadge = badge
         }
         badge.isHidden = false
+        // A host under the map chrome keeps its badge hidden too, whichever of
+        // the two was applied last.
+        badge.alpha = ((self as? HUDMaskable)?.hudHidden ?? false) ? 0 : 1
         badge.set(count: stack.count)
         badge.onTap = onTap
         let host = markRect
@@ -448,4 +465,11 @@ extension MapStackBadgeHosting {
         guard let b = stackBadge, !b.isHidden else { return false }
         return b.frame.insetBy(dx: -4, dy: -4).contains(point)
     }
+}
+
+/// Annotation views that can hide their drawn content while the annotation
+/// sits under the map chrome. Content-level on purpose: MapKit manages the
+/// annotation view's own alpha and hidden state and overrides both.
+protocol HUDMaskable: AnyObject {
+    var hudHidden: Bool { get set }
 }

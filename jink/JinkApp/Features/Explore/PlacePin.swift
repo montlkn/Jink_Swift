@@ -58,27 +58,37 @@ struct PlacePin: View {
 }
 
 /// Pill label that is dropped, never truncated, when it cannot fit `maxWidth`
-/// at `minScale`. Measured with the pill's own font (Atkinson Hyperlegible
-/// Bold 9pt, `.appNanoBold`), the same test `BuildingCallout.labelFits` uses.
+/// at `minScale`. Measured with the same face the label draws with, the same
+/// test `BuildingCallout.labelFits` uses. Default is the pill face (Atkinson
+/// Hyperlegible Bold 9pt, `.appNanoBold`).
 struct MapPillLabel: View {
     let text: String
     var maxWidth: CGFloat = 104
     var minScale: CGFloat = 0.85
+    var font: Font = .appNanoBold
+    var measureFont: UIFont = MapPillLabel.nanoBold
 
-    static func width(of text: String) -> CGFloat {
-        let font = UIFont(name: "AtkinsonHyperlegible-Bold", size: 9) ?? .boldSystemFont(ofSize: 9)
-        return ceil((text as NSString).size(withAttributes: [.font: font]).width) + 1
+    static let nanoBold = UIFont(name: "AtkinsonHyperlegible-Bold", size: 9) ?? .boldSystemFont(ofSize: 9)
+
+    static func width(of text: String, font: UIFont = nanoBold) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font]).width) + 1
+    }
+
+    /// Width the label will occupy, or nil when it will be dropped. The map's
+    /// declutter pass reserves room from this, so it must agree with `body`.
+    static func fittedWidth(of text: String, maxWidth: CGFloat = 104, minScale: CGFloat = 0.85, font: UIFont = nanoBold) -> CGFloat? {
+        let w = width(of: text, font: font)
+        return w * minScale <= maxWidth ? min(w, maxWidth) : nil
     }
 
     var body: some View {
-        let w = Self.width(of: text)
-        if w * minScale <= maxWidth {
+        if let w = Self.fittedWidth(of: text, maxWidth: maxWidth, minScale: minScale, font: measureFont) {
             Text(text)
-                .font(.appNanoBold)
+                .font(font)
                 .foregroundStyle(AppColors.ink.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(minScale)
-                .frame(width: min(w, maxWidth))
+                .frame(width: w)
         }
     }
 }

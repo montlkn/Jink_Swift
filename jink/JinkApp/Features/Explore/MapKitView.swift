@@ -119,6 +119,15 @@ struct MapKitView: UIViewRepresentable {
     /// only, so the field reflects the real archive rather than the capped
     /// pin set.
     var buildingDensityPoints: [CLLocationCoordinate2D] = []
+    /// Where the SwiftUI chrome starts and stops, in WINDOW coordinates,
+    /// measured live by MapView: the bottom edge of the search bar and the top
+    /// edge of the bottom controls. Marks between those edges and the screen
+    /// edges are hidden rather than drawn behind the glass. Window space, not
+    /// the SwiftUI frame of the map, because that frame stops above the tab
+    /// bar while the MKMapView itself runs to the screen edge.
+    /// Nil disables that band (route-preview takeover, before first layout).
+    var hudTopY: CGFloat? = nil
+    var hudBottomY: CGFloat? = nil
     /// Per-building display metadata, keyed by clean BIN, precomputed by
     /// `recomputeMapItems` so the annotation views never do per-frame work.
     var buildingMeta: [String: BuildingPinMeta]
@@ -240,7 +249,13 @@ struct MapKitView: UIViewRepresentable {
             }
         }
 
+        let hud = [hudTopY ?? -1, hudBottomY ?? -1]
+        let hudChanged = context.coordinator.lastHUD != hud
         context.coordinator.syncAll(on: map)
+        if hudChanged {
+            context.coordinator.lastHUD = hud
+            context.coordinator.applyHUDMask(on: map)
+        }
         context.coordinator.syncRouteOverlays(on: map)
     }
 
@@ -293,6 +308,7 @@ struct MapKitView: UIViewRepresentable {
             let region = mapView.region
             relayoutIfNeeded(on: mapView)
             nudgeEdgePills(on: mapView)
+            applyHUDMask(on: mapView)
             if isProgrammaticMove {
                 // The programmatic move settled — sync region out once so the
                 // SwiftUI mirror matches, but skip the heavy end handler.
@@ -374,6 +390,7 @@ struct MapKitView: UIViewRepresentable {
         /// until the gesture ends. Within a bucket this is a key compare.
         func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
             relayoutIfNeeded(on: mapView)
+            applyHUDMask(on: mapView)
         }
 
         func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
@@ -410,6 +427,7 @@ struct MapKitView: UIViewRepresentable {
         private var lastLayoutKey: LayoutKey?
         private var lastSelectedBin: String?
         weak var mapView: MKMapView?
+        var lastHUD: [CGFloat] = []
 
         private struct LayoutKey: Equatable {
             let tier: MapZoomTier
@@ -700,7 +718,10 @@ struct MapKitView: UIViewRepresentable {
             // Pills added by this pass have no edge offset yet (their view isn't
             // in the hierarchy at configure time). Nudge on the next runloop
             // turn, once MapKit has laid the new views out.
-            DispatchQueue.main.async { [weak self] in self?.nudgeEdgePills(on: map) }
+            DispatchQueue.main.async { [weak self] in
+                self?.nudgeEdgePills(on: map)
+                self?.applyHUDMask(on: map)
+            }
         }
 
         private func makeStack(seed: DeclutterCandidate, members: [DeclutterCandidate]) -> MapStack? {
@@ -783,33 +804,23 @@ struct MapKitView: UIViewRepresentable {
                 tint = UIColor(archetypeColor(for: archetype))
                 colorCache[archetype] = tint
             }
-            // Footprints mirror what BuildingCallout / BuildingDotAnnotationView
-            // actually draw; the pill is nub-anchored, the rest are centred.
+            // Footprint comes from BuildingCallout itself, so a caption under
+            // a dot is reserved space, not a surprise overlap.
+            let footprint = BuildingCallout.mapFootprint(
+                building: ann.building, meta: meta, registerStrength: parent.registerStrength
+            )
             let priority: Int
-            let footprint: MarkFootprint
             var headliner = false
             if meta.hasMemory {
                 priority = 92; headliner = true
-                footprint = meta.role == .pick
-                    ? MarkFootprint(width: 100, height: 26, anchorY: 1)
-                    : MarkFootprint(width: 24, height: 24)
             } else {
                 switch meta.role {
-                case .wantToVisit:
-                    priority = 91; headliner = true
-                    footprint = MarkFootprint(width: 20, height: 20)
-                case .pick:
-                    priority = 88; headliner = true
-                    footprint = MarkFootprint(width: 100, height: 26, anchorY: 1)
-                case .demotedPick:
-                    priority = 35; footprint = MarkFootprint(width: 20, height: 20)
-                case .ghost:
-                    priority = 30; footprint = MarkFootprint(width: 17, height: 17)
-                case .searchResult:
-                    priority = 95; headliner = true
-                    footprint = MarkFootprint(width: 100, height: 26, anchorY: 1)
-                case .defaultLandmark:
-                    priority = 10; footprint = MarkFootprint(width: 13, height: 13)
+                case .wantToVisit:     priority = 91; headliner = true
+                case .pick:            priority = 88; headliner = true
+                case .searchResult:    priority = 95; headliner = true
+                case .demotedPick:     priority = 35
+                case .ghost:           priority = 30
+                case .defaultLandmark: priority = 10
                 }
             }
             return DeclutterCandidate(
@@ -822,7 +833,8 @@ struct MapKitView: UIViewRepresentable {
                 footprint: footprint,
                 weight: 1,
                 isHeadliner: headliner,
-                isAmbient: meta.role == .defaultLandmark && !meta.hasMemory
+                // Every dot-family building is texture for badge purposes.
+                isAmbient: !headliner && family(for: meta) == .dot
             )
         }
 
@@ -839,6 +851,7 @@ struct MapKitView: UIViewRepresentable {
             var tint: UIColor
             var weight = 1
             var headliner = false
+            var ambient = false
             switch ann.payload {
             case .community(let post):
                 kind = .photo; priority = 90; headliner = true
@@ -846,11 +859,11 @@ struct MapKitView: UIViewRepresentable {
                 tint = UIColor(CommunityPostPin.accent(for: post))
             case .place(let pl):
                 kind = .place; priority = 80; headliner = true
-                footprint = MarkFootprint(width: 112, height: 28)
+                footprint = Self.tagFootprint(label: shortMapLabel(pl.name))
                 tint = UIColor(pl.kind.pinColor)
             case .lorePick(let e):
                 kind = .lore; priority = 84; headliner = true
-                footprint = MarkFootprint(width: 112, height: 28)
+                footprint = Self.tagFootprint(label: shortMapLabel(e.title))
                 tint = UIColor(e.category.pinColor)
             case .plaque:
                 kind = .plaque; priority = 60
@@ -868,14 +881,20 @@ struct MapKitView: UIViewRepresentable {
                 kind = .lore; priority = e.status.isGhost ? 48 : 50
                 footprint = MarkFootprint(width: 34, height: 40)
                 tint = UIColor(e.category.pinColor)
-            case .raEvent:
+            case .raEvent(let ev):
                 kind = .event; priority = 45
-                footprint = MarkFootprint(width: 132, height: 30)
+                // Headphones glyph + spacing + measured title + padding.
+                let w = MapPillLabel.fittedWidth(of: shortMapLabel(ev.title), font: RAEventPin.titleFont) ?? 0
+                footprint = MarkFootprint(width: 12 + 5 + w + 16, height: 30)
                 tint = UIColor(AppColors.ink.primary)
-            case .loreItem(let i):
-                kind = .wiki; priority = 40
-                footprint = MarkFootprint(width: 36, height: 44)
-                tint = UIColor(LorePin.borderColor(for: i.source))
+            case .loreItem:
+                // Wikipedia stubs are the thinnest layer: lowest priority,
+                // drawn as a small ink dot (WikiDotPin), and treated as
+                // texture so they never earn or cause a +N badge.
+                kind = .wiki; priority = 5
+                footprint = MarkFootprint(width: WikiDotPin.diameter + 4, height: WikiDotPin.diameter + 4)
+                tint = UIColor(AppColors.ink.secondary)
+                ambient = true
             case .droppedPin, .routeStop, .searchHit:
                 return nil
             }
@@ -889,8 +908,63 @@ struct MapKitView: UIViewRepresentable {
                 footprint: footprint,
                 weight: weight,
                 isHeadliner: headliner,
-                isAmbient: false
+                isAmbient: ambient
             )
+        }
+
+        /// Glyph + gap + measured label + padding, plus the nub, for the
+        /// place / lore-pick tag pills. A dropped label leaves the glyph.
+        private static func tagFootprint(label: String) -> MarkFootprint {
+            let w = MapPillLabel.fittedWidth(of: label).map { $0 + 4 } ?? 0
+            return MarkFootprint(width: 14 + w + 14, height: 28)
+        }
+
+        // MARK: HUD mask
+
+        /// Hide every mark that sits under the search bar or the bottom
+        /// controls. Visibility only, never add/remove,
+        /// so it can run every camera frame without touching the layout or
+        /// causing churn. The user's location dot is left alone.
+        func applyHUDMask(on map: MKMapView) {
+            let (top, bottom) = hudBand(on: map)
+            for ann in onMap.values {
+                guard let v = map.view(for: ann) else { continue }
+                maskView(v, for: ann, on: map, top: top, bottom: bottom)
+            }
+        }
+
+        /// Visible band between the chrome edges, in the map's own space.
+        private func hudBand(on map: MKMapView) -> (CGFloat, CGFloat) {
+            let top = parent.hudTopY.map { map.convert(CGPoint(x: 0, y: $0), from: nil).y } ?? -.greatestFiniteMagnitude
+            let bottom = parent.hudBottomY.map { map.convert(CGPoint(x: 0, y: $0), from: nil).y } ?? .greatestFiniteMagnitude
+            return (top, bottom)
+        }
+
+        private func maskView(_ v: MKAnnotationView, for ann: MKAnnotation, on map: MKMapView, top: CGFloat, bottom: CGFloat) {
+            let p = map.convert(ann.coordinate, toPointTo: map)
+            let size = v.bounds.size
+            var rect = CGRect(
+                x: p.x + v.centerOffset.x - size.width / 2,
+                y: p.y + v.centerOffset.y - size.height / 2,
+                width: size.width, height: size.height
+            )
+            // The +N badge hangs outside the view's bounds; it counts too.
+            if let badge = (v as? MapStackBadgeHosting)?.stackBadge, !badge.isHidden {
+                rect = rect.union(badge.frame.offsetBy(dx: rect.minX, dy: rect.minY))
+            }
+            let covered = rect.minY < top || rect.maxY > bottom
+            // Hide the view's CONTENT, never the annotation view itself: MapKit
+            // owns the view's alpha (fade-in on add) and hidden state, and
+            // silently undid a mask set on either.
+            if let m = v as? HUDMaskable, m.hudHidden != covered { m.hudHidden = covered }
+        }
+
+        func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
+            let (top, bottom) = hudBand(on: mapView)
+            for v in views {
+                guard let ann = v.annotation, !(ann is MKUserLocation) else { continue }
+                maskView(v, for: ann, on: mapView, top: top, bottom: bottom)
+            }
         }
 
         // MARK: Taps on clusters and badges
@@ -1228,9 +1302,17 @@ struct MapKitView: UIViewRepresentable {
 /// High-count tiers (demoted / ghost / default) drawn as a `CALayer` circle —
 /// no SwiftUI hosting, so hundreds can recycle through the pool cheaply. The
 /// 44pt frame keeps an iOS-sized tap target around the small visible dot.
-final class BuildingDotAnnotationView: MKAnnotationView, MapStackBadgeHosting {
+final class BuildingDotAnnotationView: MKAnnotationView, MapStackBadgeHosting, HUDMaskable {
     static let reuseID = "BuildingDot"
     var stackBadge: MapStackBadge?
+    var hudHidden = false {
+        didSet {
+            dot.isHidden = hudHidden
+            ebb.isHidden = hudHidden
+            stackBadge?.alpha = hudHidden ? 0 : 1
+            isUserInteractionEnabled = !hudHidden
+        }
+    }
     var markRect: CGRect { dot.frame }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         super.point(inside: point, with: event) || badgeContains(point)
@@ -1421,6 +1503,7 @@ final class BuildingDotAnnotationView: MKAnnotationView, MapStackBadgeHosting {
     override func prepareForReuse() {
         super.prepareForReuse()
         clusteringIdentifier = nil
+        hudHidden = false
         ebb.removeAllAnimations()
         ebb.opacity = 0
         dot.removeAnimation(forKey: "ebbBreath")
@@ -1429,7 +1512,7 @@ final class BuildingDotAnnotationView: MKAnnotationView, MapStackBadgeHosting {
 
 /// Pick pill + wishlist star — low count, hosted as the existing SwiftUI
 /// `BuildingCallout` so the look (label, hatch, dog-ear, morph) is identical.
-final class BuildingPillAnnotationView: MKAnnotationView, MapStackBadgeHosting {
+final class BuildingPillAnnotationView: MKAnnotationView, MapStackBadgeHosting, HUDMaskable {
     static let reuseID = "BuildingPill"
     var stackBadge: MapStackBadge?
     var markRect: CGRect { bounds }
@@ -1442,6 +1525,16 @@ final class BuildingPillAnnotationView: MKAnnotationView, MapStackBadgeHosting {
     /// first time the nudge runs (before MapKit lays the view out) — that made
     /// the clamp treat the pill as zero-width and leave edge pills clipped.
     private var pillWidth: CGFloat = 0
+    /// Two independent reasons to hide a pill: its anchor is off the side of
+    /// the screen (edge nudge), or it sits under the map chrome (HUD mask).
+    var edgeHidden = false { didSet { isHidden = edgeHidden } }
+    var hudHidden = false {
+        didSet {
+            host?.view.isHidden = hudHidden
+            stackBadge?.alpha = hudHidden ? 0 : 1
+            isUserInteractionEnabled = !hudHidden
+        }
+    }
 
     func configure(annotation: BuildingAnnotation, isSelected: Bool, isScanned: Bool, registerStrength: Double, labelAllowed: Bool, anomalyBand: String?, isSonar: Bool = false, onMemoryTap: (() -> Void)?) {
         self.annotation = annotation
@@ -1523,8 +1616,8 @@ final class BuildingPillAnnotationView: MKAnnotationView, MapStackBadgeHosting {
         // sliced by the screen. Hide those instead of nudging them in: the pill
         // would then float with its nub pointing off-screen, claiming a location
         // that isn't visible. Unhides on its own when the user pans it back.
-        isHidden = !map.bounds.insetBy(dx: -2, dy: 0).contains(CGPoint(x: point.x, y: map.bounds.midY))
-        guard !isHidden else { return }
+        edgeHidden = !map.bounds.insetBy(dx: -2, dy: 0).contains(CGPoint(x: point.x, y: map.bounds.midY))
+        guard !edgeHidden else { return }
         let margin: CGFloat = 4
         let half = pillWidth / 2
         let nudge: CGFloat
@@ -1543,7 +1636,8 @@ final class BuildingPillAnnotationView: MKAnnotationView, MapStackBadgeHosting {
         host?.view.frame = .zero
         // Both are per-position state — a recycled view must not inherit the
         // previous annotation's edge handling.
-        isHidden = false
+        edgeHidden = false
+        hudHidden = false
         centerOffset = .zero
     }
 }
@@ -1551,9 +1645,16 @@ final class BuildingPillAnnotationView: MKAnnotationView, MapStackBadgeHosting {
 /// Generic hosted-SwiftUI view for the low-count overlay layers (lore, plaque,
 /// community, RA, dropped pin). Switches on the annotation payload to render
 /// the existing pin view. Frame-based hosting (same pattern as the pill view).
-final class OverlayAnnotationView: MKAnnotationView, MapStackBadgeHosting {
+final class OverlayAnnotationView: MKAnnotationView, MapStackBadgeHosting, HUDMaskable {
     static let reuseID = "Overlay"
     var stackBadge: MapStackBadge?
+    var hudHidden = false {
+        didSet {
+            host?.view.isHidden = hudHidden
+            stackBadge?.alpha = hudHidden ? 0 : 1
+            isUserInteractionEnabled = !hudHidden
+        }
+    }
     var markRect: CGRect { bounds }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         super.point(inside: point, with: event) || badgeContains(point)
@@ -1565,7 +1666,7 @@ final class OverlayAnnotationView: MKAnnotationView, MapStackBadgeHosting {
         backgroundColor = .clear
         let content: AnyView
         switch annotation.payload {
-        case .loreItem(let i):          content = AnyView(LorePin(item: i))
+        case .loreItem:                 content = AnyView(WikiDotPin())
         case .loreEvent(let e):         content = AnyView(LoreEventPin(event: e))
         case .lorePick(let e):          content = AnyView(LorePickPill(event: e))
         case .loreStack(let events):     content = AnyView(LoreStackPin(events: events))
@@ -1611,6 +1712,24 @@ final class OverlayAnnotationView: MKAnnotationView, MapStackBadgeHosting {
     override func prepareForReuse() {
         super.prepareForReuse()
         clusteringIdentifier = nil
+        hudHidden = false
         host?.view.frame = .zero
+    }
+}
+
+/// Wikipedia stub on the map: a small ink dot on a paper ring, inside a
+/// 24pt tap target. The full thumbnail pin (LorePin) made the thinnest layer
+/// the loudest one at block zoom.
+struct WikiDotPin: View {
+    static let diameter: CGFloat = 8
+
+    var body: some View {
+        Circle()
+            .fill(AppColors.ink.primary.opacity(0.75))
+            .frame(width: Self.diameter, height: Self.diameter)
+            .overlay(Circle().stroke(AppColors.paper.card, lineWidth: 1.5))
+            .shadow(color: AppColors.ink.primary.opacity(0.2), radius: 1, x: 0, y: 0.5)
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
     }
 }
