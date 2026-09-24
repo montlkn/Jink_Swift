@@ -160,6 +160,11 @@ struct UnifiedSearchResponse: Decodable {
 
 struct SearchEventsAsk: Decodable {
     let genres: [String]
+    /// cultural_events kinds asked about ("music", "art_opening",
+    /// "exhibition", "film"); empty means all. Absent on older backends.
+    let kinds: [String]?
+    /// "tonight" | "today" | "weekend" | "week", or nil.
+    let when: String?
 }
 
 /// Legacy scored building hit, kept only for the ILIKE-fallback path.

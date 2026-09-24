@@ -233,6 +233,14 @@ final class ExploreViewModel {
     var searchedRAEvents: [RAEvent] = []
     /// The query asked what is on, so events lead the results list.
     var eventsLead = false
+    /// Listings from the Events layer (MAIN.cultural_events) that answer the
+    /// search: galleries, museum shows, screenings, gigs.
+    var searchedCulturalEvents: [CulturalEvent] = []
+    /// Every upcoming listing, kept so a tapped result opens its venue's
+    /// whole program, the same sheet the map pin opens.
+    private(set) var culturalSearchPool: [CulturalEvent] = []
+    /// A search result asked for an event sheet; MapView presents it.
+    var pendingEventGroup: CulturalEventGroup? = nil
 
     // MARK: - Unified search (single `/api/search/unified` backend call)
 
@@ -1273,6 +1281,9 @@ final class ExploreViewModel {
             async let raEventsTask: [RAEvent] = (response.intent == "event" || eventsAsk != nil)
                 ? RAService.shared.fetchEvents(near: searchCenter)
                 : []
+            // Held in memory for the map layer already (30-minute cache), so
+            // searching it costs nothing on every query, not just "what's on".
+            async let culturalTask = CulturalEventService.shared.fetchUpcoming()
 
             let buildingBins = rankedHits.compactMap { $0.type == "building" ? $0.cleanBin : nil }
             let hydrated = await SearchService.shared.hydrateBuildings(bins: buildingBins)
@@ -1352,10 +1363,20 @@ final class ExploreViewModel {
                     return genres.contains { hay.contains($0) }
                 }
                 let chosen = byGenre.isEmpty ? raAll : byGenre
-                searchedRAEvents = chosen.sorted { ($0.date, $0.startTime ?? "") < ($1.date, $1.startTime ?? "") }
-                eventsLead = !searchedRAEvents.isEmpty
+                // RA is club music only: no RA when the query asked for films
+                // or galleries.
+                let kinds = eventsAsk.kinds ?? []
+                searchedRAEvents = (kinds.isEmpty || kinds.contains("music"))
+                    ? chosen.sorted { ($0.date, $0.startTime ?? "") < ($1.date, $1.startTime ?? "") }
+                    : []
+                culturalSearchPool = await culturalTask
+                searchedCulturalEvents = Self.culturalMatches(
+                    culturalSearchPool, ask: eventsAsk, center: searchCenter)
+                eventsLead = !searchedRAEvents.isEmpty || !searchedCulturalEvents.isEmpty
             } else if response.intent == "event" {
                 eventsLead = false
+                culturalSearchPool = await culturalTask
+                searchedCulturalEvents = Self.culturalTitleMatches(culturalSearchPool, query: cleanQuery)
                 let raAll = await raEventsTask
                 let raTerms = Self.eventMatchTerms(cleanQuery)
                 searchedRAEvents = raTerms.isEmpty ? [] : raAll.filter { ev in
@@ -1364,7 +1385,11 @@ final class ExploreViewModel {
                     return raTerms.contains { hay.contains($0) }
                 }
             } else {
-                searchedRAEvents = []; eventsLead = false
+                searchedRAEvents = []; eventsLead = false; searchedCulturalEvents = []
+                // A query that names a show, a film or an artist finds it
+                // even without asking what is on.
+                culturalSearchPool = await culturalTask
+                searchedCulturalEvents = Self.culturalTitleMatches(culturalSearchPool, query: cleanQuery)
             }
 
             isRefining = false
@@ -1524,6 +1549,73 @@ final class ExploreViewModel {
     /// Distinctive terms to match RA events on — the query minus generic POI/venue
     /// words that would match nearly every event. Returns [] for a bare generic
     /// venue query ("bar", "club") so we don't dump the whole feed.
+    /// The Events layer answer to a "what's on" query: the kinds asked for,
+    /// on during the time asked about, a genre narrowing only when it matches
+    /// something, soonest first and then nearest.
+    static func culturalMatches(_ all: [CulturalEvent], ask: SearchEventsAsk,
+                                center: CLLocationCoordinate2D) -> [CulturalEvent] {
+        let now = Date()
+        let cal = Calendar.current
+        let windowEnd: Date = {
+            switch ask.when {
+            case "tonight", "today":
+                return cal.date(bySettingHour: 23, minute: 59, second: 59, of: now) ?? now
+            case "weekend":
+                // Through the coming Sunday night.
+                let sunday = cal.nextDate(after: now, matching: DateComponents(weekday: 1),
+                                          matchingPolicy: .nextTime) ?? now.addingTimeInterval(7 * 86_400)
+                return cal.date(bySettingHour: 23, minute: 59, second: 59, of: sunday) ?? sunday
+            default:
+                return now.addingTimeInterval(7 * 86_400)
+            }
+        }()
+        let kinds = Set(ask.kinds ?? [])
+        let inWindow = all.filter { e in
+            (kinds.isEmpty || kinds.contains(e.kind.rawValue))
+                && e.endsAt >= now && e.startsAt <= windowEnd
+        }
+        let genres = ask.genres.map { $0.lowercased() }
+        let byGenre = genres.isEmpty ? [] : inWindow.filter { e in
+            let hay = [e.title, e.subtitle ?? "", e.description ?? "", e.venueName ?? ""]
+                .joined(separator: " ").lowercased()
+            return genres.contains { hay.contains($0) }
+        }
+        let here = CLLocation(latitude: center.latitude, longitude: center.longitude)
+        func dist(_ e: CulturalEvent) -> Double {
+            CLLocation(latitude: e.lat, longitude: e.lng).distance(from: here)
+        }
+        // A show that is already up has no useful start time; rank it by
+        // distance alongside tonight's openings rather than by an old date.
+        return (byGenre.isEmpty ? inWindow : byGenre).sorted { a, b in
+            let da = cal.startOfDay(for: max(a.startsAt, now)), db = cal.startOfDay(for: max(b.startsAt, now))
+            return da != db ? da < db : dist(a) < dist(b)
+        }
+    }
+
+    /// Listings whose title, subtitle or venue carry every word of the query:
+    /// "hopper", "wes anderson", "caravaggio".
+    static func culturalTitleMatches(_ all: [CulturalEvent], query: String) -> [CulturalEvent] {
+        let terms = eventMatchTerms(query)
+        guard !terms.isEmpty else { return [] }
+        let now = Date()
+        return all.filter { e in
+            guard e.endsAt >= now else { return false }
+            let hay = [e.title, e.subtitle ?? "", e.venueName ?? ""].joined(separator: " ").lowercased()
+            return terms.allSatisfy { hay.contains($0) }
+        }
+        .sorted { $0.startsAt < $1.startsAt }
+    }
+
+    /// The venue's whole upcoming program, with `event` first.
+    func eventGroup(for event: CulturalEvent) -> CulturalEventGroup? {
+        let now = Date()
+        let same = culturalSearchPool.filter { e in
+            e.endsAt >= now && (event.venueSlug != nil ? e.venueSlug == event.venueSlug
+                                                       : (e.lat == event.lat && e.lng == event.lng))
+        }
+        return CulturalEventGroup.group(same.isEmpty ? [event] : same).first
+    }
+
     static func eventMatchTerms(_ q: String) -> [String] {
         let stop: Set<String> = ["bar", "bars", "pub", "club", "clubs", "venue", "venues",
             "place", "places", "spot", "spots", "near", "me", "nearby", "with", "and",
@@ -1682,7 +1774,7 @@ final class ExploreViewModel {
         searchSuggestions = []
         suggestedCompletions = []
         venueHits = []
-        searchedRAEvents = []; eventsLead = false
+        searchedRAEvents = []; eventsLead = false; searchedCulturalEvents = []
         poiOnlyItems = []
         kitLiveText = ""
         kitLiveStreaming = false

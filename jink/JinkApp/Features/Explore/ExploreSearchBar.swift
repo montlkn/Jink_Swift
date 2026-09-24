@@ -11,21 +11,18 @@ struct ExploreSearchBar: View {
     var onBlur: (() -> Void)? = nil
     @State private var localText: String = ""
     @State private var placeholderIndex: Int = 0
+    @State private var typedPlaceholder: String = ""
     @State private var rotationTask: Task<Void, Never>? = nil
     @FocusState private var isFocused: Bool
 
     // Rotating placeholder hints — suggest the semantic search differentiator.
-    // Placeholder copy; final voice pass in Phase 5.
     private let placeholders = [
-        "art deco bars near you",
+        "who lived at the dakota",
+        "dim lit moody bars",
         "tin ceilings in tribeca",
-        "anything in soho",
+        "buildings with gargoyles",
         "a building you saw"
     ]
-
-    private var currentPlaceholder: String {
-        placeholders[placeholderIndex % placeholders.count]
-    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -33,16 +30,14 @@ struct ExploreSearchBar: View {
                 .resizable()
                 .renderingMode(.template)
                 .aspectRatio(contentMode: .fit)
-                .frame(width: 16, height: 16)
+                .frame(width: 22, height: 22)
                 .foregroundStyle(.secondary)
 
             ZStack(alignment: .leading) {
-                if localText.isEmpty && !isFocused {
-                    Text(currentPlaceholder)
+                if localText.isEmpty && !isFocused && !typedPlaceholder.isEmpty {
+                    Text(typedPlaceholder)
                         .font(.appSubheadline)
                         .foregroundStyle(.secondary)
-                        .id(placeholderIndex)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
                 TextField("", text: $localText)
                     .font(.appSubheadline)
@@ -92,7 +87,6 @@ struct ExploreSearchBar: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .background(.ultraThinMaterial, in: Capsule())
-        .animation(.easeInOut(duration: 0.4), value: placeholderIndex)
         .animation(.easeOut(duration: 0.2), value: localText.isEmpty)
     }
 
@@ -100,10 +94,34 @@ struct ExploreSearchBar: View {
         rotationTask?.cancel()
         rotationTask = Task { @MainActor in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_500_000_000)
-                guard !Task.isCancelled else { return }
-                if isFocused || !localText.isEmpty { continue }
+                if isFocused || !localText.isEmpty {
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    continue
+                }
+
+                let full = placeholders[placeholderIndex % placeholders.count]
+
+                // Type it out.
+                for count in 1...full.count {
+                    guard !Task.isCancelled else { return }
+                    if isFocused || !localText.isEmpty { break }
+                    typedPlaceholder = String(full.prefix(count))
+                    try? await Task.sleep(nanoseconds: 35_000_000)
+                }
+
+                try? await Task.sleep(nanoseconds: 1_400_000_000)
+
+                // Delete it.
+                while !typedPlaceholder.isEmpty {
+                    guard !Task.isCancelled else { return }
+                    if isFocused || !localText.isEmpty { break }
+                    typedPlaceholder.removeLast()
+                    try? await Task.sleep(nanoseconds: 20_000_000)
+                }
+
+                typedPlaceholder = ""
                 placeholderIndex += 1
+                try? await Task.sleep(nanoseconds: 250_000_000)
             }
         }
     }

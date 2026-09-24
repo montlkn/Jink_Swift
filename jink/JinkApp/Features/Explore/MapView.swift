@@ -4309,6 +4309,11 @@ private struct ExploreSheetsModifier: ViewModifier {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
             }
+            .onChange(of: vm.pendingEventGroup?.id) { _, id in
+                guard id != nil, let group = vm.pendingEventGroup else { return }
+                selectedEventGroup = group
+                vm.pendingEventGroup = nil
+            }
             .onChange(of: vm.pendingLoreItem?.id) { _, id in
                 guard id != nil, let item = vm.pendingLoreItem else { return }
                 selectedLoreItem = item

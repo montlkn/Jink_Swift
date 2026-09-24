@@ -209,7 +209,7 @@ private struct PostsFeedContent: View, Equatable {
                 .padding(.top, 8)
             HStack(spacing: 8) {
                 Text("POSTS")
-                    .font(.appMonospacedCaption(size: 13, weight: .bold))
+                    .font(.appMonospacedCaption(size: 16, weight: .bold))
                     .tracking(1.5)
                     .foregroundStyle(AppColors.ink.primary)
                 if !posts.isEmpty {

@@ -70,6 +70,11 @@ func handleUnifiedHitTap(
 
 struct KitResultsList: View {
     let vm: ExploreViewModel
+
+    private func openCulturalEvent(_ event: CulturalEvent) {
+        onRecenter(event.coordinate)
+        vm.pendingEventGroup = vm.eventGroup(for: event)
+    }
     var photosByBin: [String: String] = [:]
     let onSelect: (Building) -> Void
     let onRecenter: (CLLocationCoordinate2D) -> Void
@@ -80,6 +85,9 @@ struct KitResultsList: View {
         LazyVStack(spacing: 8) {
             // "What's on tonight": the events ARE the answer, so they lead.
             if vm.eventsLead {
+                ForEach(vm.searchedCulturalEvents.prefix(10)) { event in
+                    CulturalEventResultRow(event: event) { openCulturalEvent(event) }
+                }
                 ForEach(vm.searchedRAEvents.prefix(8)) { event in
                     RAEventResultRow(event: event) {
                         if let c = event.coordinate { onRecenter(c) }
@@ -118,6 +126,12 @@ struct KitResultsList: View {
 
             // RA events render AFTER the unified hits, capped at 3 — they
             // supplement real venue/building results, never bury them.
+            // A show, film or artist named in the query, after the places.
+            if !vm.eventsLead {
+                ForEach(vm.searchedCulturalEvents.prefix(3)) { event in
+                    CulturalEventResultRow(event: event) { openCulturalEvent(event) }
+                }
+            }
             if !vm.eventsLead && !vm.searchedRAEvents.isEmpty {
                 ForEach(vm.searchedRAEvents.prefix(3)) { event in
                     RAEventResultRow(event: event) {
@@ -438,6 +452,40 @@ struct LoreHitRow: View {
         ZStack {
             RoundedRectangle(cornerRadius: 10).fill(Color(.systemGray5))
             Image(systemName: glyph).font(.system(size: 20)).foregroundStyle(AppColors.accent.opacity(0.7))
+        }
+    }
+}
+
+// MARK: - Events layer row
+
+/// A listing from the Events layer. Opens the same venue sheet the map pin
+/// does, so a result and a pin never disagree about what is on there.
+struct CulturalEventResultRow: View {
+    let event: CulturalEvent
+    let action: () -> Void
+
+    var body: some View {
+        CompactHitRow(
+            title: event.title,
+            metaText: "\(event.kind.badge) · \(event.whenLabel().uppercased())",
+            accentLine: event.venueName?.uppercased(),
+            whyLine: event.subtitle,
+            coordinate: event.coordinate
+        ) {
+            if let s = event.imageUrl, let url = URL(string: s) {
+                CachedFirstAvailableImage(urls: [url], contentMode: .fill) { glyph }
+            } else {
+                glyph
+            }
+        } action: {
+            action()
+        }
+    }
+
+    private var glyph: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10).fill(Color(.systemGray5))
+            Image(systemName: event.kind.icon).font(.system(size: 20)).foregroundStyle(AppColors.accent.opacity(0.7))
         }
     }
 }
