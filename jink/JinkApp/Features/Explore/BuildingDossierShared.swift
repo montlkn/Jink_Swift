@@ -371,17 +371,11 @@ struct DossierBuildingRow: View {
             .clipShape(RoundedRectangle(cornerRadius: 10))
 
             VStack(alignment: .leading, spacing: prominent ? 5 : 4) {
-                HStack(alignment: .top, spacing: 8) {
-                    Text(building.displayName)
-                        .font(prominent ? .appBodyBold : .appFootnoteBold)
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    if let onDirections {
-                        Spacer(minLength: 0)
-                        RowDirectionsButton(action: onDirections)
-                    }
-                }
+                Text(building.displayName)
+                    .font(prominent ? .appBodyBold : .appFootnoteBold)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
                 if let addr = building.address, !addr.isEmpty, addr != building.displayName {
                     Text(addr.uppercased())
                         .font(.appMonospacedCaption(size: metaSize, weight: .regular))
@@ -410,12 +404,15 @@ struct DossierBuildingRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-
-            Spacer(minLength: 0)
+            // Full width, so the trailing column sits at the same x on every
+            // row instead of wherever this row's longest line happened to end.
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             // With a directions button the badge would crowd the title, so
             // the match % moves out and the button stands alone.
-            if onDirections == nil {
+            if let onDirections {
+                RowDirectionsButton(action: onDirections)
+            } else {
             VStack(alignment: .trailing, spacing: 6) {
                 if let pct = badgePct {
                     Text("\(pct)%")

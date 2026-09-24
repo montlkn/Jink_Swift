@@ -377,14 +377,17 @@ struct MapView: View {
         return Set(vm.searchResults.prefix(10).map { $0.bin.replacingOccurrences(of: ".0", with: "") })
     }
 
-    /// Search hits that are NOT buildings or venues — lore, plaques,
-    /// contributions, Apple POIs. Buildings already render through the
-    /// buildings layer (`searchResultBins`) and venues through their own path;
-    /// everything else had no pin at all until now.
+    /// Search hits that need their own pin: everything that is not a
+    /// building (lore, plaques, contributions, Apple POIs), plus any building
+    /// hit whose row did not hydrate. Hydrated buildings render through the
+    /// buildings layer (`searchResultBins`); an unhydrated one had no pin at
+    /// all, so tapping its row flew the camera to empty map.
     private var nonBuildingSearchHits: [UnifiedHit] {
         guard hasSearchResults else { return [] }
-        return vm.unifiedHits.filter {
-            $0.type != "building" && $0.coordinate != nil
+        return vm.unifiedHits.filter { hit in
+            guard hit.coordinate != nil else { return false }
+            guard hit.type == "building" else { return true }
+            return hit.cleanBin.flatMap { vm.buildingsByBin[$0] } == nil
         }
     }
 
@@ -394,6 +397,10 @@ struct MapView: View {
     /// the underlying row is loaded, instead of only recentering.
     private func openUnifiedHitDetail(_ hit: UnifiedHit) {
         switch hit.type {
+        case "building":
+            if let b = hit.cleanBin.flatMap({ vm.buildingsByBin[$0] }) { vm.selectedBuilding = b }
+        case "wiki":
+            vm.pendingLoreItem = hit.wikiLoreItem
         case "venue", "apple":
             vm.selectedVenue = VenueHit(hit: hit)
         case "plaque":
@@ -529,8 +536,10 @@ struct MapView: View {
                 // appear as well as on change because the tab switch and the
                 // assignment land in the same run loop turn.
                 consumePendingWalkRoute()
+                consumeFocusPost()
             }
             .onChange(of: appState.pendingWalkRoute?.id) { _, _ in consumePendingWalkRoute() }
+            .onChange(of: appState.focusPostId) { _, _ in consumeFocusPost() }
             .onChange(of: reveal.pendingNarration) { _, _ in refreshLensOffer() }
             .onChange(of: showQuiz) { _, isShowing in
                 // Played it — the offer is spent. Clear it rather than leaving
@@ -1084,11 +1093,13 @@ struct MapView: View {
             // search owns the map. `places` never contains the landmark kind —
             // loadPlaces drops it.
             places: (vm.showPlaces && vm.searchResults.isEmpty) ? places : [],
-            communityPosts: vm.layerSearchActive
-                ? communityPosts.filter { vm.matchedContributionIds.contains($0.id) }
-                // Lens mode still shows the user's OWN posts — same rule as
-                // their lore contributions above.
-                : communityPosts,
+            communityPosts: !vm.showCommunityPosts
+                ? []
+                : vm.layerSearchActive
+                    ? communityPosts.filter { vm.matchedContributionIds.contains($0.id) }
+                    // Lens mode still shows the user's OWN posts — same rule as
+                    // their lore contributions above.
+                    : communityPosts,
             // During a search that matched RA events, show those pins (tonight's
             // real programming for the query). Otherwise the browse-layer set,
             // gated to when no search results are on top.
@@ -1729,6 +1740,10 @@ struct MapView: View {
                         vm.showPlaces.toggle()
                         if vm.showPlaces { Task { await loadPlaces(near: region.center) } }
                         else { places = [] }
+                        bumpLayerPanelIdleTimer()
+                    }
+                    LayerRow(icon: "text.bubble.fill", label: "posts", on: vm.showCommunityPosts) {
+                        vm.showCommunityPosts.toggle()
                         bumpLayerPanelIdleTimer()
                     }
                 }
@@ -2586,6 +2601,31 @@ struct MapView: View {
         appState.pendingWalkRoute = nil
         appState.discoveryRoute = route
         startDiscoveryWalk(route)
+    }
+
+    /// Handles a post tapped in the Posts feed sheet: fly the map to it and
+    /// open its detail sheet. The post may not be in the currently-loaded
+    /// `communityPosts` window (the feed is global, the map view is bbox-
+    /// limited), so fall back to a direct fetch by id.
+    private func consumeFocusPost() {
+        guard let postId = appState.focusPostId else { return }
+        appState.focusPostId = nil
+        if !vm.showCommunityPosts { vm.showCommunityPosts = true }
+        if let post = communityPosts.first(where: { $0.id == postId }),
+           let lat = post.latitude, let lng = post.longitude {
+            recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                     span: MKCoordinateSpan(latitudeDelta: 0.004, longitudeDelta: 0.004))
+            selectedPost = post
+            return
+        }
+        Task {
+            guard let post = try? await CommunityPostService.shared.fetchPost(id: postId),
+                  let lat = post.latitude, let lng = post.longitude else { return }
+            communityPosts.append(post)
+            recenter(to: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                     span: MKCoordinateSpan(latitudeDelta: 0.004, longitudeDelta: 0.004))
+            selectedPost = post
+        }
     }
 
     private func startWheelWalk(_ route: DiscoveryRoute) {

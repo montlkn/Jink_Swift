@@ -48,6 +48,9 @@ struct UnifiedHit: Decodable, Identifiable {
     /// IS present it is what lets the server look the same place up and get its
     /// opening hours.
     var appleId: String? = nil
+    /// Kit named this place as an answer (the rewrite's picks, matched to our
+    /// own rows). Its `why` is Kit's one-line reason.
+    var pick: Bool? = nil
     /// Wikipedia hits only (type "wiki"): the article link and its intro
     /// extract, so a tap can open the same sheet as the Wikipedia map layer.
     var url: String? = nil
@@ -59,7 +62,7 @@ struct UnifiedHit: Decodable, Identifiable {
         case loreStatus = "lore_status", snippet
         case matchPct = "match_pct"
         case appleId = "apple_id"
-        case url, summary
+        case url, summary, pick
     }
 
     /// A Wikipedia hit as the LoreItem the Wikipedia layer's sheet expects.
@@ -151,6 +154,12 @@ struct UnifiedSearchResponse: Decodable {
     let header: String?
     let facets: [SearchFacet]
     let hits: [UnifiedHit]
+    /// Present when the query asks what is on (tonight, a party, a genre).
+    let events: SearchEventsAsk?
+}
+
+struct SearchEventsAsk: Decodable {
+    let genres: [String]
 }
 
 /// Legacy scored building hit, kept only for the ILIKE-fallback path.

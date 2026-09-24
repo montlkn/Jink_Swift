@@ -2,9 +2,54 @@ import SwiftUI
 import Supabase
 import GoogleSignIn
 import Sentry
+import UserNotifications
+
+/// Bridges APNs's UIKit-only callbacks into `PushNotificationService`. The
+/// rest of the app is pure SwiftUI/async — this is the one place it has to
+/// touch the delegate pattern, because device token registration has no
+/// SwiftUI-native hook.
+final class JinkAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        // Already-granted permission from a prior session doesn't imply an
+        // active APNs registration for THIS install/token — re-register on
+        // every cold launch rather than only the first-grant moment.
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            guard settings.authorizationStatus == .authorized else { return }
+            DispatchQueue.main.async { application.registerForRemoteNotifications() }
+        }
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Task { @MainActor in
+            PushNotificationService.shared.registerDeviceToken(deviceToken)
+        }
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        print("[Push] APNs registration failed: \(error)")
+    }
+
+    // Foreground presentation: still show the banner even if the app is open.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .badge]
+    }
+
+    // Tap routing: hand the post id to AppState.focusPostId the same way the
+    // Posts feed sheet does.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if let postId = response.notification.request.content.userInfo["post_id"] as? String {
+            await MainActor.run {
+                PushNotificationService.shared.pendingFocusPostId = postId
+            }
+        }
+    }
+}
 
 @main
 struct JinkApp: App {
+    @UIApplicationDelegateAdaptor(JinkAppDelegate.self) private var appDelegate
     @State private var appState: AppState
     @State private var buildingCache = BuildingCacheService.shared
     @State private var deepLinkError: String? = nil

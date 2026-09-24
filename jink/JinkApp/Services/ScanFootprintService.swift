@@ -167,3 +167,101 @@ actor ScanFootprintService {
         }
     }
 }
+
+// MARK: - Street address for any footprint
+
+/// Street address for a footprint BIN, from NYC Planning's public geosearch.
+///
+/// The footprint tiles carry geometry only (`n` is empty on every entry), and
+/// our own table names ~35k curated buildings out of ~1M footprints. So every
+/// other building in the AR picker read "UNNAMED BUILDING", and a row of them
+/// with the same Look Around photo looked like one building listed six times.
+/// Geosearch's reverse lookup returns PAD addresses tagged with their BIN, so
+/// the match is exact, never "the nearest address to this point".
+actor BinAddressService {
+    static let shared = BinAddressService()
+
+    private var cache: [String: String] = [:]
+    private var misses: Set<String> = []
+    private var inflight: [String: Task<String?, Never>] = [:]
+
+    func address(bin: String, near coordinate: CLLocationCoordinate2D) async -> String? {
+        if let hit = cache[bin] { return hit }
+        if misses.contains(bin) { return nil }
+        if let running = inflight[bin] { return await running.value }
+        let task = Task { await Self.lookup(bin: bin, near: coordinate) }
+        inflight[bin] = task
+        let result = await task.value
+        inflight[bin] = nil
+        if let result { cache[bin] = result } else { misses.insert(bin) }
+        return result
+    }
+
+    private static func lookup(bin: String, near c: CLLocationCoordinate2D) async -> String? {
+        var comps = URLComponents(string: "https://geosearch.planninglabs.nyc/v2/reverse")
+        comps?.queryItems = [
+            .init(name: "point.lat", value: String(c.latitude)),
+            .init(name: "point.lon", value: String(c.longitude)),
+            .init(name: "size", value: "20"),
+        ]
+        guard let url = comps?.url,
+              let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let decoded = try? JSONDecoder().decode(Response.self, from: data)
+        else { return nil }
+        // Lowest house number first, so a lot with a range of addresses reads
+        // by its first one rather than whichever the geocoder listed first.
+        let matches = decoded.features
+            .filter { $0.properties.addendum?.pad?.bin == bin }
+            .compactMap { $0.properties.label.split(separator: ",").first.map(String.init) }
+        let best = matches.min { houseNumber($0) < houseNumber($1) }
+        return best.map(formatted)
+    }
+
+    private static func houseNumber(_ s: String) -> Int {
+        Int(s.prefix { $0.isNumber }) ?? .max
+    }
+
+    /// "23 WEST 39 STREET" → "23 West 39th Street". A number that follows a
+    /// compass direction is a street number, so it takes an ordinal suffix.
+    static func formatted(_ raw: String) -> String {
+        let words = raw.split(separator: " ").map { String($0).capitalized }
+        let directions: Set<String> = ["West", "East", "North", "South"]
+        var out: [String] = []
+        for (i, w) in words.enumerated() {
+            if i > 0, directions.contains(words[i - 1]), let n = Int(w) {
+                out.append(ordinal(n))
+            } else {
+                out.append(w)
+            }
+        }
+        return out.joined(separator: " ")
+    }
+
+    private static func ordinal(_ n: Int) -> String {
+        let suffix: String
+        switch (n % 100, n % 10) {
+        case (11...13, _): suffix = "th"
+        case (_, 1): suffix = "st"
+        case (_, 2): suffix = "nd"
+        case (_, 3): suffix = "rd"
+        default: suffix = "th"
+        }
+        return "\(n)\(suffix)"
+    }
+
+    private struct Response: Decodable {
+        struct Feature: Decodable {
+            struct Properties: Decodable {
+                struct Addendum: Decodable {
+                    struct Pad: Decodable { let bin: String? }
+                    let pad: Pad?
+                }
+                let label: String
+                let addendum: Addendum?
+            }
+            let properties: Properties
+        }
+        let features: [Feature]
+    }
+}

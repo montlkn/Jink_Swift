@@ -172,9 +172,13 @@ struct ARScanOverlayView: View {
             for _ in 0..<5 {
                 await vm.loadCandidates(locationService: locationService)
                 controller.setCandidates(vm.candidates, occluders: vm.occluderFootprints)
-                if !vm.candidates.isEmpty || Task.isCancelled { break }
+                if !vm.pickerCandidates.isEmpty || Task.isCancelled { break }
                 try? await Task.sleep(for: .seconds(1.2))
                 if Task.isCancelled { break }
+            }
+            if let user = (locationService.smoothedLocation ?? locationService.location)?.coordinate,
+               await vm.enrichNames(around: user), !Task.isCancelled {
+                controller.setCandidates(vm.candidates, occluders: vm.occluderFootprints)
             }
             // Warm the nearest building images so the tap-to-identify card is
             // instant instead of cold-fetching on tap.
@@ -704,27 +708,90 @@ final class ScanOverlayViewModel {
         // is the labelable subset only.
         occluderFootprints = tiles.filter { !$0.rings.isEmpty }
 
+        self.tiles = tiles
+        rebuildCandidates()
+
+        print("[AROverlay] candidates=\(candidates.count) picker=\(pickerCandidates.count) (tiles=\(tiles.count)) around \(coord.latitude),\(coord.longitude)")
+    }
+
+    /// Names and addresses for the footprints near the user that the local
+    /// cache could not label. Runs after the first paint so pins appear
+    /// immediately and pick up their names a moment later.
+    ///
+    /// Two sources, in order: our own rows (the grid cache holds only the
+    /// thinned map set, so a curated building like the American Radiator
+    /// Building could sit right in front of you as "UNNAMED BUILDING"), then
+    /// the street address for everything the archive does not cover.
+    /// Returns true when anything changed.
+    func enrichNames(around user: CLLocationCoordinate2D) async -> Bool {
+        let nearby = tiles
+            .filter { $0.centroid.distance(to: user) <= Self.enrichRadiusM }
+            .sorted { $0.centroid.distance(to: user) < $1.centroid.distance(to: user) }
+        var changed = false
+
+        let unknown = nearby.map(\.bin).filter {
+            GPSGridCacheService.shared.findByBIN($0) == nil && fetchedRows[$0] == nil
+        }
+        if !unknown.isEmpty {
+            let rows = await SearchService.shared.hydrateBuildings(bins: unknown)
+            if !rows.isEmpty {
+                for (bin, b) in rows { fetchedRows[bin] = b }
+                GPSGridCacheService.shared.mergeBuildings(Array(rows.values))
+                for b in rows.values { BuildingCacheService.shared.prime(b) }
+                changed = true
+            }
+        }
+
+        let needAddress = nearby.prefix(Self.maxAddressLookups).filter { fp in
+            let row = GPSGridCacheService.shared.findByBIN(fp.bin) ?? fetchedRows[fp.bin]
+            return row == nil && addresses[fp.bin] == nil
+        }
+        await withTaskGroup(of: (String, String?).self) { group in
+            for fp in needAddress {
+                group.addTask { (fp.bin, await BinAddressService.shared.address(bin: fp.bin, near: fp.centroid)) }
+            }
+            for await (bin, address) in group {
+                if let address { addresses[bin] = address; changed = true }
+            }
+        }
+
+        if changed { rebuildCandidates() }
+        return changed
+    }
+
+    private static let enrichRadiusM = 250.0
+    private static let maxAddressLookups = 40
+
+    private var tiles: [FootprintBuilding] = []
+    /// Curated rows fetched for BINs the grid cache did not hold.
+    private var fetchedRows: [String: Building] = [:]
+    /// Street addresses for footprints the archive does not cover.
+    private var addresses: [String: String] = [:]
+
+    private func rebuildCandidates() {
         pickerCandidates = tiles.map { fp in
-            let cached = GPSGridCacheService.shared.findByBIN(fp.bin)
+            let row = GPSGridCacheService.shared.findByBIN(fp.bin) ?? fetchedRows[fp.bin]
             let realName: String? = {
-                if let n = cached?.name, !n.isEmpty, n != "0" { return n }
+                if let n = row?.name, !n.isEmpty, n != "0" { return n }
                 if let n = fp.name, !n.isEmpty, n != "0" { return n }
                 return nil
             }()
-            let address = cached?.address.flatMap { $0.isEmpty ? nil : $0 }
+            let address = row?.address.flatMap { $0.isEmpty ? nil : $0 } ?? addresses[fp.bin]
             return OverlayCandidate(
                 footprint: fp,
                 displayName: realName ?? address ?? "Unnamed building",
                 hasRealName: realName != nil,
-                aesthetic: cached?.primaryAesthetic,
+                aesthetic: row?.primaryAesthetic,
                 address: address
             )
         }
 
-        // The label set: something to actually say on the pill.
-        candidates = pickerCandidates.filter { $0.hasRealName || $0.address != nil }
-
-        print("[AROverlay] candidates=\(candidates.count) picker=\(pickerCandidates.count) (tiles=\(tiles.count)) around \(coord.latitude),\(coord.longitude)")
+        // The label set: archive buildings only. A street address fetched
+        // for an anonymous footprint names it in the picker, but floating one
+        // over every walk-up would bury the buildings worth reading.
+        candidates = pickerCandidates.filter { c in
+            c.hasRealName || (c.address != nil && addresses[c.bin] == nil)
+        }
     }
 }
 

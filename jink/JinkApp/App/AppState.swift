@@ -89,6 +89,10 @@ final class AppState {
     /// on the map tab, so the Passport hands the route over and switches tabs
     /// rather than growing a second way to start a walk.
     var pendingWalkRoute: DiscoveryRoute? = nil
+    /// A post tapped in the Posts feed sheet, handed to the map so it can fly
+    /// to that pin and open its detail sheet — same handoff shape as
+    /// `pendingWalkRoute`. MapView clears it once consumed.
+    var focusPostId: String? = nil
     var passportVM = PassportViewModel()
     var stampsVM = StampsViewModel()
 

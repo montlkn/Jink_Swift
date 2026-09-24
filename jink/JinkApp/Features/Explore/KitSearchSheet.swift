@@ -439,7 +439,12 @@ struct KitSearchSurface: View {
                             vm: vm,
                             photosByBin: photosByBin,
                             onSelect: onSelect,
-                            onRecenter: onRecenter,
+                            // Drop to peek so the pin the camera just flew
+                            // to is not under the sheet.
+                            onRecenter: { c in
+                                detent = .peek
+                                onRecenter(c)
+                            },
                             onSelectPin: onSelectPin
                         )
                     }

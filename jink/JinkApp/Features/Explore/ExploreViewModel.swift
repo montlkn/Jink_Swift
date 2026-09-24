@@ -139,6 +139,10 @@ final class ExploreViewModel {
     /// single-structure `landmark` kind has no map layer — it is dropped at
     /// fetch time in `loadPlaces`.
     var showPlaces = false
+    /// Community posts pin layer. On by default — posts always rendered
+    /// unconditionally before this toggle existed, so keep that behavior and
+    /// let people turn them off rather than opt in.
+    var showCommunityPosts = true
     var activeLoreCategories: Set<LoreEvent.Category> = Set(LoreEvent.Category.allCases)
 
     // Forgotten City / ghosts layer. A standalone top-level map layer (not a
@@ -227,6 +231,8 @@ final class ExploreViewModel {
     // from the browse-layer `raEvents` (which only fills when the RA layer is on).
     // Cleared on clearSearchState so browse behaviour is untouched.
     var searchedRAEvents: [RAEvent] = []
+    /// The query asked what is on, so events lead the results list.
+    var eventsLead = false
 
     // MARK: - Unified search (single `/api/search/unified` backend call)
 
@@ -506,6 +512,12 @@ final class ExploreViewModel {
     /// MapView, decides when a zoom-out has outrun the loaded data.
     static let loadRadiusKm: Double = 2.5
 
+    /// Box height at or below which the base layer returns every building,
+    /// unthinned. A block-tier viewport (lat span <= 0.012) plus MapView's
+    /// margin and 0.01-degree snapping comes out at most ~0.03. Densest case
+    /// (Midtown, 0.03 box) is ~1,500 rows in ~70ms warm.
+    static let fullDetailMaxLatSpan: Double = 0.035
+
     /// The rectangle the base layer covers. See `load(near:box:)`.
     struct BoundingBox: Equatable {
         let minLat: Double, minLng: Double, maxLat: Double, maxLng: Double
@@ -573,13 +585,19 @@ final class ExploreViewModel {
             // cell within it, so coverage is the screen by construction and the
             // survivors are spread rather than clustered at the centre.
             let b = box ?? Self.boundingBox(around: coordinate, radiusKm: radiusKm)
+            // Per-cell thinning is for wide boxes. At street scale a cell is
+            // ~100m and Midtown packs more than 3 curated buildings into one,
+            // so a 3-per-cell cap silently dropped ~35% of the block (Bryant
+            // Tower among them). With the building layer on, a street-scale
+            // box returns everything; in_max_results still bounds the payload.
+            let streetScale = (b.maxLat - b.minLat) <= Self.fullDetailMaxLatSpan
             let params: [String: AnyJSON] = [
                 "in_min_lat": .double(b.minLat),
                 "in_min_lng": .double(b.minLng),
                 "in_max_lat": .double(b.maxLat),
                 "in_max_lng": .double(b.maxLng),
-                "in_per_cell": .integer(3),
-                "in_max_results": .integer(min(maxResults, 700))
+                "in_per_cell": .integer(streetScale ? 10_000 : 3),
+                "in_max_results": .integer(streetScale ? 2500 : min(maxResults, 700))
             ]
 
             struct BuildingRow: Decodable {
@@ -1251,7 +1269,8 @@ final class ExploreViewModel {
             // `response.intent` (known now) — kick it off immediately so it
             // runs concurrently with building hydration + layer loading below
             // instead of waiting behind them.
-            async let raEventsTask: [RAEvent] = response.intent == "event"
+            let eventsAsk = response.events
+            async let raEventsTask: [RAEvent] = (response.intent == "event" || eventsAsk != nil)
                 ? RAService.shared.fetchEvents(near: searchCenter)
                 : []
 
@@ -1321,7 +1340,22 @@ final class ExploreViewModel {
             // Resident Advisor listings burying the real results. `raEventsTask`
             // was already kicked off above, concurrently with hydration/layer
             // loading, so this just joins it.
-            if response.intent == "event" {
+            if let eventsAsk {
+                // "whats going on tonight" names nothing an event title would
+                // contain, so every event nearby is a match. A genre narrows
+                // it only when some event actually carries that word.
+                let raAll = await raEventsTask
+                let genres = eventsAsk.genres.map { $0.lowercased() }
+                let byGenre = genres.isEmpty ? [] : raAll.filter { ev in
+                    let hay = ([ev.title, ev.venue.name] + ev.artists.map { $0.name })
+                        .joined(separator: " ").lowercased()
+                    return genres.contains { hay.contains($0) }
+                }
+                let chosen = byGenre.isEmpty ? raAll : byGenre
+                searchedRAEvents = chosen.sorted { ($0.date, $0.startTime ?? "") < ($1.date, $1.startTime ?? "") }
+                eventsLead = !searchedRAEvents.isEmpty
+            } else if response.intent == "event" {
+                eventsLead = false
                 let raAll = await raEventsTask
                 let raTerms = Self.eventMatchTerms(cleanQuery)
                 searchedRAEvents = raTerms.isEmpty ? [] : raAll.filter { ev in
@@ -1330,7 +1364,7 @@ final class ExploreViewModel {
                     return raTerms.contains { hay.contains($0) }
                 }
             } else {
-                searchedRAEvents = []
+                searchedRAEvents = []; eventsLead = false
             }
 
             isRefining = false
@@ -1648,7 +1682,7 @@ final class ExploreViewModel {
         searchSuggestions = []
         suggestedCompletions = []
         venueHits = []
-        searchedRAEvents = []
+        searchedRAEvents = []; eventsLead = false
         poiOnlyItems = []
         kitLiveText = ""
         kitLiveStreaming = false

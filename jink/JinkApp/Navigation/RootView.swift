@@ -3,6 +3,7 @@ import Supabase
 
 struct RootView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.scenePhase) private var scenePhase
     @State private var locationService = LocationService()
     @State private var selectedTab: Tab = .map
     @State private var showManifesto = false
@@ -42,6 +43,26 @@ struct RootView: View {
             }
             .tint(AppColors.accent)
             .environment(locationService)
+
+            // Social layer over the map: swipe-up feed of every community
+            // post, chronological with upvote resurfacing. Map-only — it has
+            // nothing to say on the Scan or Passport tabs.
+            if selectedTab == .map {
+                PostsFeedSheet()
+                    .environment(appState)
+                    .transition(.move(edge: .bottom))
+
+                VStack {
+                    HStack {
+                        Spacer()
+                        NotificationsBell()
+                            .environment(appState)
+                            .padding(.trailing, 16)
+                    }
+                    Spacer()
+                }
+                .padding(.top, 56)
+            }
 
             // Kit narrating a stage the user just earned. Queued rather than
             // fired inline, so a stage reached inside a dossier sheet still gets
@@ -94,6 +115,17 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in
             showFeedback = true
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // A tapped push's post id lands on the UIKit delegate, which has
+            // no route to AppState directly — pick it up whenever the app
+            // becomes active (cold launch from a tap, or foregrounding after
+            // one arrived while backgrounded).
+            if phase == .active, let postId = PushNotificationService.shared.pendingFocusPostId {
+                PushNotificationService.shared.pendingFocusPostId = nil
+                selectedTab = .map
+                appState.focusPostId = postId
+            }
         }
         .onChange(of: appState.requestedTab) { _, tab in
             if let tab {

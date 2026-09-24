@@ -3,7 +3,7 @@
   <defs>
     <style>
       .cls-1 {
-        stroke-width: .25px;
+        stroke-width: .5px;
       }
 
       .cls-1, .cls-2 {
@@ -14,6 +14,10 @@
       .cls-1, .cls-2, .cls-3, .cls-4 {
         fill: none;
         stroke: #000;
+      }
+
+      .cls-2, .cls-3, .cls-4 {
+        stroke-width: 1.4px;
       }
 
       .cls-3 {

@@ -624,14 +624,30 @@ struct MapKitView: UIViewRepresentable {
             // City register: only headliners compete, for a handful of labels.
             // Everything else is carried by the density field.
             let pool: [DeclutterCandidate]
-            if tier == .city {
+            var desired = exempt
+            switch tier {
+            case .city:
                 pool = candidates.filter { isCityLabel($0) }
-            } else {
+            case .neighborhood:
                 pool = candidates
+            case .block:
+                // At street scale an enabled layer shows every entry. Building
+                // dots are small enough to sit under a neighbour's pill, and
+                // folding them silently (ambient marks never count toward a
+                // +N) made real buildings vanish with no trace. Only marks
+                // that carry a label still compete for room.
+                var competing: [DeclutterCandidate] = []
+                for c in candidates {
+                    if c.kind == .building && c.isAmbient {
+                        desired[c.key] = c.annotation
+                    } else {
+                        competing.append(c)
+                    }
+                }
+                pool = competing
             }
             let groups = MapDeclutter.run(pool, scale: scale, tier: tier)
 
-            var desired = exempt
             var stacks: [String: MapStack] = [:]
             var clusters: [String: MapClusterAnnotation] = [:]
             var cityLandmarks = 0
@@ -1260,15 +1276,10 @@ struct MapKitView: UIViewRepresentable {
                 let v = mapView.dequeueReusableAnnotationView(withIdentifier: BuildingDotAnnotationView.reuseID, for: b) as! BuildingDotAnnotationView
                 v.configure(annotation: b)
                 v.clusteringIdentifier = nil
-                // The declutter pass already guarantees separation, so MapKit's
-                // own collision culling is only a safety net for the ambient
-                // tier (whose footprints are the least exact).
-                switch b.meta.role {
-                case .defaultLandmark:
-                    v.displayPriority = .defaultLow
-                default:
-                    v.displayPriority = .required
-                }
+                // Visibility is decided by the declutter pass alone. At block
+                // zoom it now places every building dot on purpose, and
+                // MapKit's collision culling would quietly undo that.
+                v.displayPriority = .required
                 attachBadge(to: v, for: b)
                 return v
             }

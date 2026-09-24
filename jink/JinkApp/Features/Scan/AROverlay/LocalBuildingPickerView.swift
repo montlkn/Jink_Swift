@@ -238,17 +238,35 @@ struct LocalBuildingPickerView: View {
 
     // MARK: - Cards
 
+    /// One card, for the selected building. Swipe to step through the list.
+    ///
+    /// This was a paging TabView bound two-way to `selectedBin`. When a pin
+    /// tap moved the selection several pages over, the pager reported the
+    /// pages it scrolled PAST back into the binding, so the selection could
+    /// settle on a neighbour and CONFIRM logged the building next door. Now
+    /// the selection is the only source of truth and the card just renders it.
     private var cards: some View {
-        TabView(selection: $selectedBin) {
-            ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
-                card(for: item, index: index)
-                    .tag(item.candidate.bin as String?)
-                    .padding(.horizontal, 16)
+        let index = shown.firstIndex { $0.candidate.bin == selectedBin }
+        return Group {
+            if let index {
+                card(for: shown[index], index: index)
+                    .id(shown[index].id)
+                    .transition(.opacity)
             }
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
+        .padding(.horizontal, 16)
         .frame(height: 148)
         .padding(.top, 10)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { value in
+                    guard let index, abs(value.translation.width) > abs(value.translation.height) else { return }
+                    let next = value.translation.width < 0 ? index + 1 : index - 1
+                    guard shown.indices.contains(next) else { return }
+                    withAnimation(.easeInOut(duration: 0.2)) { selectedBin = shown[next].candidate.bin }
+                }
+        )
     }
 
     private func card(for item: Ranked, index: Int) -> some View {

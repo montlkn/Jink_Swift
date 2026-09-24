@@ -6,12 +6,13 @@
       .st0 {
         stroke-linecap: round;
         stroke-linejoin: round;
-        stroke-width: .3px;
+        stroke-width: 1.4px;
       }
 
       .st0, .st1 {
         fill: none;
         stroke: #000;
+        stroke-width: 1.6px;
       }
     </style>
   </defs>

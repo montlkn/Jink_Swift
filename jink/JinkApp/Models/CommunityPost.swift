@@ -59,6 +59,28 @@ struct CommunityPost: Identifiable, Decodable {
         return expiresAt < Date()
     }
 
+    /// Feed ranking for the Posts sheet: brand-new posts always lead (nothing
+    /// beats "just posted" for a live map to feel alive), then posts older
+    /// than the recency window resurface by likes rather than staying buried
+    /// at their post time.
+    private static let recencyWindow: TimeInterval = 3 * 3600
+
+    /// Sorts a page for the Posts feed. `[recency window, newest first] +
+    /// [everything older, most-liked first, ties broken by newest]`.
+    static func feedSorted(_ posts: [CommunityPost]) -> [CommunityPost] {
+        let now = Date()
+        let (fresh, older) = posts.reduce(into: ([CommunityPost](), [CommunityPost]())) { acc, post in
+            let age = now.timeIntervalSince(post.createdAt ?? now)
+            if age <= recencyWindow { acc.0.append(post) } else { acc.1.append(post) }
+        }
+        let freshSorted = fresh.sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+        let olderSorted = older.sorted {
+            if $0.likeCount != $1.likeCount { return $0.likeCount > $1.likeCount }
+            return ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast)
+        }
+        return freshSorted + olderSorted
+    }
+
     enum CodingKeys: String, CodingKey {
         case id
         case userId = "user_id"
@@ -124,6 +146,36 @@ class CommunityPostService {
             .execute()
             .value
         return posts
+    }
+
+    func fetchPost(id: String) async throws -> CommunityPost {
+        try await SupabaseService.shared.client
+            .from("community_posts")
+            .select(Self.postColumns)
+            .eq("id", value: id)
+            .single()
+            .execute()
+            .value
+    }
+
+    /// Global, non-bbox feed for the Posts sheet. Chronological with upvote
+    /// resurfacing: new posts always lead, then within a trailing window
+    /// engagement re-sorts. Done client-side over a single ranked page rather
+    /// than a DB view — the row count here (community feed, not the buildings
+    /// table) is small enough that a `hot_score` column would be premature.
+    func fetchGlobalFeed(before: Date? = nil, limit: Int = 30) async throws -> [CommunityPost] {
+        var query = SupabaseService.shared.client
+            .from("community_posts")
+            .select(Self.postColumns)
+        if let before {
+            query = query.lt("created_at", value: Self.timestampFormatter.string(from: before))
+        }
+        let posts: [CommunityPost] = try await query
+            .order("created_at", ascending: false)
+            .limit(limit)
+            .execute()
+            .value
+        return posts.filter { !$0.isPastEvent }
     }
 
     func fetchUserPosts(userId: String) async throws -> [CommunityPost] {

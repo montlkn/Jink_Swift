@@ -316,6 +316,35 @@ final class PassportViewModel {
         }
     }
 
+    /// Updates the username via the `set_username` RPC (validates format +
+    /// uniqueness server-side, RLS-safe: it can only ever touch `auth.uid()`).
+    /// Returns an error string to show inline on failure, nil on success.
+    @discardableResult
+    func setUsername(_ newValue: String) async -> String? {
+        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(of: "^[a-zA-Z0-9_]{3,20}$", options: .regularExpression) != nil else {
+            return "3-20 characters: letters, numbers, underscore only."
+        }
+        do {
+            try await SupabaseService.shared.client
+                .rpc("set_username", params: ["p_username": AnyJSON.string(trimmed)])
+                .execute()
+            if let current = profile {
+                profile = Profile(
+                    id: current.id, username: trimmed, totalXp: current.totalXp,
+                    level: current.level, levelTitle: current.levelTitle,
+                    levelTier: current.levelTier, dailyStreakCount: current.streakCount,
+                    createdAt: current.createdAt
+                )
+            }
+            return nil
+        } catch {
+            let message = "\(error)"
+            if message.contains("username taken") { return "That username is taken." }
+            return "Couldn't save. Try again."
+        }
+    }
+
     private static func persistFeaturedBuilding(_ building: Building) {
         let d = UserDefaults.standard
         if let data = try? JSONEncoder().encode(building) {

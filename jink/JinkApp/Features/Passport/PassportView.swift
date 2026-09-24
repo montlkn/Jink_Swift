@@ -246,14 +246,66 @@ struct PassportView: View {
 struct PassportHeaderView: View {
     let vm: PassportViewModel
 
+    @State private var isEditingUsername = false
+    @State private var draftUsername = ""
+    @State private var usernameError: String? = nil
+    @State private var isSaving = false
+    @FocusState private var usernameFocused: Bool
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let profile = vm.profile {
-                let passportNumber = "JNK-" + profile.id.replacingOccurrences(of: "-", with: "").prefix(6).uppercased()
-                Text(passportNumber)
-                    .font(.appMonospacedCaption(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .kerning(2)
+                if isEditingUsername {
+                    HStack(spacing: 8) {
+                        Text("@")
+                            .font(.appMonospacedCaption(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        TextField("username", text: $draftUsername)
+                            .font(.appMonospacedCaption(size: 13, weight: .semibold))
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($usernameFocused)
+                            .onSubmit { saveUsername() }
+                        if isSaving {
+                            ProgressView().scaleEffect(0.7)
+                        } else {
+                            Button { saveUsername() } label: {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(AppColors.accent)
+                            }
+                            Button {
+                                isEditingUsername = false
+                                usernameError = nil
+                            } label: {
+                                Image(systemName: "xmark.circle")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if let usernameError {
+                        Text(usernameError)
+                            .font(.appCaption2)
+                            .foregroundStyle(.red)
+                    }
+                } else {
+                    Button {
+                        draftUsername = profile.username ?? ""
+                        usernameError = nil
+                        isEditingUsername = true
+                        usernameFocused = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text("@" + (profile.username ?? "unnamed"))
+                                .font(.appMonospacedCaption(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .kerning(1)
+                            Image(systemName: "pencil")
+                                .font(.appMicro)
+                                .foregroundStyle(.secondary.opacity(0.6))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
             }
 
             Text("Passport")
@@ -281,6 +333,23 @@ struct PassportHeaderView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
         .padding(.top, 8)
+    }
+
+    private func saveUsername() {
+        guard !isSaving else { return }
+        let trimmed = draftUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != vm.profile?.username else {
+            isEditingUsername = false
+            return
+        }
+        isSaving = true
+        usernameFocused = false
+        Task {
+            let error = await vm.setUsername(trimmed)
+            isSaving = false
+            usernameError = error
+            if error == nil { isEditingUsername = false }
+        }
     }
 }
 

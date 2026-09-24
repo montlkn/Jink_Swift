@@ -34,39 +34,37 @@ struct KitLivePanel: View {
 // empty but the backend was unreachable.
 
 /// Tap dispatch for a unified hit — shared by every detent of the one
-/// `KitSearchSurface` sheet, so tapping a hit does the same thing (recenter +
-/// open detail / venue sheet) regardless of how far the sheet is pulled up.
+/// `KitSearchSurface` sheet. A row tap takes you TO the pin: it recentres and
+/// selects it, and the pin tap opens the detail. Jumping straight into the
+/// sheet skipped the map entirely, so you never saw where the thing was.
+/// Only a hit with no coordinate (nothing to fly to) opens its detail here.
 func handleUnifiedHitTap(
     _ hit: UnifiedHit,
     vm: ExploreViewModel,
     onSelect: (Building) -> Void,
     onRecenter: (CLLocationCoordinate2D) -> Void,
     /// Marks the hit as the selected map pin, so tapping a ROW highlights the
-    /// same pin that tapping the pin would. Without this the list and the map
-    /// had no shared notion of "the thing you're looking at" — which is why
-    /// selecting a result left every pin looking identical.
+    /// same pin that tapping the pin would.
     onSelectPin: ((UnifiedHit) -> Void)? = nil
 ) {
     onSelectPin?(hit)
+    let building = hit.type == "building" ? hit.cleanBin.flatMap { vm.buildingsByBin[$0] } : nil
+    let coordinate = hit.coordinate ?? building.flatMap { b in
+        b.latitude.flatMap { lat in b.longitude.map { CLLocationCoordinate2D(latitude: lat, longitude: $0) } }
+    }
+    if let coordinate {
+        onRecenter(coordinate)
+        return
+    }
     switch hit.type {
     case "building":
-        if let bin = hit.cleanBin, let building = vm.buildingsByBin[bin] {
-            if let c = hit.coordinate { onRecenter(c) }
-            onSelect(building)
-        } else if let c = hit.coordinate {
-            onRecenter(c)
-        }
+        if let building { onSelect(building) }
     case "venue", "apple":
-        if let c = hit.coordinate { onRecenter(c) }
         vm.selectedVenue = VenueHit(hit: hit)
     case "wiki":
-        if let c = hit.coordinate { onRecenter(c) }
         vm.pendingLoreItem = hit.wikiLoreItem
     default:
-        // lore / plaque / contribution. The pin now always exists (rendered
-        // from the hit itself), so recentring lands on something visible even
-        // when the full row was never fetched locally.
-        if let c = hit.coordinate { onRecenter(c) }
+        break
     }
 }
 
@@ -80,6 +78,14 @@ struct KitResultsList: View {
 
     var body: some View {
         LazyVStack(spacing: 8) {
+            // "What's on tonight": the events ARE the answer, so they lead.
+            if vm.eventsLead {
+                ForEach(vm.searchedRAEvents.prefix(8)) { event in
+                    RAEventResultRow(event: event) {
+                        if let c = event.coordinate { onRecenter(c) }
+                    }
+                }
+            }
             if !vm.unifiedHits.isEmpty {
                 ForEach(vm.unifiedHits) { hit in
                     UnifiedHitRow(hit: hit, vm: vm, photosByBin: photosByBin) {
@@ -112,7 +118,7 @@ struct KitResultsList: View {
 
             // RA events render AFTER the unified hits, capped at 3 — they
             // supplement real venue/building results, never bury them.
-            if !vm.searchedRAEvents.isEmpty {
+            if !vm.eventsLead && !vm.searchedRAEvents.isEmpty {
                 ForEach(vm.searchedRAEvents.prefix(3)) { event in
                     RAEventResultRow(event: event) {
                         if let c = event.coordinate { onRecenter(c) }
@@ -265,17 +271,11 @@ struct CompactHitRow<Thumb: View>: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
 
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack(alignment: .top, spacing: 8) {
-                        Text(title)
-                            .font(.appBodyBold)
-                            .foregroundStyle(.primary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                        Spacer(minLength: 0)
-                        if let coordinate {
-                            RowDirectionsButton { openWalkingDirections(to: coordinate) }
-                        }
-                    }
+                    Text(title)
+                        .font(.appBodyBold)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                     if metaDotColor != nil || metaText != nil {
                         HStack(spacing: 5) {
                             if let metaDotColor {
@@ -306,8 +306,10 @@ struct CompactHitRow<Thumb: View>: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if coordinate == nil {
-                    Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let coordinate {
+                    RowDirectionsButton { openWalkingDirections(to: coordinate) }
+                } else {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.tertiary)
@@ -357,7 +359,7 @@ struct VenueResultRow: View {
             metaText: metaText,
             // Apple-sourced results are labelled, so a result the app knows
             // nothing about doesn't read as a gap in our own data.
-            accentLine: hit.isApple ? "APPLE MAPS" : nil,
+            accentLine: hit.isApple ? "APPLE MAPS" : (hit.pick == true ? "KIT PICK" : nil),
             // The backend's why is evidence now ("In the Seagram Building ·
             // 1958 international style"), never a repeat of the year, so it
             // is shown whenever it is non-empty.
@@ -467,6 +469,9 @@ struct RowDirectionsButton: View {
                 .background(AppColors.accent.opacity(0.12), in: Circle())
         }
         .buttonStyle(.plain)
+        // Its own trailing column, top-aligned with the row, with a fixed gap
+        // to the text column so a long title never runs into it.
+        .padding(.leading, 4)
         .accessibilityLabel("Directions")
     }
 }

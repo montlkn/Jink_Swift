@@ -158,6 +158,9 @@ final class ARBuildingOverlayController: NSObject {
     private var focusPendingSince: TimeInterval = 0
     private var focusLastSeen: TimeInterval = 0
     private let focusDwellSeconds: TimeInterval = 0.9
+    /// A label within this many degrees of the crosshair counts as what the
+    /// user is pointed at, for the photo strip.
+    private let focusMaxOffDegrees = 12.0
     private let focusReleaseSeconds: TimeInterval = 1.6
 
     // MARK: Focus footprint outline
@@ -442,6 +445,7 @@ final class ARBuildingOverlayController: NSObject {
     /// `occluders` is every footprint near the user (labelable or not); pass
     /// the full tile set so anonymous buildings still block what's behind them.
     func setCandidates(_ new: [OverlayCandidate], occluders: [FootprintBuilding] = []) {
+        let old = candidatesByBin
         candidates = new
         candidatesByBin = Dictionary(uniqueKeysWithValues: new.map { ($0.bin, $0) })
         occluderFootprints = occluders
@@ -450,16 +454,29 @@ final class ARBuildingOverlayController: NSObject {
         // footprints are ring-less.
         hasFootprints = occluders.contains { !$0.rings.isEmpty }
             || new.contains { !$0.footprint.rings.isEmpty }
-        // Force re-anchor + re-place on next frame.
-        anchorGPS = nil
-        cachedLocalOffset = [:]
-        cachedFacades = [:]
-        clearAllNodes()
-        // Geo mode: drop the placed ARGeoAnchors too so the new candidate set
-        // (late first load, or a new block after walking) is re-anchored on the
-        // next localized tick. Without this, geo labels are missing after a late
-        // load and stale after walking. No-op when not in geo mode.
-        clearGeoAnchors()
+        // Diff, never wipe. This used to clear every pin and geo anchor on
+        // each call, and it is called on every ~40m of walking and again when
+        // names arrive, so labels vanished mid-walk and (in geo mode) stayed
+        // gone until the next localized placement. Now only a label whose
+        // building left the set, or whose text changed, is torn down; the
+        // per-refresh visibility pass re-adds whatever should be showing.
+        let stale = Set(shownNodes.keys).union(geoNodes.keys).filter { bin in
+            guard let n = candidatesByBin[bin], let o = old[bin] else { return true }
+            return n.displayName != o.displayName || n.aesthetic != o.aesthetic
+                || n.subtitleLine != o.subtitleLine
+        }
+        for bin in stale {
+            removeBridgeNode(bin)
+            removeGeoNode(bin)
+        }
+        if let f = focusedCandidate {
+            focusedCandidate = candidatesByBin[f.bin]
+            if focusedCandidate == nil { rebuildFocusOutline() }
+        }
+        // Offsets for any new bins, against the current anchor. Unchanged
+        // bins get identical offsets, so their nodes do not move.
+        if let user = anchorGPS?.coordinate { rebuildCachedOffsets(user: user) }
+        visibleLabelCount = shownNodes.count + geoNodes.count
     }
 
     // MARK: - Trust
@@ -539,12 +556,19 @@ final class ARBuildingOverlayController: NSObject {
         // Geo mode, LOCALIZED: VPS owns placement via ARGeoAnchors — drift-free.
         // The first time we localize, clear the bridge world-tracking nodes so we
         // don't render both. None of the GPS/heading math below applies.
-        if geoModeEnabled && geoLocalized {
-            if !geoAnchorsPlaced { clearAllNodes() }
-            placeGeoAnchorsIfNeeded()
-            trust = .confident
-            visibleLabelCount = geoNodes.count
-            return
+        //
+        // Both modes share the visibility pass below (range, FOV, occlusion,
+        // declutter), so the geo labels follow where you point. Geo used to
+        // anchor the 8 nearest buildings ONCE at localization and never
+        // revisit them: turn around, or face past those 8, and the view stayed
+        // empty until a tab switch restarted the session.
+        let geoActive = geoModeEnabled && geoLocalized
+        if geoActive {
+            // Hand-off: the bridge's world-placed pins give way to geo anchors.
+            if !shownNodes.isEmpty { for bin in Array(shownNodes.keys) { removeBridgeNode(bin) } }
+        } else if !geoNodes.isEmpty {
+            // Localization lost: geo anchors stop tracking, the bridge resumes.
+            for bin in Array(geoNodes.keys) { removeGeoNode(bin) }
         }
         // Geo mode, NOT yet localized: VPS localization takes a few seconds, and
         // making the user wait for it is the "nothing shows up" complaint. The
@@ -555,7 +579,7 @@ final class ARBuildingOverlayController: NSObject {
         guard let ls = locationService else { return }
         let gps = ls.smoothedLocation ?? ls.location
 
-        trust = computeTrust(gps: gps, now: frame.timestamp)
+        trust = geoActive ? .confident : computeTrust(gps: gps, now: frame.timestamp)
         guard trust.showsLabels, let gps else {
             labelRoot?.isHidden = true
             visibleLabelCount = 0
@@ -582,7 +606,9 @@ final class ARBuildingOverlayController: NSObject {
         // distance/bearing/occlusion from that same origin keeps the visible set
         // as stable as the glued nodes. Only heading stays live (aiming).
         guard let anchor = anchorGPS else { return }
-        guard let camHeading = correctedARHeading else { return }
+        // Localized VPS heading is already true north; the compass fusion
+        // correction only exists to heal world tracking's seeded north.
+        guard let camHeading = geoActive ? arHeadingDegrees : correctedARHeading else { return }
 
         // ENU of every candidate relative to the user, plus polygon rings in
         // ENU for the occlusion test (only buildings near enough to matter).
@@ -694,13 +720,13 @@ final class ARBuildingOverlayController: NSObject {
             if centred && dominates {
                 lastDominantBin = lead.candidate.bin
                 updateFocus(bin: lead.candidate.bin)
-                applyVisibleSet([(lead.candidate, lead.distance, confidence(lead, dominant: true))],
-                                cameraWorld: cameraWorld)
+                let one = [(lead.candidate, lead.distance, confidence(lead, dominant: true))]
+                if geoActive { applyGeoVisibleSet(one, user: anchor.coordinate) }
+                else { applyVisibleSet(one, cameraWorld: cameraWorld) }
                 return
             }
         }
         lastDominantBin = nil
-        updateFocus(bin: nil)
 
         var chosen: [Placed] = []
         for p in prioritized {
@@ -711,8 +737,17 @@ final class ARBuildingOverlayController: NSObject {
             if separated { chosen.append(p) }
         }
 
-        applyVisibleSet(chosen.map { ($0.candidate, $0.distance, confidence($0)) },
-                        cameraWorld: cameraWorld)
+        // The photo strip follows the label nearest the crosshair. It used to
+        // follow only the dominant pass (one building centred AND under 60%
+        // of the next one's distance), which a Midtown street of adjacent
+        // buildings at similar range almost never satisfies, so the photo
+        // essentially never appeared.
+        let centred = chosen.min { $0.bearingOff < $1.bearingOff }
+        updateFocus(bin: centred.flatMap { $0.bearingOff <= focusMaxOffDegrees ? $0.candidate.bin : nil })
+
+        let visible = chosen.map { ($0.candidate, $0.distance, confidence($0)) }
+        if geoActive { applyGeoVisibleSet(visible, user: anchor.coordinate) }
+        else { applyVisibleSet(visible, cameraWorld: cameraWorld) }
     }
 
     /// Debounce the dominant bin into a publishable focus. Entry costs a
@@ -988,6 +1023,13 @@ final class ARBuildingOverlayController: NSObject {
         }
     }
 
+    private func removeBridgeNode(_ bin: String) {
+        shownNodes[bin]?.removeFromParentNode()
+        shownNodes[bin] = nil
+        missCounts[bin] = nil
+        nodeSettled[bin] = nil
+    }
+
     private func clearAllNodes() {
         outlineNode?.removeFromParentNode()
         outlineNode = nil
@@ -1041,7 +1083,8 @@ final class ARBuildingOverlayController: NSObject {
     private(set) var geoLocalized = false
     private var geoAnchorBins: [UUID: String] = [:]
     private var geoNodes: [String: SCNNode] = [:]
-    private var geoAnchorsPlaced = false
+    private var geoAnchorsByBin: [String: ARGeoAnchor] = [:]
+    private var geoMissCounts: [String: Int] = [:]
     /// First frame timestamp (ARKit clock) after the geo session started. Drives
     /// the localization-timeout auto-fallback so a session that never localizes
     /// (indoors, poor coverage) drops to world tracking instead of stranding the
@@ -1122,40 +1165,45 @@ final class ARBuildingOverlayController: NSObject {
     }
 
     private func clearGeoAnchors() {
-        for (uuid, _) in geoAnchorBins {
-            if let anchor = session.currentFrame?.anchors.first(where: { $0.identifier == uuid }) {
-                session.remove(anchor: anchor)
-            }
-        }
+        for bin in Array(geoAnchorsByBin.keys) { removeGeoNode(bin) }
         for node in geoNodes.values { node.removeFromParentNode() }
         geoAnchorBins = [:]
+        geoAnchorsByBin = [:]
         geoNodes = [:]
-        geoAnchorsPlaced = false
+        geoMissCounts = [:]
     }
 
-    /// Once localized, drop one ARGeoAnchor per nearby labelable candidate at
-    /// its facade point; VPS keeps them glued from then on.
-    private func placeGeoAnchorsIfNeeded() {
-        guard geoModeEnabled, !geoAnchorsPlaced, !candidates.isEmpty,
-              let gps = locationService?.smoothedLocation ?? locationService?.location else { return }
-        geoAnchorsPlaced = true
-        let nearby = candidates
-            .map { c -> (OverlayCandidate, GeoProjection.Facade, Double) in
-                let facade = GeoProjection.nearestFacade(
-                    rings: c.footprint.rings,
-                    centroid: c.footprint.centroid,
-                    from: gps.coordinate
-                )
-                let (e, n) = GeoProjection.enuOffset(from: gps.coordinate, to: facade.coordinate)
-                return (c, facade, (e * e + n * n).squareRoot())
-            }
-            .filter { $0.2 <= maxLabelDistanceM && $0.2 > 5 }
-            .sorted { $0.2 < $1.2 }
-            .prefix(8)
-        for (c, facade, dist) in nearby {
+    private func removeGeoNode(_ bin: String) {
+        if let anchor = geoAnchorsByBin[bin] {
+            session.remove(anchor: anchor)
+            geoAnchorBins[anchor.identifier] = nil
+        }
+        geoAnchorsByBin[bin] = nil
+        geoNodes[bin]?.removeFromParentNode()
+        geoNodes[bin] = nil
+        geoMissCounts[bin] = nil
+    }
+
+    /// Geo-mode twin of `applyVisibleSet`: same visible set, placed as
+    /// ARGeoAnchors at each facade so VPS keeps them glued. Adds anchors for
+    /// newly visible buildings and retires ones absent for
+    /// `removalMissThreshold` refreshes, so pins follow the camera.
+    private func applyGeoVisibleSet(_ visible: [(OverlayCandidate, Double, Double)],
+                                    user: CLLocationCoordinate2D) {
+        let want = Set(visible.map { $0.0.bin })
+        for bin in Array(geoNodes.keys) where !want.contains(bin) {
+            let misses = (geoMissCounts[bin] ?? 0) + 1
+            if misses >= removalMissThreshold { removeGeoNode(bin) } else { geoMissCounts[bin] = misses }
+        }
+        for bin in want { geoMissCounts[bin] = nil }
+
+        for (c, dist, _) in visible where geoNodes[c.bin] == nil {
+            let facade = cachedFacades[c.bin] ?? GeoProjection.nearestFacade(
+                rings: c.footprint.rings, centroid: c.footprint.centroid, from: user
+            )
             let anchor = ARGeoAnchor(coordinate: facade.coordinate)
             geoAnchorBins[anchor.identifier] = c.bin
-            session.add(anchor: anchor)
+            geoAnchorsByBin[c.bin] = anchor
             // Node is attached in renderer(_:didAdd:for:); pre-build it here
             // so the delegate only has to parent it.
             let node = ARBuildingLabelNode.make(
@@ -1174,9 +1222,9 @@ final class ARBuildingOverlayController: NSObject {
                 0
             )
             geoNodes[c.bin] = node
+            session.add(anchor: anchor)
         }
         visibleLabelCount = geoNodes.count
-        print("[AROverlay] geo mode placed \(geoNodes.count) anchors")
     }
 
     // MARK: - Bearing math
