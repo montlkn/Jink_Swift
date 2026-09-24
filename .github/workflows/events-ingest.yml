@@ -1,0 +1,57 @@
+name: events-ingest
+
+# Fills MAIN.cultural_events for the Events & Music map layer, once a day.
+# Code: jink/events-ingest (src/cli.ts). Sources and venues are rows in
+# MAIN.event_sources / MAIN.event_venues; --seed tops them up from the repo's
+# seed/*.json on every run (new venues insert, existing sources take the
+# repo's config, `enabled` stays whatever the table says).
+
+on:
+  schedule:
+    # 10:00 UTC = 6am EDT / 5am EST. GitHub may start scheduled runs late.
+    - cron: "0 10 * * *"
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Run only this source id (blank = all)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Parse only, write nothing"
+        type: boolean
+        default: false
+
+concurrency:
+  group: events-ingest
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: jink/events-ingest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: jink/events-ingest/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Ingest
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          # Inputs pass through env, never interpolated into the script.
+          ONLY_SOURCE: ${{ inputs.source }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=()
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); else args+=(--seed); fi
+          if [ -n "$ONLY_SOURCE" ]; then args+=(--source "$ONLY_SOURCE"); fi
+          npx tsx src/cli.ts "${args[@]}"

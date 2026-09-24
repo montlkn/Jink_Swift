@@ -1,19 +1,17 @@
 name = "jink-events-ingest"
-main = "src/index.ts"
+main = "src/worker.ts"
 compatibility_date = "2024-09-23"
 
-# Fills MAIN.cultural_events for the app's Events & Music map layer.
-# What it fetches is DATA, not code: rows in MAIN.event_sources. Adding a feed
-# is an INSERT there, not a redeploy.
+# OPTIONAL runner. The default is GitHub Actions
+# (.github/workflows/events-ingest.yml), which is free for this volume. The
+# Workers FREE plan (10 ms CPU, 50 subrequests per invocation) cannot fit a
+# full run; deploy this only on Workers Paid.
 #
-# Secrets (never in this file — set with `npx wrangler secret put <NAME>`):
-#   SUPABASE_URL               MAIN project URL (https://gzzvhmmywaaxljpmoacm.supabase.co)
-#   SUPABASE_SERVICE_ROLE_KEY  MAIN service_role key. Server-side only; this
-#                              Worker is the only writer of cultural_events.
-#   ADMIN_TOKEN                any long random string; guards POST /run.
+# Secrets (set with `npx wrangler secret put <NAME>`):
+#   SUPABASE_URL               MAIN project URL
+#   SUPABASE_SERVICE_ROLE_KEY  MAIN service_role key (server-side only)
+#   ADMIN_TOKEN                long random string; guards POST /run
 
 [triggers]
-# Every 3 hours, at :17 so it doesn't land on the top-of-hour pile-up that
-# every other cron on the internet uses. Parks + Screen Slate change daily,
-# venue pages a few times a day; 3h keeps "tonight" honest without hammering.
-crons = ["17 */3 * * *"]
+# Once a day, 10:00 UTC = 6am EDT / 5am EST.
+crons = ["0 10 * * *"]

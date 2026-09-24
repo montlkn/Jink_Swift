@@ -24,18 +24,16 @@ CREATE TABLE IF NOT EXISTS public.event_venues (
   -- Clean 7-digit BIN, never a float string, never a placeholder x000000.
   bin              text CHECK (bin ~ '^[1-5][0-9]{6}$' AND substr(bin, 2) <> '000000'),
   website          text,
-  -- Screen Slate's /venues/<slug>. Unique so one of their venues can't map to
-  -- two of ours.
-  screenslate_slug text UNIQUE,
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS public.event_sources (
   id           text PRIMARY KEY CHECK (id ~ '^[a-z0-9-]+$'),
-  adapter      text NOT NULL CHECK (adapter IN ('jsonld','ics','nyc_parks_events','nyc_temporary_art','screenslate')),
+  -- Adapter list widened in 20260925_cultural_events_round2.
+  adapter      text NOT NULL CHECK (adapter IN ('jsonld','ics','nyc_parks_events','nyc_temporary_art')),
   -- Default kind for rows this source yields. Adapters that classify per row
-  -- (parks categories, Screen Slate venue category) may leave it NULL.
+  -- (parks categories, venue category) may leave it NULL.
   kind         text CHECK (kind IN ('music','art_opening','exhibition','film')),
   url          text NOT NULL,
   venue_slug   text REFERENCES public.event_venues(slug) ON UPDATE CASCADE,

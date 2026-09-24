@@ -16,7 +16,7 @@ struct CulturalEvent: Identifiable, Decodable, Hashable, Sendable {
         var label: String {
             switch self {
             case .music:      return "music"
-            case .artOpening: return "openings"
+            case .artOpening: return "galleries"
             case .exhibition: return "museums"
             case .film:       return "film"
             }
@@ -25,7 +25,7 @@ struct CulturalEvent: Identifiable, Decodable, Hashable, Sendable {
         var badge: String {
             switch self {
             case .music:      return "LIVE MUSIC"
-            case .artOpening: return "ART OPENING"
+            case .artOpening: return "GALLERY"
             case .exhibition: return "EXHIBITION"
             case .film:       return "SCREENING"
             }
@@ -81,17 +81,11 @@ struct CulturalEvent: Identifiable, Decodable, Hashable, Sendable {
 
     /// Whether the map should show this now.
     ///
-    /// An opening is an evening, not a season: it shows from a week before
-    /// until the day after, even though the show itself runs for weeks.
-    /// Everything else shows while it is on or about to be.
+    /// Everything shows while it is on or about to be. A gallery show counts
+    /// from a week before its opening until it closes, so the map carries
+    /// both tonight's openings and the shows already up.
     func isRelevant(at now: Date = Date()) -> Bool {
-        switch kind {
-        case .artOpening:
-            return startsAt >= now.addingTimeInterval(-86_400)
-                && startsAt <= now.addingTimeInterval(kind.lookahead)
-        default:
-            return endsAt >= now && startsAt <= now.addingTimeInterval(kind.lookahead)
-        }
+        endsAt >= now && startsAt <= now.addingTimeInterval(kind.lookahead)
     }
 
     /// "Tonight 7:30pm", "Sat 2pm", "Opens Thu", "Through Oct 24".
@@ -155,7 +149,18 @@ struct CulturalEventGroup: Identifiable, Hashable {
             e.venueSlug ?? String(format: "%.5f,%.5f", e.lat, e.lng)
         }
         return buckets.map { key, evs in
-            let sorted = evs.sorted { $0.startsAt < $1.startsAt }
+            // Several listings can name the same show (the gallery's own site
+            // and an openings aggregator). Shows and exhibitions collapse by
+            // title, keeping the earliest start (the opening). Screenings and
+            // gigs repeat by design, so they only collapse on title + time.
+            var seen = Set<String>()
+            let sorted = evs.sorted { $0.startsAt < $1.startsAt }.filter { e in
+                let t = e.title.lowercased().filter { $0.isLetter || $0.isNumber }
+                let key = (e.kind == .artOpening || e.kind == .exhibition)
+                    ? "\(e.kind.rawValue)|\(t)"
+                    : "\(e.kind.rawValue)|\(t)|\(Int(e.startsAt.timeIntervalSince1970 / 60))"
+                return seen.insert(key).inserted
+            }
             return CulturalEventGroup(
                 id: key,
                 venueName: sorted.first?.venueName ?? sorted[0].title,
