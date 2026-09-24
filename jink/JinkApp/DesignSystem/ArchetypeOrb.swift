@@ -134,9 +134,10 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
                              rotation: orbRotation, isDragging: isRotating,
                              paused: !isOnScreen || scenePhase != .active)
                     .frame(width: size, height: size)
+                    // No drop shadows. A black shadow under clear glass reads
+                    // as a dark ring around the ball; the tinted halo behind it
+                    // already grounds the orb.
                     .clipShape(Circle())
-                    .shadow(color: dominantColor.opacity(0.10), radius: 14, x: 0, y: 4)
-                    .shadow(color: Color.black.opacity(0.12), radius: 10, x: 0, y: 6)
                     .scaleEffect(orbScale)
             }
             .frame(width: size + 80, height: size + 80)
