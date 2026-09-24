@@ -1,0 +1,830 @@
+[
+ {
+  "id": "film-forum",
+  "adapter": "html",
+  "kind": "film",
+  "url": "https://filmforum.org/now_playing",
+  "venue_slug": "film-forum",
+  "config": {
+   "day_block": "<div id=\"tabs-\\d+\">\\s*<!-- (?<date>\\d{1,2}) -->",
+   "item": "<strong><a href=\"(?<url>[^\"]+)\">(?<title>.*?)</a></strong>(?<times>.*?)</p>",
+   "time_re": "\\b\\d{1,2}:\\d{2}\\b",
+   "ampm": "infer",
+   "default_duration_min": 120
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "ifc-center",
+  "adapter": "html",
+  "kind": "film",
+  "url": "https://www.ifccenter.com/",
+  "venue_slug": "ifc-center",
+  "config": {
+   "day_block": "<div class=\"daily-schedule [a-z]+[^\"]*\">\\s*<h3>(?<date>[^<]+)</h3>",
+   "item": "<div class=\"details\">\\s*<h3><a href=\"(?<url>[^\"]+)\">(?<title>.*?)</a></h3>.*?<ul class=\"times\">(?<times>.*?)</ul>",
+   "default_duration_min": 120
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "quad-cinema",
+  "adapter": "html",
+  "kind": "film",
+  "url": "https://quadcinema.com/",
+  "venue_slug": "quad-cinema",
+  "config": {
+   "day_block": "<div class=\"day-wrap date-(?<date>\\d{1,2})",
+   "item": "background-image:url\\((?<image>[^)]+)\\).*?<h4><a href=\"(?<url>[^\"]+)\">(?<title>.*?)</a></h4><ul class=\"showtimes-list[^\"]*\">(?<times>.*?)</ul>",
+   "default_duration_min": 120
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "syndicated",
+  "adapter": "html",
+  "kind": "film",
+  "url": "https://ticketing.useast.veezi.com/sessions/?siteToken=dxdq5wzbef6bz2sjqt83ytzn1c",
+  "venue_slug": "syndicated",
+  "config": {
+   "slice_after": "id=\"sessionsByDateConent\"",
+   "slice_before": "id=\"sessionsByFilmConent\"",
+   "day_block": "<h3 class=\"date-title[^\"]*\">(?<date>[^<]+)</h3>",
+   "item": "<div\\s+class=\"film[^\"]*\"(?:(?!<div\\s+class=\"film ).)*?(?:<img class=\"poster\" src=\"(?<image>[^\"]+)\")?(?:(?!<div\\s+class=\"film ).)*?<h3 class=\"title\">(?<title>.*?)</h3>.*?<ul class=\"session-times\">(?<times>.*?)</ul>",
+   "default_duration_min": 120,
+   "fallback_url": "https://syndicatedbk.com/"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "roxy-cinema",
+  "adapter": "html",
+  "kind": "film",
+  "url": "https://ticketing.useast.veezi.com/sessions/?siteToken=tt17e5ajy3v48kh5b2kremvnz4",
+  "venue_slug": "roxy-cinema",
+  "config": {
+   "slice_after": "id=\"sessionsByDateConent\"",
+   "slice_before": "id=\"sessionsByFilmConent\"",
+   "day_block": "<h3 class=\"date-title[^\"]*\">(?<date>[^<]+)</h3>",
+   "item": "<div\\s+class=\"film[^\"]*\"(?:(?!<div\\s+class=\"film ).)*?(?:<img class=\"poster\" src=\"(?<image>[^\"]+)\")?(?:(?!<div\\s+class=\"film ).)*?<h3 class=\"title\">(?<title>.*?)</h3>.*?<ul class=\"session-times\">(?<times>.*?)</ul>",
+   "default_duration_min": 120,
+   "fallback_url": "https://www.roxycinemanewyork.com/"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "low-cinema",
+  "adapter": "html",
+  "kind": "film",
+  "url": "https://lowcinema.com/",
+  "venue_slug": "low-cinema",
+  "config": {
+   "slice_after": "showingsData = {",
+   "day_block": "\"(?<date>\\d{4}-\\d{2}-\\d{2})\": \\[",
+   "item": "\"movie\": \"(?<title>[^\"]+)\",\\s*\"movie_url\": \"(?<url>[^\"]+)\",\\s*\"time\": \"(?<time>[^\"]+)\"",
+   "default_duration_min": 120
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "light-industry",
+  "adapter": "html",
+  "kind": "film",
+  "url": "https://www.lightindustry.org/calendar/",
+  "venue_slug": "light-industry",
+  "config": {
+   "item": "<strong>(?<date>(?:January|February|March|April|May|June|July|August|September|October|November|December) \\d{1,2})</strong>:\\s*<a href=\"(?<url>[^\"]+)\">(?<title>.*?)</a>",
+   "default_time": "7:30pm",
+   "default_duration_min": 150,
+   "day_block": "<p><strong>(?<date>20\\d\\d)</strong></p>"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "paris-theater-events",
+  "adapter": "html",
+  "kind": "film",
+  "url": "https://www.paristheaternyc.com/",
+  "venue_slug": "paris-theater",
+  "config": {
+   "unescape": true,
+   "item": "\"EventName\":\"(?<title>[^\"]+)\",\"EventDate\":\"(?<date>[\\d-]+)\".*?\"TicketLink\":\"(?<url>[^\"]*)\".*?\"EventTime\":\"(?<time>[^\"]+)\"",
+   "default_duration_min": 150
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "nitehawk-williamsburg",
+  "adapter": "jsonld",
+  "kind": "film",
+  "url": "https://nitehawkcinema.com/williamsburg/",
+  "venue_slug": "nitehawk-williamsburg",
+  "config": {
+   "types": [
+    "ScreeningEvent"
+   ],
+   "default_duration_min": 150
+  },
+  "legal_note": "schema.org markup the site publishes for search engines; robots.txt checked at runtime. Facts + link back.",
+  "enabled": true
+ },
+ {
+  "id": "nitehawk-prospect-park",
+  "adapter": "jsonld",
+  "kind": "film",
+  "url": "https://nitehawkcinema.com/prospectpark/",
+  "venue_slug": "nitehawk-prospect-park",
+  "config": {
+   "types": [
+    "ScreeningEvent"
+   ],
+   "default_duration_min": 150
+  },
+  "legal_note": "schema.org markup the site publishes for search engines; robots.txt checked at runtime. Facts + link back.",
+  "enabled": true
+ },
+ {
+  "id": "alamo-nyc",
+  "adapter": "alamo",
+  "kind": "film",
+  "url": "https://drafthouse.com/s/mother/v2/schedule/market/nyc",
+  "venue_slug": null,
+  "config": {
+   "days": 3,
+   "cinema_map": {
+    "downtown-brooklyn": "alamo-brooklyn"
+   }
+  },
+  "legal_note": "Alamo Drafthouse's public schedule JSON (the site's own feed); robots.txt Allow: /. Facts + link back.",
+  "enabled": true
+ },
+ {
+  "id": "maysles-cinema",
+  "adapter": "html",
+  "kind": "film",
+  "url": "https://www.maysles.org/calendar",
+  "venue_slug": "maysles-cinema",
+  "config": {
+   "template": "squarespace_summary",
+   "default_duration_min": 120
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "film-noir-cinema",
+  "adapter": "html",
+  "kind": "film",
+  "url": "https://www.filmnoircinema.com/program",
+  "venue_slug": "film-noir-cinema",
+  "config": {
+   "template": "squarespace_events",
+   "default_duration_min": 120
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "uniondocs",
+  "adapter": "tribe",
+  "kind": "film",
+  "url": "https://uniondocs.org/wp-json/tribe/events/v1/events",
+  "venue_slug": "uniondocs",
+  "config": {
+   "default_duration_min": 150
+  },
+  "legal_note": "WordPress The Events Calendar public REST API; robots.txt checked at runtime. Facts + link back.",
+  "enabled": true
+ },
+ {
+  "id": "scandinavia-house",
+  "adapter": "tribe",
+  "kind": null,
+  "url": "https://www.scandinaviahouse.org/wp-json/tribe/events/v1/events",
+  "venue_slug": "scandinavia-house",
+  "config": {
+   "category_kinds": {
+    "film": "film",
+    "screening": "film",
+    "concert": "music",
+    "music": "music",
+    "exhibition": "exhibition"
+   }
+  },
+  "legal_note": "WordPress The Events Calendar public REST API; robots.txt checked at runtime. Facts + link back.",
+  "enabled": true
+ },
+ {
+  "id": "anthology-film-archives",
+  "adapter": "html",
+  "kind": "film",
+  "url": "https://www.anthologyfilmarchives.org/film_screenings/series",
+  "venue_slug": "anthology-film-archives",
+  "config": {
+   "default_duration_min": 120,
+   "item": "<li>\\s*(?<subtitle>[^<]*?)\\s*<br />\\s*<a href=\"(?<url>[^\"]+)\">(?<title>[^<]+)</a>\\s*<br />\\s*(?<date>[A-Z][a-z]+ \\d{1,2})\\s+at\\s+(?<time>\\d{1,2}(?::\\d{2})? ?[AP]M)"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "the-bell-house",
+  "adapter": "jsonld",
+  "kind": "music",
+  "url": "https://www.thebellhouseny.com/shows",
+  "venue_slug": "the-bell-house",
+  "config": {
+   "types": [
+    "MusicEvent",
+    "Event"
+   ],
+   "default_duration_min": 240
+  },
+  "legal_note": "schema.org markup the site publishes for search engines; robots.txt checked at runtime. Facts + link back.",
+  "enabled": true
+ },
+ {
+  "id": "david-zwirner-ny",
+  "adapter": "jsonld",
+  "kind": "art_opening",
+  "url": "https://www.davidzwirner.com/exhibitions",
+  "venue_slug": null,
+  "config": {
+   "types": [
+    "ExhibitionEvent"
+   ],
+   "location_map": {
+    "New York: 19th Street": "zwirner-19th",
+    "New York: 20th Street": "zwirner-20th",
+    "New York: Tribeca": "zwirner-walker"
+   },
+   "require_location_match": true
+  },
+  "legal_note": "schema.org markup the site publishes for search engines; robots.txt checked at runtime. Facts + link back.",
+  "enabled": true
+ },
+ {
+  "id": "nyc-parks-events",
+  "adapter": "nyc_parks_events",
+  "kind": null,
+  "url": "https://data.cityofnewyork.us/resource/w3wp-dpdi.json",
+  "venue_slug": null,
+  "config": {
+   "category_kinds": {
+    "Concerts": "music",
+    "Free Summer Concerts": "music",
+    "Film": "film",
+    "Movies Under the Stars": "film",
+    "Free Summer Movies": "film"
+   }
+  },
+  "legal_note": "NYC Open Data (NYC Parks Public Events, Upcoming 14 Days). NYC Open Data Terms of Use; attribution to NYC Parks.",
+  "enabled": true
+ },
+ {
+  "id": "nyc-temporary-art",
+  "adapter": "nyc_temporary_art",
+  "kind": "exhibition",
+  "url": "https://data.cityofnewyork.us/resource/3r2x-bnmj.json",
+  "venue_slug": null,
+  "config": {},
+  "legal_note": "NYC Open Data (NYC Parks Temporary Art Program). NYC Open Data Terms of Use.",
+  "enabled": true
+ },
+ {
+  "id": "artwrld-openings",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.artwrld.com/city/new-york/openings-events",
+  "venue_slug": null,
+  "config": {
+   "unescape": true,
+   "new_venue_category": "gallery",
+   "url_template": "https://www.artwrld.com/exhibit/{slug}",
+   "default_time": "6pm",
+   "item": "\"slug\":\"(?<slug>[^\"]+)\",\"type\":\"exhibit\",\"city\":\"New York\",\"title\":\"(?<title>[^\"]*)\",\"gallery\":\"(?<venue>[^\"]*)\",\"location\":\"[^\"]*\",\"date\":\"[^\"]*\",\"imageUrl\":(?:\"(?<image>[^\"]*)\"|null),\"startDate\":\"(?<date>[\\d-]+)\",\"endDate\":(?:\"(?<end>[\\d-]+)\"|null),\"lat\":\"(?<lat>[-\\d.]+)\",\"lng\":\"(?<lng>[-\\d.]+)\""
+  },
+  "legal_note": "Artwrld public openings page. No robots.txt, no terms page found (only /privacy). Facts only (show, gallery, date, pin) + link back to Artwrld.",
+  "enabled": true
+ },
+ {
+  "id": "newyorkartworld",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://newyorkartworld.com/",
+  "venue_slug": null,
+  "config": {
+   "new_venue_category": "gallery",
+   "item": "<font size=\"4\">\\s*-\\s*(?<title>(?:(?!</p>).)*?)<br>\\s*<a href=\"(?<url>[^\"]+)\">(?<venue>[^<]+)</a>\\s*<br>\\s*(?<address>[^<]+?)\\s*<br>\\s*(?:Opening|Opening Reception|Reception|Artist Reception|Closing Reception)[^:<]*:\\s*(?<date>[A-Za-z]{3,9},? [A-Za-z]{3,9} \\d{1,2}),\\s*(?<time>[^<]+?)\\s*</font>"
+  },
+  "legal_note": "New York Art World public listings page. robots.txt returns 403 (none published); no terms page; 'All Rights Reserved' footer. Facts only + link to the venue's own site.",
+  "enabled": true
+ },
+ {
+  "id": "cityguideny-galleries",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.cityguideny.com/events/index.cfm?catid=193",
+  "venue_slug": null,
+  "config": {
+   "new_venue_category": "gallery",
+   "item": "<a class=\"flex\" href=\"(?<url>/event/[^\"]+)\">(?:(?!<a class=\"flex\").)*?<h3[^>]*>(?<title>.*?)</h3>(?:(?!<a class=\"flex\").)*?<span class=\"inline-block\">\\s*(?<date>[^<]+?)\\s*</span>\\s*<span class=\"calendar-date\">\\s*(?:Through\\s+(?<end>[^|<]+?))?\\s*(?:\\|\\s*(?<time>[^<]+?))?\\s*</span>(?:(?!<a class=\"flex\").)*?<b>(?<venue>[^<]+)</b>\\s*<address>(?<address>[^<]+)</address>"
+  },
+  "legal_note": "CityGuide NY public galleries calendar. No robots.txt (404); no scraping clause found. Facts only + link back.",
+  "enabled": true
+ },
+ {
+  "id": "alexfeim-nyc-art-map",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://alexfeim.substack.com/feed",
+  "venue_slug": null,
+  "config": {
+   "new_venue_category": "gallery",
+   "default_time": "6pm",
+   "day_block": "<strong>(?<date>(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), [A-Z][a-z]+ \\d{1,2}(?:st|nd|rd|th)?)</strong>",
+   "item": "<a href=\"(?<url>[^\"]+)\"[^>]*>(?<title>[^<]+)</a>\\s*at\\s+(?<venue>[^<(]+?)\\s*(?:\\((?<time>[^)]*\\d[^)]*)\\))?\\s*(?:<br>|</p>)"
+  },
+  "enabled": false,
+  "legal_note": "DISABLED. 'NYC art map and recs' (alexfeim.substack.com). robots.txt allows the feed, but Substack Terms of Use forbid crawling/scraping any page. Enable only with the author's written permission."
+ },
+ {
+  "id": "artwrld-exhibitions",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.artwrld.com/city/new-york/exhibitions",
+  "venue_slug": null,
+  "config": {
+   "unescape": true,
+   "undated": "today",
+   "url_template": "https://www.artwrld.com/exhibit/{slug}",
+   "item": "\"slug\":\"(?<slug>[^\"]+)\",\"city\":\"New York\",\"type\":\"Exhibition\",\"mediums\":\\[[^\\]]*\\],\"title\":\"(?<title>[^\"]*)\",\"gallery\":\"(?<venue>[^\"]*)\",\"location\":\"[^\"]*\",\"date\":\"[^\"]*\",\"imageUrl\":(?:\"(?<image>[^\"]*)\"|null),\"startDate\":(?:\"(?<date>[\\d-]+)\"|null),\"endDate\":(?:\"(?<end>[\\d-]+)\"|null)"
+  },
+  "legal_note": "Artwrld public exhibitions page. Same status as artwrld-openings.",
+  "enabled": true
+ },
+ {
+  "id": "125-newbury--exe",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.125newbury.com/exhibitions/",
+  "venue_slug": "125-newbury",
+  "config": {
+   "template": "exhibit_e"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "5-50-gallery--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.5-50gallery.com/exhibitions/",
+  "venue_slug": "5-50-gallery",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "532-gallery-thomas-jaeckel--al-cur",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.532gallery.com/exhibitions/current/",
+  "venue_slug": "532-gallery-thomas-jaeckel",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "albertz-benda-gallery--al-cur",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.albertzbenda.com/exhibitions/current/",
+  "venue_slug": "albertz-benda-gallery",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "alexander-gray--al-cur",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.alexandergray.com/exhibitions/current/",
+  "venue_slug": "alexander-gray",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "anita-rogers-gallery--exe",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.anitarogersgallery.com/exhibitions/",
+  "venue_slug": "anita-rogers-gallery",
+  "config": {
+   "template": "exhibit_e"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "anna-zorina-gallery--exe",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.annazorinagallery.com/exhibitions/",
+  "venue_slug": "anna-zorina-gallery",
+  "config": {
+   "template": "exhibit_e"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "anton-kern-gallery--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.antonkerngallery.com/exhibitions/",
+  "venue_slug": "anton-kern-gallery",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "asya-geisberg-gallery--exe",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.asyageisberggallery.com/exhibitions/",
+  "venue_slug": "asya-geisberg-gallery",
+  "config": {
+   "template": "exhibit_e"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "berry-campbell-gallery--al-cur",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://berrycampbell.com/exhibitions/current/",
+  "venue_slug": "berry-campbell-gallery",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "boesky-east--al-cur",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://marianneboeskygallery.com/exhibitions/current/",
+  "venue_slug": "boesky-east",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "claire-oliver-gallery--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.claireoliver.com/exhibitions/",
+  "venue_slug": "claire-oliver-gallery",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "cristin-tierney--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.cristintierney.com/exhibitions/",
+  "venue_slug": "cristin-tierney",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "daniel-cooney-fine-art-gallery--exe",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.danielcooneyfineart.com/exhibitions/",
+  "venue_slug": "daniel-cooney-fine-art-gallery",
+  "config": {
+   "template": "exhibit_e"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "david-kordansky-gallery--exe",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.davidkordanskygallery.com/exhibitions/",
+  "venue_slug": "david-kordansky-gallery",
+  "config": {
+   "template": "exhibit_e"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "dc-moore-gallery--exe",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.dcmooregallery.com/exhibitions/",
+  "venue_slug": "dc-moore-gallery",
+  "config": {
+   "template": "exhibit_e"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "derek-eller-gallery--exe",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.derekeller.com/exhibitions/",
+  "venue_slug": "derek-eller-gallery",
+  "config": {
+   "template": "exhibit_e"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "edwynn-houk-gallery--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.houkgallery.com/exhibitions/",
+  "venue_slug": "edwynn-houk-gallery",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "eric-firestone-gallery--exe",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.ericfirestonegallery.com/exhibitions/",
+  "venue_slug": "eric-firestone-gallery",
+  "config": {
+   "template": "exhibit_e"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "ethan-cohen-gallery--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.ecfa.com/exhibitions/",
+  "venue_slug": "ethan-cohen-gallery",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "fredericks-and-freiser--exe",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://fredericksfreisergallery.com/exhibitions/",
+  "venue_slug": "fredericks-and-freiser",
+  "config": {
+   "template": "exhibit_e"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "galerie-lelong--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://galerielelong.com/exhibitions/",
+  "venue_slug": "galerie-lelong",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "hales-gallery--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://halesgallery.com/exhibitions/",
+  "venue_slug": "hales-gallery",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "hesse-flatow--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://hesseflatow.com/exhibitions/",
+  "venue_slug": "hesse-flatow",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "hunter-dunbar-projects--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.hunterdunbarprojects.com/exhibitions/",
+  "venue_slug": "hunter-dunbar-projects",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "jane-lombard-gallery--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.janelombardgallery.com/exhibitions/",
+  "venue_slug": "jane-lombard-gallery",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "kathryn-markel-fine-arts--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.markelfinearts.com/exhibitions/",
+  "venue_slug": "kathryn-markel-fine-arts",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "kent-fine-arts--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://kentfineart.net/exhibitions/",
+  "venue_slug": "kent-fine-arts",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "luhring-augustine-bushwick--exe",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.luhringaugustine.com/exhibitions/",
+  "venue_slug": "luhring-augustine-bushwick",
+  "config": {
+   "template": "exhibit_e"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "martos-gallery--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.martosgallery.com/exhibitions/",
+  "venue_slug": "martos-gallery",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "morgan-lehman-gallery--al-cur",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://morganlehmangallery.com/exhibitions/current/",
+  "venue_slug": "morgan-lehman-gallery",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "morgan-presents--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.morgan-presents.com/exhibitions/",
+  "venue_slug": "morgan-presents",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "peter-blum-gallery--exe",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.peterblumgallery.com/exhibitions/",
+  "venue_slug": "peter-blum-gallery",
+  "config": {
+   "template": "exhibit_e"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "tanya-bonakdar--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.tanyabonakdargallery.com/exhibitions/",
+  "venue_slug": "tanya-bonakdar",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "the-flag-art-foundation--sq-events",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.flagartfoundation.org/events",
+  "venue_slug": "the-flag-art-foundation",
+  "config": {
+   "template": "squarespace_events"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "tina-kim-gallery--al",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://tinakimgallery.com/exhibitions/",
+  "venue_slug": "tina-kim-gallery",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "yancey-richardson-gallery--exe",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://www.yanceyrichardson.com/exhibitions/",
+  "venue_slug": "yancey-richardson-gallery",
+  "config": {
+   "template": "exhibit_e"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ },
+ {
+  "id": "yossi-milo-gallery--al-cur",
+  "adapter": "html",
+  "kind": null,
+  "url": "https://yossimilo.com/exhibitions/current/",
+  "venue_slug": "yossi-milo-gallery",
+  "config": {
+   "template": "artlogic"
+  },
+  "legal_note": "Public page, robots.txt checked at runtime. Facts only (title, date, time, venue) with a link back.",
+  "enabled": true
+ }
+]

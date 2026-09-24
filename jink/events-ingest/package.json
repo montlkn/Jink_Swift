@@ -2,13 +2,19 @@
   "name": "jink-events-ingest",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "scripts": {
-    "dev": "wrangler dev --test-scheduled",
-    "deploy": "wrangler deploy",
-    "typecheck": "tsc --noEmit"
+    "ingest": "tsx src/cli.ts",
+    "ingest:seed": "tsx src/cli.ts --seed",
+    "ingest:dry": "tsx src/cli.ts --dry-run",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
+    "worker:dev": "wrangler dev --test-scheduled",
+    "worker:deploy": "wrangler deploy"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20240320.4",
+    "@types/node": "^26.6.2",
+    "tsx": "^4.23.15",
     "typescript": "^5.4.5",
     "wrangler": "^3.57.2"
   }
