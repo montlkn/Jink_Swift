@@ -23,11 +23,11 @@ struct RootView: View {
                 // tap-to-confirm). Walk verify rides the same surface via its
                 // onVerified hook; the old shutter pipeline is gone.
                 ARScanOverlayView(showDismissButton: false)
-                    .tabItem { Label("Scan", systemImage: "camera.viewfinder") }
+                    .tabItem { Label("Scan", image: "scan_icon") }
                     .tag(Tab.scan)
 
                 MapView()
-                    .tabItem { Label("Map", systemImage: "map") }
+                    .tabItem { Label("Map", image: "map_icon") }
                     .tag(Tab.map)
 
                 // Passport is not in the tab bar until the quiz has been played
@@ -36,7 +36,7 @@ struct RootView: View {
                 // its arrival mean something.
                 if reveal.stage == .full {
                     PassportView()
-                        .tabItem { Label("Passport", systemImage: "book.closed") }
+                        .tabItem { Label("Passport", image: "passport_icon") }
                         .tag(Tab.passport)
                 }
             }

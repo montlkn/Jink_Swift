@@ -99,7 +99,9 @@ struct KitResultsList: View {
                         DossierBuildingRow(
                             building: building,
                             distanceM: distanceMeters(to: building, from: vm.loadCenter),
-                            userPhotoUrl: photosByBin[cleanBin]
+                            userPhotoUrl: photosByBin[cleanBin],
+                            prominent: true,
+                            onDirections: buildingDirections(building)
                         )
                         .padding(8)
                         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -139,7 +141,9 @@ struct UnifiedHitRow: View {
                         distanceM: hit.distM,
                         badgePct: hit.matchPct,
                         badgeLabel: "MATCH",
-                        userPhotoUrl: photosByBin[bin]
+                        userPhotoUrl: photosByBin[bin],
+                        prominent: true,
+                        onDirections: buildingDirections(building)
                     )
                     .padding(8)
                     .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -248,6 +252,8 @@ struct CompactHitRow<Thumb: View>: View {
     var metaText: String? = nil
     var accentLine: String? = nil
     var whyLine: String? = nil
+    /// Shows a directions button beside the title when set.
+    var coordinate: CLLocationCoordinate2D? = nil
     @ViewBuilder let thumb: () -> Thumb
     let action: () -> Void
 
@@ -255,15 +261,21 @@ struct CompactHitRow<Thumb: View>: View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 12) {
                 thumb()
-                    .frame(width: 64, height: 64)
+                    .frame(width: 72, height: 72)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .font(.appFootnoteBold)
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(title)
+                            .font(.appBodyBold)
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        if let coordinate {
+                            RowDirectionsButton { openWalkingDirections(to: coordinate) }
+                        }
+                    }
                     if metaDotColor != nil || metaText != nil {
                         HStack(spacing: 5) {
                             if let metaDotColor {
@@ -271,7 +283,7 @@ struct CompactHitRow<Thumb: View>: View {
                             }
                             if let metaText {
                                 Text(metaText)
-                                    .font(.appMonospacedCaption(size: 9, weight: .bold))
+                                    .font(.appMonospacedCaption(size: 10, weight: .bold))
                                     .tracking(0.5)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -280,25 +292,27 @@ struct CompactHitRow<Thumb: View>: View {
                     }
                     if let accentLine {
                         Text(accentLine)
-                            .font(.appMonospacedCaption(size: 9, weight: .bold))
+                            .font(.appMonospacedCaption(size: 10, weight: .bold))
                             .tracking(0.5)
                             .foregroundStyle(AppColors.accent)
                             .lineLimit(1)
                     }
                     if let whyLine, !whyLine.isEmpty {
                         Text(whyLine)
-                            .font(.appCaption2)
+                            .font(.appFootnote)
                             .foregroundStyle(.primary.opacity(0.72))
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .padding(.top, 24)
+                if coordinate == nil {
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 28)
+                }
             }
             .padding(8)
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -314,7 +328,7 @@ struct UnifiedFallbackRow: View {
     let action: () -> Void
 
     var body: some View {
-        CompactHitRow(title: hit.name, whyLine: hit.why) {
+        CompactHitRow(title: hit.name, whyLine: hit.why, coordinate: hit.coordinate) {
             ZStack {
                 RoundedRectangle(cornerRadius: 10).fill(Color(.systemGray5))
                 Image(systemName: "building.columns").font(.system(size: 22)).foregroundStyle(AppColors.accent.opacity(0.6))
@@ -347,7 +361,8 @@ struct VenueResultRow: View {
             // The backend's why is evidence now ("In the Seagram Building ·
             // 1958 international style"), never a repeat of the year, so it
             // is shown whenever it is non-empty.
-            whyLine: hit.why
+            whyLine: hit.why,
+            coordinate: hit.coordinate
         ) {
             venueThumb
         } action: {
@@ -401,7 +416,7 @@ struct LoreHitRow: View {
     }
 
     var body: some View {
-        CompactHitRow(title: hit.name, metaText: metaText, whyLine: hit.why) {
+        CompactHitRow(title: hit.name, metaText: metaText, whyLine: hit.why, coordinate: hit.coordinate) {
             glyphThumb
         } action: {
             action()
@@ -425,6 +440,37 @@ struct LoreHitRow: View {
     }
 }
 
+// MARK: - Directions
+
+/// Walking directions in Apple Maps, same URL form as DossierActionStrip.
+func openWalkingDirections(to c: CLLocationCoordinate2D) {
+    guard let url = URL(string: "maps://?daddr=\(c.latitude),\(c.longitude)&dirflg=w") else { return }
+    UIApplication.shared.open(url)
+}
+
+/// Directions action for a building row, nil when it has no coordinates.
+func buildingDirections(_ b: Building) -> (() -> Void)? {
+    guard let lat = b.latitude, let lng = b.longitude else { return nil }
+    return { openWalkingDirections(to: CLLocationCoordinate2D(latitude: lat, longitude: lng)) }
+}
+
+/// Round directions button that sits beside a result's title.
+struct RowDirectionsButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(AppColors.accent)
+                .frame(width: 34, height: 34)
+                .background(AppColors.accent.opacity(0.12), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Directions")
+    }
+}
+
 // MARK: - RA event row (real Resident Advisor event matching the search)
 
 struct RAEventResultRow: View {
@@ -435,7 +481,8 @@ struct RAEventResultRow: View {
         CompactHitRow(
             title: event.title,
             metaText: event.venue.name.uppercased(),
-            accentLine: "RESIDENT ADVISOR"
+            accentLine: "RESIDENT ADVISOR",
+            coordinate: event.coordinate
         ) {
             ZStack {
                 RoundedRectangle(cornerRadius: 10).fill(Color.black)

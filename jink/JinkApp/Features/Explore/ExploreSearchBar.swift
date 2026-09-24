@@ -29,8 +29,11 @@ struct ExploreSearchBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .font(.appSubheadline)
+            Image("search_icon")
+                .resizable()
+                .renderingMode(.template)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 16, height: 16)
                 .foregroundStyle(.secondary)
 
             ZStack(alignment: .leading) {

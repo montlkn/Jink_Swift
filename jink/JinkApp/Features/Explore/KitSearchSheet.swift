@@ -401,8 +401,14 @@ struct KitSearchSurface: View {
             let resolved = max(minH, min(maxH, targetHeight - dragOffset))
 
             VStack(spacing: 0) {
-                grabber
-                header
+                // Grabber + header are ONE drag handle. The grabber alone was
+                // a 22pt strip, which is why the sheet felt stuck.
+                VStack(spacing: 0) {
+                    grabber
+                    header
+                }
+                .contentShape(Rectangle())
+                .gesture(dragGesture(maxH: maxH))
                 // Mono status line while a search is in flight — the same
                 // "SEARCHING — <query>" voice used by AskMoreSheet/
                 // BuildingInfoView, so this reads as the app's one loading
@@ -445,9 +451,11 @@ struct KitSearchSurface: View {
                     // clearance MapKitView already uses for the same chrome.
                     .padding(.bottom, tabBarClearance)
                 }
-                // Peek shows the top of the list and nothing else; scrolling
-                // within the strip would fight the drag-to-grow gesture.
-                .scrollDisabled(detent == .peek)
+                // Below full height the list doesn't scroll: a drag anywhere on
+                // the sheet moves the sheet, like Google Maps. At full height
+                // the list scrolls and the header is the handle.
+                .scrollDisabled(detent != .full)
+                .simultaneousGesture(dragGesture(maxH: maxH), including: detent == .full ? .subviews : .all)
             }
             .frame(height: resolved, alignment: .top)
             .frame(maxWidth: .infinity)
@@ -470,25 +478,23 @@ struct KitSearchSurface: View {
             .frame(width: 38, height: 5)
             .frame(maxWidth: .infinity)
             .frame(height: grabberHeight)
-            .contentShape(Rectangle())
-            .gesture(dragGesture)
     }
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("ASK KIT")
-                .font(.appMonospacedCaption(size: 12, weight: .bold))
-                .kerning(1.5)
+            Text("Results")
+                .font(.appTitle3)
                 .foregroundStyle(.primary)
             Text("\(resultCount)")
-                .font(.appMonoCaption)
+                .font(.appMonoFootnote)
                 .foregroundStyle(.secondary)
             Spacer()
+            // The only way to close results. The sheet can't be swiped away.
             Button(action: onClose) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 34, height: 34)
                     .background(Color.primary.opacity(0.06), in: Circle())
             }
             .buttonStyle(.plain)
@@ -554,9 +560,9 @@ struct KitSearchSurface: View {
         grabberHeight + headerHeight + (resultRowHeight * 2) + tabBarClearance
     }
 
-    private let headerHeight: CGFloat = 40
-    /// 64pt thumb + 8pt card padding top/bottom + 8pt inter-row spacing.
-    private let resultRowHeight: CGFloat = 88
+    private let headerHeight: CGFloat = 46
+    /// 72pt thumb + 8pt card padding top/bottom + 8pt inter-row spacing.
+    private let resultRowHeight: CGFloat = 96
 
     private func height(for d: Detent, maxH: CGFloat) -> CGFloat {
         switch d {
@@ -566,23 +572,17 @@ struct KitSearchSurface: View {
         }
     }
 
-    private var dragGesture: some Gesture {
-        DragGesture()
+    /// Snaps to whichever detent is nearest where the fling would land, so
+    /// one strong swipe can go peek -> full. Never closes: the X does that.
+    private func dragGesture(maxH: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 8)
             .onChanged { v in dragOffset = v.translation.height }
             .onEnded { v in
-                let velocity = v.predictedEndTranslation.height
+                let projected = height(for: detent, maxH: maxH) - v.predictedEndTranslation.height
                 dragOffset = 0
-                if velocity < -60 {
-                    // Swipe up: peek -> half -> full.
-                    detent = (detent == .peek) ? .half : .full
-                } else if velocity > 60 {
-                    // Swipe down: full -> half -> peek -> close.
-                    switch detent {
-                    case .full: detent = .half
-                    case .half: detent = .peek
-                    case .peek: onClose()
-                    }
-                }
+                detent = [Detent.peek, .half, .full].min {
+                    abs(height(for: $0, maxH: maxH) - projected) < abs(height(for: $1, maxH: maxH) - projected)
+                } ?? detent
             }
     }
 

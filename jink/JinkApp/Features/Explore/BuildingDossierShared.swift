@@ -333,6 +333,13 @@ struct DossierBuildingRow: View {
     /// The user's own scanned/saved photo for this BIN, when one exists —
     /// takes priority over the Look Around fallback thumb.
     var userPhotoUrl: String? = nil
+    /// Search results use larger type than the dossier lists.
+    var prominent: Bool = false
+    /// Shows a directions button beside the title when set.
+    var onDirections: (() -> Void)? = nil
+
+    private var thumbSize: CGFloat { prominent ? 72 : 64 }
+    private var metaSize: CGFloat { prominent ? 10 : 9 }
 
     private var metaLine: String? {
         var parts: [String] = []
@@ -371,18 +378,24 @@ struct DossierBuildingRow: View {
                     )
                 }
             }
-            .frame(width: 64, height: 64)
+            .frame(width: thumbSize, height: thumbSize)
             .clipShape(RoundedRectangle(cornerRadius: 10))
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(building.displayName)
-                    .font(.appFootnoteBold)
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: prominent ? 5 : 4) {
+                HStack(alignment: .top, spacing: 8) {
+                    Text(building.displayName)
+                        .font(prominent ? .appBodyBold : .appFootnoteBold)
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    if let onDirections {
+                        Spacer(minLength: 0)
+                        RowDirectionsButton(action: onDirections)
+                    }
+                }
                 if let addr = building.address, !addr.isEmpty, addr != building.displayName {
                     Text(addr.uppercased())
-                        .font(.appMonospacedCaption(size: 9, weight: .regular))
+                        .font(.appMonospacedCaption(size: metaSize, weight: .regular))
                         .tracking(0.5)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -393,7 +406,7 @@ struct DossierBuildingRow: View {
                         .frame(width: 6, height: 6)
                     if let metaLine {
                         Text(metaLine)
-                            .font(.appMonospacedCaption(size: 9, weight: .bold))
+                            .font(.appMonospacedCaption(size: metaSize, weight: .bold))
                             .tracking(0.5)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -401,7 +414,7 @@ struct DossierBuildingRow: View {
                 }
                 if let whyLine, !whyLine.isEmpty {
                     Text(whyLine)
-                        .font(.appCaption2)
+                        .font(prominent ? .appFootnote : .appCaption2)
                         .foregroundStyle(.primary.opacity(0.72))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
@@ -411,6 +424,9 @@ struct DossierBuildingRow: View {
 
             Spacer(minLength: 0)
 
+            // With a directions button the badge would crowd the title, so
+            // the match % moves out and the button stands alone.
+            if onDirections == nil {
             VStack(alignment: .trailing, spacing: 6) {
                 if let pct = badgePct {
                     Text("\(pct)%")
@@ -427,6 +443,7 @@ struct DossierBuildingRow: View {
                 }
             }
             .padding(.top, badgePct == nil ? 24 : 14)
+            }
         }
         .padding(.vertical, 12)
         .contentShape(Rectangle())

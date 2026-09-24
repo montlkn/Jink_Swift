@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <defs>
+    <style>
+      .cls-1 {
+        stroke-width: .1px;
+      }
+
+      .cls-1, .cls-2 {
+        fill: none;
+        stroke: #000;
+        stroke-miterlimit: 10;
+      }
+
+      .cls-2 {
+        stroke-width: .05px;
+      }
+    </style>
+  </defs>
+  <g id="final">
+    <polyline class="cls-2" points="5.78 2 3.29 2 3.29 4.48"/>
+    <line class="cls-2" x1="5.78" y1="21.38" x2="5.78" y2="22"/>
+    <line class="cls-2" x1="3.91" y1="19.52" x2="3.29" y2="19.52"/>
+    <polyline class="cls-2" points="3.91 19.52 3.91 21.38 5.78 21.38"/>
+    <polyline class="cls-2" points="18.32 21.38 20.19 21.38 20.19 19.52"/>
+    <polyline class="cls-2" points="20.19 4.48 20.19 2.62 18.32 2.62"/>
+    <polyline class="cls-2" points="5.78 2.62 3.91 2.62 3.91 4.48"/>
+    <rect class="cls-2" x="3.29" y="10.11" width="17.52" height="1.12"/>
+    <polyline class="cls-2" points="5.78 11.23 5.78 19.52 18.32 19.52 18.32 11.23"/>
+    <polyline class="cls-2" points="18.32 10.11 18.32 4.48 5.78 4.48 5.78 10.11"/>
+    <rect class="cls-2" x="9.5" y="17.03" width="5.09" height="2.48"/>
+    <rect class="cls-2" x="8.26" y="11.94" width="2.61" height="2.61"/>
+    <rect class="cls-2" x="13.11" y="11.94" width="2.61" height="2.61"/>
+    <rect class="cls-2" x="8.26" y="6.97" width="2.61" height="2.61"/>
+    <rect class="cls-2" x="13.11" y="6.97" width="2.61" height="2.61"/>
+    <line class="cls-2" x1="18.32" y1="21.38" x2="18.32" y2="22"/>
+    <polyline class="cls-2" points="3.29 19.52 3.29 22 5.78 22"/>
+    <polyline class="cls-2" points="18.32 22 20.81 22 20.81 19.52"/>
+    <polyline class="cls-2" points="20.81 4.48 20.81 2 18.32 2"/>
+    <line class="cls-2" x1="18.32" y1="2" x2="18.32" y2="2.62"/>
+    <line class="cls-2" x1="3.91" y1="4.48" x2="3.29" y2="4.48"/>
+    <rect class="cls-2" x="8.26" y="6.97" width="2.61" height="2.61"/>
+    <rect class="cls-2" x="13.11" y="6.97" width="2.61" height="2.61"/>
+    <line class="cls-2" x1="20.19" y1="4.48" x2="20.81" y2="4.48"/>
+    <line class="cls-2" x1="5.78" y1="2" x2="5.78" y2="2.62"/>
+    <line class="cls-2" x1="20.19" y1="19.52" x2="20.81" y2="19.52"/>
+  </g>
+  <g id="final_copy" data-name="final copy">
+    <g>
+      <g>
+        <polygon points="20.81 19.52 20.81 22 18.32 22 18.32 21.38 20.19 21.38 20.19 19.52 20.81 19.52"/>
+        <polygon points="20.81 2 20.81 4.48 20.19 4.48 20.19 2.62 18.32 2.62 18.32 2 20.81 2"/>
+        <path d="M18.32,11.23v8.29h-3.73v-2.48h-5.09v2.48h-3.73v-8.29h12.55ZM15.71,14.55v-2.61h-2.61v2.61h2.61ZM10.87,14.55v-2.61h-2.61v2.61h2.61Z"/>
+        <path d="M18.32,4.48v5.63H5.78v-5.63h12.55ZM15.71,9.58v-2.61h-2.61v2.61h2.61ZM10.87,9.58v-2.61h-2.61v2.61h2.61Z"/>
+        <polygon points="5.78 21.38 5.78 22 3.29 22 3.29 19.52 3.91 19.52 3.91 21.38 5.78 21.38"/>
+        <polygon points="5.78 2 5.78 2.62 3.91 2.62 3.91 4.48 3.29 4.48 3.29 2 5.78 2"/>
+      </g>
+      <g>
+        <polyline class="cls-2" points="5.78 2 3.29 2 3.29 4.48"/>
+        <line class="cls-2" x1="5.78" y1="21.38" x2="5.78" y2="22"/>
+        <line class="cls-2" x1="3.91" y1="19.52" x2="3.29" y2="19.52"/>
+        <polyline class="cls-2" points="3.91 19.52 3.91 21.38 5.78 21.38"/>
+        <polyline class="cls-2" points="18.32 21.38 20.19 21.38 20.19 19.52"/>
+        <polyline class="cls-2" points="20.19 4.48 20.19 2.62 18.32 2.62"/>
+        <polyline class="cls-2" points="5.78 2.62 3.91 2.62 3.91 4.48"/>
+        <polygon class="cls-1" points="5.78 10.11 3.29 10.11 3.29 11.23 5.78 11.23 18.32 11.23 20.81 11.23 20.81 10.11 18.32 10.11 5.78 10.11"/>
+        <polyline class="cls-2" points="14.6 19.52 18.32 19.52 18.32 11.23"/>
+        <polyline class="cls-2" points="5.78 11.23 5.78 19.52 9.5 19.52"/>
+        <polyline class="cls-2" points="18.32 10.11 18.32 4.48 5.78 4.48 5.78 10.11"/>
+        <rect class="cls-2" x="9.5" y="17.03" width="5.09" height="2.48"/>
+        <rect class="cls-2" x="8.26" y="11.94" width="2.61" height="2.61"/>
+        <rect class="cls-2" x="13.11" y="11.94" width="2.61" height="2.61"/>
+        <line class="cls-2" x1="18.32" y1="21.38" x2="18.32" y2="22"/>
+        <polyline class="cls-2" points="3.29 19.52 3.29 22 5.78 22"/>
+        <polyline class="cls-2" points="18.32 22 20.81 22 20.81 19.52"/>
+        <polyline class="cls-2" points="20.81 4.48 20.81 2 18.32 2"/>
+        <line class="cls-2" x1="18.32" y1="2" x2="18.32" y2="2.62"/>
+        <line class="cls-2" x1="3.91" y1="4.48" x2="3.29" y2="4.48"/>
+        <rect class="cls-2" x="8.26" y="6.97" width="2.61" height="2.61"/>
+        <rect class="cls-2" x="13.11" y="6.97" width="2.61" height="2.61"/>
+        <line class="cls-2" x1="20.19" y1="4.48" x2="20.81" y2="4.48"/>
+        <line class="cls-2" x1="5.78" y1="2" x2="5.78" y2="2.62"/>
+        <line class="cls-2" x1="20.19" y1="19.52" x2="20.81" y2="19.52"/>
+      </g>
+    </g>
+  </g>
+</svg>
