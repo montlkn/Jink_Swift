@@ -736,6 +736,10 @@ struct CommunityPostSheet: View {
                 // No XP here, deliberately. An event earns once its date has
                 // passed unflagged — see ProgressService.reconcileEventXP.
                 PostHogService.shared.capture(isEvent ? "community_event_submitted" : "community_post_submitted")
+                // A post is the first thing that can be liked or commented
+                // on, so this is when a notification permission ask means
+                // something. No-op once the user has answered.
+                PushNotificationService.shared.requestAuthorizationIfNeeded()
                 dismiss()
             } catch {
                 errorMessage = "Failed to post. \(error.userMessage)"

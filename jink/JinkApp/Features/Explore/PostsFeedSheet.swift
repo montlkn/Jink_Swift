@@ -1,153 +1,300 @@
 import SwiftUI
 
-/// Bottom-tab-style sheet that swipes up from the map into a scrollable,
-/// chronologically-sorted (with upvote resurfacing) feed of every community
-/// post — the social layer without having to pan around to find it.
+/// The Map tab: the map ends in rounded bottom corners above a POSTS strip,
+/// and the strip swipes up into a feed of every community post (the social
+/// layer without panning around to find it).
 ///
-/// Two states: peeked (a rounded "POSTS" pull tab sitting over the map, same
-/// idea as a bottom tab) and expanded (near-full-height scroll feed, map
-/// still faintly visible through the top radius). Tapping a row hands the
-/// post to `AppState.focusPostId`, which `MapView` consumes to fly to that
-/// pin and open its detail sheet — same handoff shape as `pendingWalkRoute`.
-struct PostsFeedSheet: View {
+/// The strip sits inside the tab's safe area, so it stays above the tab bar
+/// and clear of the home indicator. A swipe on it never reaches the system's
+/// app-switcher gesture.
+struct MapWithPostsView: View {
+    @State private var containerHeight: CGFloat = 0
+
+    static let stripHeight: CGFloat = 58
+    private let mapCornerRadius: CGFloat = 26
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                MapView()
+                    // Masked rather than clipped: a clip cuts at the frame,
+                    // which stops at the top safe-area edge, while MapView
+                    // draws under the status bar. The mask reaches past the
+                    // top so only the bottom corners are cut.
+                    .mask(alignment: .bottom) {
+                        UnevenRoundedRectangle(
+                            bottomLeadingRadius: mapCornerRadius,
+                            bottomTrailingRadius: mapCornerRadius,
+                            style: .continuous
+                        )
+                        .padding(.top, -400)
+                    }
+                // Reserves the strip's space so the map stops above it.
+                Color.clear.frame(height: Self.stripHeight)
+            }
+
+            // Its own view so drag state lives there: a frame of drag
+            // re-renders the panel, never this container or the map.
+            PostsPanel(containerHeight: containerHeight)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { containerHeight = $0 }
+        // Paper runs behind the rounded corners and under the floating tab
+        // bar, so the map's cut reads as a cut and not as map tiles peeking
+        // around the tab pill.
+        .background(AppColors.paper.background.ignoresSafeArea())
+    }
+}
+
+/// The POSTS strip and the feed it opens into.
+///
+/// The panel is always laid out at its full open height and slid with
+/// `offset`, so a drag moves one layer instead of resizing and re-laying out
+/// the list every frame. That relayout was the flicker, and the list being
+/// inserted and removed mid-gesture was the jank.
+private struct PostsPanel: View {
+    let containerHeight: CGFloat
+
     @Environment(AppState.self) private var appState
 
     @State private var isExpanded = false
-    @State private var dragOffset: CGFloat = 0
+    @GestureState private var drag: CGFloat = 0
+    @State private var tab: FeedTab = .posts
     @State private var posts: [CommunityPost] = []
-    @State private var isLoading = false
-    @State private var loadedOnce = false
     @State private var authorNames: [String: String] = [:]
+    @State private var isLoading = false
+    @State private var unreadCount = 0
 
-    private let peekHeight: CGFloat = 64
-    private var expandedHeight: CGFloat { UIScreen.main.bounds.height * 0.72 }
+    enum FeedTab { case posts, activity }
 
-    var body: some View {
-        GeometryReader { geo in
-            VStack(spacing: 0) {
-                dragHandle
-                if isExpanded {
-                    feedList
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: max(peekHeight, (isExpanded ? expandedHeight : peekHeight) - dragOffset))
-            .background(
-                AppColors.paper.background
-                    .clipShape(.rect(topLeadingRadius: 22, topTrailingRadius: 22))
-                    .shadow(color: .black.opacity(0.18), radius: 14, y: -4)
-            )
-            .frame(maxHeight: .infinity, alignment: .bottom)
-            .gesture(dragGesture)
-            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isExpanded)
-            .onAppear { if !loadedOnce { Task { await loadFeed() } } }
-        }
-        .ignoresSafeArea(edges: .bottom)
-        .allowsHitTesting(true)
+    private var stripHeight: CGFloat { MapWithPostsView.stripHeight }
+    /// How much map stays visible above the open feed, measured from the top
+    /// of the tab's safe area. Enough to keep the ASK KIT bar and a band of
+    /// map in view so the feed reads as a layer over the map.
+    private let mapSliver: CGFloat = 132
+    private let settle = Animation.spring(response: 0.38, dampingFraction: 0.88)
+
+    private var openHeight: CGFloat { max(stripHeight, containerHeight - mapSliver) }
+    /// How far down the panel sits when docked: everything but the strip is
+    /// below the container's bottom edge and clipped away.
+    private var closedOffset: CGFloat { openHeight - stripHeight }
+
+    private var offset: CGFloat {
+        let base = isExpanded ? 0 : closedOffset
+        return min(closedOffset, max(0, base + drag))
     }
 
-    private var dragHandle: some View {
-        VStack(spacing: 6) {
+    var body: some View {
+        panel
+            .frame(height: openHeight, alignment: .top)
+            .offset(y: offset)
+            // Hide the part slid below the container so it never draws
+            // behind the tab bar. The clip is on a frame the size of the
+            // open panel, bottom-aligned, so it never cuts the map above.
+            .frame(height: openHeight, alignment: .top)
+            .clipped()
+            .task {
+                await loadFeed()
+                await refreshUnread()
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(60))
+                    await refreshUnread()
+                }
+            }
+    }
+
+    private var panel: some View {
+        VStack(spacing: 0) {
+            // The whole header area drags: handle, title and tabs. A larger
+            // target than the 58pt strip alone is what makes it easy to grab.
+            VStack(spacing: 0) {
+                header
+                tabPicker
+            }
+            .contentShape(Rectangle())
+            .gesture(dragGesture)
+            .onTapGesture { setExpanded(!isExpanded) }
+
+            ScrollView {
+                Group {
+                    switch tab {
+                    case .posts: feedList
+                    case .activity:
+                        NotificationsList(
+                            onOpenPost: { focus(postId: $0) },
+                            onMarkedRead: { unreadCount = 0 }
+                        )
+                    }
+                }
+                .padding(.bottom, 24)
+            }
+            .scrollDisabled(!isExpanded)
+        }
+        .frame(maxWidth: .infinity)
+        .background(
+            AppColors.paper.background
+                .clipShape(UnevenRoundedRectangle(
+                    topLeadingRadius: 22,
+                    topTrailingRadius: 22,
+                    style: .continuous
+                ))
+                // Tied to the resting state, not the drag, so the shadow is
+                // not recomputed every frame.
+                .shadow(color: .black.opacity(isExpanded ? 0.14 : 0), radius: 14, y: -4)
+        )
+    }
+
+    private var header: some View {
+        VStack(spacing: 8) {
             Capsule()
                 .fill(AppColors.ink.hairline)
-                .frame(width: 40, height: 4)
+                .frame(width: 36, height: 4)
                 .padding(.top, 8)
             HStack(spacing: 8) {
-                Image(systemName: "text.bubble.fill")
-                    .font(.appCaptionBold)
-                    .foregroundStyle(AppColors.accent)
                 Text("POSTS")
                     .font(.appMonospacedCaption(size: 13, weight: .bold))
-                    .foregroundStyle(AppColors.ink.primary)
                     .tracking(1.5)
+                    .foregroundStyle(AppColors.ink.primary)
                 if !posts.isEmpty {
                     Text("\(posts.count)")
                         .font(.appMonospacedCaption(size: 11, weight: .semibold))
                         .foregroundStyle(AppColors.ink.tertiary)
                 }
                 Spacer()
-                Image(systemName: isExpanded ? "chevron.down" : "chevron.up")
-                    .font(.appCaption2)
-                    .foregroundStyle(AppColors.ink.tertiary)
+                if unreadCount > 0 {
+                    Text("\(unreadCount > 9 ? "9+" : "\(unreadCount)") NEW")
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(AppColors.accent)
+                }
             }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 20)
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            isExpanded.toggle()
-            if isExpanded && !loadedOnce { Task { await loadFeed() } }
-        }
+        .frame(height: stripHeight, alignment: .top)
     }
 
-    private var dragGesture: some Gesture {
-        DragGesture()
-            .onChanged { value in dragOffset = value.translation.height }
-            .onEnded { value in
-                let threshold: CGFloat = 60
-                if isExpanded {
-                    if value.translation.height > threshold { isExpanded = false }
-                } else {
-                    if value.translation.height < -threshold { isExpanded = true }
-                }
-                dragOffset = 0
-                if isExpanded && !loadedOnce { Task { await loadFeed() } }
-            }
+    private var tabPicker: some View {
+        HStack(spacing: 20) {
+            tabButton("RECENT", .posts)
+            tabButton(unreadCount > 0 ? "ACTIVITY ·" : "ACTIVITY", .activity)
+            Spacer()
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 10)
+    }
+
+    private func tabButton(_ title: String, _ value: FeedTab) -> some View {
+        Button {
+            tab = value
+        } label: {
+            Text(title)
+                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                .tracking(1)
+                .foregroundStyle(tab == value ? AppColors.accent : AppColors.ink.tertiary)
+        }
+        .buttonStyle(.plain)
     }
 
     private var feedList: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                if isLoading && posts.isEmpty {
-                    ProgressView()
-                        .padding(.vertical, 40)
-                } else if posts.isEmpty {
-                    Text("No posts yet. Be the first to add one from the map.")
-                        .font(.appCaption)
-                        .foregroundStyle(AppColors.ink.tertiary)
-                        .multilineTextAlignment(.center)
-                        .padding(.vertical, 40)
-                        .padding(.horizontal, 32)
-                } else {
-                    ForEach(posts) { post in
-                        PostFeedRow(
-                            post: post,
-                            authorName: authorNames[post.userId] ?? "Explorer",
-                            onTap: {
-                                appState.focusPostId = post.id
-                                isExpanded = false
-                            }
-                        )
-                        Divider().background(AppColors.ink.hairline.opacity(0.25))
-                            .padding(.horizontal, 16)
+        LazyVStack(spacing: 0) {
+            if isLoading && posts.isEmpty {
+                ProgressView().padding(.vertical, 40)
+            } else if posts.isEmpty {
+                Text("No posts yet. Add one from the map with +.")
+                    .font(.appCaption)
+                    .foregroundStyle(AppColors.ink.tertiary)
+                    .multilineTextAlignment(.center)
+                    .padding(.vertical, 40)
+                    .padding(.horizontal, 32)
+            } else {
+                ForEach(posts) { post in
+                    PostFeedRow(
+                        post: post,
+                        authorName: authorNames[post.userId] ?? "Explorer",
+                        onTap: { focus(postId: post.id) }
+                    )
+                    Divider().background(AppColors.ink.hairline.opacity(0.25))
+                        .padding(.horizontal, 16)
+                }
+                if posts.count >= 30 {
+                    Button {
+                        Task { await loadMore() }
+                    } label: {
+                        Text(isLoading ? "LOADING" : "LOAD MORE")
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            .tracking(1)
+                            .foregroundStyle(AppColors.accent)
                     }
-                    if posts.count >= 30 {
-                        Button {
-                            Task { await loadMore() }
-                        } label: {
-                            Text(isLoading ? "Loading…" : "Load more")
-                                .font(.appCaption)
-                                .foregroundStyle(AppColors.accent)
-                        }
-                        .disabled(isLoading)
-                        .padding(.vertical, 16)
-                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLoading)
+                    .padding(.vertical, 16)
                 }
             }
         }
-        .refreshable { await loadFeed() }
+    }
+
+    // MARK: - Gesture
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 2)
+            .updating($drag) { value, state, transaction in
+                state = value.translation.height
+                // Track the finger 1:1; the spring only runs on release.
+                transaction.animation = nil
+            }
+            .onEnded { value in
+                // Where the panel would come to rest, including the fling.
+                let base = isExpanded ? 0 : closedOffset
+                let projected = base + value.predictedEndTranslation.height
+                setExpanded(projected < closedOffset / 2)
+            }
+    }
+
+    private func setExpanded(_ open: Bool) {
+        let opening = open && !isExpanded
+        withAnimation(settle) { isExpanded = open }
+        // Refresh after the spring has settled, so rows never change under a
+        // moving panel.
+        if opening {
+            Task {
+                try? await Task.sleep(for: .milliseconds(400))
+                await loadFeed()
+                await refreshUnread()
+            }
+        }
+    }
+
+    private func focus(postId: String) {
+        setExpanded(false)
+        appState.focusPostId = postId
+    }
+
+    // MARK: - Data
+
+    private func refreshUnread() async {
+        guard appState.isLoggedIn else { return }
+        if let count = try? await NotificationsService.shared.unreadCount(), count != unreadCount {
+            unreadCount = count
+        }
     }
 
     private func loadFeed() async {
-        isLoading = true
-        defer { isLoading = false; loadedOnce = true }
+        // Spinner only on the first load; a refresh swaps rows in place.
+        let first = posts.isEmpty
+        if first { isLoading = true }
+        defer { if first { isLoading = false } }
         guard let fetched = try? await CommunityPostService.shared.fetchGlobalFeed() else { return }
-        posts = CommunityPost.feedSorted(fetched)
+        let sorted = CommunityPost.feedSorted(fetched)
+        if sorted.map(\.id) != posts.map(\.id)
+            || sorted.map(\.likeCount) != posts.map(\.likeCount) {
+            posts = sorted
+        }
         await loadAuthorNames(for: fetched)
     }
 
     private func loadMore() async {
-        guard let oldest = posts.last?.createdAt else { return }
+        // Page by creation time: the feed's own order is not chronological,
+        // so the cursor is the oldest post fetched, not the last row shown.
+        guard let oldest = posts.compactMap(\.createdAt).min() else { return }
         isLoading = true
         defer { isLoading = false }
         guard let more = try? await CommunityPostService.shared.fetchGlobalFeed(before: oldest) else { return }
@@ -156,7 +303,7 @@ struct PostsFeedSheet: View {
     }
 
     private func loadAuthorNames(for posts: [CommunityPost]) async {
-        let unknown = Set(posts.map { $0.userId }).subtracting(authorNames.keys)
+        let unknown = Set(posts.map(\.userId)).subtracting(authorNames.keys)
         guard !unknown.isEmpty else { return }
         if let fetched = try? await CommunityPostService.shared.fetchCommenterProfiles(userIds: Array(unknown)) {
             authorNames.merge(fetched) { _, new in new }
@@ -172,23 +319,25 @@ private struct PostFeedRow: View {
     var body: some View {
         Button(action: onTap) {
             HStack(alignment: .top, spacing: 12) {
-                let encodedUrl = URL(string: post.imageUrl)
+                let url = URL(string: post.imageUrl)
                     ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
-                CachedAsyncImage(url: encodedUrl, contentMode: .fill)
-                    .frame(width: 64, height: 64)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                CachedAsyncImage(url: url, contentMode: .fill)
+                    .frame(width: 72, height: 72)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        Text(authorName)
+                        Text("@" + authorName)
                             .font(.appCaptionBold)
                             .foregroundStyle(AppColors.ink.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
                         if let date = post.createdAt {
-                            Text(date, style: .relative)
+                            Text(shortAge(date))
                                 .font(.appMonospacedCaption(size: 10, weight: .medium))
                                 .foregroundStyle(AppColors.ink.tertiary)
+                                .lineLimit(1)
                         }
-                        Spacer()
                     }
                     if !post.caption.isEmpty {
                         Text(post.caption)
@@ -196,22 +345,20 @@ private struct PostFeedRow: View {
                             .foregroundStyle(AppColors.ink.secondary)
                             .lineLimit(2)
                     }
-                    if let place = post.placeName, !place.isEmpty {
-                        HStack(spacing: 4) {
-                            Image(systemName: "mappin")
-                                .font(.appCaption2)
-                            Text(place)
-                                .font(.appCaption2)
+                    HStack(spacing: 10) {
+                        if let place = post.placeName, !place.isEmpty {
+                            Text(place.uppercased())
+                                .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                                .foregroundStyle(AppColors.ink.tertiary)
+                                .lineLimit(1)
                         }
-                        .foregroundStyle(AppColors.ink.tertiary)
+                        Spacer(minLength: 0)
+                        if post.likeCount > 0 {
+                            Text("♥ \(post.likeCount)")
+                                .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                                .foregroundStyle(AppColors.ink.tertiary)
+                        }
                     }
-                    HStack(spacing: 4) {
-                        Image(systemName: "heart")
-                            .font(.appCaption2)
-                        Text("\(post.likeCount)")
-                            .font(.appMonospacedCaption(size: 10, weight: .semibold))
-                    }
-                    .foregroundStyle(AppColors.ink.tertiary)
                 }
             }
             .padding(.horizontal, 16)
@@ -219,5 +366,20 @@ private struct PostFeedRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// "now", "12m", "3h", "4d", "2w", "5mo", "1y": a feed row has room for an
+/// age, not a sentence.
+func shortAge(_ date: Date, now: Date = Date()) -> String {
+    let s = max(0, now.timeIntervalSince(date))
+    switch s {
+    case ..<60: return "now"
+    case ..<3600: return "\(Int(s / 60))m"
+    case ..<86_400: return "\(Int(s / 3600))h"
+    case ..<604_800: return "\(Int(s / 86_400))d"
+    case ..<2_592_000: return "\(Int(s / 604_800))w"
+    case ..<31_536_000: return "\(Int(s / 2_592_000))mo"
+    default: return "\(Int(s / 31_536_000))y"
     }
 }

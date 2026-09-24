@@ -27,7 +27,10 @@ struct RootView: View {
                     .tabItem { Label("Scan", image: "scan_icon") }
                     .tag(Tab.scan)
 
-                MapView()
+                // The map ends in rounded corners above a POSTS strip that
+                // swipes up into the social feed. See PostsFeedSheet.
+                MapWithPostsView()
+                    .environment(appState)
                     .tabItem { Label("Map", image: "map_icon") }
                     .tag(Tab.map)
 
@@ -43,26 +46,6 @@ struct RootView: View {
             }
             .tint(AppColors.accent)
             .environment(locationService)
-
-            // Social layer over the map: swipe-up feed of every community
-            // post, chronological with upvote resurfacing. Map-only — it has
-            // nothing to say on the Scan or Passport tabs.
-            if selectedTab == .map {
-                PostsFeedSheet()
-                    .environment(appState)
-                    .transition(.move(edge: .bottom))
-
-                VStack {
-                    HStack {
-                        Spacer()
-                        NotificationsBell()
-                            .environment(appState)
-                            .padding(.trailing, 16)
-                    }
-                    Spacer()
-                }
-                .padding(.top, 56)
-            }
 
             // Kit narrating a stage the user just earned. Queued rather than
             // fired inline, so a stage reached inside a dossier sheet still gets
