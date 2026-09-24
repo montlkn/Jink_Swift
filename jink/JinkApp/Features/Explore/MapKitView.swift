@@ -898,6 +898,13 @@ struct MapKitView: UIViewRepresentable {
                 let w = MapPillLabel.fittedWidth(of: shortMapLabel(ev.title), font: RAEventPin.titleFont) ?? 0
                 footprint = MarkFootprint(width: 12 + 5 + w + 16, height: 30)
                 tint = UIColor(AppColors.ink.primary)
+            case .eventGroup(let g):
+                kind = .event; priority = 45
+                // Kind glyph + spacing + measured label + optional count + padding.
+                let w = MapPillLabel.fittedWidth(of: CulturalEventPin.label(for: g), font: RAEventPin.titleFont) ?? 0
+                let count = g.events.count > 1 ? 5 + MapPillLabel.width(of: "\(g.events.count)") : 0
+                footprint = MarkFootprint(width: 12 + 5 + w + count + 16, height: 30)
+                tint = UIColor(AppColors.ink.primary)
             case .loreItem:
                 // Wikipedia stubs are the thinnest layer: lowest priority,
                 // drawn as a small ink dot (WikiDotPin), and treated as

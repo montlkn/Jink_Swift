@@ -15,12 +15,12 @@ struct CulturalEventPin: View {
                 Image(systemName: group.dominantKind.icon)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(AppColors.ink.primary)
-                Text(group.events.count > 1 ? group.venueName : group.lead.title)
-                    .font(.appMicroSemi)
-                    .foregroundStyle(AppColors.ink.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .frame(maxWidth: 104, alignment: .leading)
+                // Dropped, never truncated, when it cannot fit (map label rule).
+                MapPillLabel(
+                    text: Self.label(for: group),
+                    font: .appMicroSemi,
+                    measureFont: RAEventPin.titleFont
+                )
                 if group.events.count > 1 {
                     Text("\(group.events.count)")
                         .font(.appMonoCaption)
@@ -37,6 +37,10 @@ struct CulturalEventPin: View {
                 .fill(AppColors.paper.card)
                 .frame(width: 7, height: 5)
         }
+    }
+
+    static func label(for group: CulturalEventGroup) -> String {
+        shortMapLabel(group.events.count > 1 ? group.venueName : group.lead.title)
     }
 }
 
