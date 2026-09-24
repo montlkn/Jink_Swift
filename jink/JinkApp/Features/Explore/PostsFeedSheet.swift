@@ -49,29 +49,28 @@ struct MapWithPostsView: View {
 ///
 /// The panel is always laid out at its full open height and slid with
 /// `offset`, so a drag moves one layer instead of resizing and re-laying out
-/// the list every frame. That relayout was the flicker, and the list being
-/// inserted and removed mid-gesture was the jank.
+/// the list every frame.
+///
+/// Drag state lives here and the feed lives in `PostsFeedContent`, which is
+/// `Equatable` on the resting state only. A frame of drag re-renders this
+/// small view and its offset, never the list and its image rows.
 private struct PostsPanel: View {
     let containerHeight: CGFloat
 
-    @Environment(AppState.self) private var appState
-
     @State private var isExpanded = false
-    @GestureState private var drag: CGFloat = 0
-    @State private var tab: FeedTab = .posts
-    @State private var posts: [CommunityPost] = []
-    @State private var authorNames: [String: String] = [:]
-    @State private var isLoading = false
-    @State private var unreadCount = 0
-
-    enum FeedTab { case posts, activity }
+    /// Plain state, not `@GestureState`: a gesture state snaps back to 0
+    /// outside the release animation, so the panel jumped home for a frame
+    /// and then sprang (the flicker). Resetting it inside the same
+    /// `withAnimation` as `isExpanded` hands the finger's position straight
+    /// to the spring.
+    @State private var drag: CGFloat = 0
 
     private var stripHeight: CGFloat { MapWithPostsView.stripHeight }
     /// How much map stays visible above the open feed, measured from the top
     /// of the tab's safe area. Enough to keep the ASK KIT bar and a band of
     /// map in view so the feed reads as a layer over the map.
     private let mapSliver: CGFloat = 132
-    private let settle = Animation.spring(response: 0.38, dampingFraction: 0.88)
+    private let settle = Animation.spring(response: 0.34, dampingFraction: 0.86)
 
     private var openHeight: CGFloat { max(stripHeight, containerHeight - mapSliver) }
     /// How far down the panel sits when docked: everything but the strip is
@@ -84,35 +83,77 @@ private struct PostsPanel: View {
     }
 
     var body: some View {
-        panel
-            .frame(height: openHeight, alignment: .top)
-            .offset(y: offset)
-            // Hide the part slid below the container so it never draws
-            // behind the tab bar. The clip is on a frame the size of the
-            // open panel, bottom-aligned, so it never cuts the map above.
-            .frame(height: openHeight, alignment: .top)
-            .clipped()
-            .task {
-                await loadFeed()
-                await refreshUnread()
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(60))
-                    await refreshUnread()
-                }
+        PostsFeedContent(
+            isExpanded: isExpanded,
+            onSetExpanded: { setExpanded($0) }
+        )
+        .equatable()
+        // The strip is the handle. An overlay, not a gesture inside the
+        // content, so dragging never touches the content's state; the tab
+        // row below stays tappable.
+        .overlay(alignment: .top) {
+            Color.clear
+                .frame(height: stripHeight)
+                .contentShape(Rectangle())
+                .gesture(dragGesture)
+                .onTapGesture { setExpanded(!isExpanded) }
+        }
+        .frame(height: openHeight, alignment: .top)
+        .offset(y: offset)
+        // Hide the part slid below the container so it never draws behind
+        // the tab bar. The clip is on a frame the size of the open panel,
+        // bottom-aligned, so it never cuts the map above.
+        .frame(height: openHeight, alignment: .top)
+        .clipped()
+    }
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+            .onChanged { value in
+                // Track the finger 1:1; the spring only runs on release.
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { drag = value.translation.height }
+            }
+            .onEnded { value in
+                // Where the panel would come to rest, including the fling.
+                let base = isExpanded ? 0 : closedOffset
+                let projected = base + value.predictedEndTranslation.height
+                setExpanded(projected < closedOffset / 2)
             }
     }
 
-    private var panel: some View {
+    private func setExpanded(_ open: Bool) {
+        withAnimation(settle) {
+            isExpanded = open
+            drag = 0
+        }
+    }
+}
+
+/// The feed itself. Owns its data so the panel's drag never re-renders it.
+private struct PostsFeedContent: View, Equatable {
+    let isExpanded: Bool
+    let onSetExpanded: (Bool) -> Void
+
+    static func == (a: Self, b: Self) -> Bool { a.isExpanded == b.isExpanded }
+
+    @Environment(AppState.self) private var appState
+
+    @State private var tab: FeedTab = .posts
+    @State private var posts: [CommunityPost] = []
+    @State private var authorNames: [String: String] = [:]
+    @State private var isLoading = false
+    @State private var unreadCount = 0
+
+    enum FeedTab { case posts, activity }
+
+    private var stripHeight: CGFloat { MapWithPostsView.stripHeight }
+
+    var body: some View {
         VStack(spacing: 0) {
-            // The whole header area drags: handle, title and tabs. A larger
-            // target than the 58pt strip alone is what makes it easy to grab.
-            VStack(spacing: 0) {
-                header
-                tabPicker
-            }
-            .contentShape(Rectangle())
-            .gesture(dragGesture)
-            .onTapGesture { setExpanded(!isExpanded) }
+            header
+            tabPicker
 
             ScrollView {
                 Group {
@@ -141,6 +182,23 @@ private struct PostsPanel: View {
                 // not recomputed every frame.
                 .shadow(color: .black.opacity(isExpanded ? 0.14 : 0), radius: 14, y: -4)
         )
+        .task {
+            await loadFeed()
+            await refreshUnread()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                await refreshUnread()
+            }
+        }
+        .task(id: isExpanded) {
+            // Refresh after the spring has settled, so rows never change
+            // under a moving panel.
+            guard isExpanded else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            await loadFeed()
+            await refreshUnread()
+        }
     }
 
     private var header: some View {
@@ -232,39 +290,8 @@ private struct PostsPanel: View {
         }
     }
 
-    // MARK: - Gesture
-
-    private var dragGesture: some Gesture {
-        DragGesture(minimumDistance: 2)
-            .updating($drag) { value, state, transaction in
-                state = value.translation.height
-                // Track the finger 1:1; the spring only runs on release.
-                transaction.animation = nil
-            }
-            .onEnded { value in
-                // Where the panel would come to rest, including the fling.
-                let base = isExpanded ? 0 : closedOffset
-                let projected = base + value.predictedEndTranslation.height
-                setExpanded(projected < closedOffset / 2)
-            }
-    }
-
-    private func setExpanded(_ open: Bool) {
-        let opening = open && !isExpanded
-        withAnimation(settle) { isExpanded = open }
-        // Refresh after the spring has settled, so rows never change under a
-        // moving panel.
-        if opening {
-            Task {
-                try? await Task.sleep(for: .milliseconds(400))
-                await loadFeed()
-                await refreshUnread()
-            }
-        }
-    }
-
     private func focus(postId: String) {
-        setExpanded(false)
+        onSetExpanded(false)
         appState.focusPostId = postId
     }
 
