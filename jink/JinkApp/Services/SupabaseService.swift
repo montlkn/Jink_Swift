@@ -44,8 +44,8 @@ final class SupabaseService {
         )
         // Anon key only. A service_role key bypasses RLS entirely, so shipping one
         // in the app would make every policy on the buildings project decorative.
-        // Both writes this client performs (scans, footprint_tile_misses) have
-        // anon INSERT policies, so anon is sufficient.
+        // Its one direct write (footprint_tile_misses) has an anon INSERT
+        // policy. Scans go through the `record-scan` edge function instead.
         buildingsClient = SupabaseClient(
             supabaseURL: buildingsURL,
             supabaseKey: buildingsKey,

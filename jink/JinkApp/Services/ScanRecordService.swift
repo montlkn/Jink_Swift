@@ -95,11 +95,24 @@ final class ScanRecordService {
             confirmed_at: ISO8601DateFormatter().string(from: Date())
         )
 
+        // Scans are written by the BUILDINGS `record-scan` function, which
+        // checks the MAIN sign-in and takes user_id from it. The anon key can
+        // no longer insert here: it let anyone log scans under any user id.
+        // Guests (no account) keep scans in GuestActivityStore until signup.
+        guard userId != nil,
+              let token = try? await SupabaseService.shared.client.auth.session.accessToken
+        else {
+            print("[ScanRecordService] no signed-in session, scan not recorded remotely")
+            return nil
+        }
         do {
-            try await SupabaseService.shared.buildingsClient
-                .from("scans")
-                .insert(row)
-                .execute()
+            try await SupabaseService.shared.buildingsClient.functions.invoke(
+                "record-scan",
+                options: FunctionInvokeOptions(
+                    headers: ["Authorization": "Bearer \(token)"],
+                    body: row
+                )
+            )
             print("[ScanRecordService] inserted scan \(scanId) bin=\(cleanBin) method=\(verificationMethod)")
             if let userId { await recordScanTasteEvent(userId: userId, bin: cleanBin) }
             return scanId
