@@ -57,32 +57,87 @@ struct PlacePin: View {
     }
 }
 
+/// Measuring faces for map labels, scaled the way SwiftUI scales the drawn
+/// face. `Font.custom(_:size:)` follows Dynamic Type (relative to `.body`), so
+/// a label measured on a fixed 9pt UIFont and then boxed to that width was
+/// squeezed and shrunk on any phone with a larger text size. Measuring on the
+/// scaled face keeps the measured width and the drawn width in agreement.
+enum MapLabelFont {
+    private static var cache: [String: UIFont] = [:]
+    private static let lock = NSLock()
+
+    static func scaled(_ name: String, size: CGFloat) -> UIFont {
+        let category = UITraitCollection.current.preferredContentSizeCategory
+        let key = "\(name)|\(size)|\(category.rawValue)"
+        lock.lock(); defer { lock.unlock() }
+        if let f = cache[key] { return f }
+        let base = UIFont(name: name, size: size) ?? .boldSystemFont(ofSize: size)
+        let f = UIFontMetrics(forTextStyle: .body).scaledFont(
+            for: base, compatibleWith: UITraitCollection(preferredContentSizeCategory: category)
+        )
+        cache[key] = f
+        return f
+    }
+
+    /// `.appNanoBold`: Atkinson Hyperlegible Bold 9pt.
+    static var nanoBold: UIFont { scaled("AtkinsonHyperlegible-Bold", size: 9) }
+    /// `.appMicroSemi`, measured on the bold cut (semibold is synthesised on
+    /// the regular cut, so bold is the safe side).
+    static var microSemi: UIFont { scaled("AtkinsonHyperlegible-Bold", size: 10) }
+}
+
 /// Pill label that is dropped, never truncated, when it cannot fit `maxWidth`
 /// at `minScale`. Measured with the same face the label draws with, the same
 /// test `BuildingCallout.labelFits` uses. Default is the pill face (Atkinson
 /// Hyperlegible Bold 9pt, `.appNanoBold`).
+///
+/// `wraps` is for labels that must never be dropped (event pills): a label
+/// too long for one line breaks onto a second line instead of disappearing.
 struct MapPillLabel: View {
     let text: String
     var maxWidth: CGFloat = 104
     var minScale: CGFloat = 0.85
     var font: Font = .appNanoBold
-    var measureFont: UIFont = MapPillLabel.nanoBold
+    var measureFont: UIFont = MapLabelFont.nanoBold
+    var wraps: Bool = false
 
-    static let nanoBold = UIFont(name: "AtkinsonHyperlegible-Bold", size: 9) ?? .boldSystemFont(ofSize: 9)
+    static var nanoBold: UIFont { MapLabelFont.nanoBold }
 
-    static func width(of text: String, font: UIFont = nanoBold) -> CGFloat {
+    static func width(of text: String, font: UIFont = MapLabelFont.nanoBold) -> CGFloat {
         ceil((text as NSString).size(withAttributes: [.font: font]).width) + 1
     }
 
     /// Width the label will occupy, or nil when it will be dropped. The map's
     /// declutter pass reserves room from this, so it must agree with `body`.
-    static func fittedWidth(of text: String, maxWidth: CGFloat = 104, minScale: CGFloat = 0.85, font: UIFont = nanoBold) -> CGFloat? {
+    static func fittedWidth(of text: String, maxWidth: CGFloat = 104, minScale: CGFloat = 0.85, font: UIFont = MapLabelFont.nanoBold) -> CGFloat? {
         let w = width(of: text, font: font)
         return w * minScale <= maxWidth ? min(w, maxWidth) : nil
     }
 
+    /// Size of a wrapping label: one line when it fits, else two lines at
+    /// `maxWidth`. Never nil.
+    static func wrappedSize(of text: String, maxWidth: CGFloat, font: UIFont) -> CGSize {
+        let w = width(of: text, font: font)
+        if w <= maxWidth { return CGSize(width: w, height: ceil(font.lineHeight)) }
+        let r = (text as NSString).boundingRect(
+            with: CGSize(width: maxWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin], attributes: [.font: font], context: nil
+        )
+        return CGSize(width: maxWidth, height: min(ceil(r.height), ceil(font.lineHeight * 2)))
+    }
+
     var body: some View {
-        if let w = Self.fittedWidth(of: text, maxWidth: maxWidth, minScale: minScale, font: measureFont) {
+        if wraps {
+            let s = Self.wrappedSize(of: text, maxWidth: maxWidth, font: measureFont)
+            Text(text)
+                .font(font)
+                .foregroundStyle(AppColors.ink.primary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(minScale)
+                .frame(width: s.width)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if let w = Self.fittedWidth(of: text, maxWidth: maxWidth, minScale: minScale, font: measureFont) {
             Text(text)
                 .font(font)
                 .foregroundStyle(AppColors.ink.primary)

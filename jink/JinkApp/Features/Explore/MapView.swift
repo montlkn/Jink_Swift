@@ -179,9 +179,6 @@ struct MapView: View {
     @State private var places: [Place] = []
     @State private var selectedPlace: Place? = nil
     @State private var loreMapItems: [LoreMapItem] = []
-    /// Coordinates of every archive building the current filters allow,
-    /// before per-cell capping. Feeds the city-zoom density field.
-    @State private var buildingDensityPoints: [CLLocationCoordinate2D] = []
     /// Live screen geometry of the map chrome, in global points: the bottom
     /// edge of the top bar and the top edge of the bottom controls. MapKitView
     /// hides marks under these bands. Measured, never hardcoded, so it follows
@@ -1050,7 +1047,12 @@ struct MapView: View {
             // upstream by what recomputeMapItems feeds it, not by removal.
             showBuildings: true,
             buildingItems: mapItems,
-            buildingDensityPoints: buildingDensityPoints,
+            // Layer content declutters (clusters, badges, city heatmap) only
+            // while a content layer is on; base buildings never do. With a
+            // content layer on and the archive off, base pins step aside so
+            // only the chosen layers show.
+            declutterLayers: contentLayerOn,
+            hideBaseBuildings: contentLayerOn && !showArchive && vm.searchResults.isEmpty,
             // Chrome edges for the HUD mask. Nil while the route-preview
             // takeover hides the chrome, or before it has been measured.
             hudTopY: (routePreviewActive || hudTopEdge <= 0) ? nil : hudTopEdge,
@@ -1549,6 +1551,13 @@ struct MapView: View {
                 body: "Kit's orb sits bottom right. Tap it to spin the wheel: pick an intent and it builds a walk out of places that match your taste, not a top-ten list."
             ),
         ]
+    }
+
+    /// Any content layer on (everything but the archive, which IS the
+    /// building layer).
+    private var contentLayerOn: Bool {
+        vm.showWikipedia || vm.showLoreEvents || vm.showGhosts || vm.showPlaques
+            || vm.showResidentAdvisor || vm.showPlaces
     }
 
     private var activeLayerCount: Int {
@@ -2173,10 +2182,6 @@ struct MapView: View {
             }.value
             guard !Task.isCancelled else { return }
             mapItems = result.items
-            buildingDensityPoints = filtered.compactMap { b in
-                guard let lat = b.latitude, let lng = b.longitude else { return nil }
-                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
-            }
             demotedPickBins = result.demotedPickBins
             labeledBins = result.labeledBins
             lastClusteredSpan = span
@@ -3177,7 +3182,7 @@ struct BuildingCallout: View {
     /// `.appNanoBold`) at its smallest permitted scale. `.frame(maxWidth:)`
     /// alone can't tell us this — SwiftUI truncates silently.
     private func labelFits(_ maxWidth: CGFloat) -> Bool {
-        let font = UIFont(name: "AtkinsonHyperlegible-Bold", size: 9) ?? .boldSystemFont(ofSize: 9)
+        let font = MapLabelFont.nanoBold
         let width = (label as NSString).size(withAttributes: [.font: font]).width
         return width * Self.labelMinScale <= maxWidth
     }
@@ -3196,43 +3201,8 @@ struct BuildingCallout: View {
         return w * Self.labelMinScale <= Self.maxLabelWidth ? min(w, Self.maxLabelWidth) : w
     }
 
-    /// Room the map declutter pass must reserve for this building's mark
-    /// (pill, or dot plus caption), relative to its coordinate. Mirrors the
-    /// branches in `body`, so captions count as occupied space: a caption
-    /// that is not reserved lands on the neighbouring pin.
-    static func mapFootprint(building: Building, meta: BuildingPinMeta, registerStrength: Double) -> MarkFootprint {
-        let labelW = MapPillLabel.width(of: building.mapLabel)
-        func fits(_ maxW: CGFloat) -> Bool { labelW * labelMinScale <= maxW }
-        let hasName: Bool = {
-            guard let n = building.name else { return false }
-            return !n.isEmpty && n != "0"
-        }()
-        let captionH: CGFloat = 16
-        let captionW = min(labelW, maxCaptionWidth) + 10
-        func markWithCaption(mark: CGFloat, caption: Bool) -> MarkFootprint {
-            guard caption else { return MarkFootprint(width: mark + 4, height: mark + 4) }
-            let h = mark + 1 + captionH
-            return MarkFootprint(width: max(mark + 4, captionW), height: h, anchorY: (mark / 2) / h)
-        }
-        if meta.hasMemory, meta.role != .pick, meta.role != .wantToVisit {
-            return markWithCaption(mark: 20, caption: registerStrength < 0.4 && meta.labelAllowed && fits(maxCaptionWidth) && hasName)
-        }
-        switch meta.role {
-        case .pick, .searchResult:
-            if meta.role == .searchResult || (registerStrength > 0.4 && fits(maxLabelWidth)) {
-                return MarkFootprint(width: min(labelW, maxLabelWidth) + 14, height: 26, anchorY: 1)
-            }
-            return markWithCaption(mark: 16, caption: meta.labelAllowed && fits(maxCaptionWidth))
-        case .wantToVisit:
-            return markWithCaption(mark: 14, caption: registerStrength < 0.4 && fits(maxCaptionWidth) && hasName)
-        case .demotedPick: return MarkFootprint(width: 20, height: 20)
-        case .ghost:       return MarkFootprint(width: 17, height: 17)
-        case .defaultLandmark: return MarkFootprint(width: 13, height: 13)
-        }
-    }
-
     private var captionWidth: CGFloat {
-        let font = UIFont(name: "AtkinsonHyperlegible-Bold", size: 9) ?? .boldSystemFont(ofSize: 9)
+        let font = MapLabelFont.nanoBold
         let width = (label as NSString).size(withAttributes: [.font: font]).width
         return min(ceil(width) + 1, Self.maxCaptionWidth)
     }
@@ -3472,7 +3442,10 @@ struct BuildingCallout: View {
                 .foregroundStyle(AppColors.ink.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(Self.labelMinScale)
-                .frame(maxWidth: Self.maxLabelWidth)
+                // Measured width, not `maxWidth`: a name that passed
+                // `labelFits` (or a search result, which always carries its
+                // name) widens the pill a little instead of truncating.
+                .frame(width: sonarLabelWidth)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
                 .background(
@@ -4646,3 +4619,4 @@ extension View {
         modifier(MapControlChrome(active: active))
     }
 }
+
