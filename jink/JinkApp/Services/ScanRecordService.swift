@@ -164,20 +164,35 @@ final class ScanRecordService {
 
     /// Fire-and-forget photo upload. The slim backend endpoint puts the JPEG
     /// on R2 and patches `user_photo_url` on the scan row. Retries absorb the
-    /// Render free-tier cold start.
+    /// cold start and the case where the photo beats the scan-row insert (the
+    /// backend answers 404 until the row exists).
+    ///
+    /// Authenticated: the backend requires the MAIN Supabase access token and
+    /// checks the scan row belongs to that user, so nobody can overwrite
+    /// someone else's photo by guessing a scan id. Anonymous (guest) sessions
+    /// never upload; guest scans are replayed at signup without photos.
     func uploadPhoto(scanId: String, image: UIImage) {
         guard let jpeg = image.jpegData(compressionQuality: 0.85) else { return }
         let endpoint = photoEndpoint
         Task.detached(priority: .utility) {
             let delays: [Double] = [0, 5, 30]
+            var refreshedAfter401 = false
             for (attempt, delay) in delays.enumerated() {
                 if delay > 0 {
                     try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                }
+                // Read the session per attempt: `auth.session` refreshes an
+                // expired token, and the retry ladder can span 35 seconds.
+                guard let session = try? await SupabaseService.shared.client.auth.session,
+                      !session.user.isAnonymous else {
+                    print("[ScanRecordService] photo upload skipped for \(scanId): no signed-in session")
+                    return
                 }
                 do {
                     var request = URLRequest(url: endpoint)
                     request.httpMethod = "POST"
                     request.timeoutInterval = 60
+                    request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
                     let boundary = UUID().uuidString
                     request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
                     var body = Data()
@@ -205,6 +220,26 @@ final class ScanRecordService {
                     if let http = response as? HTTPURLResponse, http.statusCode == 429 {
                         let retryAfter = http.value(forHTTPHeaderField: "Retry-After") ?? "unspecified"
                         print("[ScanRecordService] photo upload rate-limited for \(scanId), Retry-After: \(retryAfter) — not retrying")
+                        return
+                    }
+                    // 401: the token was rejected (revoked, or expired between
+                    // read and use). Force one refresh and retry. A second 401
+                    // means the session is dead and retrying cannot help.
+                    if let http = response as? HTTPURLResponse, http.statusCode == 401 {
+                        if refreshedAfter401 {
+                            print("[ScanRecordService] photo upload unauthorized for \(scanId) after refresh, giving up")
+                            return
+                        }
+                        refreshedAfter401 = true
+                        _ = try? await SupabaseService.shared.client.auth.refreshSession()
+                        print("[ScanRecordService] photo upload 401 for \(scanId), refreshed session, retrying")
+                        continue
+                    }
+                    // 403 (not this user's scan, or a guest) and other 4xx
+                    // besides 404 are permanent; retrying repeats the answer.
+                    if let http = response as? HTTPURLResponse,
+                       (400..<500).contains(http.statusCode), http.statusCode != 404 {
+                        print("[ScanRecordService] photo upload refused for \(scanId): HTTP \(http.statusCode)")
                         return
                     }
                 } catch {
