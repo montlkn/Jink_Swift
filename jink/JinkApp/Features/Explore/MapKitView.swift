@@ -53,6 +53,8 @@ final class OverlayAnnotation: NSObject, MKAnnotation {
         case place(Place)
         case community(CommunityPost)
         case raEvent(RAEvent)
+        /// Events & Music: every listing at one place (cinema, gallery, park).
+        case eventGroup(CulturalEventGroup)
         case droppedPin
         /// Discovery-route preview stop — numbered, tinted by source.
         case routeStop(RouteStop, index: Int, highlighted: Bool)
@@ -138,6 +140,9 @@ struct MapKitView: UIViewRepresentable {
     var places: [Place]
     var communityPosts: [CommunityPost]
     var raEvents: [RAEvent]
+    /// Ingested listings grouped per place. Defaulted so call sites that
+    /// don't show the Events & Music layer need not pass it.
+    var eventGroups: [CulturalEventGroup] = []
     /// Non-building search hits, rendered directly from the unified response
     /// so every result in the list has a pin regardless of what's cached.
     var searchHits: [UnifiedHit] = []
@@ -153,6 +158,7 @@ struct MapKitView: UIViewRepresentable {
     var onSelectPlace: (Place) -> Void
     var onSelectCommunityPost: (CommunityPost) -> Void
     var onSelectRAEvent: (RAEvent) -> Void
+    var onSelectEventGroup: (CulturalEventGroup) -> Void = { _ in }
     var onDroppedPinTap: () -> Void
     /// Long-press on the map — fed a precise coordinate (replaces the old
     /// manual screen-math drop-pin).
@@ -486,6 +492,11 @@ struct MapKitView: UIViewRepresentable {
             for e in parent.raEvents {
                 if let c = e.coordinate { add("ra_\(e.id)", .raEvent(e), c) }
             }
+            for g in parent.eventGroups {
+                // Program signature in the id: a changed lineup re-hosts the
+                // pin instead of keeping yesterday's title under a stable id.
+                add("cev_\(g.id)_\(g.signature)", .eventGroup(g), g.coordinate)
+            }
             for hit in parent.searchHits {
                 guard let c = hit.coordinate else { continue }
                 // Selection is baked into the id so a selection change re-adds
@@ -708,6 +719,7 @@ struct MapKitView: UIViewRepresentable {
                 case .place(let pl): parent.onSelectPlace(pl)
                 case .community(let c): parent.onSelectCommunityPost(c)
                 case .raEvent(let e): parent.onSelectRAEvent(e)
+                case .eventGroup(let g): parent.onSelectEventGroup(g)
                 case .droppedPin: parent.onDroppedPinTap()
                 case .routeStop(_, let index, _): parent.onSelectRouteStop(index)
                 case .searchHit(let hit, emphasis: _): parent.onSelectSearchHit(hit)
@@ -1102,6 +1114,7 @@ final class OverlayAnnotationView: MKAnnotationView {
         case .place(let pl):            content = AnyView(PlacePin(place: pl))
         case .community(let post):      content = AnyView(CommunityPostPin(post: post))
         case .raEvent(let e):           content = AnyView(RAEventPin(event: e))
+        case .eventGroup(let g):        content = AnyView(CulturalEventPin(group: g))
         case .droppedPin:               content = AnyView(DroppedPinView())
         case .routeStop(let s, let i, let hl): content = AnyView(RouteStopPin(stop: s, index: i, isHighlighted: hl))
         case .searchHit(let hit, let e): content = AnyView(SearchHitPin(hit: hit, emphasis: e))

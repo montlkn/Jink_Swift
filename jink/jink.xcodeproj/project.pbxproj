@@ -224,6 +224,9 @@
 		W1SH02AA02W1SH02AA02W1SH /* SavedConversationBinBackfillService.swift in Sources */ = {isa = PBXBuildFile; fileRef = W1SH02BB02W1SH02BB02W1SH /* SavedConversationBinBackfillService.swift */; };
 		WEBSRC01AA01WEBSRC01AA01 /* WebSourceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = WEBSRC01BB01WEBSRC01BB01 /* WebSourceService.swift */; };
 		WPXM0001WPXM0001WPXM0001 /* WishlistProximityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = WPXM0002WPXM0002WPXM0002 /* WishlistProximityService.swift */; };
+		CE001001AACE001001AACE001001 /* CulturalEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE001001BBCE001001BBCE001001 /* CulturalEvent.swift */; };
+		CE002001AACE002001AACE002001 /* CulturalEventService.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE002001BBCE002001BBCE002001 /* CulturalEventService.swift */; };
+		CE003001AACE003001AACE003001 /* CulturalEventViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE003001BBCE003001BBCE003001 /* CulturalEventViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -481,6 +484,9 @@
 		W1SH02BB02W1SH02BB02W1SH /* SavedConversationBinBackfillService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedConversationBinBackfillService.swift; sourceTree = "<group>"; };
 		WEBSRC01BB01WEBSRC01BB01 /* WebSourceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSourceService.swift; sourceTree = "<group>"; };
 		WPXM0002WPXM0002WPXM0002 /* WishlistProximityService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WishlistProximityService.swift; sourceTree = "<group>"; };
+		CE001001BBCE001001BBCE001001 /* CulturalEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CulturalEvent.swift; sourceTree = "<group>"; };
+		CE002001BBCE002001BBCE002001 /* CulturalEventService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CulturalEventService.swift; sourceTree = "<group>"; };
+		CE003001BBCE003001BBCE003001 /* CulturalEventViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CulturalEventViews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -714,6 +720,7 @@
 				E0C562FC43C34D40A6010787 /* PlaqueMark.swift */,
 				13B1B7829F5C4516CC4B396F /* SavedConversation.swift */,
 				RA002001BB002001BB002001 /* RAEvent.swift */,
+				CE001001BBCE001001BBCE001001 /* CulturalEvent.swift */,
 				LORE03BB03LORE03BB03LORE /* LoreTaste.swift */,
 				83E8D14655C658686F7F31D2 /* DailyQuiz.swift */,
 				9431DD771F591F3738AA5B1C /* TimeContext.swift */,
@@ -746,6 +753,7 @@
 				A0A20F0000000000000000D0 /* SearchService.swift */,
 				BB22CC33DD44EE55FF66AA78 /* KitAIService.swift */,
 				RA001001BB001001BB001001 /* RAService.swift */,
+				CE002001BBCE002001BBCE002001 /* CulturalEventService.swift */,
 				FL001001BB001001BB001001 /* FlyerParser.swift */,
 				5592A8262F4D4ADF006AD44E /* SupabaseService.swift */,
 				9474831631295B336492E563 /* PlacesService.swift */,
@@ -931,6 +939,7 @@
 				5AD37AA3CECF41F68D0F45AF /* PlaqueSheet.swift */,
 				RA003001BB003001BB003001 /* RAEventPin.swift */,
 				RA004001BB004001BB004001 /* RAEventSheet.swift */,
+				CE003001BBCE003001BBCE003001 /* CulturalEventViews.swift */,
 				80A61FB62FE66256C17C2F1E /* SearchHitPin.swift */,
 			);
 			path = Explore;
@@ -1238,6 +1247,9 @@
 				RA002001AA002001AA002001 /* RAEvent.swift in Sources */,
 				RA003001AA003001AA003001 /* RAEventPin.swift in Sources */,
 				RA004001AA004001AA004001 /* RAEventSheet.swift in Sources */,
+				CE003001AACE003001AACE003001 /* CulturalEventViews.swift in Sources */,
+				CE002001AACE002001AACE002001 /* CulturalEventService.swift in Sources */,
+				CE001001AACE001001AACE001001 /* CulturalEvent.swift in Sources */,
 				C4C6788C3750A6C5FF40DECF /* SavedConversation.swift in Sources */,
 				3D5DC10E957C40A0897A2B0A /* PassagesView.swift in Sources */,
 				BB11AA22CC33DD44EE550001 /* ScansView.swift in Sources */,

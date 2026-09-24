@@ -1,0 +1,19 @@
+name = "jink-events-ingest"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+
+# Fills MAIN.cultural_events for the app's Events & Music map layer.
+# What it fetches is DATA, not code: rows in MAIN.event_sources. Adding a feed
+# is an INSERT there, not a redeploy.
+#
+# Secrets (never in this file — set with `npx wrangler secret put <NAME>`):
+#   SUPABASE_URL               MAIN project URL (https://gzzvhmmywaaxljpmoacm.supabase.co)
+#   SUPABASE_SERVICE_ROLE_KEY  MAIN service_role key. Server-side only; this
+#                              Worker is the only writer of cultural_events.
+#   ADMIN_TOKEN                any long random string; guards POST /run.
+
+[triggers]
+# Every 3 hours, at :17 so it doesn't land on the top-of-hour pile-up that
+# every other cron on the internet uses. Parks + Screen Slate change daily,
+# venue pages a few times a day; 3h keeps "tonight" honest without hammering.
+crons = ["17 */3 * * *"]

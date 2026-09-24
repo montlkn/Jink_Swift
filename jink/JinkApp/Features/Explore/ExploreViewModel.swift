@@ -124,6 +124,12 @@ final class ExploreViewModel {
     var ghostLoreEvents: [LoreEvent] = []
     var plaques: [PlaqueMark] = []
     var raEvents: [RAEvent] = []
+    /// Ingested listings (music, openings, museum shows, screenings) for the
+    /// Events & Music layer, already narrowed to the visible box.
+    var culturalEvents: [CulturalEvent] = []
+    /// Sub-filter chips under the Events & Music layer. Resident Advisor
+    /// listings count as `.music`.
+    var activeEventKinds: Set<CulturalEvent.Kind> = Set(CulturalEvent.Kind.allCases)
     var showWikipedia = false
     var showLoreEvents = false
     var showPlaques = false
@@ -346,6 +352,7 @@ final class ExploreViewModel {
         async let events   = LoreService.shared.fetchAllLoreEvents()
         async let plaquesFetch = LoreService.shared.fetchAllPlaques()
         async let raFetch = RAService.shared.fetchEvents(near: coord)
+        async let culturalFetch = CulturalEventService.shared.fetchUpcoming()
 
         // What the screen actually covers, plus a margin so a pin is already
         // placed by the time it slides into view rather than popping in at the
@@ -423,6 +430,22 @@ final class ExploreViewModel {
                 center: coord, cap: Self.raEventAccumulationCap
             )
         } else { _ = await raFetch }
+
+        if showResidentAdvisor {
+            // Held whole, filtered to the box: same rule as the archive layers.
+            culturalEvents = await culturalFetch.filter {
+                box.contains(lat: $0.lat, lng: $0.lng)
+            }
+        } else { _ = await culturalFetch }
+    }
+
+    /// Events & Music pins: relevant listings of the active kinds, one group
+    /// per place.
+    var visibleEventGroups: [CulturalEventGroup] {
+        let now = Date()
+        return CulturalEventGroup.group(
+            culturalEvents.filter { activeEventKinds.contains($0.kind) && $0.isRelevant(at: now) }
+        )
     }
 
     /// The rectangle the archive layers render into.
