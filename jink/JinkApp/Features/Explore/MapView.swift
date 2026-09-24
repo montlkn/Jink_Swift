@@ -173,6 +173,7 @@ struct MapView: View {
     /// selected pin's emphasis and the de-emphasis of every other one.
     @State private var selectedSearchHitID: String? = nil
     @State private var selectedRAEvent: RAEvent? = nil
+    @State private var selectedEventGroup: CulturalEventGroup? = nil
     /// Named-area layer (parks + cemeteries). Fetched from the `places_near`
     /// RPC on camera settle; a small citywide seed set.
     @State private var places: [Place] = []
@@ -434,6 +435,7 @@ struct MapView: View {
                 selectedLoreStack: $selectedLoreStack,
                 selectedPlaque: $selectedPlaque,
                 selectedRAEvent: $selectedRAEvent,
+                selectedEventGroup: $selectedEventGroup,
                 selectedPlace: $selectedPlace,
                 showPinAskMore: $showPinAskMore,
                 droppedPin: $droppedPin,
@@ -1077,7 +1079,11 @@ struct MapView: View {
             // gated to when no search results are on top.
             raEvents: !vm.searchedRAEvents.isEmpty
                 ? vm.searchedRAEvents
-                : ((vm.showResidentAdvisor && vm.searchResults.isEmpty) ? vm.raEvents : []),
+                : ((vm.showResidentAdvisor && vm.searchResults.isEmpty && vm.activeEventKinds.contains(.music))
+                    ? vm.raEvents : []),
+            // Events & Music: ingested listings (music, openings, museum
+            // shows, screenings), one pin per place, filtered by the chips.
+            eventGroups: (vm.showResidentAdvisor && vm.searchResults.isEmpty) ? vm.visibleEventGroups : [],
             // Non-building hits pinned straight from the unified response.
             // The layer arrays above can only render a hit whose full row is
             // already loaded locally, which silently dropped any lore/plaque
@@ -1103,6 +1109,7 @@ struct MapView: View {
             onSelectPlace: { selectedPlace = $0 },
             onSelectCommunityPost: { selectedPost = $0 },
             onSelectRAEvent: { selectedRAEvent = $0 },
+            onSelectEventGroup: { selectedEventGroup = $0 },
             onDroppedPinTap: { showPinAskMore = true },
             onLongPressDropPin: { handleDropPin(at: $0) },
             routeStops: routePreviewActive ? (appState.discoveryRoute?.stops ?? []) : [],
@@ -1581,6 +1588,39 @@ struct MapView: View {
                     .transition(.opacity.combined(with: .offset(y: 8)))
                 }
 
+                // Event kind chips — shown when Events & Music is on. Same
+                // single-strip pattern as the lore categories; at least one
+                // kind always stays on.
+                if vm.showResidentAdvisor {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(CulturalEvent.Kind.allCases, id: \.self) { kind in
+                                let active = vm.activeEventKinds.contains(kind)
+                                Button {
+                                    if active && vm.activeEventKinds.count == 1 { return }
+                                    if active { vm.activeEventKinds.remove(kind) }
+                                    else { vm.activeEventKinds.insert(kind) }
+                                    bumpLayerPanelIdleTimer()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: kind.icon).font(.system(size: 10))
+                                        Text(kind.label).font(.appMicroSemi)
+                                    }
+                                    .foregroundStyle(active ? .white : .secondary)
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
+                                    .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .mask(chipStripFade)
+                    .padding(.vertical, 2)
+                    .transition(.opacity.combined(with: .offset(y: 8)))
+                }
+
                 // Era filter chips — shown when the buildings layer is active.
                 // Narrows the map to selected construction eras.
                 if showArchive {
@@ -1664,10 +1704,13 @@ struct MapView: View {
                         else { vm.plaques = [] }
                         bumpLayerPanelIdleTimer()
                     }
-                    LayerRow(icon: "headphones", label: "music", on: vm.showResidentAdvisor) {
+                    // Events & Music: Resident Advisor + ingested listings
+                    // (openings, museum shows, screenings, park concerts).
+                    // Ticket glyph: it covers a gig, a show and a film alike.
+                    LayerRow(icon: "ticket.fill", label: "events & music", on: vm.showResidentAdvisor) {
                         vm.showResidentAdvisor.toggle()
                         if vm.showResidentAdvisor { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
-                        else { vm.raEvents = [] }
+                        else { vm.raEvents = []; vm.culturalEvents = [] }
                         bumpLayerPanelIdleTimer()
                     }
                     LayerRow(icon: "tree.fill", label: "parks & graves", on: vm.showPlaces) {
@@ -4111,6 +4154,7 @@ private struct ExploreSheetsModifier: ViewModifier {
     @Binding var selectedLoreStack: LoreStackPresentation?
     @Binding var selectedPlaque: PlaqueMark?
     @Binding var selectedRAEvent: RAEvent?
+    @Binding var selectedEventGroup: CulturalEventGroup?
     @Binding var selectedPlace: Place?
     @Binding var showPinAskMore: Bool
     @Binding var droppedPin: CLLocationCoordinate2D?
@@ -4236,6 +4280,11 @@ private struct ExploreSheetsModifier: ViewModifier {
             }
             .sheet(item: $selectedRAEvent) { event in
                 RAEventSheet(event: event)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $selectedEventGroup) { group in
+                CulturalEventSheet(group: group)
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }

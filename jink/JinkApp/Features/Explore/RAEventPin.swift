@@ -6,7 +6,7 @@ struct RAEventPin: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 5) {
-                Image(systemName: "headphones")
+                Image(systemName: CulturalEvent.Kind.music.icon)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(AppColors.ink.primary)
                 // One line, not two. A two-line pin is a card, and a map full
