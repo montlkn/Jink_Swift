@@ -55,10 +55,6 @@ struct JinkWheelView: View {
 
             VStack(spacing: 0) {
                 HStack {
-                    if routeRatings.showsRateTab {
-                        RateLastRouteTab { ratingContext = routeRatings.tabContext }
-                            .transition(.opacity)
-                    }
                     Spacer()
                     Button { dismiss() } label: {
                         Image(systemName: "xmark")
@@ -126,6 +122,15 @@ struct JinkWheelView: View {
                 .padding(.horizontal, 32)
                 .multilineTextAlignment(.center)
                 .frame(minHeight: 40)
+
+                // Under the instruction line, centered: the rating ask belongs
+                // to the next spin, so it sits where the eye lands after it.
+                if routeRatings.showsRateTab {
+                    RateLastRouteTab { ratingContext = routeRatings.tabContext }
+                        .padding(.top, 16)
+                        .frame(maxWidth: .infinity)
+                        .transition(.opacity)
+                }
 
                 Spacer(minLength: 0)
             }

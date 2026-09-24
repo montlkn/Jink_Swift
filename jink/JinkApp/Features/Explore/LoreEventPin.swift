@@ -44,13 +44,8 @@ struct LorePickPill: View {
                 // text, category on the edge. White-on-colour needed a text
                 // shadow to stay legible and made each layer shout its own
                 // hue; the map now reads as one set of labels.
-                Text(shortMapLabel(event.title))
-                    .font(.appNanoBold)
-                    .foregroundStyle(AppColors.ink.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                MapPillLabel(text: shortMapLabel(event.title))
             }
-            .frame(maxWidth: 104)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .background(AppColors.paper.card)
@@ -121,8 +116,9 @@ struct LoreEventPin: View {
 // MARK: - LoreStackPin
 //
 // Renders a single pin that represents N entries at the SAME address (within
-// ~55m). Visually distinct from LoreClusterPin: the offset-stacked plates +
-// count badge tell the user "tap here to see a list, not zoom further in."
+// ~55m). Visually distinct from the map's cluster mark (MapClusterMark): the
+// offset-stacked plates + count tell the user "tap here to see a list, not
+// zoom further in."
 
 struct LoreStackPin: View {
     let events: [LoreEvent]
@@ -168,28 +164,6 @@ struct LoreStackPin: View {
                 )
                 .shadow(color: .black.opacity(0.25), radius: 3, x: 0, y: 1)
             Text("\(events.count)")
-                .font(.appMonospacedCaption(size: 12, weight: .bold))
-                .foregroundStyle(AppColors.ink.primary)
-        }
-    }
-}
-
-// MARK: - LoreClusterPin
-
-struct LoreClusterPin: View {
-    let count: Int
-    let dominantCategory: LoreEvent.Category?
-
-    private var clusterColor: Color { dominantCategory?.pinColor ?? LoreEvent.Category.history.pinColor }
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .fill(AppColors.paper.card)
-                .frame(width: 40, height: 40)
-                .overlay(Circle().stroke(clusterColor, lineWidth: 2))
-                .shadow(color: .black.opacity(0.25), radius: 3, x: 0, y: 1)
-            Text("\(count)")
                 .font(.appMonospacedCaption(size: 12, weight: .bold))
                 .foregroundStyle(AppColors.ink.primary)
         }

@@ -10,8 +10,11 @@ struct LorePin: View {
     /// map for no reason a user could name.
     private var pinColor: Color { AppColors.paper.card }
 
-    private var borderColor: Color {
-        switch item.source {
+    private var borderColor: Color { Self.borderColor(for: item.source) }
+
+    /// Source edge colour. Shared with the map's cluster composition bar.
+    static func borderColor(for source: LoreItem.Source) -> Color {
+        switch source {
         case .wikipedia:    return Color(hex: "#C8C8C8")
         case .atlasobscura: return Color(hex: "#C49A3C")
         }

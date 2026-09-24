@@ -242,13 +242,48 @@ struct StampDetailSheet: View {
         )
     }
 
-    var seriesLabel: String { stamp.series.uppercased() }
-    var seriesIcon: String {
-        switch stamp.series {
-        case "building": return "building.2.fill"
-        case "quest":    return "flag.fill"
-        default:         return "star.fill"
+    private static let claimedFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "d MMM yyyy"
+        return f
+    }()
+
+    /// Label/value pairs for the single metadata line. Earned stamps say when
+    /// and how; locked ones say where they stand. Series fills in when nothing
+    /// else would, so the line is never empty.
+    private var metadata: [(label: String, value: String)] {
+        var items: [(String, String)] = []
+        if stamp.isUnlocked {
+            if let earnedAt = stamp.earnedAt {
+                items.append(("CLAIMED", Self.claimedFormat.string(from: earnedAt).uppercased()))
+            }
+            if let source = stamp.userStamp?.sourceType, !source.isEmpty {
+                items.append(("SOURCE", source.replacingOccurrences(of: "_", with: " ").uppercased()))
+            }
+        } else {
+            items.append(("STATUS", "LOCKED"))
+            if let p = stamp.progress, let g = stamp.goal {
+                items.append(("PROGRESS", "\(p) / \(g)"))
+            }
         }
+        if items.count < 2, !stamp.series.isEmpty {
+            items.append(("SERIES", stamp.series.replacingOccurrences(of: "_", with: " ").uppercased()))
+        }
+        return items
+    }
+
+    private var metadataRow: some View {
+        metadata.enumerated().reduce(Text("")) { line, entry in
+            let (i, item) = entry
+            let sep = i == 0 ? Text("") : Text("  |  ").foregroundColor(AppColors.ink.hairline)
+            return line + sep
+                + Text(item.label + " ").foregroundColor(AppColors.ink.tertiary)
+                + Text(item.value).foregroundColor(AppColors.ink.primary)
+        }
+        .font(.appMonospacedCaption(size: 11, weight: .semibold))
+        .tracking(1)
+        .multilineTextAlignment(.center)
     }
 
     var body: some View {
@@ -305,89 +340,50 @@ struct StampDetailSheet: View {
                             .padding(.bottom, 32)
                     }
 
-                    // ── Title block ────────────────────────────────
-                    VStack(spacing: 8) {
-                        // Series type chip
-                        Label(seriesLabel, systemImage: seriesIcon)
-                            .font(.appMonospacedCaption(size: 10, weight: .bold))
-                            .foregroundStyle(rarityFrameColor.opacity(0.9))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(rarityFrameColor.opacity(0.12), in: Capsule())
+                    // ── Title ──────────────────────────────────────
+                    Text(stamp.title)
+                        .font(.appDisplaySM)
+                        .foregroundStyle(AppColors.ink.primary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 12)
 
-                        Text(stamp.title)
-                            .font(.appDisplaySM)
-                            .foregroundStyle(AppColors.ink.primary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
-                    }
-                    .padding(.bottom, 24)
+                    // ── Metadata: one mono line, pipe-separated ───
+                    metadataRow
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 20)
 
-                    // ── Content area (locked vs unlocked) ─────────
-                    VStack(spacing: 16) {
+                    Rectangle()
+                        .fill(AppColors.ink.hairline)
+                        .frame(height: 1)
+                        .padding(.horizontal, 24)
+
+                    // ── Info: requirement, then flavor as plain text ─
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(stamp.isUnlocked ? "EARNED FOR" : "HOW TO CLAIM")
+                                .font(.appMonoCaption)
+                                .tracking(1.5)
+                                .foregroundStyle(AppColors.ink.tertiary)
+                            Text(stamp.isUnlocked
+                                 ? stamp.description
+                                 : StampsViewModel.requirementText(for: stamp.stampSlug, description: stamp.description))
+                                .font(.appHeadlineSM)
+                                .foregroundStyle(AppColors.ink.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
                         if stamp.isUnlocked {
-                            // Flavor lore + description for earned stamps
-                            VStack(spacing: 12) {
-                                Text(rarityLore)
-                                    .font(.appFootnote)
-                                    .foregroundStyle(AppColors.ink.secondary)
-                                    .italic()
-                                    .multilineTextAlignment(.center)
-
-                                Rectangle()
-                                    .fill(AppColors.ink.hairline.opacity(0.45))
-                                    .frame(height: 1)
-
-                                Text(stamp.description)
-                                    .font(.appHeadlineSM)
-                                    .foregroundStyle(AppColors.ink.primary)
-                                    .multilineTextAlignment(.leading)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .padding(20)
-                            .dossierCard()
-                            .padding(.horizontal, 20)
-                            .padding(.bottom, 8)
-
-                            // Earned stats
-                            HStack(spacing: 12) {
-                                if let earnedAt = stamp.earnedAt {
-                                    StatPill(
-                                        icon: "calendar",
-                                        label: "CLAIMED",
-                                        value: earnedAt.formatted(date: .abbreviated, time: .omitted),
-                                        accentColor: rarityFrameColor
-                                    )
-                                }
-                                if let source = stamp.userStamp?.sourceType, !source.isEmpty {
-                                    StatPill(
-                                        icon: "bolt.fill",
-                                        label: "SOURCE",
-                                        value: source.replacingOccurrences(of: "_", with: " ").capitalized,
-                                        accentColor: rarityFrameColor
-                                    )
-                                }
-                            }
-                            .padding(.horizontal, 20)
-                        } else {
-                            // HOW TO CLAIM for locked stamps
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("HOW TO CLAIM")
-                                    .font(.appMonospacedCaption(size: 10, weight: .black))
-                                    .foregroundStyle(AppColors.accent)
-                                    .tracking(1.5)
-                                Text(StampsViewModel.requirementText(for: stamp.stampSlug, description: stamp.description))
-                                    .font(.appHeadlineSM)
-                                    .foregroundStyle(AppColors.ink.secondary)
-                                    .lineSpacing(4)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .padding(18)
-                            .background(AppColors.accentWash, in: RoundedRectangle(cornerRadius: 14))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.accent.opacity(0.3), lineWidth: 1))
-                            .padding(.horizontal, 20)
+                            Text(rarityLore)
+                                .font(.appFootnote)
+                                .foregroundStyle(AppColors.ink.secondary)
+                                .lineSpacing(3)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 20)
 
                     Spacer(minLength: 60)
                 }
@@ -408,32 +404,5 @@ struct StampDetailSheet: View {
         case .legendary:
             return "A relic of singular dedication. Those who bear this crest have left their mark on the city's living record."
         }
-    }
-}
-
-// MARK: - Stat Pill
-
-private struct StatPill: View {
-    let icon: String
-    let label: String
-    let value: String
-    let accentColor: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(label, systemImage: icon)
-                .font(.appMonospacedCaption(size: 9, weight: .bold))
-                .foregroundStyle(accentColor.opacity(0.6))
-
-            Text(value)
-                .font(.appLabelSM)
-                .foregroundStyle(AppColors.ink.primary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(accentColor.opacity(0.2), lineWidth: 1))
     }
 }

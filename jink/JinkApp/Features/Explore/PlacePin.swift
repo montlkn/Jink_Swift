@@ -41,13 +41,8 @@ struct PlacePin: View {
                 // to fall back to, so the label has to fit here.
                 // Paper body, ink text, kind on the edge — same as every other
                 // pin on the map.
-                Text(shortMapLabel(place.name))
-                    .font(.appNanoBold)
-                    .foregroundStyle(AppColors.ink.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                MapPillLabel(text: shortMapLabel(place.name))
             }
-            .frame(maxWidth: 104)
             .padding(.horizontal, 7)
             .padding(.vertical, 3.5)
             .background(AppColors.paper.card)
@@ -59,6 +54,42 @@ struct PlacePin: View {
             Triangle().fill(AppColors.paper.card).frame(width: 8, height: 6)
         }
         .shadow(color: .black.opacity(0.25), radius: 1.5, x: 0, y: 1)
+    }
+}
+
+/// Pill label that is dropped, never truncated, when it cannot fit `maxWidth`
+/// at `minScale`. Measured with the same face the label draws with, the same
+/// test `BuildingCallout.labelFits` uses. Default is the pill face (Atkinson
+/// Hyperlegible Bold 9pt, `.appNanoBold`).
+struct MapPillLabel: View {
+    let text: String
+    var maxWidth: CGFloat = 104
+    var minScale: CGFloat = 0.85
+    var font: Font = .appNanoBold
+    var measureFont: UIFont = MapPillLabel.nanoBold
+
+    static let nanoBold = UIFont(name: "AtkinsonHyperlegible-Bold", size: 9) ?? .boldSystemFont(ofSize: 9)
+
+    static func width(of text: String, font: UIFont = nanoBold) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font]).width) + 1
+    }
+
+    /// Width the label will occupy, or nil when it will be dropped. The map's
+    /// declutter pass reserves room from this, so it must agree with `body`.
+    static func fittedWidth(of text: String, maxWidth: CGFloat = 104, minScale: CGFloat = 0.85, font: UIFont = nanoBold) -> CGFloat? {
+        let w = width(of: text, font: font)
+        return w * minScale <= maxWidth ? min(w, maxWidth) : nil
+    }
+
+    var body: some View {
+        if let w = Self.fittedWidth(of: text, maxWidth: maxWidth, minScale: minScale, font: measureFont) {
+            Text(text)
+                .font(font)
+                .foregroundStyle(AppColors.ink.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(minScale)
+                .frame(width: w)
+        }
     }
 }
 

@@ -20,11 +20,13 @@ struct BuildingPinMeta: Equatable {
 }
 
 /// Reference-type annotation MapKit can manage in its reuse pool. Carries the
-/// building plus its precomputed meta. Default/ghost tiers opt into native
-/// clustering via `clusteringIdentifier` on their annotation views.
-final class BuildingAnnotation: NSObject, MKAnnotation {
+/// building plus its precomputed meta. Clustering is NOT native: the
+/// coordinator's declutter pass (MapDeclutter) decides what is on the map.
+final class BuildingAnnotation: NSObject, MKAnnotation, MapStackHost {
     let building: Building
     var meta: BuildingPinMeta
+    /// Marks this pin absorbed in the declutter pass (drawn as a +N badge).
+    var stack: MapStack?
     @objc dynamic var coordinate: CLLocationCoordinate2D
     var cleanBin: String { building.bin.replacingOccurrences(of: ".0", with: "") }
 
@@ -39,20 +41,21 @@ final class BuildingAnnotation: NSObject, MKAnnotation {
 /// One annotation type for all the low-count overlay layers. The `payload`
 /// enum carries the model + identity; the hosted view switches on it. A stable
 /// `id` lets the sync diff without remove/re-add churn.
-final class OverlayAnnotation: NSObject, MKAnnotation {
+final class OverlayAnnotation: NSObject, MKAnnotation, MapStackHost {
     enum Payload {
         case loreItem(LoreItem)
         case loreEvent(LoreEvent)
         /// Lens-mode cross-layer pick — a lore entry promoted to pick status.
         /// Renders as a pill (LorePickPill) instead of the lore layer's dot pin.
         case lorePick(LoreEvent)
-        case loreCluster(count: Int, category: LoreEvent.Category?)
         case loreStack(events: [LoreEvent])
         case plaque(PlaqueMark)
         /// Named area (park / cemetery) — renders as a PlacePin tag.
         case place(Place)
         case community(CommunityPost)
         case raEvent(RAEvent)
+        /// Events & Music: every listing at one place (cinema, gallery, park).
+        case eventGroup(CulturalEventGroup)
         case droppedPin
         /// Discovery-route preview stop — numbered, tinted by source.
         case routeStop(RouteStop, index: Int, highlighted: Bool)
@@ -67,6 +70,8 @@ final class OverlayAnnotation: NSObject, MKAnnotation {
     let id: String
     let payload: Payload
     @objc dynamic var coordinate: CLLocationCoordinate2D
+    /// Marks this pin absorbed in the declutter pass (drawn as a +N badge).
+    var stack: MapStack?
 
     init(id: String, payload: Payload, coordinate: CLLocationCoordinate2D) {
         self.id = id
@@ -108,8 +113,23 @@ struct MapKitView: UIViewRepresentable {
     // MARK: Building layer
     /// Whether the buildings layer is visible at all.
     var showBuildings: Bool
-    /// Clustered map items (singles only after Step 6 — clustering is native now).
+    /// Building items to pin. Collision and clustering across ALL layers
+    /// happen in the coordinator's declutter pass, not upstream.
     var buildingItems: [MapItem]
+    /// Every archive building the current filters let through, BEFORE the
+    /// per-cell caps in `computeMapItems`. Feeds the city-zoom density field
+    /// only, so the field reflects the real archive rather than the capped
+    /// pin set.
+    var buildingDensityPoints: [CLLocationCoordinate2D] = []
+    /// Where the SwiftUI chrome starts and stops, in WINDOW coordinates,
+    /// measured live by MapView: the bottom edge of the search bar and the top
+    /// edge of the bottom controls. Marks between those edges and the screen
+    /// edges are hidden rather than drawn behind the glass. Window space, not
+    /// the SwiftUI frame of the map, because that frame stops above the tab
+    /// bar while the MKMapView itself runs to the screen edge.
+    /// Nil disables that band (route-preview takeover, before first layout).
+    var hudTopY: CGFloat? = nil
+    var hudBottomY: CGFloat? = nil
     /// Per-building display metadata, keyed by clean BIN, precomputed by
     /// `recomputeMapItems` so the annotation views never do per-frame work.
     var buildingMeta: [String: BuildingPinMeta]
@@ -118,8 +138,6 @@ struct MapKitView: UIViewRepresentable {
     /// Smooth pill→dot morph factor, snapshotted per recompute.
     var registerStrength: Double
     var onSelectBuilding: (Building) -> Void
-    /// Tapped a native cluster — zoom to fit its members.
-    var onSelectCluster: (MKClusterAnnotation) -> Void
     var onMemoryTap: (String) -> Void
 
     // MARK: Overlay layers (lore / plaque / community / RA / dropped pin)
@@ -138,6 +156,9 @@ struct MapKitView: UIViewRepresentable {
     var places: [Place]
     var communityPosts: [CommunityPost]
     var raEvents: [RAEvent]
+    /// Ingested listings grouped per place. Defaulted so call sites that
+    /// don't show the Events & Music layer need not pass it.
+    var eventGroups: [CulturalEventGroup] = []
     /// Non-building search hits, rendered directly from the unified response
     /// so every result in the list has a pin regardless of what's cached.
     var searchHits: [UnifiedHit] = []
@@ -147,12 +168,12 @@ struct MapKitView: UIViewRepresentable {
     var droppedPin: CLLocationCoordinate2D?
     var onSelectLoreItem: (LoreItem) -> Void
     var onSelectLoreEvent: (LoreEvent) -> Void
-    var onSelectLoreCluster: (CLLocationCoordinate2D) -> Void
     var onSelectLoreStack: ([LoreEvent]) -> Void
     var onSelectPlaque: (PlaqueMark) -> Void
     var onSelectPlace: (Place) -> Void
     var onSelectCommunityPost: (CommunityPost) -> Void
     var onSelectRAEvent: (RAEvent) -> Void
+    var onSelectEventGroup: (CulturalEventGroup) -> Void = { _ in }
     var onDroppedPinTap: () -> Void
     /// Long-press on the map — fed a precise coordinate (replaces the old
     /// manual screen-math drop-pin).
@@ -197,7 +218,7 @@ struct MapKitView: UIViewRepresentable {
         // right subclass.
         map.register(BuildingPillAnnotationView.self, forAnnotationViewWithReuseIdentifier: BuildingPillAnnotationView.reuseID)
         map.register(BuildingDotAnnotationView.self, forAnnotationViewWithReuseIdentifier: BuildingDotAnnotationView.reuseID)
-        map.register(BuildingClusterAnnotationView.self, forAnnotationViewWithReuseIdentifier: BuildingClusterAnnotationView.reuseID)
+        map.register(MapClusterAnnotationView.self, forAnnotationViewWithReuseIdentifier: MapClusterAnnotationView.reuseID)
         map.register(OverlayAnnotationView.self, forAnnotationViewWithReuseIdentifier: OverlayAnnotationView.reuseID)
 
         // Long-press to drop a pin.
@@ -234,8 +255,13 @@ struct MapKitView: UIViewRepresentable {
             }
         }
 
-        context.coordinator.syncBuildingAnnotations(on: map)
-        context.coordinator.syncOverlayAnnotations(on: map)
+        let hud = [hudTopY ?? -1, hudBottomY ?? -1]
+        let hudChanged = context.coordinator.lastHUD != hud
+        context.coordinator.syncAll(on: map)
+        if hudChanged {
+            context.coordinator.lastHUD = hud
+            context.coordinator.applyHUDMask(on: map)
+        }
         context.coordinator.syncRouteOverlays(on: map)
     }
 
@@ -286,7 +312,9 @@ struct MapKitView: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             let region = mapView.region
+            relayoutIfNeeded(on: mapView)
             nudgeEdgePills(on: mapView)
+            applyHUDMask(on: mapView)
             if isProgrammaticMove {
                 // The programmatic move settled — sync region out once so the
                 // SwiftUI mirror matches, but skip the heavy end handler.
@@ -308,7 +336,7 @@ struct MapKitView: UIViewRepresentable {
         // counterfactual. It also cannot be backfilled — once the map moves, the
         // set that was on screen is gone. See docs/ROADMAP_2026_08.md item 1.
         //
-        // Logged on settle rather than in syncBuildingAnnotations, which runs on
+        // Logged on settle rather than in syncAll, which runs on
         // every diff as pins stream in and would emit dozens of events per pan.
         // Debounced so a flick-scroll across the city logs where you stopped, not
         // every frame it passed over, and deduped so idling on one view does not
@@ -318,7 +346,9 @@ struct MapKitView: UIViewRepresentable {
 
         func schedulePinSetLog(on map: MKMapView) {
             pinSetLogTask?.cancel()
-            let annotated = Set(buildingAnnotationsByBin.keys)
+            // Only buildings that are actually drawn as their own pin — a
+            // building folded into a cluster mark was not "shown".
+            let annotated = Set(onMap.keys.compactMap { $0.hasPrefix("b_") ? String($0.dropFirst(2)) : nil })
             // Ordered by the parent's item order (picks first), NOT by the
             // dictionary's, so the logged set carries a rank. A Set would make
             // "which of these was chosen" answerable but "out of what ordering"
@@ -361,6 +391,14 @@ struct MapKitView: UIViewRepresentable {
             }
         }
 
+        /// Live during pinch: re-lay out the moment the camera crosses a zoom
+        /// bucket, so marks merge and split as you zoom instead of piling up
+        /// until the gesture ends. Within a bucket this is a key compare.
+        func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
+            relayoutIfNeeded(on: mapView)
+            applyHUDMask(on: mapView)
+        }
+
         func mapView(_ mapView: MKMapView, regionWillChangeAnimated animated: Bool) {
             // Light throttle on the live callback during a drag so the
             // search-here check doesn't run every single frame.
@@ -370,110 +408,130 @@ struct MapKitView: UIViewRepresentable {
             parent.onCameraChangeLive(mapView.region)
         }
 
-        // MARK: Building annotation sync
+        // MARK: Annotation pools
+        //
+        // Two stages, deliberately separate:
+        //  1. POOLS — every mark the parent wants to exist, as long-lived
+        //     annotation objects keyed by identity (clean BIN / overlay id).
+        //     Diffed against the parent's arrays, so a recompute that returns
+        //     the same data touches nothing.
+        //  2. LAYOUT — the declutter pass decides which pool members are
+        //     actually on the map at this zoom, and which fold into a cluster
+        //     mark or a +N badge. Re-run only when the pool changes or the
+        //     camera crosses a zoom bucket; a pan within a bucket re-runs
+        //     nothing, which is what keeps pins from churning.
 
-        /// Current building annotations on the map, keyed by clean BIN, so we
-        /// can diff against the new item set without removing/re-adding the
-        /// whole layer (which would kill MapKit's reuse + cluster animations).
-        private var buildingAnnotationsByBin: [String: BuildingAnnotation] = [:]
+        /// Every building the parent handed us, keyed by clean BIN.
+        private var buildingPool: [String: BuildingAnnotation] = [:]
+        /// Every overlay mark the parent handed us, keyed by stable id.
+        private var overlayPool: [String: OverlayAnnotation] = [:]
+        /// What is actually added to the map right now, keyed by layout key
+        /// ("b_<bin>", overlay id, "cl_<seed key>").
+        private var onMap: [String: MKAnnotation] = [:]
+        /// Set whenever a pool changes membership or meta; cleared by layout.
+        private var poolDirty = true
+        private var lastLayoutKey: LayoutKey?
+        private var lastSelectedBin: String?
+        weak var mapView: MKMapView?
+        var lastHUD: [CGFloat] = []
 
-        func syncBuildingAnnotations(on map: MKMapView) {
-            guard parent.showBuildings else {
-                if !buildingAnnotationsByBin.isEmpty {
-                    map.removeAnnotations(Array(buildingAnnotationsByBin.values))
-                    buildingAnnotationsByBin.removeAll()
-                }
-                return
-            }
+        private struct LayoutKey: Equatable {
+            let tier: MapZoomTier
+            let bucket: Double
+        }
 
-            // Build the desired set from items + meta.
+        /// Parent-driven entry point, from `updateUIView`.
+        func syncAll(on map: MKMapView) {
+            mapView = map
+            syncBuildingPool(on: map)
+            syncOverlayPool()
+            syncDensityInputs()
+            relayoutIfNeeded(on: map)
+        }
+
+        private func syncBuildingPool(on map: MKMapView) {
             var desired: [String: (Building, BuildingPinMeta, CLLocationCoordinate2D)] = [:]
-            for item in parent.buildingItems {
-                guard case .single(let b) = item,
-                      let lat = b.latitude, let lng = b.longitude else { continue }
-                let clean = b.bin.replacingOccurrences(of: ".0", with: "")
-                let meta = parent.buildingMeta[clean]
-                    ?? BuildingPinMeta(role: .defaultLandmark, isScanned: false, hasMemory: false, labelAllowed: false)
-                desired[clean] = (b, meta, CLLocationCoordinate2D(latitude: lat, longitude: lng))
+            if parent.showBuildings {
+                for item in parent.buildingItems {
+                    guard case .single(let b) = item,
+                          let lat = b.latitude, let lng = b.longitude else { continue }
+                    let clean = b.bin.replacingOccurrences(of: ".0", with: "")
+                    let meta = parent.buildingMeta[clean]
+                        ?? BuildingPinMeta(role: .defaultLandmark, isScanned: false, hasMemory: false, labelAllowed: false)
+                    desired[clean] = (b, meta, CLLocationCoordinate2D(latitude: lat, longitude: lng))
+                }
             }
 
-            let existingBins = Set(buildingAnnotationsByBin.keys)
-            let desiredBins = Set(desired.keys)
-
-            // Remove annotations no longer present.
-            let toRemove = existingBins.subtracting(desiredBins)
-            if !toRemove.isEmpty {
-                let anns = toRemove.compactMap { buildingAnnotationsByBin[$0] }
-                map.removeAnnotations(anns)
-                for bin in toRemove { buildingAnnotationsByBin[bin] = nil }
+            let existing = Set(buildingPool.keys)
+            let want = Set(desired.keys)
+            for bin in existing.subtracting(want) {
+                buildingPool[bin] = nil
+                poolDirty = true
             }
-
-            // Add new annotations.
-            var toAdd: [BuildingAnnotation] = []
-            for bin in desiredBins.subtracting(existingBins) {
+            for bin in want.subtracting(existing) {
                 guard let (b, meta, coord) = desired[bin] else { continue }
-                let ann = BuildingAnnotation(building: b, meta: meta, coordinate: coord)
-                buildingAnnotationsByBin[bin] = ann
-                toAdd.append(ann)
+                buildingPool[bin] = BuildingAnnotation(building: b, meta: meta, coordinate: coord)
+                poolDirty = true
             }
-            if !toAdd.isEmpty { map.addAnnotations(toAdd) }
 
             // Update IN PLACE any annotation whose meta changed (role flip,
-            // memory added, selection). Mutating `meta` + reconfiguring the
-            // live view avoids the remove/re-add churn that made the map
-            // "constantly shift" as canon/buildings streamed in across
-            // successive recomputes. A BIN's coordinate never changes, so we
-            // don't touch coordinates here.
-            for bin in desiredBins.intersection(existingBins) {
-                guard let ann = buildingAnnotationsByBin[bin],
-                      let (_, meta, _) = desired[bin] else { continue }
+            // memory added). Mutating `meta` + reconfiguring the live view
+            // avoids the remove/re-add churn that made the map "constantly
+            // shift" as canon/buildings streamed in. A BIN's coordinate never
+            // changes, so coordinates are not touched.
+            for bin in want.intersection(existing) {
+                guard let ann = buildingPool[bin], let (_, meta, _) = desired[bin] else { continue }
                 guard ann.meta != meta else { continue }
                 let oldNeedsPill = (family(for: ann.meta) == .pill)
+                let priorityChanged = ann.meta.role != meta.role
+                    || ann.meta.hasMemory != meta.hasMemory
+                    || ann.meta.isSonar != meta.isSonar
                 ann.meta = meta
-                // Reconfigure the on-screen view if this annotation has one.
-                if let v = map.view(for: ann) {
-                    let nowNeedsPill = (family(for: meta) == .pill)
-                    if oldNeedsPill == nowNeedsPill {
+                if priorityChanged { poolDirty = true }
+                guard onMap["b_\(bin)"] != nil, let v = map.view(for: ann) else { continue }
+                if oldNeedsPill == (family(for: meta) == .pill) {
+                    reconfigure(view: v, for: ann, on: map)
+                } else {
+                    // Tier crossed the pill/dot boundary — the view is the
+                    // wrong subclass; cheapest correct path is a re-add of
+                    // this one annotation.
+                    map.removeAnnotation(ann)
+                    map.addAnnotation(ann)
+                }
+            }
+
+            // Selection is exempt from decluttering (the sheet is about that
+            // pin, so it must be on the map), so a change re-runs layout and
+            // refreshes the ring on the two pills involved.
+            if parent.selectedBin != lastSelectedBin {
+                let old = lastSelectedBin
+                lastSelectedBin = parent.selectedBin
+                poolDirty = true
+                for raw in [old, parent.selectedBin].compactMap({ $0 }) {
+                    let clean = raw.replacingOccurrences(of: ".0", with: "")
+                    if let ann = buildingPool[clean], let v = map.view(for: ann) {
                         reconfigure(view: v, for: ann, on: map)
-                    } else {
-                        // Tier crossed the pill/dot boundary — the view is the
-                        // wrong subclass; cheapest correct path is a re-add of
-                        // this one annotation.
-                        map.removeAnnotation(ann)
-                        map.addAnnotation(ann)
                     }
                 }
             }
-
-            // Pills added by this sync have no edge offset yet (their view isn't
-            // in the hierarchy at configure time, and no camera settle follows a
-            // data-driven update). Nudge on the next runloop turn, once MapKit
-            // has laid the new views out.
-            DispatchQueue.main.async { [weak self] in self?.nudgeEdgePills(on: map) }
         }
 
-        // MARK: Overlay annotation sync
-
-        private var overlayAnnotationsByID: [String: OverlayAnnotation] = [:]
-
-        func syncOverlayAnnotations(on map: MKMapView) {
+        private func syncOverlayPool() {
             // Build the desired overlay set from whatever arrays the parent
             // handed us (already gated by layer toggles upstream).
-            var desired: [String: OverlayAnnotation] = [:]
+            var desired: [String: (OverlayAnnotation.Payload, CLLocationCoordinate2D)] = [:]
             func add(_ id: String, _ payload: OverlayAnnotation.Payload, _ coord: CLLocationCoordinate2D) {
-                desired[id] = OverlayAnnotation(id: id, payload: payload, coordinate: coord)
+                desired[id] = (payload, coord)
             }
             for i in parent.loreItems { add("lore_\(i.id)", .loreItem(i), i.coordinate) }
             for e in parent.lensLorePicks { add("lenspick_\(e.id)", .lorePick(e), e.coordinate) }
             for item in parent.loreMapItems {
                 switch item {
                 case .single(let e): add("loreev_\(e.id)", .loreEvent(e), e.coordinate)
-                case .cluster(let n, let c, let cat, let cellKey):
-                    // Stable ID derived from the cell grid (not the drifting
-                    // centroid) so cluster pins don't flicker as the user pans.
-                    add("lorecl_\(cellKey)", .loreCluster(count: n, category: cat), c)
                 case .stack(let events, let c, let stackKey):
-                    add("lorestk_\(stackKey)", .loreStack(events: events), c)
+                    // Membership is part of identity: a stack that gains a
+                    // story must redraw its count.
+                    add("lorestk_\(stackKey)_\(events.count)", .loreStack(events: events), c)
                 }
             }
             for p in parent.plaques { add("plaque_\(p.id)", .plaque(p), p.coordinate) }
@@ -486,11 +544,15 @@ struct MapKitView: UIViewRepresentable {
             for e in parent.raEvents {
                 if let c = e.coordinate { add("ra_\(e.id)", .raEvent(e), c) }
             }
+            for g in parent.eventGroups {
+                // Program signature in the id: a changed lineup re-hosts the
+                // pin instead of keeping yesterday's title under a stable id.
+                add("cev_\(g.id)_\(g.signature)", .eventGroup(g), g.coordinate)
+            }
             for hit in parent.searchHits {
                 guard let c = hit.coordinate else { continue }
                 // Selection is baked into the id so a selection change re-adds
-                // the affected pins — the reuse-pool diff below only touches
-                // annotations whose id changed (same trick as routeStop).
+                // the affected pins (same trick as routeStop).
                 let emphasis: SearchPinEmphasis
                 if let selID = parent.selectedSearchHitID {
                     emphasis = (selID == hit.id) ? .selected : .dimmed
@@ -507,22 +569,539 @@ struct MapKitView: UIViewRepresentable {
                 add("route_\(stop.id)_\(highlighted)", .routeStop(stop, index: i, highlighted: highlighted), stop.coordinate)
             }
 
-            let existing = Set(overlayAnnotationsByID.keys)
+            let existing = Set(overlayPool.keys)
             let want = Set(desired.keys)
-
-            let remove = existing.subtracting(want)
-            if !remove.isEmpty {
-                map.removeAnnotations(remove.compactMap { overlayAnnotationsByID[$0] })
-                for id in remove { overlayAnnotationsByID[id] = nil }
+            for id in existing.subtracting(want) {
+                overlayPool[id] = nil
+                poolDirty = true
             }
-            var add: [OverlayAnnotation] = []
             for id in want.subtracting(existing) {
-                guard let a = desired[id] else { continue }
-                overlayAnnotationsByID[id] = a
-                add.append(a)
+                guard let (payload, coord) = desired[id] else { continue }
+                overlayPool[id] = OverlayAnnotation(id: id, payload: payload, coordinate: coord)
+                poolDirty = true
             }
-            if !add.isEmpty { map.addAnnotations(add) }
         }
+
+        // MARK: Declutter layout
+
+        /// Re-run the layout if the pool changed or the camera crossed a zoom
+        /// bucket / tier. Called from the parent sync and from every visible-
+        /// region change; the key check makes the camera path nearly free.
+        func relayoutIfNeeded(on map: MKMapView) {
+            guard map.bounds.width > 0, map.visibleMapRect.size.width > 0 else { return }
+            let scale = Double(map.bounds.width) / map.visibleMapRect.size.width
+            let key = LayoutKey(
+                tier: MapZoomTier.tier(forLatitudeDelta: map.region.span.latitudeDelta),
+                bucket: MapDeclutter.bucket(forScale: scale)
+            )
+            guard poolDirty || key != lastLayoutKey else { return }
+            let tierChanged = key.tier != lastLayoutKey?.tier
+            poolDirty = false
+            lastLayoutKey = key
+            layout(on: map, tier: key.tier, scale: pow(2, key.bucket))
+            if tierChanged || densityDirty { syncDensityOverlay(on: map, tier: key.tier) }
+        }
+
+        private func layout(on map: MKMapView, tier: MapZoomTier, scale: Double) {
+            var exempt: [String: MKAnnotation] = [:]
+            var candidates: [DeclutterCandidate] = []
+            candidates.reserveCapacity(buildingPool.count + overlayPool.count)
+            var colorCache: [String: UIColor] = [:]
+
+            for (bin, ann) in buildingPool {
+                let key = "b_\(bin)"
+                if isExempt(ann) { exempt[key] = ann; continue }
+                candidates.append(candidate(for: ann, key: key, colorCache: &colorCache))
+            }
+            for (id, ann) in overlayPool {
+                guard let c = candidate(for: ann, key: id) else { exempt[id] = ann; continue }
+                candidates.append(c)
+            }
+            // Kept for the density field, which wants every mark whatever the
+            // tier decides to draw.
+            lastCandidates = candidates
+
+            // City register: only headliners compete, for a handful of labels.
+            // Everything else is carried by the density field.
+            let pool: [DeclutterCandidate]
+            if tier == .city {
+                pool = candidates.filter { isCityLabel($0) }
+            } else {
+                pool = candidates
+            }
+            let groups = MapDeclutter.run(pool, scale: scale, tier: tier)
+
+            var desired = exempt
+            var stacks: [String: MapStack] = [:]
+            var clusters: [String: MapClusterAnnotation] = [:]
+            var cityLandmarks = 0
+
+            // Seeds in priority order, so the city cap keeps the best.
+            let ordered = groups.sorted { a, b in
+                let ca = pool[a.seed], cb = pool[b.seed]
+                if ca.priority != cb.priority { return ca.priority > cb.priority }
+                return ca.key < cb.key
+            }
+            for g in ordered {
+                let seed = pool[g.seed]
+                switch tier {
+                case .city:
+                    // User-owned marks are uncapped; editorial ones share the cap.
+                    if !isUserOwned(seed) {
+                        guard cityLandmarks < MapDeclutter.cityHeadlinerCap else { continue }
+                        cityLandmarks += 1
+                    }
+                    desired[seed.key] = seed.annotation
+
+                case .neighborhood:
+                    if g.members.isEmpty {
+                        desired[seed.key] = seed.annotation
+                    } else if seed.isHeadliner {
+                        desired[seed.key] = seed.annotation
+                        if let s = makeStack(seed: seed, members: g.members.map { pool[$0] }) { stacks[seed.key] = s }
+                    } else {
+                        let ck = "cl_\(seed.key)"
+                        clusters[ck] = makeCluster(key: ck, seed: seed, members: g.members.map { pool[$0] })
+                        desired[ck] = clusters[ck]
+                    }
+
+                case .block:
+                    desired[seed.key] = seed.annotation
+                    if let s = makeStack(seed: seed, members: g.members.map { pool[$0] }) { stacks[seed.key] = s }
+                }
+            }
+
+            apply(desired: desired, stacks: stacks, clusters: clusters, on: map)
+        }
+
+        /// Diff the desired set against what is on the map. Clusters keep
+        /// their annotation object across layouts (same seed → same key), so a
+        /// count change redraws in place instead of removing and re-adding.
+        private func apply(
+            desired: [String: MKAnnotation],
+            stacks: [String: MapStack],
+            clusters: [String: MapClusterAnnotation],
+            on map: MKMapView
+        ) {
+            var toRemove: [MKAnnotation] = []
+            for (key, ann) in onMap where desired[key] == nil {
+                toRemove.append(ann)
+                onMap[key] = nil
+            }
+            if !toRemove.isEmpty { map.removeAnnotations(toRemove) }
+
+            var toAdd: [MKAnnotation] = []
+            for (key, ann) in desired {
+                if let live = onMap[key] {
+                    if let liveCluster = live as? MapClusterAnnotation, let fresh = clusters[key] {
+                        guard liveCluster.count != fresh.count || liveCluster.segments != fresh.segments
+                                || !MKMapRectEqualToRect(liveCluster.memberRect, fresh.memberRect) else { continue }
+                        liveCluster.count = fresh.count
+                        liveCluster.segments = fresh.segments
+                        liveCluster.memberRect = fresh.memberRect
+                        if let v = map.view(for: liveCluster) as? MapClusterAnnotationView {
+                            v.configure(cluster: liveCluster)
+                        }
+                    }
+                    continue
+                }
+                onMap[key] = ann
+                toAdd.append(ann)
+            }
+
+            // Badges: set on the annotation (so a recycled view redraws from
+            // it), then refresh any live view.
+            for (key, ann) in onMap {
+                guard let host = ann as? MapStackHost else { continue }
+                let next = stacks[key]
+                let changed = (host.stack?.count ?? 0) != (next?.count ?? 0)
+                host.stack = next
+                if changed, let v = map.view(for: ann) as? MapStackBadgeHosting {
+                    v.applyStackBadge(next) { [weak self, weak ann] in
+                        guard let ann else { return }
+                        self?.handleStackTap(on: ann)
+                    }
+                }
+            }
+
+            if !toAdd.isEmpty { map.addAnnotations(toAdd) }
+
+            // Pills added by this pass have no edge offset yet (their view isn't
+            // in the hierarchy at configure time). Nudge on the next runloop
+            // turn, once MapKit has laid the new views out.
+            DispatchQueue.main.async { [weak self] in
+                self?.nudgeEdgePills(on: map)
+                self?.applyHUDMask(on: map)
+            }
+        }
+
+        private func makeStack(seed: DeclutterCandidate, members: [DeclutterCandidate]) -> MapStack? {
+            // Ambient texture folds silently — see DeclutterCandidate.isAmbient.
+            let counted = members.filter { !$0.isAmbient }
+            let count = counted.reduce(0) { $0 + $1.weight }
+            guard count > 0 else { return nil }
+            var rect = MKMapRect(origin: seed.point, size: MKMapSize(width: 0, height: 0))
+            for m in counted { rect = rect.union(MKMapRect(origin: m.point, size: MKMapSize(width: 0, height: 0))) }
+            return MapStack(count: count, members: counted.map(\.annotation), memberRect: rect)
+        }
+
+        private func makeCluster(key: String, seed: DeclutterCandidate, members: [DeclutterCandidate]) -> MapClusterAnnotation {
+            let all = [seed] + members
+            var rect = MKMapRect(origin: seed.point, size: MKMapSize(width: 0, height: 0))
+            var byKind: [MapMarkKind: (count: Int, tints: [UIColor: Int])] = [:]
+            var total = 0
+            for m in all {
+                total += m.weight
+                rect = rect.union(MKMapRect(origin: m.point, size: MKMapSize(width: 0, height: 0)))
+                var entry = byKind[m.kind] ?? (0, [:])
+                entry.count += m.weight
+                entry.tints[m.tint, default: 0] += m.weight
+                byKind[m.kind] = entry
+            }
+            // One segment per layer, coloured by that layer's dominant tint
+            // (dominant archetype for buildings, dominant category for lore).
+            let segments: [MapClusterSegment] = MapMarkKind.allCases.compactMap { kind in
+                guard let e = byKind[kind] else { return nil }
+                let tint = e.tints.max { a, b in
+                    a.value != b.value ? a.value < b.value : a.key.description < b.key.description
+                }?.key ?? UIColor(AppColors.accent)
+                return MapClusterSegment(kind: kind, color: tint, count: e.count)
+            }
+            return MapClusterAnnotation(
+                key: key,
+                coordinate: seed.annotation.coordinate,
+                count: total,
+                segments: segments,
+                memberRect: rect
+            )
+        }
+
+        // MARK: Candidate classification
+
+        /// Marks that must never be decluttered away: the selected building,
+        /// a paid sonar ping, explicit search results, and the transient UI
+        /// marks (dropped pin, route stops, search hits).
+        private func isExempt(_ ann: BuildingAnnotation) -> Bool {
+            if ann.meta.isSonar || ann.meta.role == .searchResult { return true }
+            if let sel = parent.selectedBin,
+               sel.replacingOccurrences(of: ".0", with: "") == ann.cleanBin { return true }
+            return false
+        }
+
+        private func isCityLabel(_ c: DeclutterCandidate) -> Bool {
+            if isUserOwned(c) { return true }
+            if let b = c.annotation as? BuildingAnnotation { return b.meta.role == .pick }
+            if let o = c.annotation as? OverlayAnnotation {
+                switch o.payload {
+                case .place, .lorePick: return true
+                default: return false
+                }
+            }
+            return false
+        }
+
+        private func isUserOwned(_ c: DeclutterCandidate) -> Bool {
+            guard let b = c.annotation as? BuildingAnnotation else { return false }
+            return b.meta.hasMemory || b.meta.role == .wantToVisit
+        }
+
+        private func candidate(for ann: BuildingAnnotation, key: String, colorCache: inout [String: UIColor]) -> DeclutterCandidate {
+            let meta = ann.meta
+            let archetype = ann.building.primaryAesthetic ?? ann.building.style ?? ""
+            let tint: UIColor
+            if let cached = colorCache[archetype] {
+                tint = cached
+            } else {
+                tint = UIColor(archetypeColor(for: archetype))
+                colorCache[archetype] = tint
+            }
+            // Footprint comes from BuildingCallout itself, so a caption under
+            // a dot is reserved space, not a surprise overlap.
+            let footprint = BuildingCallout.mapFootprint(
+                building: ann.building, meta: meta, registerStrength: parent.registerStrength
+            )
+            let priority: Int
+            var headliner = false
+            if meta.hasMemory {
+                priority = 92; headliner = true
+            } else {
+                switch meta.role {
+                case .wantToVisit:     priority = 91; headliner = true
+                case .pick:            priority = 88; headliner = true
+                case .searchResult:    priority = 95; headliner = true
+                case .demotedPick:     priority = 35
+                case .ghost:           priority = 30
+                case .defaultLandmark: priority = 10
+                }
+            }
+            return DeclutterCandidate(
+                key: key,
+                annotation: ann,
+                point: MKMapPoint(ann.coordinate),
+                priority: priority,
+                kind: .building,
+                tint: tint,
+                footprint: footprint,
+                weight: 1,
+                isHeadliner: headliner,
+                // Every dot-family building is texture for badge purposes.
+                isAmbient: !headliner && family(for: meta) == .dot
+            )
+        }
+
+        /// Nil for exempt overlay marks.
+        ///
+        /// Priority order is the product decision in one place: a user's
+        /// photo beats a named place beats a plaque beats a story beats an
+        /// event listing beats a wiki stub. Photos and named places keep their
+        /// own pin at neighborhood zoom; stories fold into count marks.
+        private func candidate(for ann: OverlayAnnotation, key: String) -> DeclutterCandidate? {
+            let kind: MapMarkKind
+            let priority: Int
+            let footprint: MarkFootprint
+            var tint: UIColor
+            var weight = 1
+            var headliner = false
+            var ambient = false
+            switch ann.payload {
+            case .community(let post):
+                kind = .photo; priority = 90; headliner = true
+                footprint = MarkFootprint(width: 30, height: 36)
+                tint = UIColor(CommunityPostPin.accent(for: post))
+            case .place(let pl):
+                kind = .place; priority = 80; headliner = true
+                footprint = Self.tagFootprint(label: shortMapLabel(pl.name))
+                tint = UIColor(pl.kind.pinColor)
+            case .lorePick(let e):
+                kind = .lore; priority = 84; headliner = true
+                footprint = Self.tagFootprint(label: shortMapLabel(e.title))
+                tint = UIColor(e.category.pinColor)
+            case .plaque:
+                kind = .plaque; priority = 60
+                footprint = MarkFootprint(width: 28, height: 28)
+                tint = UIColor(PlaquePin.edgeColor)
+            case .loreStack(let events):
+                kind = .lore; priority = 55
+                footprint = MarkFootprint(width: 46, height: 46)
+                weight = events.count
+                let dominant = events.map(\.category)
+                    .reduce(into: [LoreEvent.Category: Int]()) { $0[$1, default: 0] += 1 }
+                    .max { $0.value != $1.value ? $0.value < $1.value : $0.key.rawValue < $1.key.rawValue }?.key
+                tint = UIColor((dominant ?? .history).pinColor)
+            case .loreEvent(let e):
+                kind = .lore; priority = e.status.isGhost ? 48 : 50
+                footprint = MarkFootprint(width: 34, height: 40)
+                tint = UIColor(e.category.pinColor)
+            case .raEvent(let ev):
+                kind = .event; priority = 45
+                // Headphones glyph + spacing + measured title + padding.
+                let w = MapPillLabel.fittedWidth(of: shortMapLabel(ev.title), font: RAEventPin.titleFont) ?? 0
+                footprint = MarkFootprint(width: 12 + 5 + w + 16, height: 30)
+                tint = UIColor(AppColors.ink.primary)
+            case .eventGroup(let g):
+                kind = .event; priority = 45
+                // Kind glyph + spacing + measured label + optional count + padding.
+                let w = MapPillLabel.fittedWidth(of: CulturalEventPin.label(for: g), font: RAEventPin.titleFont) ?? 0
+                let count = g.events.count > 1 ? 5 + MapPillLabel.width(of: "\(g.events.count)") : 0
+                footprint = MarkFootprint(width: 12 + 5 + w + count + 16, height: 30)
+                tint = UIColor(AppColors.ink.primary)
+            case .loreItem:
+                // Wikipedia stubs are the thinnest layer: lowest priority,
+                // drawn as a small ink dot (WikiDotPin), and treated as
+                // texture so they never earn or cause a +N badge.
+                kind = .wiki; priority = 5
+                footprint = MarkFootprint(width: WikiDotPin.diameter + 4, height: WikiDotPin.diameter + 4)
+                tint = UIColor(AppColors.ink.secondary)
+                ambient = true
+            case .droppedPin, .routeStop, .searchHit:
+                return nil
+            }
+            return DeclutterCandidate(
+                key: key,
+                annotation: ann,
+                point: MKMapPoint(ann.coordinate),
+                priority: priority,
+                kind: kind,
+                tint: tint,
+                footprint: footprint,
+                weight: weight,
+                isHeadliner: headliner,
+                isAmbient: ambient
+            )
+        }
+
+        /// Glyph + gap + measured label + padding, plus the nub, for the
+        /// place / lore-pick tag pills. A dropped label leaves the glyph.
+        private static func tagFootprint(label: String) -> MarkFootprint {
+            let w = MapPillLabel.fittedWidth(of: label).map { $0 + 4 } ?? 0
+            return MarkFootprint(width: 14 + w + 14, height: 28)
+        }
+
+        // MARK: HUD mask
+
+        /// Hide every mark that sits under the search bar or the bottom
+        /// controls. Visibility only, never add/remove,
+        /// so it can run every camera frame without touching the layout or
+        /// causing churn. The user's location dot is left alone.
+        func applyHUDMask(on map: MKMapView) {
+            let (top, bottom) = hudBand(on: map)
+            for ann in onMap.values {
+                guard let v = map.view(for: ann) else { continue }
+                maskView(v, for: ann, on: map, top: top, bottom: bottom)
+            }
+        }
+
+        /// Visible band between the chrome edges, in the map's own space.
+        private func hudBand(on map: MKMapView) -> (CGFloat, CGFloat) {
+            let top = parent.hudTopY.map { map.convert(CGPoint(x: 0, y: $0), from: nil).y } ?? -.greatestFiniteMagnitude
+            let bottom = parent.hudBottomY.map { map.convert(CGPoint(x: 0, y: $0), from: nil).y } ?? .greatestFiniteMagnitude
+            return (top, bottom)
+        }
+
+        private func maskView(_ v: MKAnnotationView, for ann: MKAnnotation, on map: MKMapView, top: CGFloat, bottom: CGFloat) {
+            let p = map.convert(ann.coordinate, toPointTo: map)
+            let size = v.bounds.size
+            var rect = CGRect(
+                x: p.x + v.centerOffset.x - size.width / 2,
+                y: p.y + v.centerOffset.y - size.height / 2,
+                width: size.width, height: size.height
+            )
+            // The +N badge hangs outside the view's bounds; it counts too.
+            if let badge = (v as? MapStackBadgeHosting)?.stackBadge, !badge.isHidden {
+                rect = rect.union(badge.frame.offsetBy(dx: rect.minX, dy: rect.minY))
+            }
+            let covered = rect.minY < top || rect.maxY > bottom
+            // Hide the view's CONTENT, never the annotation view itself: MapKit
+            // owns the view's alpha (fade-in on add) and hidden state, and
+            // silently undid a mask set on either.
+            if let m = v as? HUDMaskable, m.hudHidden != covered { m.hudHidden = covered }
+        }
+
+        func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
+            let (top, bottom) = hudBand(on: mapView)
+            for v in views {
+                guard let ann = v.annotation, !(ann is MKUserLocation) else { continue }
+                maskView(v, for: ann, on: mapView, top: top, bottom: bottom)
+            }
+        }
+
+        // MARK: Taps on clusters and badges
+
+        /// Zoom so the group's members fill the screen. The floor stops a
+        /// group of co-located marks from asking for a sub-building zoom.
+        private func zoom(toFit rect: MKMapRect, on map: MKMapView) {
+            let perMeter = MKMapPointsPerMeterAtLatitude(MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude)
+            let minSide = 220 * perMeter
+            var r = rect
+            if r.width < minSide { r = r.insetBy(dx: -(minSide - r.width) / 2, dy: 0) }
+            if r.height < minSide { r = r.insetBy(dx: 0, dy: -(minSide - r.height) / 2) }
+            // Always a real step in: never less than one zoom bucket.
+            let current = map.visibleMapRect
+            if r.width > current.width / 2 && r.height > current.height / 2 {
+                r = MKMapRect(
+                    x: r.midX - current.width / 4, y: r.midY - current.height / 4,
+                    width: current.width / 2, height: current.height / 2
+                )
+            }
+            map.setVisibleMapRect(r, edgePadding: UIEdgeInsets(top: 150, left: 48, bottom: 190, right: 48), animated: true)
+        }
+
+        /// +N badge tapped. If every mark involved is a story, open them as a
+        /// list (they may be co-located and would never separate by zooming);
+        /// otherwise zoom until they do.
+        private func handleStackTap(on host: MKAnnotation) {
+            guard let map = mapView, let stack = (host as? MapStackHost)?.stack else { return }
+            var events: [LoreEvent] = []
+            var allLore = true
+            for a in [host] + stack.members {
+                guard let o = a as? OverlayAnnotation else { allLore = false; break }
+                switch o.payload {
+                case .loreEvent(let e), .lorePick(let e): events.append(e)
+                case .loreStack(let es): events.append(contentsOf: es)
+                default: allLore = false
+                }
+                if !allLore { break }
+            }
+            if allLore, !events.isEmpty {
+                parent.onSelectLoreStack(events)
+            } else {
+                zoom(toFit: stack.memberRect, on: map)
+            }
+        }
+
+        // MARK: City-register density overlay
+
+        private var densityOverlay: DensityOverlay?
+        private var densityDirty = true
+        private var lastCandidates: [DeclutterCandidate] = []
+        private var lastDensitySignature: (count: Int, sum: Double) = (0, 0)
+
+        /// Mark the field stale when the parent's building density source
+        /// changed. Overlay-layer changes mark it via `poolDirty`.
+        private func syncDensityInputs() {
+            let pts = parent.buildingDensityPoints
+            var sum = 0.0
+            for p in pts { sum += p.latitude + p.longitude }
+            if pts.count != lastDensitySignature.count || abs(sum - lastDensitySignature.sum) > 1e-9 {
+                lastDensitySignature = (pts.count, sum)
+                densityDirty = true
+                poolDirty = true
+            }
+            if poolDirty { densityDirty = true }
+        }
+
+        private func syncDensityOverlay(on map: MKMapView, tier: MapZoomTier) {
+            guard tier == .city else {
+                if let o = densityOverlay {
+                    map.removeOverlay(o)
+                    densityOverlay = nil
+                }
+                return
+            }
+            densityDirty = false
+
+            // Every mark the finer registers would show, plus the full archive
+            // set (the building pool is capped per cell; the density source is
+            // not, so the field reflects the real archive).
+            var samples: [DensitySample] = []
+            let buildingPoints = parent.buildingDensityPoints
+            samples.reserveCapacity(lastCandidates.count + buildingPoints.count)
+            for c in lastCandidates where c.kind != .building || buildingPoints.isEmpty {
+                samples.append(DensitySample(point: c.point, weight: Double(c.weight) * c.kind.densityWeight))
+            }
+            for p in buildingPoints {
+                samples.append(DensitySample(point: MKMapPoint(p), weight: MapMarkKind.building.densityWeight))
+            }
+
+            guard let rect = DensityField.bounds(for: samples) else {
+                if let o = densityOverlay { map.removeOverlay(o); densityOverlay = nil }
+                return
+            }
+            let tint = UIColor(AppColors.accent)
+            let deep = UIColor(AppColors.daily)
+
+            // Rasterise off the main thread; a newer build supersedes an
+            // older one that finishes late.
+            densityGeneration &+= 1
+            let generation = densityGeneration
+            DispatchQueue.global(qos: .userInitiated).async { [weak self, weak map] in
+                let image = DensityField.render(samples: samples, in: rect, tint: tint, deep: deep)
+                DispatchQueue.main.async {
+                    guard let self, let map, generation == self.densityGeneration,
+                          self.lastLayoutKey?.tier == .city else { return }
+                    if let o = self.densityOverlay, MKMapRectEqualToRect(o.boundingMapRect, rect) {
+                        o.image = image
+                        (map.renderer(for: o) as? DensityOverlayRenderer)?.setNeedsDisplay()
+                    } else {
+                        if let o = self.densityOverlay { map.removeOverlay(o) }
+                        let o = DensityOverlay(boundingMapRect: rect, image: image)
+                        self.densityOverlay = o
+                        map.addOverlay(o, level: .aboveRoads)
+                    }
+                }
+            }
+        }
+        private var densityGeneration = 0
 
         // MARK: Discovery-route overlays (polyline + radius circle)
 
@@ -549,6 +1128,9 @@ struct MapKitView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            if let density = overlay as? DensityOverlay {
+                return DensityOverlayRenderer(overlay: density)
+            }
             if let polyline = overlay as? MKPolyline {
                 let r = MKPolylineRenderer(polyline: polyline)
                 r.strokeColor = UIColor(AppColors.accent).withAlphaComponent(0.85)
@@ -616,6 +1198,8 @@ struct MapKitView: UIViewRepresentable {
             case .dot:
                 if let v = view as? BuildingDotAnnotationView { v.configure(annotation: ann) }
             }
+            // The mark may have changed size; re-seat its badge.
+            attachBadge(to: view, for: ann)
         }
 
         // MARK: Annotation views
@@ -623,8 +1207,8 @@ struct MapKitView: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
             if annotation is MKUserLocation { return nil }
 
-            if let cluster = annotation as? MKClusterAnnotation {
-                let v = mapView.dequeueReusableAnnotationView(withIdentifier: BuildingClusterAnnotationView.reuseID, for: cluster) as! BuildingClusterAnnotationView
+            if let cluster = annotation as? MapClusterAnnotation {
+                let v = mapView.dequeueReusableAnnotationView(withIdentifier: MapClusterAnnotationView.reuseID, for: cluster) as! MapClusterAnnotationView
                 v.configure(cluster: cluster)
                 return v
             }
@@ -634,6 +1218,7 @@ struct MapKitView: UIViewRepresentable {
                 v.configure(annotation: overlay)
                 v.clusteringIdentifier = nil
                 v.displayPriority = .required
+                attachBadge(to: v, for: overlay)
                 return v
             }
 
@@ -654,6 +1239,7 @@ struct MapKitView: UIViewRepresentable {
                 )
                 v.clusteringIdentifier = nil   // picks never cluster
                 v.displayPriority = .required
+                attachBadge(to: v, for: b)
                 return v
             case .dot:
                 // NO clustering: the map should read as editorial pills plus a
@@ -674,20 +1260,33 @@ struct MapKitView: UIViewRepresentable {
                 let v = mapView.dequeueReusableAnnotationView(withIdentifier: BuildingDotAnnotationView.reuseID, for: b) as! BuildingDotAnnotationView
                 v.configure(annotation: b)
                 v.clusteringIdentifier = nil
+                // The declutter pass already guarantees separation, so MapKit's
+                // own collision culling is only a safety net for the ambient
+                // tier (whose footprints are the least exact).
                 switch b.meta.role {
-                case .demotedPick, .ghost:
-                    v.displayPriority = .required
-                default:
+                case .defaultLandmark:
                     v.displayPriority = .defaultLow
+                default:
+                    v.displayPriority = .required
                 }
+                attachBadge(to: v, for: b)
                 return v
+            }
+        }
+
+        /// Redraw a dequeued view's +N badge from its annotation's stack.
+        private func attachBadge(to view: MKAnnotationView, for ann: MKAnnotation) {
+            guard let host = view as? MapStackBadgeHosting else { return }
+            host.applyStackBadge((ann as? MapStackHost)?.stack) { [weak self, weak ann] in
+                guard let ann else { return }
+                self?.handleStackTap(on: ann)
             }
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
             defer { mapView.deselectAnnotation(view.annotation, animated: false) }
-            if let cluster = view.annotation as? MKClusterAnnotation {
-                parent.onSelectCluster(cluster)
+            if let cluster = view.annotation as? MapClusterAnnotation {
+                zoom(toFit: cluster.memberRect, on: mapView)
             } else if let b = view.annotation as? BuildingAnnotation {
                 // Resolves against the set logged above, so the tap carries both
                 // its rank and the full list of pins that were shown and passed
@@ -702,12 +1301,12 @@ struct MapKitView: UIViewRepresentable {
                 case .loreItem(let i): parent.onSelectLoreItem(i)
                 case .loreEvent(let e): parent.onSelectLoreEvent(e)
                 case .lorePick(let e): parent.onSelectLensLorePick(e)
-                case .loreCluster: parent.onSelectLoreCluster(o.coordinate)
                 case .loreStack(let events): parent.onSelectLoreStack(events)
                 case .plaque(let p): parent.onSelectPlaque(p)
                 case .place(let pl): parent.onSelectPlace(pl)
                 case .community(let c): parent.onSelectCommunityPost(c)
                 case .raEvent(let e): parent.onSelectRAEvent(e)
+                case .eventGroup(let g): parent.onSelectEventGroup(g)
                 case .droppedPin: parent.onDroppedPinTap()
                 case .routeStop(_, let index, _): parent.onSelectRouteStop(index)
                 case .searchHit(let hit, emphasis: _): parent.onSelectSearchHit(hit)
@@ -722,8 +1321,21 @@ struct MapKitView: UIViewRepresentable {
 /// High-count tiers (demoted / ghost / default) drawn as a `CALayer` circle —
 /// no SwiftUI hosting, so hundreds can recycle through the pool cheaply. The
 /// 44pt frame keeps an iOS-sized tap target around the small visible dot.
-final class BuildingDotAnnotationView: MKAnnotationView {
+final class BuildingDotAnnotationView: MKAnnotationView, MapStackBadgeHosting, HUDMaskable {
     static let reuseID = "BuildingDot"
+    var stackBadge: MapStackBadge?
+    var hudHidden = false {
+        didSet {
+            dot.isHidden = hudHidden
+            ebb.isHidden = hudHidden
+            stackBadge?.alpha = hudHidden ? 0 : 1
+            isUserInteractionEnabled = !hudHidden
+        }
+    }
+    var markRect: CGRect { dot.frame }
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event) || badgeContains(point)
+    }
     private let dot = CALayer()
     /// Small white core shown when the building is scanned — the "collected"
     /// mark. Scanned places read as filled-in; unexplored picks keep their
@@ -910,6 +1522,7 @@ final class BuildingDotAnnotationView: MKAnnotationView {
     override func prepareForReuse() {
         super.prepareForReuse()
         clusteringIdentifier = nil
+        hudHidden = false
         ebb.removeAllAnimations()
         ebb.opacity = 0
         dot.removeAnimation(forKey: "ebbBreath")
@@ -918,14 +1531,29 @@ final class BuildingDotAnnotationView: MKAnnotationView {
 
 /// Pick pill + wishlist star — low count, hosted as the existing SwiftUI
 /// `BuildingCallout` so the look (label, hatch, dog-ear, morph) is identical.
-final class BuildingPillAnnotationView: MKAnnotationView {
+final class BuildingPillAnnotationView: MKAnnotationView, MapStackBadgeHosting, HUDMaskable {
     static let reuseID = "BuildingPill"
+    var stackBadge: MapStackBadge?
+    var markRect: CGRect { bounds }
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event) || badgeContains(point)
+    }
     private var host: UIHostingController<BuildingCallout>?
     /// Fitted pill width from the last `configure`. `applyEdgeNudge` measures
     /// against this rather than `bounds.width`, which can still be zero the
     /// first time the nudge runs (before MapKit lays the view out) — that made
     /// the clamp treat the pill as zero-width and leave edge pills clipped.
     private var pillWidth: CGFloat = 0
+    /// Two independent reasons to hide a pill: its anchor is off the side of
+    /// the screen (edge nudge), or it sits under the map chrome (HUD mask).
+    var edgeHidden = false { didSet { isHidden = edgeHidden } }
+    var hudHidden = false {
+        didSet {
+            host?.view.isHidden = hudHidden
+            stackBadge?.alpha = hudHidden ? 0 : 1
+            isUserInteractionEnabled = !hudHidden
+        }
+    }
 
     func configure(annotation: BuildingAnnotation, isSelected: Bool, isScanned: Bool, registerStrength: Double, labelAllowed: Bool, anomalyBand: String?, isSonar: Bool = false, onMemoryTap: (() -> Void)?) {
         self.annotation = annotation
@@ -1007,8 +1635,8 @@ final class BuildingPillAnnotationView: MKAnnotationView {
         // sliced by the screen. Hide those instead of nudging them in: the pill
         // would then float with its nub pointing off-screen, claiming a location
         // that isn't visible. Unhides on its own when the user pans it back.
-        isHidden = !map.bounds.insetBy(dx: -2, dy: 0).contains(CGPoint(x: point.x, y: map.bounds.midY))
-        guard !isHidden else { return }
+        edgeHidden = !map.bounds.insetBy(dx: -2, dy: 0).contains(CGPoint(x: point.x, y: map.bounds.midY))
+        guard !edgeHidden else { return }
         let margin: CGFloat = 4
         let half = pillWidth / 2
         let nudge: CGFloat
@@ -1027,65 +1655,29 @@ final class BuildingPillAnnotationView: MKAnnotationView {
         host?.view.frame = .zero
         // Both are per-position state — a recycled view must not inherit the
         // previous annotation's edge handling.
-        isHidden = false
+        edgeHidden = false
+        hudHidden = false
         centerOffset = .zero
-    }
-}
-
-/// Native cluster bubble — hosts the existing `ClusterPin` look.
-/// DELIBERATELY UNREACHABLE. Nothing can produce an `MKClusterAnnotation` here:
-/// every annotation view sets `clusteringIdentifier = nil`, by design.
-///
-/// Native clustering is not wanted. MapKit would replace our annotations with
-/// cluster annotations it owns, at moments it chooses, which breaks the
-/// bin-keyed annotation diff, the pin-set impression log's choice-set
-/// semantics, and callout targeting — and it recomputes cluster membership on
-/// every camera change, which would ADD a churn source to a map whose churn we
-/// just spent a pass removing.
-///
-/// Kept, rather than deleted, because the map does still route
-/// `MKClusterAnnotation` in `didSelect`, and a future lore-side layer may want
-/// it. Do not "fix" the nil assignments to make this fire.
-final class BuildingClusterAnnotationView: MKAnnotationView {
-    static let reuseID = "BuildingCluster"
-    private var host: UIHostingController<ClusterPin>?
-
-    func configure(cluster: MKClusterAnnotation) {
-        self.annotation = cluster
-        backgroundColor = .clear
-        // Dominant archetype across the clustered members.
-        var tally: [String: Int] = [:]
-        for m in cluster.memberAnnotations {
-            if let b = m as? BuildingAnnotation, let a = b.building.primaryAesthetic ?? b.building.style, !a.isEmpty {
-                tally[a, default: 0] += 1
-            }
-        }
-        let dominant = tally.max { $0.value < $1.value }?.key
-        let pin = ClusterPin(count: cluster.memberAnnotations.count, dominantAesthetic: dominant)
-        if let host {
-            host.rootView = pin
-        } else {
-            let h = UIHostingController(rootView: pin)
-            h.view.backgroundColor = .clear
-            h.view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(h.view)
-            NSLayoutConstraint.activate([
-                h.view.centerXAnchor.constraint(equalTo: centerXAnchor),
-                h.view.centerYAnchor.constraint(equalTo: centerYAnchor)
-            ])
-            host = h
-        }
-        frame = CGRect(x: 0, y: 0, width: 40, height: 40)
-        centerOffset = .zero
-        displayPriority = .defaultHigh
     }
 }
 
 /// Generic hosted-SwiftUI view for the low-count overlay layers (lore, plaque,
 /// community, RA, dropped pin). Switches on the annotation payload to render
 /// the existing pin view. Frame-based hosting (same pattern as the pill view).
-final class OverlayAnnotationView: MKAnnotationView {
+final class OverlayAnnotationView: MKAnnotationView, MapStackBadgeHosting, HUDMaskable {
     static let reuseID = "Overlay"
+    var stackBadge: MapStackBadge?
+    var hudHidden = false {
+        didSet {
+            host?.view.isHidden = hudHidden
+            stackBadge?.alpha = hudHidden ? 0 : 1
+            isUserInteractionEnabled = !hudHidden
+        }
+    }
+    var markRect: CGRect { bounds }
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event) || badgeContains(point)
+    }
     private var host: UIHostingController<AnyView>?
 
     func configure(annotation: OverlayAnnotation) {
@@ -1093,15 +1685,15 @@ final class OverlayAnnotationView: MKAnnotationView {
         backgroundColor = .clear
         let content: AnyView
         switch annotation.payload {
-        case .loreItem(let i):          content = AnyView(LorePin(item: i))
+        case .loreItem:                 content = AnyView(WikiDotPin())
         case .loreEvent(let e):         content = AnyView(LoreEventPin(event: e))
         case .lorePick(let e):          content = AnyView(LorePickPill(event: e))
-        case .loreCluster(let n, let c): content = AnyView(LoreClusterPin(count: n, dominantCategory: c))
         case .loreStack(let events):     content = AnyView(LoreStackPin(events: events))
         case .plaque(let p):            content = AnyView(PlaquePin(plaque: p))
         case .place(let pl):            content = AnyView(PlacePin(place: pl))
         case .community(let post):      content = AnyView(CommunityPostPin(post: post))
         case .raEvent(let e):           content = AnyView(RAEventPin(event: e))
+        case .eventGroup(let g):        content = AnyView(CulturalEventPin(group: g))
         case .droppedPin:               content = AnyView(DroppedPinView())
         case .routeStop(let s, let i, let hl): content = AnyView(RouteStopPin(stop: s, index: i, isHighlighted: hl))
         case .searchHit(let hit, let e): content = AnyView(SearchHitPin(hit: hit, emphasis: e))
@@ -1140,6 +1732,24 @@ final class OverlayAnnotationView: MKAnnotationView {
     override func prepareForReuse() {
         super.prepareForReuse()
         clusteringIdentifier = nil
+        hudHidden = false
         host?.view.frame = .zero
+    }
+}
+
+/// Wikipedia stub on the map: a small ink dot on a paper ring, inside a
+/// 24pt tap target. The full thumbnail pin (LorePin) made the thinnest layer
+/// the loudest one at block zoom.
+struct WikiDotPin: View {
+    static let diameter: CGFloat = 8
+
+    var body: some View {
+        Circle()
+            .fill(AppColors.ink.primary.opacity(0.75))
+            .frame(width: Self.diameter, height: Self.diameter)
+            .overlay(Circle().stroke(AppColors.paper.card, lineWidth: 1.5))
+            .shadow(color: AppColors.ink.primary.opacity(0.2), radius: 1, x: 0, y: 0.5)
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
     }
 }

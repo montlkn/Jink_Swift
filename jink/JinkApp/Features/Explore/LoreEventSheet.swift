@@ -44,8 +44,8 @@ struct LoreEventSheet: View {
                    sourceURL: event.pageURL?.absoluteString, imageURL: event.imageUrl)
     }
 
-    /// Every external URL the sheet could render: hero image, primary source /
-    /// page link, and each media item. Deduped.
+    /// External URLs to liveness-probe: the primary source / page link and each
+    /// media item. Deduped. The hero image is left out on purpose (see body).
     private var probeURLs: [URL] {
         var seen: Set<URL> = []
         var out: [URL] = []
@@ -53,7 +53,6 @@ struct LoreEventSheet: View {
             guard let url, seen.insert(url).inserted else { return }
             out.append(url)
         }
-        add(event.imageUrl.flatMap { URL(string: $0) })
         add(event.pageURL)
         for item in event.media { add(URL(string: item.url)) }
         return out
@@ -109,7 +108,11 @@ struct LoreEventSheet: View {
             VStack(alignment: .leading, spacing: 0) {
 
                 // ── Hero image (if available) ────────────────────────
-                if let imgURL = event.imageUrl.flatMap({ URL(string: $0) }), isLive(imgURL) {
+                // Not gated on the liveness probe: that probe is built for
+                // hallucinated citation links, and a network blip made it hide
+                // the hero for the rest of the session. The image loader is the
+                // authority here. It retries and shows a tap-to-retry state.
+                if let imgURL = event.imageUrl.flatMap({ URL(string: $0) }) {
                     CachedAsyncImage(url: imgURL, contentMode: .fill)
                         .frame(height: 200)
                         .containerRelativeFrame(.horizontal) { w, _ in w - 40 }

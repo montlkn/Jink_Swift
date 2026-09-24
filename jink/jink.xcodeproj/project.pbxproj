@@ -193,11 +193,12 @@
 		LADD1008AA001008AA001008 /* LoreAddToListSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LADD1008BB001008BB001008 /* LoreAddToListSheet.swift */; };
 		LCS01BUILD01LCS01BUILD011 /* LoreContributionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LCS01REF01LCS01REF01LCS01 /* LoreContributionService.swift */; };
 		LL001001AA001001AA001001 /* LoreItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001001BB001001BB001001 /* LoreItem.swift */; };
-		LL001002AA001002AA001002 /* RedditPost.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001002BB001002BB001002 /* RedditPost.swift */; };
 		LL001003AA001003AA001003 /* LoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001003BB001003BB001003 /* LoreService.swift */; };
 		LL001004AA001004AA001004 /* LorePin.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001004BB001004BB001004 /* LorePin.swift */; };
 		LL001005AA001005AA001005 /* LoreDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001005BB001005BB001005 /* LoreDetailSheet.swift */; };
 		LL001006AA001006AA001006 /* LoreEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001006BB001006BB001006 /* LoreEvent.swift */; };
+		MCV2DC01AA01MCV2DC01AA01 /* MapDeclutter.swift in Sources */ = {isa = PBXBuildFile; fileRef = MCV2DC01BB01MCV2DC01BB01 /* MapDeclutter.swift */; };
+		MCV2DO01AA01MCV2DO01AA01 /* MapDensityOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = MCV2DO01BB01MCV2DO01BB01 /* MapDensityOverlay.swift */; };
 		LL001007AA001007AA001007 /* LoreEventPin.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001007BB001007BB001007 /* LoreEventPin.swift */; };
 		LL001008AA001008AA001008 /* LoreEventSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001008BB001008BB001008 /* LoreEventSheet.swift */; };
 		LL001009AA001009AA001009 /* LoreStackSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001009BB001009BB001009 /* LoreStackSheet.swift */; };
@@ -224,6 +225,9 @@
 		W1SH02AA02W1SH02AA02W1SH /* SavedConversationBinBackfillService.swift in Sources */ = {isa = PBXBuildFile; fileRef = W1SH02BB02W1SH02BB02W1SH /* SavedConversationBinBackfillService.swift */; };
 		WEBSRC01AA01WEBSRC01AA01 /* WebSourceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = WEBSRC01BB01WEBSRC01BB01 /* WebSourceService.swift */; };
 		WPXM0001WPXM0001WPXM0001 /* WishlistProximityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = WPXM0002WPXM0002WPXM0002 /* WishlistProximityService.swift */; };
+		CE001001AACE001001AACE001001 /* CulturalEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE001001BBCE001001BBCE001001 /* CulturalEvent.swift */; };
+		CE002001AACE002001AACE002001 /* CulturalEventService.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE002001BBCE002001BBCE002001 /* CulturalEventService.swift */; };
+		CE003001AACE003001AACE003001 /* CulturalEventViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE003001BBCE003001BBCE003001 /* CulturalEventViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -451,11 +455,12 @@
 		LADD1008BB001008BB001008 /* LoreAddToListSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreAddToListSheet.swift; sourceTree = "<group>"; };
 		LCS01REF01LCS01REF01LCS01 /* LoreContributionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreContributionService.swift; sourceTree = "<group>"; };
 		LL001001BB001001BB001001 /* LoreItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreItem.swift; sourceTree = "<group>"; };
-		LL001002BB001002BB001002 /* RedditPost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedditPost.swift; sourceTree = "<group>"; };
 		LL001003BB001003BB001003 /* LoreService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreService.swift; sourceTree = "<group>"; };
 		LL001004BB001004BB001004 /* LorePin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LorePin.swift; sourceTree = "<group>"; };
 		LL001005BB001005BB001005 /* LoreDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreDetailSheet.swift; sourceTree = "<group>"; };
 		LL001006BB001006BB001006 /* LoreEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEvent.swift; sourceTree = "<group>"; };
+		MCV2DC01BB01MCV2DC01BB01 /* MapDeclutter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapDeclutter.swift; sourceTree = "<group>"; };
+		MCV2DO01BB01MCV2DO01BB01 /* MapDensityOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapDensityOverlay.swift; sourceTree = "<group>"; };
 		LL001007BB001007BB001007 /* LoreEventPin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEventPin.swift; sourceTree = "<group>"; };
 		LL001008BB001008BB001008 /* LoreEventSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEventSheet.swift; sourceTree = "<group>"; };
 		LL001009BB001009BB001009 /* LoreStackSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreStackSheet.swift; sourceTree = "<group>"; };
@@ -481,6 +486,9 @@
 		W1SH02BB02W1SH02BB02W1SH /* SavedConversationBinBackfillService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedConversationBinBackfillService.swift; sourceTree = "<group>"; };
 		WEBSRC01BB01WEBSRC01BB01 /* WebSourceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebSourceService.swift; sourceTree = "<group>"; };
 		WPXM0002WPXM0002WPXM0002 /* WishlistProximityService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WishlistProximityService.swift; sourceTree = "<group>"; };
+		CE001001BBCE001001BBCE001001 /* CulturalEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CulturalEvent.swift; sourceTree = "<group>"; };
+		CE002001BBCE002001BBCE002001 /* CulturalEventService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CulturalEventService.swift; sourceTree = "<group>"; };
+		CE003001BBCE003001BBCE003001 /* CulturalEventViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CulturalEventViews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -708,12 +716,12 @@
 				F1E2D3C4B5A6978869504133 /* FlexId.swift */,
 				CCMD0002CCMD0002CCMD0002 /* CommunityContribution.swift */,
 				CCPH0002CCPH0002CCPH0002 /* CommunityContributionPhoto.swift */,
-				LL001002BB001002BB001002 /* RedditPost.swift */,
 				LL001006BB001006BB001006 /* LoreEvent.swift */,
 				DRRS0001BB01DRRS0001BB01 /* RouteStop.swift */,
 				E0C562FC43C34D40A6010787 /* PlaqueMark.swift */,
 				13B1B7829F5C4516CC4B396F /* SavedConversation.swift */,
 				RA002001BB002001BB002001 /* RAEvent.swift */,
+				CE001001BBCE001001BBCE001001 /* CulturalEvent.swift */,
 				LORE03BB03LORE03BB03LORE /* LoreTaste.swift */,
 				83E8D14655C658686F7F31D2 /* DailyQuiz.swift */,
 				9431DD771F591F3738AA5B1C /* TimeContext.swift */,
@@ -746,6 +754,7 @@
 				A0A20F0000000000000000D0 /* SearchService.swift */,
 				BB22CC33DD44EE55FF66AA78 /* KitAIService.swift */,
 				RA001001BB001001BB001001 /* RAService.swift */,
+				CE002001BBCE002001BBCE002001 /* CulturalEventService.swift */,
 				FL001001BB001001BB001001 /* FlyerParser.swift */,
 				5592A8262F4D4ADF006AD44E /* SupabaseService.swift */,
 				9474831631295B336492E563 /* PlacesService.swift */,
@@ -922,6 +931,8 @@
 				LL001005BB001005BB001005 /* LoreDetailSheet.swift */,
 				VD00FACE00FACE00FACE02 /* VenueDetailSheet.swift */,
 				LL001007BB001007BB001007 /* LoreEventPin.swift */,
+				MCV2DO01BB01MCV2DO01BB01 /* MapDensityOverlay.swift */,
+				MCV2DC01BB01MCV2DC01BB01 /* MapDeclutter.swift */,
 				LL001008BB001008BB001008 /* LoreEventSheet.swift */,
 				LADD1008BB001008BB001008 /* LoreAddToListSheet.swift */,
 				CLS01REF01CLS01REF01CLS01 /* ContributeLoreSheet.swift */,
@@ -931,6 +942,7 @@
 				5AD37AA3CECF41F68D0F45AF /* PlaqueSheet.swift */,
 				RA003001BB003001BB003001 /* RAEventPin.swift */,
 				RA004001BB004001BB004001 /* RAEventSheet.swift */,
+				CE003001BBCE003001BBCE003001 /* CulturalEventViews.swift */,
 				80A61FB62FE66256C17C2F1E /* SearchHitPin.swift */,
 			);
 			path = Explore;
@@ -1188,7 +1200,6 @@
 				CCSV0001CCSV0001CCSV0001 /* CommunityContributionService.swift in Sources */,
 				CCSE0001CCSE0001CCSE0001 /* CommunityContributionSection.swift in Sources */,
 				CTSH0001CTSH0001CTSH0001 /* ContributeSheet.swift in Sources */,
-				LL001002AA001002AA001002 /* RedditPost.swift in Sources */,
 				LL001003AA001003AA001003 /* LoreService.swift in Sources */,
 				LCS01BUILD01LCS01BUILD011 /* LoreContributionService.swift in Sources */,
 				LL001004AA001004AA001004 /* LorePin.swift in Sources */,
@@ -1196,6 +1207,8 @@
 				VD00BEEF00BEEF00BEEF01 /* VenueDetailSheet.swift in Sources */,
 				LL001006AA001006AA001006 /* LoreEvent.swift in Sources */,
 				LL001007AA001007AA001007 /* LoreEventPin.swift in Sources */,
+				MCV2DO01AA01MCV2DO01AA01 /* MapDensityOverlay.swift in Sources */,
+				MCV2DC01AA01MCV2DC01AA01 /* MapDeclutter.swift in Sources */,
 				LL001008AA001008AA001008 /* LoreEventSheet.swift in Sources */,
 				LADD1008AA001008AA001008 /* LoreAddToListSheet.swift in Sources */,
 				CLS01BUILD01CLS01BUILD011 /* ContributeLoreSheet.swift in Sources */,
@@ -1238,6 +1251,9 @@
 				RA002001AA002001AA002001 /* RAEvent.swift in Sources */,
 				RA003001AA003001AA003001 /* RAEventPin.swift in Sources */,
 				RA004001AA004001AA004001 /* RAEventSheet.swift in Sources */,
+				CE003001AACE003001AACE003001 /* CulturalEventViews.swift in Sources */,
+				CE002001AACE002001AACE002001 /* CulturalEventService.swift in Sources */,
+				CE001001AACE001001AACE001001 /* CulturalEvent.swift in Sources */,
 				C4C6788C3750A6C5FF40DECF /* SavedConversation.swift in Sources */,
 				3D5DC10E957C40A0897A2B0A /* PassagesView.swift in Sources */,
 				BB11AA22CC33DD44EE550001 /* ScansView.swift in Sources */,
