@@ -283,7 +283,8 @@ struct StampDetailSheet: View {
         }
         .font(.appMonospacedCaption(size: 11, weight: .semibold))
         .tracking(1)
-        .multilineTextAlignment(.center)
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
     }
 
     var body: some View {

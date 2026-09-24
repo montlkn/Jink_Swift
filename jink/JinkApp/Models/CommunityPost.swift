@@ -159,11 +159,11 @@ class CommunityPostService {
             .execute()
     }
 
+    /// Via a definer RPC: the own-row update policy blocks flagging anyone
+    /// else's post, and owners can't write is_flagged directly.
     func flagPost(id: String) async throws {
         try await SupabaseService.shared.client
-            .from("community_posts")
-            .update(["is_flagged": AnyJSON.bool(true)])
-            .eq("id", value: id)
+            .rpc("flag_community_post", params: ["p_post_id": AnyJSON.string(id)])
             .execute()
     }
 

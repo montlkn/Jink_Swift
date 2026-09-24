@@ -123,16 +123,16 @@ struct JinkWheelView: View {
                 .multilineTextAlignment(.center)
                 .frame(minHeight: 40)
 
-                // Under the instruction line, centered: the rating ask belongs
-                // to the next spin, so it sits where the eye lands after it.
+                Spacer(minLength: 0)
+
+                // Low on the screen, centered: the rating ask is secondary to
+                // the spin, so it waits below the wheel rather than beside it.
                 if routeRatings.showsRateTab {
                     RateLastRouteTab { ratingContext = routeRatings.tabContext }
-                        .padding(.top, 16)
                         .frame(maxWidth: .infinity)
+                        .padding(.bottom, 28)
                         .transition(.opacity)
                 }
-
-                Spacer(minLength: 0)
             }
         }
         .navigationBarHidden(true)
