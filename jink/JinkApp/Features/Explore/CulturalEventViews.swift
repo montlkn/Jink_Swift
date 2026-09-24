@@ -15,11 +15,14 @@ struct CulturalEventPin: View {
                 Image(systemName: group.dominantKind.icon)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(AppColors.ink.primary)
-                // Dropped, never truncated, when it cannot fit (map label rule).
+                // Never dropped and never truncated: a long name wraps to a
+                // second line (see RAEventPin.maxLabelWidth).
                 MapPillLabel(
                     text: Self.label(for: group),
+                    maxWidth: RAEventPin.maxLabelWidth,
                     font: .appMicroSemi,
-                    measureFont: RAEventPin.titleFont
+                    measureFont: RAEventPin.titleFont,
+                    wraps: true
                 )
                 if group.events.count > 1 {
                     Text("\(group.events.count)")

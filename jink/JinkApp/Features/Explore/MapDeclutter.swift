@@ -3,17 +3,19 @@ import MapKit
 
 // MARK: - Zoom tiers
 //
-// The Explore map reads in three registers, and each one answers a different
-// question:
+// Decluttering applies to LAYER content only (lore, events, plaques, places,
+// posts, wiki). Base building pins are never clustered, badged or folded into
+// the heatmap, and with no layer on the map is not decluttered at all.
 //
-//  - CITY ("where is the stuff?") — no individual pins. A density field drawn
-//    as a map overlay, plus a handful of headliner labels.
-//  - NEIGHBORHOOD ("what is around here?") — one clustering pass over EVERY
-//    layer together. Headliners keep their own pin with a +N badge; everything
-//    else folds into a compact count mark. No two marks overlap.
-//  - BLOCK ("what is this?") — individual entries. Collisions are settled by
-//    priority: the loser folds into a +N badge on the winner instead of
-//    stacking under it.
+// With a layer on, the map reads in three registers:
+//
+//  - CITY ("where is the stuff?") — a density field of the layer content,
+//    drawn as a tiled map overlay, plus a handful of headliner labels.
+//  - NEIGHBORHOOD ("what is around here?") — marks that genuinely overlap
+//    group. A group hiding three or more folds into a count mark (or a +N
+//    badge on a headliner). Smaller groups just show, overlapping slightly.
+//  - BLOCK ("what is this?") — individual entries. Only real overlaps of
+//    three or more fold into a +N badge on the winner.
 //
 // Everything here is layer-agnostic: the coordinator hands in candidates with
 // a priority, a kind and an estimated on-screen footprint, and gets groups back.
@@ -38,14 +40,13 @@ enum MapZoomTier: Equatable {
 /// Layer family a mark belongs to. Drives the composition bar on cluster marks
 /// and the density weight on the city field.
 enum MapMarkKind: Int, CaseIterable {
-    case photo, place, building, lore, plaque, wiki, event
+    case photo, place, lore, plaque, wiki, event
 
-    /// Density weight on the city field. Buildings are the archive's texture
-    /// and there are many more of them per block than stories; at full weight
-    /// they would drown every other layer's signal.
+    /// Density weight on the city field. Wikipedia stubs are the thinnest
+    /// layer and the most numerous; at full weight they drown the rest.
     var densityWeight: Double {
         switch self {
-        case .building: return 0.5
+        case .wiki: return 0.5
         default: return 1.0
         }
     }
@@ -82,11 +83,9 @@ struct DeclutterCandidate {
     let weight: Int
     /// Named, editorial marks that keep their own pin when they win a group.
     let isHeadliner: Bool
-    /// Background texture: building dots (demoted, ghost, default) and
-    /// Wikipedia stubs. Collides and is absorbed like anything else, but is
-    /// never counted in a +N badge and never reserves room for one. A badge
-    /// only appears when it is hiding real content; "+14" meaning fourteen
-    /// unnamed walk-ups is noise.
+    /// Background texture: Wikipedia stubs. Collides and is absorbed like
+    /// anything else, but is never counted in a +N badge. A badge only
+    /// appears when it is hiding real content.
     let isAmbient: Bool
 }
 
@@ -97,17 +96,17 @@ struct DeclutterGroup {
 }
 
 enum MapDeclutter {
-    /// Room a cluster mark needs. Every neighborhood seed that might become a
-    /// cluster reserves at least this much, so separation holds whichever way
-    /// the group ends up rendering.
-    static let clusterFootprint = MarkFootprint(width: 58, height: 26)
     /// Room a +N badge needs at the top-right of its host mark.
-    static let badgeSize = CGSize(width: 20, height: 13)
-    /// Breathing room between reserved boxes.
-    static let padding: CGFloat = 3
+    static let badgeSize = CGSize(width: 24, height: 17)
+    /// How far two marks may overlap, in points per side, before they count
+    /// as colliding. Marks that merely touch or overlap at the edges both
+    /// show: grouping is for marks that sit on top of each other.
+    static let overlapTolerance: CGFloat = 5
+    /// A group only folds when it hides at least this many items. "+1" and
+    /// "+2" are noise: those marks show on their own and may overlap a bit.
+    static let minFoldCount = 3
     /// City register: how many named headliners may carry a label over the
-    /// density field. User-owned marks are exempt from the cap (see
-    /// `isUserOwned` on the caller side) but not from collision.
+    /// density field.
     static let cityHeadlinerCap = 7
 
     /// Snap the live points-per-map-point scale DOWN to a half-zoom-level
@@ -122,24 +121,37 @@ enum MapDeclutter {
         return (log2(scale) * 2).rounded(.down) / 2
     }
 
-    /// Box a candidate reserves in the given tier, in points relative to its
-    /// anchor. The union of everything it could render as — so no later mark
-    /// can land where its badge or cluster form would go.
+    /// Box a candidate occupies for collision purposes, in points relative to
+    /// its anchor: its drawn footprint, shrunk by the overlap tolerance, so
+    /// only marks that actually sit on each other at this zoom collide.
     static func reserve(for c: DeclutterCandidate, tier: MapZoomTier) -> CGRect {
-        var r = c.footprint.rect
-        switch tier {
-        case .city:
-            break
-        case .neighborhood:
-            if c.isHeadliner {
-                r = r.union(badgeRect(onHost: r))
-            } else {
-                r = r.union(clusterFootprint.rect)
-            }
-        case .block:
-            if !c.isAmbient { r = r.union(badgeRect(onHost: r)) }
-        }
-        return r.insetBy(dx: -padding, dy: -padding)
+        let r = c.footprint.rect
+        let dx = min(overlapTolerance, r.width * 0.25)
+        let dy = min(overlapTolerance, r.height * 0.25)
+        return r.insetBy(dx: dx, dy: dy)
+    }
+
+    /// Largest share of the smaller mark two marks may cover and both still
+    /// show. Past this the lower-priority mark is buried and adds nothing.
+    static let slightOverlap: CGFloat = 0.3
+
+    /// A candidate's drawn footprint in map-point space at `scale`.
+    static func drawnRect(for c: DeclutterCandidate, scale: Double) -> CGRect {
+        let r = c.footprint.rect
+        let inv = 1.0 / scale
+        return CGRect(
+            x: c.point.x + Double(r.minX) * inv, y: c.point.y + Double(r.minY) * inv,
+            width: Double(r.width) * inv, height: Double(r.height) * inv
+        )
+    }
+
+    /// True when `a` and `b` overlap by more than `slightOverlap` of the
+    /// smaller one's area.
+    static func buries(_ a: CGRect, _ b: CGRect) -> Bool {
+        let i = a.intersection(b)
+        guard !i.isNull, i.width > 0, i.height > 0 else { return false }
+        let smaller = min(a.width * a.height, b.width * b.height)
+        return smaller > 0 && (i.width * i.height) / smaller > slightOverlap
     }
 
     /// Where the +N badge sits on a host mark: straddling its top-right corner.
@@ -152,13 +164,12 @@ enum MapDeclutter {
         )
     }
 
-    /// Greedy priority-ordered placement with a guaranteed minimum separation.
+    /// Greedy priority-ordered grouping of marks that overlap.
     ///
     /// Candidates are visited best-first. Each one either lands (becomes a seed
     /// and reserves its box) or, if its box overlaps an already-reserved one,
-    /// joins the nearest overlapping seed. Seeds' reserved boxes are therefore
-    /// pairwise disjoint — which is the "markers never overlap" guarantee, not
-    /// a heuristic.
+    /// joins the nearest overlapping seed. The caller decides what a group
+    /// renders as: small groups show every member (see `minFoldCount`).
     ///
     /// Positions are the SEED's own coordinate, never a centroid, so a group
     /// that gains or loses a member does not move on screen.
@@ -288,8 +299,9 @@ struct MapClusterMark: View {
     let count: Int
     let segments: [MapClusterSegment]
 
-    static let height: CGFloat = 22
-    static let barHeight: CGFloat = 3
+    static let height: CGFloat = 30
+    static let barHeight: CGFloat = 4
+    static let fontSize: CGFloat = 14
 
     static func label(for count: Int) -> String {
         if count >= 10_000 { return "\(count / 1000)K" }
@@ -304,19 +316,19 @@ struct MapClusterMark: View {
     /// never from `sizeThatFits` on a recycled host (which can read the tree
     /// before it re-lays-out — see OverlayAnnotationView).
     static func width(for count: Int) -> CGFloat {
-        let font = UIFont.monospacedSystemFont(ofSize: 11, weight: .bold)
+        let font = UIFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
         let text = (label(for: count) as NSString).size(withAttributes: [.font: font]).width
-        return max(30, ceil(text) + 18)
+        return max(40, ceil(text) + 22)
     }
 
     var body: some View {
         let total = max(1, segments.reduce(0) { $0 + $1.count })
         let w = Self.width(for: count)
         ZStack(alignment: .bottom) {
-            RoundedRectangle(cornerRadius: 4)
+            RoundedRectangle(cornerRadius: 6)
                 .fill(AppColors.paper.card)
             Text(Self.label(for: count))
-                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                .font(.appMonospacedCaption(size: Self.fontSize, weight: .bold))
                 .foregroundStyle(AppColors.ink.primary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.bottom, Self.barHeight - 1)
@@ -336,8 +348,8 @@ struct MapClusterMark: View {
         }
         .frame(width: w, height: Self.height)
         .overlay(
-            RoundedRectangle(cornerRadius: 4)
-                .stroke(AppColors.ink.primary, lineWidth: 1.25)
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(AppColors.ink.primary, lineWidth: 1.5)
         )
         .shadow(color: AppColors.ink.primary.opacity(0.22), radius: 2, x: 0, y: 1)
     }
@@ -396,14 +408,14 @@ final class MapStackBadge: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = UIColor(AppColors.paper.card)
-        layer.cornerRadius = 3
-        layer.borderWidth = 0.75
-        layer.borderColor = UIColor(AppColors.ink.primary).withAlphaComponent(0.55).cgColor
+        layer.cornerRadius = 4
+        layer.borderWidth = 1.25
+        layer.borderColor = UIColor(AppColors.ink.primary).withAlphaComponent(0.85).cgColor
         layer.shadowColor = UIColor(AppColors.ink.primary).cgColor
-        layer.shadowOpacity = 0.12
-        layer.shadowRadius = 1
-        layer.shadowOffset = CGSize(width: 0, height: 0.5)
-        label.font = UIFont.monospacedSystemFont(ofSize: 8, weight: .bold)
+        layer.shadowOpacity = 0.2
+        layer.shadowRadius = 1.5
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        label.font = UIFont.monospacedSystemFont(ofSize: 11, weight: .bold)
         label.textColor = UIColor(AppColors.ink.primary)
         label.textAlignment = .center
         addSubview(label)
@@ -415,7 +427,7 @@ final class MapStackBadge: UIView {
     func set(count: Int) {
         label.text = "+\(MapClusterMark.label(for: count))"
         let textW = ceil(label.intrinsicContentSize.width)
-        let w = max(MapDeclutter.badgeSize.width, textW + 6)
+        let w = max(MapDeclutter.badgeSize.width, textW + 10)
         bounds = CGRect(x: 0, y: 0, width: w, height: MapDeclutter.badgeSize.height)
         label.frame = bounds
     }
