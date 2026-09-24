@@ -41,13 +41,8 @@ struct PlacePin: View {
                 // to fall back to, so the label has to fit here.
                 // Paper body, ink text, kind on the edge — same as every other
                 // pin on the map.
-                Text(shortMapLabel(place.name))
-                    .font(.appNanoBold)
-                    .foregroundStyle(AppColors.ink.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                MapPillLabel(text: shortMapLabel(place.name))
             }
-            .frame(maxWidth: 104)
             .padding(.horizontal, 7)
             .padding(.vertical, 3.5)
             .background(AppColors.paper.card)
@@ -59,6 +54,32 @@ struct PlacePin: View {
             Triangle().fill(AppColors.paper.card).frame(width: 8, height: 6)
         }
         .shadow(color: .black.opacity(0.25), radius: 1.5, x: 0, y: 1)
+    }
+}
+
+/// Pill label that is dropped, never truncated, when it cannot fit `maxWidth`
+/// at `minScale`. Measured with the pill's own font (Atkinson Hyperlegible
+/// Bold 9pt, `.appNanoBold`), the same test `BuildingCallout.labelFits` uses.
+struct MapPillLabel: View {
+    let text: String
+    var maxWidth: CGFloat = 104
+    var minScale: CGFloat = 0.85
+
+    static func width(of text: String) -> CGFloat {
+        let font = UIFont(name: "AtkinsonHyperlegible-Bold", size: 9) ?? .boldSystemFont(ofSize: 9)
+        return ceil((text as NSString).size(withAttributes: [.font: font]).width) + 1
+    }
+
+    var body: some View {
+        let w = Self.width(of: text)
+        if w * minScale <= maxWidth {
+            Text(text)
+                .font(.appNanoBold)
+                .foregroundStyle(AppColors.ink.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(minScale)
+                .frame(width: min(w, maxWidth))
+        }
     }
 }
 

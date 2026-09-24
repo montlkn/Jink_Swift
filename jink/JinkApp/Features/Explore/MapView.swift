@@ -178,6 +178,9 @@ struct MapView: View {
     @State private var places: [Place] = []
     @State private var selectedPlace: Place? = nil
     @State private var loreMapItems: [LoreMapItem] = []
+    /// Coordinates of every archive building the current filters allow,
+    /// before per-cell capping. Feeds the city-zoom density field.
+    @State private var buildingDensityPoints: [CLLocationCoordinate2D] = []
     @State private var loreClusterDebounceTask: Task<Void, Never>? = nil
     @State private var clusterDebounceTask: Task<Void, Never>? = nil
     @State private var photosByBin: [String: String] = [:]
@@ -1028,13 +1031,13 @@ struct MapView: View {
             // upstream by what recomputeMapItems feeds it, not by removal.
             showBuildings: true,
             buildingItems: mapItems,
+            buildingDensityPoints: buildingDensityPoints,
             buildingMeta: buildingMeta,
             selectedBin: vm.selectedBuilding?.bin,
             registerStrength: clusterRegisterStrength,
             // Choice logging happens in MapKitView's didSelect, next to the
             // impression it resolves against.
             onSelectBuilding: { vm.selectedBuilding = $0 },
-            onSelectCluster: { handleClusterTap($0) },
             onMemoryTap: { openSavedConversation(forBin: $0) },
             // Wikipedia is a user-toggled overlay independent of Kit/building
             // search. Do NOT suppress it when searchResults is non-empty — the
@@ -1091,11 +1094,6 @@ struct MapView: View {
             droppedPin: droppedPin,
             onSelectLoreItem: { selectedLoreItem = $0 },
             onSelectLoreEvent: { selectedLoreEvent = $0 },
-            onSelectLoreCluster: { coord in
-                recenter(to: coord, span: MKCoordinateSpan(
-                    latitudeDelta: region.span.latitudeDelta * 0.4,
-                    longitudeDelta: region.span.longitudeDelta * 0.4))
-            },
             onSelectLoreStack: { events in
                 selectedLoreStack = LoreStackPresentation(events: events)
             },
@@ -1219,7 +1217,9 @@ struct MapView: View {
             activeEras: vm.activeEras,
             buildingSelected: vm.selectedBuilding == nil,
             layerSearchKey: vm.layerSearchSignature,
-            onSpanChange: { recomputeMapItems(force: false); recomputeLoreMapItems() },
+            // Lore no longer clusters by zoom (MapDeclutter does, across all
+            // layers), so a span change only touches the building tiers.
+            onSpanChange: { recomputeMapItems(force: false) },
             onBuildingsChange: { recomputeMapItems() },
             onSearchResultsChange: {
                 recomputeMapItems()
@@ -2103,6 +2103,10 @@ struct MapView: View {
             }.value
             guard !Task.isCancelled else { return }
             mapItems = result.items
+            buildingDensityPoints = filtered.compactMap { b in
+                guard let lat = b.latitude, let lng = b.longitude else { return nil }
+                return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+            }
             demotedPickBins = result.demotedPickBins
             labeledBins = result.labeledBins
             lastClusteredSpan = span
@@ -2193,9 +2197,8 @@ struct MapView: View {
             try? await Task.sleep(nanoseconds: 200_000_000)
             guard !Task.isCancelled else { return }
             let events = vm.filteredLoreEvents
-            let span = region.span
             let items = await Task.detached(priority: .userInitiated) {
-                computeLoreMapItems(events: events, span: span)
+                computeLoreMapItems(events: events)
             }.value
             guard !Task.isCancelled else { return }
             loreMapItems = items
@@ -2287,20 +2290,6 @@ struct MapView: View {
         return (latM * latM + lngM * lngM).squareRoot() / 2.0
     }
 
-    /// Programmatically move the map. Updates both the camera (what the Map
-    /// actually renders) and `region` (the value the fetch/cull/zoom logic
-    /// reads), keeping them in sync. Use this for every non-gesture move —
-    /// search recenter, tap-to-zoom, focus building, GPS recenter.
-    /// Tapped a native MapKit cluster — zoom toward its centroid so it breaks
-    /// apart. Mirrors the old ClusterPin behavior (0.4× span), centered on the
-    /// cluster's coordinate.
-    private func handleClusterTap(_ cluster: MKClusterAnnotation) {
-        recenter(to: cluster.coordinate, span: MKCoordinateSpan(
-            latitudeDelta: region.span.latitudeDelta * 0.4,
-            longitudeDelta: region.span.longitudeDelta * 0.4
-        ))
-    }
-
     /// Clear search entirely — same effect whether triggered from
     /// KitSearchSurface's own X or by tapping the orb while results are up.
     private func closeSearch() {
@@ -2337,6 +2326,10 @@ struct MapView: View {
         }
     }
 
+    /// Programmatically move the map. Updates both the camera (what the Map
+    /// actually renders) and `region` (the value the fetch/cull/zoom logic
+    /// reads), keeping them in sync. Use this for every non-gesture move —
+    /// search recenter, tap-to-zoom, focus building, GPS recenter.
     private func recenter(to center: CLLocationCoordinate2D, span: MKCoordinateSpan? = nil, animated: Bool = true) {
         let newSpan = span ?? region.span
         region = MKCoordinateRegion(center: center, span: newSpan)
@@ -2965,22 +2958,6 @@ private struct LayerRow: View {
     }
 }
 
-// MARK: - Cluster Pin
-
-struct ClusterPin: View {
-    let count: Int
-    let dominantAesthetic: String?
-    private var color: Color { archetypeColor(for: dominantAesthetic) }
-    var body: some View {
-        ZStack {
-            Circle().fill(AppColors.paper.card).frame(width: 32, height: 32)
-                .overlay(Circle().stroke(color, lineWidth: 2))
-                .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
-            Text("\(count)").font(.appFootnoteBold).foregroundStyle(AppColors.ink.primary)
-        }
-    }
-}
-
 // MARK: - Map reactive modifier
 
 /// Bundles the map's data-reactive `.onChange` listeners. Lives in its own
@@ -3114,6 +3091,17 @@ struct BuildingCallout: View {
     /// a name can fit the pill and still be dropped from the caption.
     private static let maxCaptionWidth: CGFloat = 72
 
+    /// The caption's own measured width, capped at the budget. Captions hang
+    /// under a 44pt dot box; without an explicit width (and `fixedSize` on the
+    /// caption) that 44pt parent squeezed them and SwiftUI truncated them
+    /// ("Old To..."). `labelFits` has already guaranteed the text fits this
+    /// width at `labelMinScale`.
+    private var captionWidth: CGFloat {
+        let font = UIFont(name: "AtkinsonHyperlegible-Bold", size: 9) ?? .boldSystemFont(ofSize: 9)
+        let width = (label as NSString).size(withAttributes: [.font: font]).width
+        return min(ceil(width) + 1, Self.maxCaptionWidth)
+    }
+
     // Pick label nearly always full strength — only a tiny fade as we zoom
     // into block range where the archive's labels take over.
     private var pickOpacity: Double { 0.95 }
@@ -3241,10 +3229,12 @@ struct BuildingCallout: View {
                     .font(.appNanoBold)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
-                    .frame(maxWidth: Self.maxCaptionWidth)
+                    .minimumScaleFactor(Self.labelMinScale)
+                    .frame(width: captionWidth)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                    .fixedSize()
             }
         }
         .frame(width: 44, height: 44, alignment: .top)
@@ -3274,9 +3264,12 @@ struct BuildingCallout: View {
                     .font(.appNanoBold)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(Self.labelMinScale)
+                    .frame(width: captionWidth)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                    .fixedSize()
             }
         }
         .animation(.easeOut(duration: 0.15), value: isSelected)
@@ -3403,11 +3396,12 @@ struct BuildingCallout: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(Self.labelMinScale)
-                    .frame(maxWidth: Self.maxCaptionWidth)
+                    .frame(width: captionWidth)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
                     .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+                    .fixedSize()
                     .offset(y: staggerY)
             }
         }
@@ -3700,7 +3694,10 @@ struct CommunityPostPin: View {
     /// Events wear the same shape as posts in a different colour, so the map
     /// reads as one family rather than two unrelated pin systems. The flyer is
     /// already the image, so nothing else has to say "event".
-    private var accent: Color { post.isEvent ? AppColors.accent : .yellow }
+    private var accent: Color { Self.accent(for: post) }
+
+    /// Edge colour. Shared with the map's cluster composition bar.
+    static func accent(for post: CommunityPost) -> Color { post.isEvent ? AppColors.accent : .yellow }
 
     var body: some View {
         VStack(spacing: 0) {

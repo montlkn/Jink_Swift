@@ -198,6 +198,8 @@
 		LL001004AA001004AA001004 /* LorePin.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001004BB001004BB001004 /* LorePin.swift */; };
 		LL001005AA001005AA001005 /* LoreDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001005BB001005BB001005 /* LoreDetailSheet.swift */; };
 		LL001006AA001006AA001006 /* LoreEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001006BB001006BB001006 /* LoreEvent.swift */; };
+		MCV2DC01AA01MCV2DC01AA01 /* MapDeclutter.swift in Sources */ = {isa = PBXBuildFile; fileRef = MCV2DC01BB01MCV2DC01BB01 /* MapDeclutter.swift */; };
+		MCV2DO01AA01MCV2DO01AA01 /* MapDensityOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = MCV2DO01BB01MCV2DO01BB01 /* MapDensityOverlay.swift */; };
 		LL001007AA001007AA001007 /* LoreEventPin.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001007BB001007BB001007 /* LoreEventPin.swift */; };
 		LL001008AA001008AA001008 /* LoreEventSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001008BB001008BB001008 /* LoreEventSheet.swift */; };
 		LL001009AA001009AA001009 /* LoreStackSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001009BB001009BB001009 /* LoreStackSheet.swift */; };
@@ -456,6 +458,8 @@
 		LL001004BB001004BB001004 /* LorePin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LorePin.swift; sourceTree = "<group>"; };
 		LL001005BB001005BB001005 /* LoreDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreDetailSheet.swift; sourceTree = "<group>"; };
 		LL001006BB001006BB001006 /* LoreEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEvent.swift; sourceTree = "<group>"; };
+		MCV2DC01BB01MCV2DC01BB01 /* MapDeclutter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapDeclutter.swift; sourceTree = "<group>"; };
+		MCV2DO01BB01MCV2DO01BB01 /* MapDensityOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapDensityOverlay.swift; sourceTree = "<group>"; };
 		LL001007BB001007BB001007 /* LoreEventPin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEventPin.swift; sourceTree = "<group>"; };
 		LL001008BB001008BB001008 /* LoreEventSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreEventSheet.swift; sourceTree = "<group>"; };
 		LL001009BB001009BB001009 /* LoreStackSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreStackSheet.swift; sourceTree = "<group>"; };
@@ -922,6 +926,8 @@
 				LL001005BB001005BB001005 /* LoreDetailSheet.swift */,
 				VD00FACE00FACE00FACE02 /* VenueDetailSheet.swift */,
 				LL001007BB001007BB001007 /* LoreEventPin.swift */,
+				MCV2DO01BB01MCV2DO01BB01 /* MapDensityOverlay.swift */,
+				MCV2DC01BB01MCV2DC01BB01 /* MapDeclutter.swift */,
 				LL001008BB001008BB001008 /* LoreEventSheet.swift */,
 				LADD1008BB001008BB001008 /* LoreAddToListSheet.swift */,
 				CLS01REF01CLS01REF01CLS01 /* ContributeLoreSheet.swift */,
@@ -1196,6 +1202,8 @@
 				VD00BEEF00BEEF00BEEF01 /* VenueDetailSheet.swift in Sources */,
 				LL001006AA001006AA001006 /* LoreEvent.swift in Sources */,
 				LL001007AA001007AA001007 /* LoreEventPin.swift in Sources */,
+				MCV2DO01AA01MCV2DO01AA01 /* MapDensityOverlay.swift in Sources */,
+				MCV2DC01AA01MCV2DC01AA01 /* MapDeclutter.swift in Sources */,
 				LL001008AA001008AA001008 /* LoreEventSheet.swift in Sources */,
 				LADD1008AA001008AA001008 /* LoreAddToListSheet.swift in Sources */,
 				CLS01BUILD01CLS01BUILD011 /* ContributeLoreSheet.swift in Sources */,
