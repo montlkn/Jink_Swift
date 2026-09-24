@@ -3,6 +3,10 @@ import SwiftUI
 struct RAEventPin: View {
     let event: RAEvent
 
+    /// Measuring face for `.appMicroSemi`. Semibold is synthesised on the
+    /// regular cut, so measure on the bold cut to stay on the safe side.
+    static let titleFont = UIFont(name: "AtkinsonHyperlegible-Bold", size: 10) ?? .boldSystemFont(ofSize: 10)
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 5) {
@@ -11,12 +15,12 @@ struct RAEventPin: View {
                     .foregroundStyle(AppColors.ink.primary)
                 // One line, not two. A two-line pin is a card, and a map full
                 // of cards has nowhere left to look.
-                Text(event.title)
-                    .font(.appMicroSemi)
-                    .foregroundStyle(AppColors.ink.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .frame(maxWidth: 104, alignment: .leading)
+                // Dropped, never truncated, when it cannot fit (map label rule).
+                MapPillLabel(
+                    text: shortMapLabel(event.title),
+                    font: .appMicroSemi,
+                    measureFont: Self.titleFont
+                )
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
