@@ -54,6 +54,7 @@
 		5592A8402F4D4ADF006AD44E /* Building.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A81D2F4D4ADF006AD44E /* Building.swift */; };
 		5592A8412F4D4ADF006AD44E /* WalkNavView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5592A8172F4D4ADF006AD44E /* WalkNavView.swift */; };
 		5592A8482F4D4E2F006AD450 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5592A8472F4D4E2F006AD450 /* Assets.xcassets */; };
+		7C1A9E512F90AB0100D1E501 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 7C1A9E502F90AB0100D1E501 /* PrivacyInfo.xcprivacy */; };
 		5593949E2F89BAF50027FCD1 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 5593949D2F89BAF50027FCD1 /* GoogleSignIn */; };
 		559394A02F89BAF70027FCD1 /* GoogleSignInSwift in Frameworks */ = {isa = PBXBuildFile; productRef = 5593949F2F89BAF70027FCD1 /* GoogleSignInSwift */; };
 		559B6B472F5A1145004117CF /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 559B6B462F5A1145004117CF /* WidgetKit.framework */; };
@@ -306,6 +307,7 @@
 		5592A8422F4D4BAB006AD44E /* Secrets.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Secrets.xcconfig; sourceTree = "<group>"; };
 		5592A8442F4D4C8F006AD44E /* jink-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "jink-Info.plist"; sourceTree = "<group>"; };
 		5592A8472F4D4E2F006AD450 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		7C1A9E502F90AB0100D1E501 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		559B6B452F5A1145004117CF /* JinkWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = JinkWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		559B6B462F5A1145004117CF /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		559B6B482F5A1145004117CF /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
@@ -831,6 +833,7 @@
 				5592A8282F4D4ADF006AD44E /* Services */,
 				F4536CBFB757C1D816FD66A3 /* Resources */,
 				5592A8472F4D4E2F006AD450 /* Assets.xcassets */,
+				7C1A9E502F90AB0100D1E501 /* PrivacyInfo.xcprivacy */,
 			);
 			path = JinkApp;
 			sourceTree = "<group>";
@@ -1069,6 +1072,7 @@
 				A731F003D324C48A8389FE47 /* AtkinsonHyperlegible-Italic.ttf in Resources */,
 				A731F004D324C48A8389FE47 /* AtkinsonHyperlegible-BoldItalic.ttf in Resources */,
 				5592A8482F4D4E2F006AD450 /* Assets.xcassets in Resources */,
+				7C1A9E512F90AB0100D1E501 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
