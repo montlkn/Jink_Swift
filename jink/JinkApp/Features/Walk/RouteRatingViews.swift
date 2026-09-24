@@ -247,13 +247,13 @@ struct StopRatingPrompt: View {
 
 // MARK: - Map tab
 
-/// The small tab at the top of the wheel screen while the last wheel route is owed a rating.
+/// The small tab under the wheel while the last wheel route is owed a rating.
 struct RateLastRouteTab: View {
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .trailing, spacing: 2) {
+            VStack(alignment: .center, spacing: 2) {
                 Text("Did you jink the last route?")
                     .font(.appCaption2Semi)
                     .foregroundStyle(.primary)

@@ -193,7 +193,6 @@
 		LADD1008AA001008AA001008 /* LoreAddToListSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LADD1008BB001008BB001008 /* LoreAddToListSheet.swift */; };
 		LCS01BUILD01LCS01BUILD011 /* LoreContributionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LCS01REF01LCS01REF01LCS01 /* LoreContributionService.swift */; };
 		LL001001AA001001AA001001 /* LoreItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001001BB001001BB001001 /* LoreItem.swift */; };
-		LL001002AA001002AA001002 /* RedditPost.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001002BB001002BB001002 /* RedditPost.swift */; };
 		LL001003AA001003AA001003 /* LoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001003BB001003BB001003 /* LoreService.swift */; };
 		LL001004AA001004AA001004 /* LorePin.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001004BB001004BB001004 /* LorePin.swift */; };
 		LL001005AA001005AA001005 /* LoreDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001005BB001005BB001005 /* LoreDetailSheet.swift */; };
@@ -451,7 +450,6 @@
 		LADD1008BB001008BB001008 /* LoreAddToListSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreAddToListSheet.swift; sourceTree = "<group>"; };
 		LCS01REF01LCS01REF01LCS01 /* LoreContributionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreContributionService.swift; sourceTree = "<group>"; };
 		LL001001BB001001BB001001 /* LoreItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreItem.swift; sourceTree = "<group>"; };
-		LL001002BB001002BB001002 /* RedditPost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedditPost.swift; sourceTree = "<group>"; };
 		LL001003BB001003BB001003 /* LoreService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreService.swift; sourceTree = "<group>"; };
 		LL001004BB001004BB001004 /* LorePin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LorePin.swift; sourceTree = "<group>"; };
 		LL001005BB001005BB001005 /* LoreDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreDetailSheet.swift; sourceTree = "<group>"; };
@@ -708,7 +706,6 @@
 				F1E2D3C4B5A6978869504133 /* FlexId.swift */,
 				CCMD0002CCMD0002CCMD0002 /* CommunityContribution.swift */,
 				CCPH0002CCPH0002CCPH0002 /* CommunityContributionPhoto.swift */,
-				LL001002BB001002BB001002 /* RedditPost.swift */,
 				LL001006BB001006BB001006 /* LoreEvent.swift */,
 				DRRS0001BB01DRRS0001BB01 /* RouteStop.swift */,
 				E0C562FC43C34D40A6010787 /* PlaqueMark.swift */,
@@ -1188,7 +1185,6 @@
 				CCSV0001CCSV0001CCSV0001 /* CommunityContributionService.swift in Sources */,
 				CCSE0001CCSE0001CCSE0001 /* CommunityContributionSection.swift in Sources */,
 				CTSH0001CTSH0001CTSH0001 /* ContributeSheet.swift in Sources */,
-				LL001002AA001002AA001002 /* RedditPost.swift in Sources */,
 				LL001003AA001003AA001003 /* LoreService.swift in Sources */,
 				LCS01BUILD01LCS01BUILD011 /* LoreContributionService.swift in Sources */,
 				LL001004AA001004AA001004 /* LorePin.swift in Sources */,

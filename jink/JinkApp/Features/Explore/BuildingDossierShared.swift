@@ -165,17 +165,6 @@ enum DossierGlyphs {
             return p
         }
     }
-
-    /// Small upvote caret for the Reddit rows.
-    struct Caret: Shape {
-        func path(in r: CGRect) -> Path {
-            var p = Path()
-            p.move(to: CGPoint(x: r.minX, y: r.maxY))
-            p.addLine(to: CGPoint(x: r.midX, y: r.minY))
-            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-            return p
-        }
-    }
 }
 
 // MARK: - Title casing for structured fields
