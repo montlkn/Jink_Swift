@@ -42,8 +42,15 @@ MAX_ENTRIES = None
 REQUEST_DELAY = 0.15  # seconds
 
 
-def wikimedia_thumb_url(file_title: str, width: int = 800) -> str | None:
+# Wikimedia's CDN renders thumbnails only at these widths (https://w.wiki/GHai).
+# Any other width answers HTTP 400. This script used to write 800px, which is how
+# 336 lore_events rows ended up with images that never load (fixed 2026-09-24).
+WIKIMEDIA_THUMB_STEPS = (20, 40, 60, 120, 250, 330, 500, 960, 1280, 1920, 3840)
+
+
+def wikimedia_thumb_url(file_title: str, width: int = 960) -> str | None:
     """Convert a Commons File: title to a direct thumbnail URL."""
+    width = next((s for s in WIKIMEDIA_THUMB_STEPS if s >= width), WIKIMEDIA_THUMB_STEPS[-1])
     name = file_title.removeprefix("File:")
     # Check extension
     ext = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""

@@ -331,26 +331,38 @@ enum NarrativeParser {
 //
 // Kit occasionally hallucinates citation URLs despite the prompt's
 // "do not invent URLs" instruction. We HEAD-probe each URL once and cache
-// the result for the session so dead links never render. Live URLs render
-// normally; unverified URLs stay hidden until the probe finishes, dead URLs
-// stay hidden permanently. Cache is in-memory only — no need to persist.
+// the result so dead links never render. Live URLs render normally;
+// unverified URLs stay hidden until the probe finishes. Cache is in-memory.
+//
+// A "dead" verdict expires after `deadTTL`, and a probe that could not reach
+// the host at all (offline, DNS blip, timeout) is not cached, so the next open
+// probes again. Before 2026-09-24 both were kept for the whole session, so one
+// flaky moment hid a link until the app was killed.
 actor SourceLivenessCache {
     static let shared = SourceLivenessCache()
-    private var status: [URL: Bool] = [:]
-    private var inflight: [URL: Task<Bool, Never>] = [:]
+    private var status: [URL: (live: Bool, at: Date)] = [:]
+    private var inflight: [URL: Task<Bool?, Never>] = [:]
+    private let deadTTL: TimeInterval = 10 * 60
 
     func isLive(_ url: URL) async -> Bool {
-        if let cached = status[url] { return cached }
-        if let task = inflight[url] { return await task.value }
-        let task = Task<Bool, Never> { await probe(url) }
+        if let cached = status[url] {
+            if cached.live || Date().timeIntervalSince(cached.at) < deadTTL { return cached.live }
+            status[url] = nil
+        }
+        if let task = inflight[url] { return await task.value ?? false }
+        let task = Task<Bool?, Never> { await probe(url) }
         inflight[url] = task
         let result = await task.value
         inflight[url] = nil
-        status[url] = result
+        // nil = unreachable. Report not-live for now but remember nothing.
+        guard let result else { return false }
+        status[url] = (result, Date())
         return result
     }
 
-    private func probe(_ url: URL) async -> Bool {
+    /// true = live, false = definitively dead (404/410/soft-404/redirect to
+    /// root), nil = could not reach the host.
+    private func probe(_ url: URL) async -> Bool? {
         // The probe exists to cull URLs Kit *hallucinated* — links to pages
         // that don't exist. It must NOT cull links that are real but simply
         // hostile to bots: major publishers (NYTimes, WSJ) and many firm sites
@@ -459,7 +471,7 @@ actor SourceLivenessCache {
             if (200..<300).contains(getCode) { return await bodyScanLive() }
             return true // bot-block or redirect = live
         }
-        return false
+        return nil // unreachable: not a verdict, so not cached
     }
 }
 
