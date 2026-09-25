@@ -4019,6 +4019,18 @@ struct CommunityPostDetailSheet: View {
                                 .foregroundStyle(AppColors.ink.secondary)
                         }
 
+                        if post.latitude != nil, post.longitude != nil {
+                            Button(action: openDirections) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.triangle.turn.up.right.circle")
+                                        .foregroundStyle(AppColors.ink.secondary)
+                                    Text("Directions")
+                                        .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                        .foregroundStyle(AppColors.ink.secondary)
+                                }
+                            }
+                        }
+
                         Spacer()
 
                         Button(action: { showReportConfirm = true }) {
@@ -4141,6 +4153,13 @@ struct CommunityPostDetailSheet: View {
                 }
             }
             isPostingComment = false
+        }
+    }
+
+    private func openDirections() {
+        guard let lat = post.latitude, let lng = post.longitude else { return }
+        if let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") {
+            UIApplication.shared.open(url)
         }
     }
 }

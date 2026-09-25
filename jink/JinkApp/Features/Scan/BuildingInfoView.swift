@@ -690,6 +690,9 @@ struct BuildingInfoView: View {
                     Button(action: { showSimilar = true }) {
                         Label("Find Similar Buildings", systemImage: "square.on.square")
                     }
+                    Button(action: { openDirections() }) {
+                        Label("Get Directions", systemImage: "arrow.triangle.turn.up.right.circle")
+                    }
                     Button(action: { openInMaps() }) {
                         Label("Open in Maps", systemImage: "map")
                     }
@@ -1180,6 +1183,13 @@ struct BuildingInfoView: View {
                     .padding(.horizontal)
                     .padding(.top, 16)
             }
+        }
+    }
+
+    private func openDirections() {
+        guard let lat = vm.building?.latitude, let lng = vm.building?.longitude else { return }
+        if let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") {
+            UIApplication.shared.open(url)
         }
     }
 

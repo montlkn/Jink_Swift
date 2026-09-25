@@ -304,6 +304,9 @@ class CommunityPostService {
             .rpc("toggle_post_like", params: params)
             .execute()
         let result: Bool = try JSONDecoder().decode(Bool.self, from: response.data)
+        if result {
+            PostHogService.shared.capture("post_liked", properties: ["post_id": postId])
+        }
         return result
     }
 

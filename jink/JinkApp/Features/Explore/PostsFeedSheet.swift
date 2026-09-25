@@ -385,6 +385,14 @@ private struct PostFeedRow: View {
                                 .font(.appMonospacedCaption(size: 10, weight: .semibold))
                                 .foregroundStyle(AppColors.ink.tertiary)
                         }
+                        if post.latitude != nil, post.longitude != nil {
+                            Button(action: openDirections) {
+                                Image(systemName: "arrow.triangle.turn.up.right.circle")
+                                    .font(.appCaption)
+                                    .foregroundStyle(AppColors.ink.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }
@@ -393,6 +401,13 @@ private struct PostFeedRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func openDirections() {
+        guard let lat = post.latitude, let lng = post.longitude else { return }
+        if let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") {
+            UIApplication.shared.open(url)
+        }
     }
 }
 
