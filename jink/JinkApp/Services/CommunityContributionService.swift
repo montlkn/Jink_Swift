@@ -557,8 +557,11 @@ final class CommunityContributionService {
             }
         }
 
-        // Lore / plaque / wiki all resolve out of `lore_events` on MAIN.
-        let loreIds = ids(.lore) + ids(.plaque) + ids(.wiki)
+        // Lore / plaque / wiki all resolve out of `lore_events` on MAIN. Only
+        // UUIDs can live there: wiki items from the lore backend carry ids like
+        // "wikipedia-97137", and one such value makes Postgres reject the whole
+        // `id=in.(…)` with a 400, blanking every lore title alongside it.
+        let loreIds = (ids(.lore) + ids(.plaque) + ids(.wiki)).filter { UUID(uuidString: $0) != nil }
         struct LoreRow: Decodable { let id: String; let title: String?; let address: String?; let lat: Double?; let lng: Double? }
         var loreById: [String: LoreRow] = [:]
         if !loreIds.isEmpty {
