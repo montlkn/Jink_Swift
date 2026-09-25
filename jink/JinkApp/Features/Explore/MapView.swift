@@ -165,6 +165,10 @@ struct MapView: View {
     /// `@AppStorage`): the map opens to the lens on every launch; the archive
     /// is something you open today, not a setting you left on.
     @State private var showArchive = false
+    /// Kit-picks pulsing markers (jink_score ranking). Auto-on like posts —
+    /// unlike archive, which defaults off — since picks are the map's core
+    /// recommendation signal, but still user-toggleable off.
+    @State private var showPicks = true
     @State private var selectedLoreItem: LoreItem? = nil
     @State private var selectedLoreEvent: LoreEvent? = nil
     @State private var selectedLoreStack: LoreStackPresentation? = nil
@@ -414,7 +418,7 @@ struct MapView: View {
     private func kitRole(for bin: String) -> KitRole {
         let clean = bin.replacingOccurrences(of: ".0", with: "")
         if showWishlist && WishlistService.shared.wishlistedBins.contains(clean) { return .wantToVisit }
-        if kitPicks.contains(bin) || kitPicks.contains(clean) {
+        if showPicks && (kitPicks.contains(bin) || kitPicks.contains(clean)) {
             let isDemoted = demotedPickBins.contains(bin) || demotedPickBins.contains(clean)
             if isDemoted { return searchResultBins.contains(clean) ? .searchResult : .demotedPick }
             return .pick
@@ -1557,11 +1561,11 @@ struct MapView: View {
     /// building layer).
     private var contentLayerOn: Bool {
         vm.showWikipedia || vm.showLoreEvents || vm.showGhosts || vm.showPlaques
-            || vm.showResidentAdvisor || vm.showPlaces
+            || vm.showResidentAdvisor || vm.showPlaces || vm.showCommunityPosts
     }
 
     private var activeLayerCount: Int {
-        [showArchive, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor, vm.showPlaces]
+        [showArchive, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor, vm.showPlaces, vm.showCommunityPosts]
             .filter { $0 }.count
     }
 
@@ -1753,6 +1757,12 @@ struct MapView: View {
                     }
                     LayerRow(icon: "text.bubble.fill", label: "posts", on: vm.showCommunityPosts) {
                         vm.showCommunityPosts.toggle()
+                        bumpLayerPanelIdleTimer()
+                    }
+                    LayerRow(icon: "sparkles", label: "kit picks", on: showPicks) {
+                        showPicks.toggle()
+                        if showPicks { MapFunnel.log("picks_layer_on") }
+                        recomputeMapItems()
                         bumpLayerPanelIdleTimer()
                     }
                 }
