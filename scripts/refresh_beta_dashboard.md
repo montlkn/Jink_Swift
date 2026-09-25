@@ -1,0 +1,59 @@
+# Refresh the Jink beta dashboard
+
+Runbook for the "Jink beta dashboard refresh" cloud routine (every 8 hours).
+The routine starts with zero context; this file is the whole task.
+
+## 1. Query
+
+Read `scripts/beta_dashboard_snapshot.sql`. Run it with the **Supabase MCP
+connector** against `project_id` `gzzvhmmywaaxljpmoacm` (the MAIN database).
+It returns one JSON column named `payload`.
+
+## 2. Build the document
+
+Take the `payload` object and add two top-level keys:
+
+- `generated_at` — current UTC time, ISO 8601, e.g. `2026-09-25T16:00:00Z`
+- `data_gap` — exactly this string:
+
+  `Sep 23-25: the mirror was down (dedupe-index bug). PostHog holds those days, including 4 scan_confirmed on Sep 24 at a 33% confirm rate. Postgres will never have them.`
+
+Write the result to `snapshot.json`.
+
+## 3. Publish
+
+Load the tool first: `ToolSearch` with query `select:ArtifactData`.
+
+Then call `ArtifactData`:
+- `action`: `set`
+- `url`: `https://claude.ai/artifact/G53kyDwicQ95UTBouDYPHR`
+- `collection`: `snapshot`
+- `doc_id`: `current`
+- `file_path`: the `snapshot.json` you wrote
+
+Do not pass `if_version` — this routine is the only writer.
+
+If `ArtifactData` is not available, say so plainly in your final message and
+stop. Do not invent another way to publish.
+
+## 4. Report
+
+Two or three lines, only what CHANGED. Call `ArtifactData` with `action: get`
+on the same collection/doc first to see the previous values. Call out
+specifically:
+
+- whether `scan_confirmed` has appeared (it has never fired in Postgres —
+  the first one is the headline)
+- whether a new `install_id` appeared (more than one install means a real
+  tester, not the developer)
+- whether `integration_health` rows are still arriving (they stopped once for
+  three days and nothing noticed)
+
+If nothing changed, say so in one line.
+
+## Context you may need
+
+- `installs` counts first app launches, not App Store downloads.
+- Percentages below 20 installs are meaningless; the page withholds them.
+- `tab_bounce` abandons are sub-1.5s departures from the scan tab, not real
+  scan attempts. Don't read them as failures.
