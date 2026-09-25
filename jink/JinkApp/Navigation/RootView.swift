@@ -17,6 +17,12 @@ struct RootView: View {
 
     enum Tab { case scan, map, passport }
 
+    /// Always shown. A signed-in account gets its passport even on a phone
+    /// that has not played the quiz yet: the reveal counted quiz plays per
+    /// DEVICE, so signing into an existing account after a reinstall hid the
+    /// passport the account already had. Guests get the sign-in gate instead.
+    private var showsPassportTab: Bool { true }
+
     var body: some View {
         ZStack {
             TabView(selection: $selectedTab) {
@@ -36,15 +42,21 @@ struct RootView: View {
                     .legacyOpaqueTabBar()
                     .tag(Tab.map)
 
-                // Passport is not in the tab bar until the quiz has been played
-                // (RevealStage.full). On day one it is a profile screen for a
+                // Passport used to stay out of the tab bar until the quiz had
+                // been played (RevealStage.full). On day one it is a profile screen for a
                 // stranger with no record to show, and its absence is what makes
                 // its arrival mean something.
-                if reveal.stage == .full {
-                    PassportView()
-                        .tabItem { Label("Passport", image: "passport_icon") }
-                        .legacyOpaqueTabBar()
-                        .tag(Tab.passport)
+                //
+                // A guest always has the tab, but it opens a sign-in gate: it is
+                // the one obvious place to find "sign in" once someone chose to
+                // look around first.
+                if showsPassportTab {
+                    Group {
+                        if appState.isLoggedIn { PassportView() } else { GuestPassportGate() }
+                    }
+                    .tabItem { Label("Passport", image: "passport_icon") }
+                    .legacyOpaqueTabBar()
+                    .tag(Tab.passport)
                 }
             }
             .tint(AppColors.accent)
@@ -120,7 +132,7 @@ struct RootView: View {
                 case "map", "walk": selectedTab = .map
                 // Never select a tab that isn't in the bar — a deep link into a
                 // hidden Passport would leave the TabView on an empty page.
-                case "passport": if reveal.stage == .full { selectedTab = .passport }
+                case "passport": if showsPassportTab { selectedTab = .passport }
                 default: break
                 }
                 appState.requestedTab = nil
@@ -186,4 +198,48 @@ private extension View {
 #Preview {
     RootView()
         .environment(AppState())
+}
+
+
+/// What a guest sees on the Passport tab: the reason to have an account, and
+/// the way in. Signing in migrates everything done as a guest (scans, saves,
+/// a played quiz), so the copy counts what they would keep.
+private struct GuestPassportGate: View {
+    @Environment(AppState.self) private var appState
+
+    private var foundCount: Int { GuestActivityStore.shared.distinctBuildingCount }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TerminalHeader(title: "PASSPORT", status: "SIGNED OUT", context: .screen)
+            Spacer()
+            VStack(spacing: 14) {
+                Text("Your passport")
+                    .font(.appHeadline)
+                    .foregroundStyle(AppColors.ink.primary)
+                Text("Sign in to keep what you find: the buildings you scan, the places you save, and your taste profile.")
+                    .font(.appCaption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 36)
+                if foundCount > 0 {
+                    Text("\(foundCount) BUILDING\(foundCount == 1 ? "" : "S") WAITING TO BE SAVED")
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(AppColors.accent)
+                }
+                Button(action: { appState.requireAccount(toDo: "keep your passport") }) {
+                    Text("SIGN IN OR CREATE ACCOUNT")
+                        .font(.appSubheadlineSemi)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 13)
+                        .background(AppColors.accent, in: Capsule())
+                }
+                .padding(.top, 6)
+            }
+            Spacer()
+        }
+        .background(AppColors.paper.background.ignoresSafeArea())
+    }
 }
