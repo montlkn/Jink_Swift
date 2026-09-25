@@ -23,12 +23,20 @@ final class AuthViewModel {
     /// no whitespace. Not RFC-perfect — just enough to stop obvious typos and
     /// empty submissions from burning a network round-trip.
     var isEmailValid: Bool {
-        let e = email.trimmingCharacters(in: .whitespaces)
-        guard !e.contains(" "), e.count >= 5, let at = e.firstIndex(of: "@") else { return false }
+        let e = trimmedEmail
+        // Counting `@` directly. The old `!e.dropFirst().contains("@")` was true
+        // for every normal address, so the CTA stayed disabled and sign-up was
+        // dead for every new user from 2026-07-19 until this fix.
+        guard !e.contains(" "), e.count >= 5, e.filter({ $0 == "@" }).count == 1,
+              let at = e.firstIndex(of: "@") else { return false }
         let local = e[e.startIndex..<at]
         let domain = e[e.index(after: at)...]
-        return !local.isEmpty && domain.contains(".") && !domain.hasPrefix(".") && !domain.hasSuffix(".") && !e.dropFirst().contains("@")
+        return !local.isEmpty && domain.contains(".") && !domain.hasPrefix(".") && !domain.hasSuffix(".")
     }
+
+    /// Validation trims, so the request must too — autofill can leave a
+    /// trailing space that passes the check and then fails at Supabase.
+    private var trimmedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Supabase's default minimum password length is 6.
     var isPasswordValid: Bool { password.count >= 6 }
@@ -57,7 +65,7 @@ final class AuthViewModel {
         defer { isLoading = false }
         do {
             await clearGuestSession()
-            try await client.auth.signIn(email: email, password: password)
+            try await client.auth.signIn(email: trimmedEmail, password: password)
         } catch {
             errorMessage = error.userMessage
         }
@@ -71,7 +79,7 @@ final class AuthViewModel {
         PostHogService.shared.signupStarted(method: "email")
         do {
             await clearGuestSession()
-            try await client.auth.signUp(email: email, password: password)
+            try await client.auth.signUp(email: trimmedEmail, password: password)
             showSignUpSuccess = true
             PostHogService.shared.signupCompleted(method: "email")
         } catch {
@@ -85,7 +93,7 @@ final class AuthViewModel {
         defer { isLoading = false }
         do {
             await clearGuestSession()
-            try await client.auth.signInWithOTP(email: email)
+            try await client.auth.signInWithOTP(email: trimmedEmail)
             showMagicLinkSent = true
         } catch {
             errorMessage = error.userMessage

@@ -566,7 +566,7 @@ struct ARScanOverlayView: View {
                     .multilineTextAlignment(.center)
                     .padding(10)
                     .background(.black.opacity(0.7), in: Capsule())
-                Button(action: { showPicker = true }) {
+                Button(action: pickFromMap) {
                     Text("PICK FROM MAP")
                         .font(.appSubheadlineSemi)
                         .foregroundStyle(.white)
@@ -574,7 +574,6 @@ struct ARScanOverlayView: View {
                         .padding(.vertical, 12)
                         .background(AppColors.accent, in: Capsule())
                 }
-                .disabled(vm.candidates.isEmpty)
             }
             .padding(.bottom, 16)
         case .degraded:
@@ -591,7 +590,7 @@ struct ARScanOverlayView: View {
                     .foregroundStyle(.white)
                     .padding(10)
                     .background(.black.opacity(0.7), in: Capsule())
-                Button(action: { showPicker = true }) {
+                Button(action: pickFromMap) {
                     Text("PICK FROM MAP")
                         .font(.appSubheadlineSemi)
                         .foregroundStyle(.white)
@@ -599,9 +598,22 @@ struct ARScanOverlayView: View {
                         .padding(.vertical, 12)
                         .background(AppColors.accent, in: Capsule())
                 }
-                .disabled(vm.candidates.isEmpty)
             }
             .padding(.bottom, 16)
+        }
+    }
+
+    /// The escape hatch must always go somewhere. It used to be disabled when
+    /// no candidates had loaded (no location yet, or outside coverage), which
+    /// looked like a dead button on exactly the screen where the user was stuck.
+    /// With nothing local to pick from, hand them the full map instead.
+    private func pickFromMap() {
+        if !vm.candidates.isEmpty {
+            showPicker = true
+        } else if showDismissButton {
+            dismiss()
+        } else {
+            appState.requestedTab = "map"
         }
     }
 

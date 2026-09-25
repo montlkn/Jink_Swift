@@ -77,6 +77,14 @@ struct AuthView: View {
                     .textFieldStyle(.roundedBorder)
                     .textContentType(mode == .signUp ? .newPassword : .password)
 
+                // A disabled CTA with no reason reads as a broken button.
+                if !vm.email.isEmpty && !vm.isEmailValid && !vm.password.isEmpty {
+                    Text("Enter a valid email address.")
+                        .font(.appCaption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
                 if mode == .signUp && !vm.password.isEmpty && !vm.isPasswordValid {
                     Text("Password must be at least 6 characters.")
                         .font(.appCaption)

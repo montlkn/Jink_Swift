@@ -25,6 +25,7 @@ struct RootView: View {
                 // onVerified hook; the old shutter pipeline is gone.
                 ARScanOverlayView(showDismissButton: false)
                     .tabItem { Label("Scan", image: "scan_icon") }
+                    .legacyOpaqueTabBar()
                     .tag(Tab.scan)
 
                 // The map ends in rounded corners above a POSTS strip that
@@ -32,6 +33,7 @@ struct RootView: View {
                 MapWithPostsView()
                     .environment(appState)
                     .tabItem { Label("Map", image: "map_icon") }
+                    .legacyOpaqueTabBar()
                     .tag(Tab.map)
 
                 // Passport is not in the tab bar until the quiz has been played
@@ -41,6 +43,7 @@ struct RootView: View {
                 if reveal.stage == .full {
                     PassportView()
                         .tabItem { Label("Passport", image: "passport_icon") }
+                        .legacyOpaqueTabBar()
                         .tag(Tab.passport)
                 }
             }
@@ -161,6 +164,23 @@ struct RootView: View {
         }
     }
 
+}
+
+private extension View {
+    /// Before iOS 26 the system tab bar goes fully transparent over edge-to-edge
+    /// content. Over the camera feed the unselected tabs disappeared, leaving
+    /// iOS 18 users stuck on Scan with no visible way back to the map. iOS 26's
+    /// glass bar carries its own backing and is left alone.
+    @ViewBuilder
+    func legacyOpaqueTabBar() -> some View {
+        if #available(iOS 26, *) {
+            self
+        } else {
+            self
+                .toolbarBackground(.visible, for: .tabBar)
+                .toolbarBackground(AppColors.paper.background, for: .tabBar)
+        }
+    }
 }
 
 #Preview {
