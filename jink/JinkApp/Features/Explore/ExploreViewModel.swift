@@ -1114,9 +1114,10 @@ final class ExploreViewModel {
     /// Cached Kit writeups (MAIN `grok_narratives`) for these BINs, falling
     /// back to the building row's own `storytelling`, reduced to one opening
     /// sentence. A cache read only; nothing is generated here.
-    static func writeupTeasers(bins: [String], local: [String: String]) async -> [String: String] {
+    static func writeupTeasers(for buildings: [String: Building]) async -> [String: String] {
         struct Row: Decodable { let bin: String; let narrative: String }
-        var byBin = local
+        let bins = Array(buildings.keys)
+        var byBin = buildings.compactMapValues { $0.description }
         if !bins.isEmpty,
            let rows: [Row] = try? await SupabaseService.shared.client
                .from("grok_narratives")
@@ -1126,7 +1127,60 @@ final class ExploreViewModel {
                .value {
             for r in rows { byBin[r.bin.replacingOccurrences(of: ".0", with: "")] = r.narrative }
         }
-        return byBin.compactMapValues(teaser(from:))
+        var teasers = byBin.compactMapValues(teaser(from:))
+        // No saved writeup: Wikipedia's opening sentence, also free.
+        let missing = buildings.filter { teasers[$0.key] == nil }
+        for (bin, line) in await wikipediaLeads(for: missing) { teasers[bin] = line }
+        return teasers
+    }
+
+    /// Opening sentence of each building's Wikipedia article, in ONE batched
+    /// request (the API takes up to 20 titles). Matched by exact title, and
+    /// kept only when the article's own geotag is within 200m of the building:
+    /// a title alone collides ("Albea" is also a Fiat), a geotag does not.
+    static func wikipediaLeads(for buildings: [String: Building]) async -> [String: String] {
+        let named = buildings.compactMap { bin, b -> (String, String, CLLocation)? in
+            guard let name = b.name, name.count > 3, name != "0",
+                  let lat = b.latitude, let lng = b.longitude else { return nil }
+            return (bin, name, CLLocation(latitude: lat, longitude: lng))
+        }.prefix(20)
+        guard !named.isEmpty else { return [:] }
+        var comps = URLComponents(string: "https://en.wikipedia.org/w/api.php")!
+        comps.queryItems = [
+            .init(name: "action", value: "query"), .init(name: "format", value: "json"),
+            .init(name: "prop", value: "extracts|coordinates"), .init(name: "exintro", value: "1"),
+            .init(name: "explaintext", value: "1"), .init(name: "exsentences", value: "2"),
+            .init(name: "redirects", value: "1"),
+            .init(name: "titles", value: named.map(\.1).joined(separator: "|")),
+        ]
+        guard let url = comps.url,
+              let (data, _) = try? await URLSession.shared.data(from: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let query = json["query"] as? [String: Any],
+              let pages = query["pages"] as? [String: Any] else { return [:] }
+        // Follow the API's title rewrites back to the name we asked for.
+        var canonical: [String: String] = [:]
+        for key in ["normalized", "redirects"] {
+            for m in (query[key] as? [[String: Any]]) ?? [] {
+                if let from = m["from"] as? String, let to = m["to"] as? String { canonical[from] = to }
+            }
+        }
+        func resolve(_ t: String) -> String { canonical[canonical[t] ?? t] ?? canonical[t] ?? t }
+        var byTitle: [String: (String, CLLocation)] = [:]
+        for p in pages.values.compactMap({ $0 as? [String: Any] }) {
+            guard let title = p["title"] as? String, let extract = p["extract"] as? String,
+                  let c = (p["coordinates"] as? [[String: Any]])?.first,
+                  let lat = c["lat"] as? Double, let lon = c["lon"] as? Double else { continue }
+            byTitle[title] = (extract, CLLocation(latitude: lat, longitude: lon))
+        }
+        var out: [String: String] = [:]
+        for (bin, name, here) in named {
+            guard let (extract, tagged) = byTitle[resolve(name)],
+                  tagged.distance(from: here) <= 200,
+                  let line = teaser(from: extract) else { continue }
+            out[bin] = line
+        }
+        return out
     }
 
     /// First sentence of a writeup, citations and markdown stripped. Nil when
@@ -1339,10 +1393,9 @@ final class ExploreViewModel {
             }
             buildingsByBin = hydrated
             writeupTeaserByBin = [:]
-            let teaserBins = Array(fetched.keys)
-            let localWriteups = fetched.compactMapValues { $0.description }
+            let teaserBuildings = fetched
             Task { [weak self] in
-                let teasers = await Self.writeupTeasers(bins: teaserBins, local: localWriteups)
+                let teasers = await Self.writeupTeasers(for: teaserBuildings)
                 guard let self, self.currentToken == token else { return }
                 self.writeupTeaserByBin = teasers
             }
