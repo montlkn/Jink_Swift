@@ -32,6 +32,7 @@ final class AnalyticsMirror {
     private let lock = NSLock()
     private var buffer: [Row] = []
     private var flushTask: Task<Void, Never>?
+    private var failedAttempts = 0
 
     /// Batches are small and frequent rather than large and rare: a beta's
     /// whole dataset is a few thousand rows, and losing the tail of a session
@@ -41,10 +42,22 @@ final class AnalyticsMirror {
     /// Events buffered across a cold launch, capped so a device that is offline
     /// for a week does not grow an unbounded blob in UserDefaults.
     private static let maxPersisted = 500
+    /// Consecutive failed flushes before the batch is abandoned.
+    private static let maxAttempts = 5
     private static let pendingKey = "analytics_mirror_pending_v1"
     private static let installIdKey = "analytics_install_id_v1"
 
     private nonisolated struct Row: Codable {
+        /// Client-generated identity for this event, stable across retries.
+        ///
+        /// The dedupe key used to be (install_id, session_id, event,
+        /// occurred_at). That is content, not identity, and content collides:
+        /// occurred_at has millisecond precision while real events fire faster
+        /// than that. A multi-row INSERT fails atomically, so one collision
+        /// killed the whole batch, the batch went back into the buffer, and the
+        /// client retried the same doomed rows forever — three days of silence
+        /// from an index added to make retries SAFE.
+        let event_id: String
         let user_id: String?
         let install_id: String
         let session_id: String
@@ -106,6 +119,7 @@ final class AnalyticsMirror {
         properties["device"] = Self.deviceModel
 
         let row = Row(
+            event_id: UUID().uuidString,
             user_id: userId,
             install_id: installId,
             session_id: sessionId,
@@ -164,6 +178,7 @@ final class AnalyticsMirror {
             let sessionUserId = try? await SupabaseService.shared.client.auth.session.user.id.uuidString
             let rows = batch.map { row in
                 Row(
+                    event_id: row.event_id,
                     user_id: row.user_id ?? sessionUserId,
                     install_id: row.install_id,
                     session_id: row.session_id,
@@ -179,12 +194,23 @@ final class AnalyticsMirror {
                     .from("app_events")
                     .insert(rows)
                     .execute()
+                self.lock.lock(); self.failedAttempts = 0; self.lock.unlock()
             } catch {
                 print("[AnalyticsMirror] insert failed (\(rows.count) rows): \(error)")
-                // Put them back at the front so the next flush retries them.
-                // The table's unique index makes a double-send a no-op, so
-                // retrying is safe even if the failure was a lost response.
+                // Requeue for the next flush — but BOUNDED. An unbounded retry
+                // of a batch the server will never accept is what turned one
+                // bad row into three days of total data loss. After
+                // `maxAttempts` the batch is dropped and the pipe keeps
+                // flowing: losing a few events beats losing all of them, and a
+                // stuck queue is invisible while a gap in the data is not.
                 self.lock.lock()
+                self.failedAttempts += 1
+                if self.failedAttempts >= Self.maxAttempts {
+                    print("[AnalyticsMirror] dropping \(rows.count) rows after \(self.failedAttempts) failed attempts")
+                    self.failedAttempts = 0
+                    self.lock.unlock()
+                    return
+                }
                 self.buffer = Array((rows + self.buffer).suffix(Self.maxPersisted))
                 let toPersist = self.buffer
                 self.lock.unlock()
