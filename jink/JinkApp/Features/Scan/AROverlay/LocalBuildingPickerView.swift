@@ -189,6 +189,52 @@ struct LocalBuildingPickerView: View {
     // MARK: - Map
 
     private var map: some View {
+        MapReader { proxy in
+            mapContent
+                // Footprints are the big targets, but MapPolygon takes no taps,
+                // so only the small number badges selected anything. Tapping an
+                // outline left the card on building #1, which read as every
+                // polygon being the same building.
+                .onTapGesture { point in
+                    guard let coord = proxy.convert(point, from: .local),
+                          let bin = binAt(coord) else { return }
+                    withAnimation { selectedBin = bin }
+                }
+        }
+    }
+
+    /// The shown building under a tapped coordinate: inside a footprint ring
+    /// first, else the nearest centroid within a few metres (ring-less
+    /// candidates from the centroid fallback).
+    private func binAt(_ coord: CLLocationCoordinate2D) -> String? {
+        if let hit = shown.first(where: { item in
+            item.candidate.footprint.rings.contains { Self.ring($0, contains: coord) }
+        }) {
+            return hit.candidate.bin
+        }
+        return shown
+            .map { ($0.candidate.bin, $0.candidate.footprint.centroid.distance(to: coord)) }
+            .filter { $0.1 <= 25 }
+            .min { $0.1 < $1.1 }?.0
+    }
+
+    /// Even-odd ray cast in lat/lng. Fine at building scale.
+    private static func ring(_ ring: [CLLocationCoordinate2D], contains p: CLLocationCoordinate2D) -> Bool {
+        guard ring.count >= 3 else { return false }
+        var inside = false
+        var j = ring.count - 1
+        for i in 0..<ring.count {
+            let a = ring[i], b = ring[j]
+            if (a.latitude > p.latitude) != (b.latitude > p.latitude),
+               p.longitude < (b.longitude - a.longitude) * (p.latitude - a.latitude) / (b.latitude - a.latitude) + a.longitude {
+                inside.toggle()
+            }
+            j = i
+        }
+        return inside
+    }
+
+    private var mapContent: some View {
         Map(position: $camera, interactionModes: [.pan, .zoom]) {
             UserAnnotation()
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in

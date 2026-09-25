@@ -608,7 +608,7 @@ struct ARScanOverlayView: View {
     /// looked like a dead button on exactly the screen where the user was stuck.
     /// With nothing local to pick from, hand them the full map instead.
     private func pickFromMap() {
-        if !vm.candidates.isEmpty {
+        if !vm.pickerCandidates.isEmpty {
             showPicker = true
         } else if showDismissButton {
             dismiss()
