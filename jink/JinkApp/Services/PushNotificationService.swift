@@ -31,12 +31,43 @@ final class PushNotificationService: NSObject {
         }
     }
 
+    func authorizationStatus() async -> UNAuthorizationStatus {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    /// The Settings row's action. iOS shows its prompt only once per install,
+    /// so a post-submit ask that was dismissed or denied can never come back;
+    /// this is the path that still works after that. Returns the new status.
+    func enableFromSettings() async -> UNAuthorizationStatus {
+        switch await authorizationStatus() {
+        case .notDetermined:
+            let granted = (try? await UNUserNotificationCenter.current()
+                .requestAuthorization(options: [.alert, .badge, .sound])) ?? false
+            if granted { UIApplication.shared.registerForRemoteNotifications() }
+        case .denied:
+            if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                await UIApplication.shared.open(url)
+            }
+        default:
+            // Already on: re-register anyway, so a token that never reached
+            // MAIN gets another chance without a relaunch.
+            UIApplication.shared.registerForRemoteNotifications()
+        }
+        return await authorizationStatus()
+    }
+
     func registerDeviceToken(_ deviceToken: Data) {
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
         Task {
-            try? await SupabaseService.shared.client
-                .rpc("register_push_token", params: ["p_token": AnyJSON.string(token), "p_platform": AnyJSON.string("ios")])
-                .execute()
+            do {
+                try await SupabaseService.shared.client
+                    .rpc("register_push_token", params: ["p_token": AnyJSON.string(token), "p_platform": AnyJSON.string("ios")])
+                    .execute()
+            } catch {
+                // Was `try?`: a failed upload left device_push_tokens empty
+                // with no trace anywhere, which is how push sat dead.
+                print("[Push] register_push_token failed: \(error)")
+            }
         }
     }
 }

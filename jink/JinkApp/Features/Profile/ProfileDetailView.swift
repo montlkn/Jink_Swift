@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreLocation
+import UserNotifications
 // `appState.currentUser` is a Supabase `Auth.User`; reaching `.id` needs its
 // defining module in scope (same as CommunityContributionSection/ContributeSheet).
 import Auth
@@ -24,6 +25,10 @@ struct ProfileDetailView: View {
     /// permission escalation, not the feature itself. The foreground map
     /// bubble works without this at all.
     @State private var notifyNearbyEnabled = UserDefaults.standard.bool(forKey: WishlistProximityService.enabledKey)
+    /// nil until first read. Re-read on foreground, since the only way back
+    /// from `.denied` is a trip to iOS Settings.
+    @State private var pushStatus: UNAuthorizationStatus? = nil
+    @Environment(\.scenePhase) private var scenePhase
 
     private static let legalBaseURL = "https://www.jink.quest/legal/"
     private static let legalLinks: [(title: String, path: String)] = [
@@ -32,6 +37,19 @@ struct ProfileDetailView: View {
         ("Cookie policy", "cookies"),
         ("Disclaimer", "disclaimer"),
     ]
+
+    private var pushIsOn: Bool {
+        pushStatus == .authorized || pushStatus == .provisional || pushStatus == .ephemeral
+    }
+
+    private var pushStatusLabel: String {
+        switch pushStatus {
+        case nil: return ""
+        case .denied: return "OFF"
+        case .notDetermined: return "TURN ON"
+        default: return "ON"
+        }
+    }
 
     var sortedArchetypes: [(name: String, score: Double, color: Color, bio: String)] {
         aestheticProfile.all.sorted { $0.score > $1.score }
@@ -238,6 +256,38 @@ struct ProfileDetailView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            Divider()
+
+                            Button {
+                                Task { pushStatus = await PushNotificationService.shared.enableFromSettings() }
+                            } label: {
+                                HStack(alignment: .center, spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("Notifications")
+                                            .font(.appSubheadlineBold)
+                                        Text(pushStatus == .denied
+                                             ? "Off in iOS Settings. Tap to open them."
+                                             : "Likes and comments on your posts.")
+                                            .font(.appCaption)
+                                            .foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    Spacer(minLength: 0)
+                                    Text(pushStatusLabel)
+                                        .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                                        .foregroundStyle(pushIsOn ? AppColors.text : AppColors.accent)
+                                }
+                                .padding(.horizontal, AppMetrics.hPad)
+                                .padding(.vertical, AppMetrics.rowGap)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Notifications, \(pushStatusLabel)")
+                            .task { pushStatus = await PushNotificationService.shared.authorizationStatus() }
+                            .onChange(of: scenePhase) { _, phase in
+                                guard phase == .active else { return }
+                                Task { pushStatus = await PushNotificationService.shared.authorizationStatus() }
+                            }
                             Divider()
 
                             HStack(alignment: .center, spacing: 12) {
