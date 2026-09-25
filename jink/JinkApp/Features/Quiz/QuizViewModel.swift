@@ -3,7 +3,7 @@ import Supabase
 
 // MARK: - Deck models
 
-enum SwipeDirection: String {
+enum SwipeDirection: String, Codable {
     case right, left, skip
 }
 
@@ -56,6 +56,76 @@ final class QuizViewModel {
         let optionId: String
         let timeMs: Int
         let swipe: SwipeDirection
+    }
+
+    // MARK: Saved progress
+    //
+    // A deck in progress survives the app being closed. It used to live only
+    // in memory, so backgrounding long enough to be killed (or just closing
+    // the app) threw away every swipe and started a fresh, reshuffled deck.
+    private struct SavedDeck: Codable {
+        struct SavedResponse: Codable {
+            let questionId: String, optionId: String, timeMs: Int, swipe: SwipeDirection
+        }
+        let rounds: [[String]]        // per round: [questionId, optionId...]
+        let roundIndex: Int
+        let cardIndex: Int
+        let responses: [SavedResponse]
+    }
+    private static let savedKey = "quiz_deck_in_progress_v1"
+
+    /// A started, unfinished deck is waiting. RootView reopens the quiz on
+    /// launch when this is true.
+    static var hasSavedProgress: Bool {
+        guard let data = UserDefaults.standard.data(forKey: savedKey),
+              let saved = try? JSONDecoder().decode(SavedDeck.self, from: data) else { return false }
+        return !saved.responses.isEmpty && saved.roundIndex < saved.rounds.count
+    }
+
+    private func saveProgress() {
+        guard !rounds.isEmpty, !isRetake else { return }
+        let saved = SavedDeck(
+            rounds: rounds.map { [$0.question.id] + $0.imageCards.map(\.optionId) },
+            roundIndex: roundIndex,
+            cardIndex: cardIndex,
+            responses: responses.map { .init(questionId: $0.questionId, optionId: $0.optionId, timeMs: $0.timeMs, swipe: $0.swipe) }
+        )
+        if let data = try? JSONEncoder().encode(saved) {
+            UserDefaults.standard.set(data, forKey: Self.savedKey)
+        }
+    }
+
+    static func clearSavedProgress() {
+        UserDefaults.standard.removeObject(forKey: savedKey)
+    }
+
+    /// Rebuild the saved deck in its saved order. Nil if the questions have
+    /// changed underneath it (a card removed, a question deleted); a partial
+    /// restore would score answers against the wrong deck.
+    private func restoreSavedDeck(from questions: [QuizQuestion]) -> Bool {
+        guard let data = UserDefaults.standard.data(forKey: Self.savedKey),
+              let saved = try? JSONDecoder().decode(SavedDeck.self, from: data),
+              saved.roundIndex < saved.rounds.count else { return false }
+        let byId = Dictionary(uniqueKeysWithValues: questions.map { ($0.id, $0) })
+        var rebuilt: [DeckRound] = []
+        for entry in saved.rounds {
+            guard let qid = entry.first, let q = byId[qid] else { Self.clearSavedProgress(); return false }
+            let opts = Dictionary(uniqueKeysWithValues: q.options.map { ($0.id, $0) })
+            var cards: [SwipeCard] = []
+            for oid in entry.dropFirst() {
+                guard let o = opts[oid], let img = o.imageUrl, !img.isEmpty else { Self.clearSavedProgress(); return false }
+                cards.append(SwipeCard(optionId: o.id, questionId: q.id, imageUrl: img, isJoke: o.isJoke))
+            }
+            rebuilt.append(DeckRound(question: q, imageCards: cards))
+        }
+        rounds = rebuilt
+        rebuilt.forEach { servedQuestionIds.insert($0.question.id) }
+        roundIndex = saved.roundIndex
+        cardIndex = min(saved.cardIndex, max(0, (rounds[safe: roundIndex]?.imageCards.count ?? 1) - 1))
+        responses = saved.responses.map { Response(questionId: $0.questionId, optionId: $0.optionId, timeMs: $0.timeMs, swipe: $0.swipe) }
+        showKeepGoing = false
+        cardStartTime = Date()
+        return true
     }
 
     var rounds: [DeckRound] = []
@@ -174,6 +244,10 @@ final class QuizViewModel {
             sessionAnswered = 0
             allQuestions = fetched
 
+            if !retake, restoreSavedDeck(from: fetched) {
+                isAllDone = false
+                return
+            }
             let built = Self.buildRounds(questions: fetched, served: servedQuestionIds)
             if built.isEmpty {
                 isAllDone = true
@@ -244,6 +318,7 @@ final class QuizViewModel {
         responses = []
         showKeepGoing = false
         cardStartTime = Date()
+        saveProgress()
     }
 
     /// Retake only: serve another deck of unseen rounds.
@@ -275,6 +350,7 @@ final class QuizViewModel {
         } else {
             responses.append(Response(questionId: questionId, optionId: optionId, timeMs: timeMs, swipe: swipe))
         }
+        saveProgress()
     }
 
     func swipeCard(_ direction: SwipeDirection) {
@@ -283,7 +359,7 @@ final class QuizViewModel {
             record(questionId: card.questionId, optionId: card.optionId, swipe: direction)
         }
         cardIndex += 1
-        if cardIndex >= cardsInRound { nextRound() } else { cardStartTime = Date() }
+        if cardIndex >= cardsInRound { nextRound() } else { cardStartTime = Date(); saveProgress() }
     }
 
     func chooseOption(_ optionId: String) {
@@ -295,13 +371,14 @@ final class QuizViewModel {
     func skipCurrent() {
         if isChoiceRound { nextRound(); return }
         cardIndex += 1
-        if cardIndex >= cardsInRound { nextRound() } else { cardStartTime = Date() }
+        if cardIndex >= cardsInRound { nextRound() } else { cardStartTime = Date(); saveProgress() }
     }
 
     private func nextRound() {
         roundIndex += 1
         cardIndex = 0
         cardStartTime = Date()
+        saveProgress()
     }
 
     // MARK: Submit
@@ -368,6 +445,8 @@ final class QuizViewModel {
             }
 
             PostHogService.shared.capture("quiz_completed", properties: ["first_time": isFirstQuizSubmission])
+            // Saved on the account now; nothing left to resume.
+            Self.clearSavedProgress()
 
             sessionAnswered += answeredCount
             if isRetake && hasMoreRounds {

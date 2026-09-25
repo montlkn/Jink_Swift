@@ -102,6 +102,9 @@ struct OnboardingQuizView: View {
                     .init(questionId: $0.questionId, optionId: $0.optionId,
                           timeMs: $0.timeMs, swipe: $0.swipe.rawValue)
                 })
+                // Banked in GuestActivityStore for sign-up; the in-progress
+                // copy is no longer needed.
+                QuizViewModel.clearSavedProgress()
                 isPresented = false
                 appState.requireAccount(toDo: "keep your results")
                 return

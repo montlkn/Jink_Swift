@@ -156,6 +156,9 @@ struct RootView: View {
                 return
             }
             await checkOnboarding()
+            // A quiz left half-done (app closed or killed mid-deck) picks up
+            // where it stopped, instead of waiting to be found again.
+            if QuizViewModel.hasSavedProgress { showQuiz = true }
         }
     }
 
