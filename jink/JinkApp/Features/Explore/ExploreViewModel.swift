@@ -1286,8 +1286,19 @@ final class ExploreViewModel {
             async let culturalTask = CulturalEventService.shared.fetchUpcoming()
 
             let buildingBins = rankedHits.compactMap { $0.type == "building" ? $0.cleanBin : nil }
-            let hydrated = await SearchService.shared.hydrateBuildings(bins: buildingBins)
+            let fetched = await SearchService.shared.hydrateBuildings(bins: buildingBins)
             guard currentToken == token else { return }
+            // A hit whose row did not load (network, or the buildings project
+            // being unreachable) still gets a record built from the hit, so it
+            // renders as a normal row with a photo and a clean year/style
+            // line, has a pin, and opens a building page, instead of a bare
+            // card showing the backend's raw snippet that does nothing on tap.
+            var hydrated = fetched
+            for hit in rankedHits where hit.type == "building" {
+                guard let bin = hit.cleanBin, hydrated[bin] == nil,
+                      let stand = hit.standInBuilding else { continue }
+                hydrated[bin] = stand
+            }
             buildingsByBin = hydrated
 
             // Ordered building hits, for any legacy consumer (map pins etc.)
@@ -1298,7 +1309,10 @@ final class ExploreViewModel {
             }
             searchResults = orderedBuildings
             buildings = orderedBuildings
-            for b in orderedBuildings { BuildingCacheService.shared.prime(b) }
+            // Stand-ins are thin; never let them into the shared cache.
+            for b in orderedBuildings where fetched[b.bin.replacingOccurrences(of: ".0", with: "")] != nil {
+                BuildingCacheService.shared.prime(b)
+            }
 
             // Logged on the RANKED result, not the provisional first paint, so
             // `result_ids` is the ordering the user actually chose from. Free

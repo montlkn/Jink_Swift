@@ -86,6 +86,18 @@ struct UnifiedHit: Decodable, Identifiable {
         bin?.replacingOccurrences(of: ".0", with: "")
     }
 
+    /// A minimal Building built from the hit alone, for when the full row
+    /// cannot be fetched. Everything shown comes from the hit's own fields.
+    var standInBuilding: Building? {
+        guard type == "building", let bin = cleanBin, !bin.isEmpty else { return nil }
+        return Building.placeholder(
+            bin: bin, bbl: bbl, name: name, address: "",
+            latitude: lat, longitude: lng,
+            style: style, yearBuilt: year.map(String.init),
+            heroImageUrl: photoUrl
+        )
+    }
+
     /// Client-constructed hit. `UnifiedHit` is `Decodable`-only, so there was
     /// no way to build one locally — needed for Apple/MapKit results, which
     /// merge into the same list rather than living in a parallel array (the
