@@ -143,7 +143,7 @@ const FACADE_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
 /** Bump on every behaviour change so /version proves what is live. */
-const BUILD_MARKER = "2026-09-25-redirect-guard";
+const BUILD_MARKER = "2026-09-25-manual-redirect";
 
 /** Hosts we never want to treat as "the architect's own site". */
 const FACADE_HOST_DENYLIST = [
@@ -284,13 +284,32 @@ async function fetchText(
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const resp = await fetch(target, {
-      headers: { "User-Agent": FACADE_UA, "Accept": "text/html,application/xhtml+xml" },
-      signal: ctrl.signal,
-      cf: { cacheEverything: true, cacheTtl: 86400 }
-    } as RequestInit);
-    if (!resp.ok) return null;
-    return { html: await resp.text(), finalUrl: resp.url || target };
+    // Redirects are followed BY HAND rather than trusting `resp.url`. In this
+    // runtime `resp.url` comes back empty, so the previous `resp.url || target`
+    // fallback compared the requested URL against itself and the root-redirect
+    // guard could never fire — it shipped, was verified live via /version, and
+    // still did nothing. Reading Location is the only reliable signal here.
+    let current = target;
+    let html: string | null = null;
+    for (let hop = 0; hop < 4; hop++) {
+      const resp = await fetch(current, {
+        headers: { "User-Agent": FACADE_UA, "Accept": "text/html,application/xhtml+xml" },
+        signal: ctrl.signal,
+        redirect: "manual",
+        cf: { cacheEverything: true, cacheTtl: 86400 }
+      } as RequestInit);
+      if (resp.status >= 300 && resp.status < 400) {
+        const loc = resp.headers.get("location");
+        if (!loc) return null;
+        try { current = new URL(loc, current).toString(); } catch { return null; }
+        continue;
+      }
+      if (!resp.ok) return null;
+      html = await resp.text();
+      break;
+    }
+    if (html === null) return null;
+    return { html, finalUrl: current };
   } catch {
     return null;
   } finally {
