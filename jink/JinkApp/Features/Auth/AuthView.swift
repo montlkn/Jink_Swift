@@ -19,6 +19,7 @@ struct AuthView: View {
     var purpose: Purpose = .gateway
 
     @Environment(AppState.self) private var appState
+    @Environment(\.scenePhase) private var scenePhase
     @State private var vm = AuthViewModel()
     @State private var mode: AuthMode = .signIn
 
@@ -209,29 +210,38 @@ struct AuthView: View {
             Spacer()
         }
         }
+        // Coming back from the confirmation email: the tap confirmed the
+        // account, so try the credentials still in the form, quietly. Not yet
+        // confirmed just leaves the "check your email" state as it was.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, mode == .signUp, vm.showSignUpSuccess, !vm.isLoading else { return }
+            Task { await vm.signInIfConfirmed() }
+        }
     }
 
     private var ctaLabel: String {
         switch mode {
         case .signIn: return "Sign In"
-        case .signUp: return "Create Account"
+        case .signUp: return vm.showSignUpSuccess ? "I've Confirmed My Email" : "Create Account"
         }
     }
 
     /// Gate the primary CTA on client-side validity so we never burn a network
-    /// round-trip on an empty/malformed submission, and block re-submits after a
-    /// successful sign-up.
+    /// round-trip on an empty/malformed submission. After sign-up the same
+    /// button becomes "I've confirmed" and signs in, so it stays enabled.
     private var ctaEnabled: Bool {
-        guard !vm.isLoading, vm.isEmailValid, vm.isPasswordValid else { return false }
-        if mode == .signUp && vm.showSignUpSuccess { return false }
-        return true
+        !vm.isLoading && vm.isEmailValid && vm.isPasswordValid
     }
 
     private func handleAction() {
         Task {
             switch mode {
             case .signIn: await vm.signIn()
-            case .signUp: await vm.signUp()
+            case .signUp:
+                // The email link confirms the account on Supabase's side even
+                // when the hand-back to the app fails, so signing in with the
+                // same credentials is the reliable way out of "waiting".
+                if vm.showSignUpSuccess { await vm.signIn() } else { await vm.signUp() }
             }
         }
     }

@@ -87,6 +87,18 @@ final class AuthViewModel {
         }
     }
 
+    /// Silent sign-in after sign-up, for when the user returns from the
+    /// confirmation email. Failure (usually "not confirmed yet") is not shown.
+    func signInIfConfirmed() async {
+        guard isEmailValid, isPasswordValid else { return }
+        do {
+            await clearGuestSession()
+            try await client.auth.signIn(email: trimmedEmail, password: password)
+        } catch {
+            print("[AuthViewModel] post-verification sign-in not ready: \(error)")
+        }
+    }
+
     func sendMagicLink() async {
         isLoading = true
         errorMessage = nil

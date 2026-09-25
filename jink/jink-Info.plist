@@ -18,7 +18,16 @@
 				<string>com.googleusercontent.apps.164328681699-83thijt0khc7ve5kitloi2q4t653bejn</string>
 			</array>
 		</dict>
-		<dict/>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>Jink auth callback</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>jink</string>
+			</array>
+		</dict>
 	</array>
 	<key>GROK_PROXY_URL</key>
 	<string>$(GROK_PROXY_URL)</string>
