@@ -255,6 +255,10 @@ final class ExploreViewModel {
     /// Hydrated `Building` rows for unifiedHits where type == "building", keyed
     /// by clean BIN. Non-building hits render from the UnifiedHit itself.
     var buildingsByBin: [String: Building] = [:]
+    /// Opening sentence of a building's saved writeup, keyed by BIN. Shown as
+    /// the result's second line in place of the backend's report excerpt:
+    /// written for people, already paid for, no LLM call at search time.
+    var writeupTeaserByBin: [String: String] = [:]
 
     // Cross-layer semantic search — a query also reaches lore events, plaques,
     // and community contributions (embedded server-side). These hold the matched
@@ -1107,6 +1111,40 @@ final class ExploreViewModel {
     /// contains that number to the top (tier 0), keeping the backend's relative
     /// order within each tier and leaving non-building hits in place. Stable and
     /// order-preserving; a no-op when the query has no number.
+    /// Cached Kit writeups (MAIN `grok_narratives`) for these BINs, falling
+    /// back to the building row's own `storytelling`, reduced to one opening
+    /// sentence. A cache read only; nothing is generated here.
+    static func writeupTeasers(bins: [String], local: [String: String]) async -> [String: String] {
+        struct Row: Decodable { let bin: String; let narrative: String }
+        var byBin = local
+        if !bins.isEmpty,
+           let rows: [Row] = try? await SupabaseService.shared.client
+               .from("grok_narratives")
+               .select("bin, narrative")
+               .in("bin", values: bins)
+               .execute()
+               .value {
+            for r in rows { byBin[r.bin.replacingOccurrences(of: ".0", with: "")] = r.narrative }
+        }
+        return byBin.compactMapValues(teaser(from:))
+    }
+
+    /// First sentence of a writeup, citations and markdown stripped. Nil when
+    /// what is left is too short to be a sentence worth showing.
+    static func teaser(from writeup: String) -> String? {
+        var text = InlineCitations.extract(from: writeup).clean
+        text = text.replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "__", with: "")
+            .replacingOccurrences(of: "#", with: "")
+        text = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Sentence end: terminal punctuation followed by a space and a capital.
+        if let r = text.range(of: "[.!?](?=\\s+[A-Z])", options: .regularExpression) {
+            text = String(text[..<r.upperBound])
+        }
+        return text.count >= 40 ? text : nil
+    }
+
     static func rerankByHouseNumber(_ hits: [UnifiedHit], query: String) -> [UnifiedHit] {
         guard let qn = leadingNumber(in: query) else { return hits }
         func tier(_ hit: UnifiedHit) -> Int {
@@ -1300,6 +1338,14 @@ final class ExploreViewModel {
                 hydrated[bin] = stand
             }
             buildingsByBin = hydrated
+            writeupTeaserByBin = [:]
+            let teaserBins = Array(fetched.keys)
+            let localWriteups = fetched.compactMapValues { $0.description }
+            Task { [weak self] in
+                let teasers = await Self.writeupTeasers(bins: teaserBins, local: localWriteups)
+                guard let self, self.currentToken == token else { return }
+                self.writeupTeaserByBin = teasers
+            }
 
             // Ordered building hits, for any legacy consumer (map pins etc.)
             // that still reads `searchResults`.

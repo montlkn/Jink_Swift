@@ -157,7 +157,7 @@ struct UnifiedHitRow: View {
                 Button(action: action) {
                     DossierBuildingRow(
                         building: building,
-                        whyLine: hit.why,
+                        whyLine: vm.writeupTeaserByBin[bin] ?? hit.why,
                         distanceM: hit.distM,
                         badgePct: hit.matchPct,
                         badgeLabel: "MATCH",
