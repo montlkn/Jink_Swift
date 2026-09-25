@@ -1767,114 +1767,16 @@ struct MapView: View {
                 .transition(.opacity.combined(with: .offset(y: 8)))
             }
 
-            // .center (not .bottom) — LAYERS, the contribute "+", and recenter
-            // are all 44pt tall now, but centering here keeps them locked
-            // together even if any one control's height changes later.
-            HStack(alignment: .center, spacing: 8) {
-                // Layers toggle — monospaced `LAYERS · n` chip, not a generic
-                // 3D-stack glyph. Active count reads inline.
-                Button {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        showLayersPanel.toggle()
-                    }
-                    // Opening starts the idle countdown; closing cancels it.
-                    if showLayersPanel { bumpLayerPanelIdleTimer() }
-                    else { layerPanelIdleTask?.cancel() }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text("LAYERS")
-                            .font(.appMonospacedCaption(size: 12, weight: .bold))
-                        // Bare count, no "·" separator. The dot cost ~8pt of a
-                        // row that has to clear the Kit orb, and a number
-                        // sitting next to the word it counts needs no
-                        // punctuation to be read as its count.
-                        if activeLayerCount > 0 {
-                            Text("\(activeLayerCount)").font(.appMonoCaption)
-                        }
-                    }
-                    .foregroundStyle(showLayersPanel ? .white : .primary)
-                    .padding(.horizontal, 11)
-                    .mapControlChrome(active: showLayersPanel)
-                }
-
-                // Contribute — ALWAYS present, never gated on a layer, a mode
-                // or a selection. Adding something you know is the fastest
-                // action on this screen, so it sits permanently between LAYERS
-                // and locate and wears the same chrome as both.
-                Button {
-                    // Asked here, not at submit. A guest could compose a whole
-                    // post — photo, caption, place, lineup — and only then be
-                    // told "Not signed in", with the draft dying inside a sheet
-                    // that can't raise the auth prompt over itself.
-                    guard appState.requireAccount(toDo: "post what you find") else { return }
-                    if locationService.location != nil {
-                        // Photo post, tagged to where the user is standing.
-                        showContributeFlow = true
-                    } else {
-                        // No fix yet — fall back to the field-contribution
-                        // sheet in its pick-a-location state (empty entityId
-                        // opens the "WHERE IS THIS?" address autocomplete), so
-                        // the button is never a dead control.
-                        showContributeSubjectless = true
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.appSubheadlineSemi)
-                        .foregroundStyle(.primary)
-                        .frame(width: 40)
-                        .mapControlChrome()
-                }
-                .accessibilityLabel("Add a contribution")
-
-                // Location button — kept on the LEFT side so it doesn't
-                // collide with the bottom-right Kit orb anchor. Sits next to
-                // the layers button, and shares its shape: two map controls in
-                // one row reading as a circle and a rounded rect looked like
-                // two unrelated widgets that happened to land together.
-                Button {
-                    let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
-                    recenter(to: coord)
-                } label: {
-                    Image(systemName: "location.fill")
-                        .font(.appSubheadlineSemi)
-                        .foregroundStyle(.primary)
-                        .frame(width: 40)
-                        .mapControlChrome()
-                }
-
-                // SONAR — the ping. Lives with the permanent controls rather
-                // than inside a menu because a sink nobody can find is a sink
-                // nobody uses, and the first one every day is free.
-                //
-                // Glyph plus price, no word. Spelled out it was the widest
-                // control in the row and ran under the Kit orb; the radiating
-                // glyph carries the meaning on its own, and the price is the
-                // part that cannot be dropped — a spend whose cost you have to
-                // tap to discover is a spend people learn to stop tapping.
-                Button { runSonarPing() } label: {
-                    HStack(spacing: 5) {
-                        if sonar.isPinging {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "dot.radiowaves.left.and.right")
-                                .font(.appSubheadlineSemi)
-                        }
-                        Text(sonarBadge)
-                            .font(.appMonospacedCaption(size: 10, weight: .bold))
-                            .tracking(0.5)
-                    }
-                    // Accent, not primary: this is the only control in the row
-                    // that spends something, and it should not read as another
-                    // neutral map toggle.
-                    .foregroundStyle(sonar.isActive ? .white : AppColors.accent)
-                    .padding(.horizontal, 9)
-                    .mapControlChrome(active: sonar.isActive)
-                }
-                .disabled(sonar.isPinging)
-                .accessibilityLabel("Sonar ping")
-
-                Spacer()
+            // The row at full size needs ~270pt and an iPhone 15 leaves it 269
+            // once the orb reserve is taken, so it used to compress there and
+            // every label wrapped ("LAYER / S", "FRE / E"). Labels are now
+            // fixedSize, so they never wrap, and ViewThatFits falls back to the
+            // compact row when the full one does not fit.
+            ViewThatFits(in: .horizontal) {
+                mapControlRow(compact: false)
+                mapControlRow(compact: true)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             // Hard reserve for the Kit orb, which lives in a sibling overlay
             // and therefore cannot push this row out of its way.
             //
@@ -1883,12 +1785,136 @@ struct MapView: View {
             // the orb while idle ran under it the moment someone used it. This
             // makes the collision structurally impossible instead — 64pt of
             // orb, the ~12pt of glow buffer it keeps beyond its circle, and a
-            // gap. Anything that outgrows the remainder compresses here, in
-            // the open, rather than sliding under the orb.
+            // gap. A row that outgrows the remainder switches to its compact
+            // form above rather than sliding under the orb.
             .padding(.trailing, 92)
         }
         // Horizontal margin is now owned by the shared legend+LAYERS column in
         // bottomAreaView, so the legend and this toolbar share one left edge.
+    }
+
+    /// The bottom-left map controls. `compact` tightens spacing and swaps
+    /// the LAYERS word for a glyph, for widths where the full row cannot
+    /// clear the Kit orb.
+    @ViewBuilder
+    private func mapControlRow(compact: Bool) -> some View {
+        // .center (not .bottom) — LAYERS, the contribute "+", and recenter
+        // are all 44pt tall now, but centering here keeps them locked
+        // together even if any one control's height changes later.
+        HStack(alignment: .center, spacing: compact ? 6 : 8) {
+            // Layers toggle — monospaced `LAYERS · n` chip, not a generic
+            // 3D-stack glyph. Active count reads inline.
+            Button {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    showLayersPanel.toggle()
+                }
+                // Opening starts the idle countdown; closing cancels it.
+                if showLayersPanel { bumpLayerPanelIdleTimer() }
+                else { layerPanelIdleTask?.cancel() }
+            } label: {
+                HStack(spacing: 5) {
+                    // Compact rows (Display Zoom, narrow phones) trade the
+                    // word for the glyph: the word is the widest thing in
+                    // the row, and a wrapped "LAYER / S" reads worse than
+                    // either.
+                    if compact {
+                        Image(systemName: "square.3.layers.3d")
+                            .font(.appSubheadlineSemi)
+                    } else {
+                        Text("LAYERS")
+                            .font(.appMonospacedCaption(size: 12, weight: .bold))
+                    }
+                    // Bare count, no "·" separator. The dot cost ~8pt of a
+                    // row that has to clear the Kit orb, and a number
+                    // sitting next to the word it counts needs no
+                    // punctuation to be read as its count.
+                    if activeLayerCount > 0 {
+                        Text("\(activeLayerCount)").font(.appMonoCaption)
+                    }
+                }
+                .fixedSize()
+                .foregroundStyle(showLayersPanel ? .white : .primary)
+                .padding(.horizontal, compact ? 9 : 11)
+                .mapControlChrome(active: showLayersPanel)
+            }
+
+            // Contribute — ALWAYS present, never gated on a layer, a mode
+            // or a selection. Adding something you know is the fastest
+            // action on this screen, so it sits permanently between LAYERS
+            // and locate and wears the same chrome as both.
+            Button {
+                // Asked here, not at submit. A guest could compose a whole
+                // post — photo, caption, place, lineup — and only then be
+                // told "Not signed in", with the draft dying inside a sheet
+                // that can't raise the auth prompt over itself.
+                guard appState.requireAccount(toDo: "post what you find") else { return }
+                if locationService.location != nil {
+                    // Photo post, tagged to where the user is standing.
+                    showContributeFlow = true
+                } else {
+                    // No fix yet — fall back to the field-contribution
+                    // sheet in its pick-a-location state (empty entityId
+                    // opens the "WHERE IS THIS?" address autocomplete), so
+                    // the button is never a dead control.
+                    showContributeSubjectless = true
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.appSubheadlineSemi)
+                    .foregroundStyle(.primary)
+                    .frame(width: compact ? 36 : 40)
+                    .mapControlChrome()
+            }
+            .accessibilityLabel("Add a contribution")
+
+            // Location button — kept on the LEFT side so it doesn't
+            // collide with the bottom-right Kit orb anchor. Sits next to
+            // the layers button, and shares its shape: two map controls in
+            // one row reading as a circle and a rounded rect looked like
+            // two unrelated widgets that happened to land together.
+            Button {
+                let coord = locationService.location?.coordinate ?? CLLocationCoordinate2D(latitude: 40.7549, longitude: -73.9840)
+                recenter(to: coord)
+            } label: {
+                Image(systemName: "location.fill")
+                    .font(.appSubheadlineSemi)
+                    .foregroundStyle(.primary)
+                    .frame(width: compact ? 36 : 40)
+                    .mapControlChrome()
+            }
+
+            // SONAR — the ping. Lives with the permanent controls rather
+            // than inside a menu because a sink nobody can find is a sink
+            // nobody uses, and the first one every day is free.
+            //
+            // Glyph plus price, no word. Spelled out it was the widest
+            // control in the row and ran under the Kit orb; the radiating
+            // glyph carries the meaning on its own, and the price is the
+            // part that cannot be dropped — a spend whose cost you have to
+            // tap to discover is a spend people learn to stop tapping.
+            Button { runSonarPing() } label: {
+                HStack(spacing: 5) {
+                    if sonar.isPinging {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.appSubheadlineSemi)
+                    }
+                    Text(sonarBadge)
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(0.5)
+                }
+                .fixedSize()
+                // Accent, not primary: this is the only control in the row
+                // that spends something, and it should not read as another
+                // neutral map toggle.
+                .foregroundStyle(sonar.isActive ? .white : AppColors.accent)
+                .padding(.horizontal, compact ? 7 : 9)
+                .mapControlChrome(active: sonar.isActive)
+            }
+            .disabled(sonar.isPinging)
+            .accessibilityLabel("Sonar ping")
+        }
     }
 
     // MARK: - Sonar
