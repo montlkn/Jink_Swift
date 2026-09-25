@@ -142,6 +142,9 @@ async function handleSearch(url: URL, request: Request): Promise<Response> {
 const FACADE_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
+/** Bump on every behaviour change so /version proves what is live. */
+const BUILD_MARKER = "2026-09-25-redirect-guard";
+
 /** Hosts we never want to treat as "the architect's own site". */
 const FACADE_HOST_DENYLIST = [
   "wikipedia.org", "wikimedia.org", "google.com", "duckduckgo.com",
@@ -648,6 +651,17 @@ export default {
       return handleSearch(url, request);
     }
 
+    // Whether a deploy actually landed is otherwise unanswerable from outside:
+    // a behaviour change can fail to show because the code is not live OR
+    // because the case did not trigger, and the two are indistinguishable. A
+    // deploy of the redirect guard was diagnosed by inference for exactly this
+    // reason. Bump BUILD_MARKER with any behaviour change.
+    if (url.pathname === "/version") {
+      return new Response(
+        JSON.stringify({ build: BUILD_MARKER, deployed_check: "ok" }),
+        { headers: { "content-type": "application/json", "cache-control": "no-store" } }
+      );
+    }
     if (url.pathname === "/facade") {
       return handleFacade(url, request);
     }
