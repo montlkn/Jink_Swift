@@ -15,6 +15,7 @@ final class JinkAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         // active APNs registration for THIS install/token — re-register on
         // every cold launch rather than only the first-grant moment.
         UNUserNotificationCenter.current().getNotificationSettings { settings in
+            print("[Push] launch, status=\(settings.authorizationStatus.rawValue)")
             guard settings.authorizationStatus == .authorized else { return }
             DispatchQueue.main.async { application.registerForRemoteNotifications() }
         }

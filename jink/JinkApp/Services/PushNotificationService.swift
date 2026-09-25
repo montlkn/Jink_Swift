@@ -39,10 +39,13 @@ final class PushNotificationService: NSObject {
     /// so a post-submit ask that was dismissed or denied can never come back;
     /// this is the path that still works after that. Returns the new status.
     func enableFromSettings() async -> UNAuthorizationStatus {
-        switch await authorizationStatus() {
+        let before = await authorizationStatus()
+        print("[Push] settings row tapped, status=\(before.rawValue) (0 notDetermined, 1 denied, 2 authorized)")
+        switch before {
         case .notDetermined:
             let granted = (try? await UNUserNotificationCenter.current()
                 .requestAuthorization(options: [.alert, .badge, .sound])) ?? false
+            print("[Push] permission prompt answered, granted=\(granted)")
             if granted { UIApplication.shared.registerForRemoteNotifications() }
         case .denied:
             if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
@@ -51,6 +54,7 @@ final class PushNotificationService: NSObject {
         default:
             // Already on: re-register anyway, so a token that never reached
             // MAIN gets another chance without a relaunch.
+            print("[Push] already allowed, asking APNs for a token again")
             UIApplication.shared.registerForRemoteNotifications()
         }
         return await authorizationStatus()
@@ -58,11 +62,13 @@ final class PushNotificationService: NSObject {
 
     func registerDeviceToken(_ deviceToken: Data) {
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        print("[Push] APNs token received (\(token.prefix(8))…), uploading")
         Task {
             do {
                 try await SupabaseService.shared.client
                     .rpc("register_push_token", params: ["p_token": AnyJSON.string(token), "p_platform": AnyJSON.string("ios")])
                     .execute()
+                print("[Push] token registered with MAIN")
             } catch {
                 // Was `try?`: a failed upload left device_push_tokens empty
                 // with no trace anywhere, which is how push sat dead.
