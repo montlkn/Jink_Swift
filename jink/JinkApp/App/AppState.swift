@@ -232,8 +232,14 @@ final class AppState {
         }
     }
 
+    /// Account-level: has this user finished the onboarding quiz? Nil until
+    /// known. Drives the Passport's "take the quiz" prompt on the orb.
+    var hasTakenQuiz: Bool? = nil
+
     func refreshAestheticProfile() async {
         guard let userId = currentUser?.id.uuidString else { return }
+        let quizDone = await AestheticService.shared.fetchQuizComplete(userId: userId)
+        await MainActor.run { if let quizDone { self.hasTakenQuiz = quizDone } }
         // Try processing unprocessed events first; fall back to fetch
         let processed = await AestheticService.shared.processProfile(userId: userId)
         let fetched = await AestheticService.shared.fetchProfile(userId: userId)

@@ -17,6 +17,7 @@ struct PassportView: View {
     @State private var selectedWalk: WalkSummary? = nil
     @State private var lastSeenTrigger = -1
     @State private var showCoach = false
+    @State private var showQuiz = false
 
     var body: some View {
         NavigationStack {
@@ -50,6 +51,10 @@ struct PassportView: View {
                 }
                 .fullScreenCover(item: $selectedFeaturedBuilding) { building in
                     FeaturedLandmarkView(building: building)
+                        .environment(appState)
+                }
+                .fullScreenCover(isPresented: $showQuiz) {
+                    OnboardingQuizView(isPresented: $showQuiz)
                         .environment(appState)
                 }
                 .fullScreenCover(isPresented: $showDailyPuzzle) {
@@ -114,8 +119,34 @@ struct PassportView: View {
                 VStack(spacing: 0) {
                     PassportHeaderView(vm: vm)
 
-                    ArchetypeOrb(aesthetic: orbAesthetic, tapAction: { showProfileDetail = true })
-                        .padding(.top, 8)
+                    ArchetypeOrb(aesthetic: orbAesthetic, tapAction: {
+                        if appState.hasTakenQuiz == false { showQuiz = true } else { showProfileDetail = true }
+                    })
+                    .overlay(alignment: .bottom) {
+                        // No quiz yet: the orb is a default, not them. It says
+                        // so and offers the way to make it theirs.
+                        if appState.hasTakenQuiz == false {
+                            Button(action: { showQuiz = true }) {
+                                VStack(spacing: 3) {
+                                    Text("Want to make me yours?")
+                                        .font(.appCaption)
+                                        .foregroundStyle(AppColors.ink.primary)
+                                    Text("TAKE THE QUIZ")
+                                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                                        .tracking(1.2)
+                                        .foregroundStyle(AppColors.accent)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(AppColors.ink.hairline, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .offset(y: 14)
+                        }
+                    }
+                    .padding(.top, 8)
+                    .padding(.bottom, appState.hasTakenQuiz == false ? 18 : 0)
 
                     if vm.scanCount == 0 && vm.walkSummaries.isEmpty {
                         VStack(spacing: 16) {

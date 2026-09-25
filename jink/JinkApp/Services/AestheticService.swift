@@ -245,6 +245,38 @@ final class AestheticService {
         return rows?.first?.rawAffinityScores
     }
 
+    /// Whether this ACCOUNT has finished the onboarding quiz. Account-level on
+    /// purpose: the reveal's own flag is per device, so it cannot answer this
+    /// for someone signing in on a new or reinstalled phone. Nil = unknown.
+    func fetchQuizComplete(userId: String) async -> Bool? {
+        struct Row: Decodable {
+            let complete: Bool?
+            enum CodingKeys: String, CodingKey { case complete = "onboarding_quiz_complete" }
+        }
+        struct Answer: Decodable { let id: String }
+        // The flag alone under-reports: on MAIN, 6 of the 7 accounts with quiz
+        // answers never had it set. Any saved answer counts as taken.
+        async let flagRows: [Row]? = try? SupabaseService.shared.client
+            .from("user_aesthetic_profiles")
+            .select("onboarding_quiz_complete")
+            .eq("user_id", value: userId)
+            .limit(1)
+            .execute()
+            .value
+        async let answerRows: [Answer]? = try? SupabaseService.shared.client
+            .from("quiz_responses")
+            .select("id")
+            .eq("user_id", value: userId)
+            .limit(1)
+            .execute()
+            .value
+        let (flags, answers) = await (flagRows, answerRows)
+        if flags?.first?.complete == true || !(answers ?? []).isEmpty { return true }
+        // Both reads failed: unknown, so no prompt rather than a wrong one.
+        if flags == nil && answers == nil { return nil }
+        return false
+    }
+
     func fetchProfile(userId: String) async -> AestheticProfile? {
         struct Row: Decodable {
             let normalizedScores: AestheticProfile?
