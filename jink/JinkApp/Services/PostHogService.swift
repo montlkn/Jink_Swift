@@ -61,6 +61,15 @@ final class PostHogService {
         // bar + state-driven sheets), so autocapture produces noise, not funnels.
         // The events that matter are captured explicitly below.
         config.captureScreenViews = false
+        // Both default ON and both swizzle. Under SwiftUI, `UIApplication.shared.delegate`
+        // is SwiftUI's internal delegate, which only FORWARDS push callbacks to
+        // JinkAppDelegate. PostHog class_addMethod's its own
+        // didRegisterForRemoteNotificationsWithDeviceToken onto that class, whose
+        // call-through is a no-op, so the token never reached JinkAppDelegate,
+        // didFail never fired either, and device_push_tokens stayed empty on every
+        // phone. Push goes through our own push-notify, not PostHog.
+        config.capturePushNotificationSubscriptions = false
+        config.capturePushNotificationOpened = false
         PostHogSDK.shared.setup(config)
 
         isConfigured = true
