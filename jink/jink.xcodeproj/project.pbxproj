@@ -1117,7 +1117,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# Upload dSYMs to Sentry on Release builds (archives). Debug builds skip it.\n# SENTRY_AUTH_TOKEN comes from Secrets.xcconfig, an uncommitted build setting.\nif [ \"$CONFIGURATION\" != \"Release\" ]; then exit 0; fi\nexport PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"\nif [ -z \"$SENTRY_AUTH_TOKEN\" ]; then\n  echo \"warning: SENTRY_AUTH_TOKEN not set in Secrets.xcconfig, skipping dSYM upload\"\n  exit 0\nfi\nif which sentry-cli >/dev/null; then\n  export SENTRY_ORG=jink\n  export SENTRY_PROJECT=python-fastapi\n  sentry-cli debug-files upload --include-sources \"$DWARF_DSYM_FOLDER_PATH\"\nelse\n  echo \"warning: sentry-cli not installed (brew install getsentry/tools/sentry-cli)\"\nfi\n";
+			shellScript = "# Upload dSYMs to Sentry on Release builds (archives). Debug builds skip it.\n# SENTRY_AUTH_TOKEN comes from Secrets.xcconfig, an uncommitted build setting.\nif [ \"$CONFIGURATION\" != \"Release\" ]; then exit 0; fi\nexport PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"\nif [ -z \"$SENTRY_AUTH_TOKEN\" ]; then\n  echo \"warning: SENTRY_AUTH_TOKEN not set in Secrets.xcconfig, skipping dSYM upload\"\n  exit 0\nfi\nif which sentry-cli >/dev/null; then\n  export SENTRY_ORG=jink\n  export SENTRY_PROJECT=apple-ios\n  sentry-cli debug-files upload --include-sources \"$DWARF_DSYM_FOLDER_PATH\"\nelse\n  echo \"warning: sentry-cli not installed (brew install getsentry/tools/sentry-cli)\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
