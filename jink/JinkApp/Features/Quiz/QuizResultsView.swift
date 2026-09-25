@@ -75,6 +75,15 @@ struct QuizResultsView: View {
                         .padding(.bottom, 48)
 
                         if showCTA {
+                            // The Passport coach may have run before this orb
+                            // was theirs, so say where it lives now.
+                            Text("This orb lives on your Passport. Tap it anytime to see your full profile.")
+                                .font(.appCaption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 40)
+                                .padding(.bottom, 16)
+                                .transition(.opacity)
                             Button(action: handleEnter) {
                                 // First submission is what reveals the Passport
                                 // tab, so the CTA names where it is sending
