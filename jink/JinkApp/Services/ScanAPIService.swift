@@ -1,6 +1,8 @@
 import Foundation
 import UIKit
 import CoreLocation
+import Supabase
+import Auth
 
 struct ScanMatch: Decodable, Equatable, Identifiable, Hashable {
     var id: String { bin }
@@ -127,6 +129,12 @@ final class ScanAPIService {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.timeoutInterval = 15
+        // The backend only lets a signed-in owner confirm a scan; without the
+        // token this is rejected once the legacy rollout flag is turned off.
+        if let session = try? await SupabaseService.shared.client.auth.session,
+           !session.user.isAnonymous {
+            request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        }
         let boundary = UUID().uuidString
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         var body = Data()
