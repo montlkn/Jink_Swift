@@ -30,16 +30,19 @@ Then call `ArtifactData`:
 - `collection`: `snapshot`
 - `doc_id`: `current`
 - `file_path`: the `snapshot.json` you wrote
+- `if_version`: the `version` returned by the `get` in step 4 below
 
-Do not pass `if_version` — this routine is the only writer.
+Do step 4's `get` FIRST, so you have that version. A `set` on an existing
+document without `if_version` is rejected outright (`version_mismatch`) — the
+first run of this routine lost a turn rediscovering that.
 
 If `ArtifactData` is not available, say so plainly in your final message and
 stop. Do not invent another way to publish.
 
 ## 4. Report
 
-Two or three lines, only what CHANGED. Call `ArtifactData` with `action: get`
-on the same collection/doc first to see the previous values. Call out
+Two or three lines, only what CHANGED. You already have the previous values
+from the `get` you ran before publishing. Call out
 specifically:
 
 - whether `scan_confirmed` has appeared (it has never fired in Postgres —
