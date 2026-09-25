@@ -3,6 +3,7 @@ import CoreLocation
 import Foundation
 import UIKit
 import Supabase
+import GoogleSignIn
 
 @Observable
 final class AppState {
@@ -116,10 +117,29 @@ final class AppState {
                 if !self.isReady { self.isReady = true }
             }
         }
+        // A deleted app loses its UserDefaults but NOT its keychain, where the
+        // Supabase session lives, so a reinstall used to come back already
+        // signed in (or holding the old guest token) and never showed the
+        // sign-in screen. A fresh install signs out locally before the auth
+        // listener reads the restored session. "Fresh" = none of the keys an
+        // earlier install of any version writes, so an app UPDATE (defaults
+        // intact) never signs a tester out.
+        let defaults = UserDefaults.standard
+        let freshInstall = defaults.object(forKey: AppState.installMarkerKey) == nil
+            && defaults.object(forKey: "onboarding_version_seen") == nil
+            && defaults.object(forKey: "onboarding_seen") == nil
+            && defaults.object(forKey: "reveal_staged_enrolled") == nil
+            && defaults.object(forKey: AppState.guestKey) == nil
+        defaults.set(true, forKey: AppState.installMarkerKey)
         Task {
+            if freshInstall {
+                try? await SupabaseService.shared.client.auth.signOut(scope: .local)
+                GIDSignIn.sharedInstance.signOut()
+            }
             await listenForAuthChanges()
         }
     }
+    private static let installMarkerKey = "install_marker_v1"
 
     /// The session's user, but only when it is a real account. Anonymous users
     /// are guests holding a proxy token and are treated here as nobody.
