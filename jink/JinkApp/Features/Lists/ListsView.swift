@@ -278,6 +278,12 @@ struct ListCardView: View {
                             .font(.appMonospacedCaption(size: 10, weight: .bold))
                             .tracking(1)
                             .foregroundStyle(AppColors.ink.tertiary)
+                        if list.isPublic {
+                            Text("PUBLIC")
+                                .font(.appMonospacedCaption(size: 10, weight: .bold))
+                                .tracking(1)
+                                .foregroundStyle(AppColors.accent)
+                        }
                         Spacer()
                         Image(systemName: "arrow.right")
                             .font(.appCaption2Bold)

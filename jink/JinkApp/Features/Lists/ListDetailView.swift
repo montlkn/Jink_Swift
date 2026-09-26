@@ -218,9 +218,7 @@ struct ListDetailView: View {
                 .foregroundStyle(AppColors.ink.tertiary)
                 .tracking(1.5)
 
-            // Publishing only means something for places: they are what the
-            // public list feeds into search.
-            if let list, !list.venues.isEmpty || list.isPublic {
+            if let list {
                 Rectangle()
                     .fill(AppColors.ink.hairline.opacity(0.45))
                     .frame(height: 1)

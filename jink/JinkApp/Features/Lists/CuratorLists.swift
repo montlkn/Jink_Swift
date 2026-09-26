@@ -494,7 +494,9 @@ struct ListPublishControl: View {
                 .buttonStyle(.plain)
                 .disabled(isWorking)
             }
-            Text(list.isPublic
+            Text(list.venues.isEmpty
+                 ? "Only bars and restaurants appear publicly and help search. Add one from its page with LIST."
+                 : list.isPublic
                  ? "Anyone can see this list. Its places and descriptors help search find them."
                  : "Only you can see this list. If five or more people save a place, it counts toward an anonymous \u{201C}saved by\u{201D} number; nothing else leaves it.")
                 .font(.appCaption)
