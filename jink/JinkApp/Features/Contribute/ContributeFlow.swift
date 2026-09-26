@@ -19,7 +19,7 @@ struct ContributeSubject: Equatable {
 }
 
 enum ContributeKind: String, CaseIterable {
-    case photo = "PHOTO"
+    case photo = "POST"
     case event = "EVENT"
     case story = "STORY"
     case correction = "FIX"
@@ -27,9 +27,9 @@ enum ContributeKind: String, CaseIterable {
 
 /// Single entry point for the app's three generic "add something" affordances
 /// (map `+`, AR's MAKE A POST, Passport `+`), which used to each duplicate
-/// their own picker → nearest-building resolve → compose chain. Photo is the
-/// front door — matches the old one-tap cost — with EVENT/STORY/FIX as
-/// smaller secondary chips. Composers are pushed, not swapped in, so the
+/// their own picker → nearest-building resolve → compose chain. Four equal
+/// kind chips — POST/EVENT open the photo picker first, STORY/FIX push
+/// ContributeSheet directly. Composers are pushed, not swapped in, so the
 /// system back gesture leaves the flow instead of dismissing it.
 struct ContributeFlow: View {
     var subject: ContributeSubject = ContributeSubject()
@@ -49,10 +49,9 @@ struct ContributeFlow: View {
     @State private var resolvedSubject: ContributeSubject
     @State private var pickedImage: UIImage?
     @State private var showPicker = false
-    @State private var isResolvingBuilding = false
     @State private var path = NavigationPath()
-    /// Which kind the photo picker was opened for — the primary ADD PHOTO
-    /// tile and EVENT's chip both route through the same picker sheet.
+    /// Which kind the photo picker was opened for — POST's and EVENT's chips
+    /// both route through the same picker sheet.
     @State private var pendingPhotoKind: ContributeKind = .photo
 
     init(subject: ContributeSubject = ContributeSubject(), image: UIImage? = nil, entry: String = "unknown") {
@@ -82,15 +81,22 @@ struct ContributeFlow: View {
                 }
             }
         }
-        .sheet(isPresented: $showPicker) {
+        // Deferred to onDismiss rather than done inline in onPick: pushing a
+        // navigation path at the same instant the sheet is dismissing raced
+        // the two animations and could leave the flow collapsed back at its
+        // root. Same fix this codebase already uses for the map's picker.
+        .sheet(isPresented: $showPicker, onDismiss: {
+            if pickedImage != nil {
+                path.append(Step.compose(pendingPhotoKind))
+            }
+        }) {
             ContributePickerWrapper(
                 onPick: { pickedImage, location in
                     self.pickedImage = pickedImage
-                    showPicker = false
                     if let location {
                         resolveBuilding(at: location)
                     }
-                    path.append(Step.compose(pendingPhotoKind))
+                    showPicker = false
                 },
                 onCancel: { showPicker = false }
             )
@@ -127,14 +133,13 @@ struct ContributeFlow: View {
 
     private var chooser: some View {
         VStack(spacing: 0) {
-            TerminalHeader(title: "CONTRIBUTE", backAction: { dismiss() })
+            TerminalHeader(title: "CONTRIBUTE", backAction: { dismiss() }, context: .sheet)
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if resolvedSubject.title != nil || resolvedSubject.address != nil {
                         subjectPreview
                     }
-                    addPhotoTile
-                    secondaryChips
+                    kindChips
                 }
                 .padding(20)
             }
@@ -161,45 +166,31 @@ struct ContributeFlow: View {
         }
     }
 
-    private var addPhotoTile: some View {
-        Button {
-            PostHogService.shared.capture("contribute_kind_changed", properties: ["from": "none", "to": "photo"])
-            pendingPhotoKind = .photo
-            showPicker = true
-        } label: {
-            HStack {
-                Image(systemName: "camera.fill")
-                Text("ADD PHOTO")
-                    .font(.appMonospacedCaption(size: 13, weight: .bold))
-                Spacer()
-            }
-            .foregroundStyle(.white)
-            .padding(.vertical, 16)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity)
-            .background(AppColors.accent)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var secondaryChips: some View {
-        HStack(spacing: 10) {
-            ForEach([ContributeKind.event, .story, .correction], id: \.self) { candidate in
+    private var kindChips: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("What are you adding?")
+                .font(.appHeadline)
+            ForEach(ContributeKind.allCases, id: \.self) { candidate in
                 Button {
                     PostHogService.shared.capture("contribute_kind_changed", properties: ["from": "none", "to": candidate.rawValue])
-                    if candidate == .event {
-                        pendingPhotoKind = .event
+                    switch candidate {
+                    case .photo, .event:
+                        pendingPhotoKind = candidate
                         showPicker = true
-                    } else {
+                    case .story, .correction:
                         path.append(Step.compose(candidate))
                     }
                 } label: {
-                    Text(candidate.rawValue)
-                        .font(.appMonospacedCaption(size: 12, weight: .bold))
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+                    HStack {
+                        Text(candidate.rawValue)
+                            .font(.appMonospacedCaption(size: 13, weight: .bold))
+                        Spacer()
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.vertical, 14)
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity)
+                    .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
             }
@@ -212,13 +203,11 @@ struct ContributeFlow: View {
         // stale to carry over. AR hands the flow an image up front and never
         // takes this branch.
         resolvedSubject.coordinate = location
-        isResolvingBuilding = true
         Task {
             let building = await ExploreViewModel().nearestBuilding(lat: location.latitude, lng: location.longitude)
             resolvedSubject.bin = building?.bin
             resolvedSubject.title = building?.name
             resolvedSubject.address = building?.address
-            isResolvingBuilding = false
         }
     }
 
@@ -251,7 +240,8 @@ struct ContributeFlow: View {
                 entityTitle: resolvedSubject.title ?? "",
                 entitySubtitle: resolvedSubject.address,
                 accent: AppColors.accent,
-                preselected: kind == .story ? ContributableFields.note : nil
+                preselected: kind == .story ? ContributableFields.note : nil,
+                headerTitle: kind.rawValue
             )
         }
     }

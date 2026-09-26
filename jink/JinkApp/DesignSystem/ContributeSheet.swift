@@ -17,6 +17,9 @@ struct ContributeSheet: View {
     let accent: Color
     /// When set, opens straight onto this field.
     var preselected: ContributableField? = nil
+    /// Overrides the header title (e.g. "STORY" / "FIX" from ContributeFlow)
+    /// so two entry points into this same sheet don't read as one screen.
+    var headerTitle: String = "CONTRIBUTE"
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -51,13 +54,15 @@ struct ContributeSheet: View {
 
     init(kind: SavedRef.Kind, entityId: String, entityTitle: String,
          entitySubtitle: String? = nil, accent: Color,
-         preselected: ContributableField? = nil) {
+         preselected: ContributableField? = nil,
+         headerTitle: String = "CONTRIBUTE") {
         self.kind = kind
         self.entityId = entityId
         self.entityTitle = entityTitle
         self.entitySubtitle = entitySubtitle
         self.accent = accent
         self.preselected = preselected
+        self.headerTitle = headerTitle
         let fallback = Self.structuredFields(kind: kind, freeform: entityId.isEmpty).first
             ?? ContributableFields.note
         _selected = State(initialValue: preselected ?? fallback)
@@ -106,7 +111,7 @@ struct ContributeSheet: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 TerminalHeader(
-                    title: "CONTRIBUTE",
+                    title: headerTitle,
                     backAction: { dismiss() }
                 )
 
