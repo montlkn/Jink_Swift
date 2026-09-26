@@ -206,7 +206,22 @@ struct MapView: View {
     /// is self-evident: a pill, a dot and a bloom are three different claims
     /// and none of them announces itself.
     @State private var showMapCoach = false
-    @State private var showContributeFlow = false
+    /// Pill fan-out (POST/EVENT/STORY/FIX) shown above the layers row when
+    /// `+` is tapped. Each pill opens its own TOP-LEVEL sheet directly — not
+    /// wrapped in an intermediate ContributeFlow sheet. Nesting the photo
+    /// picker's sheet inside that wrapper raced ContributePickerWrapper's own
+    /// manual `picker.dismiss(animated:)` and silently dropped the whole flow
+    /// the moment a photo was picked. Flat sibling sheets don't have that race
+    /// — this is the same shape the pre-ContributeFlow code used, which worked.
+    @State private var showContributePills = false
+    @State private var contributePickedImage: UIImage? = nil
+    @State private var contributeImageCoord: CLLocationCoordinate2D? = nil
+    @State private var showContributePicker = false
+    @State private var showContributeCompose = false
+    @State private var contributeComposeIsEvent = false
+    @State private var contributeResolvedBuilding: Building? = nil
+    @State private var showContributeCorrection = false
+    @State private var contributeCorrectionIsStory = false
     /// Mood picker — three pills fanned on an arc around the orb. Replaced the
     /// old JinkIntentSheet bottom sheet; owned here so the tap-outside scrim and
     /// the pre-quiz nudge can drive it.
@@ -481,15 +496,61 @@ struct MapView: View {
                     )
                 }
             }
-            // No location gate here. A user who tapped + before the first fix
-            // landed used to get a presented sheet with nothing in it — the
-            // permanent white screen. ContributeFlow handles the no-fix case
-            // itself (WaitingForFixView) once a kind is chosen.
-            .sheet(isPresented: $showContributeFlow, onDismiss: { loadCommunityPosts() }) {
-                ContributeFlow(entry: "map")
-                    .environment(appState)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
+            .sheet(isPresented: $showContributePicker, onDismiss: {
+                if contributePickedImage != nil { showContributeCompose = true }
+            }) {
+                ContributePickerWrapper(
+                    onPick: { image, location in
+                        contributePickedImage = image
+                        contributeImageCoord = location
+                        if let location {
+                            Task {
+                                let b = await ExploreViewModel().nearestBuilding(lat: location.latitude, lng: location.longitude)
+                                contributeResolvedBuilding = b
+                            }
+                        }
+                        showContributePicker = false
+                    },
+                    onCancel: { showContributePicker = false }
+                )
+                .ignoresSafeArea()
+            }
+            .sheet(isPresented: $showContributeCompose, onDismiss: {
+                contributePickedImage = nil
+                contributeImageCoord = nil
+                contributeResolvedBuilding = nil
+                loadCommunityPosts()
+            }) {
+                if let image = contributePickedImage {
+                    if let coord = contributeImageCoord ?? locationService.location?.coordinate {
+                        CommunityPostSheet(
+                            image: image,
+                            latitude: coord.latitude,
+                            longitude: coord.longitude,
+                            buildingBin: contributeResolvedBuilding?.bin,
+                            buildingAddress: contributeResolvedBuilding?.address,
+                            initialMode: contributeComposeIsEvent ? .event : .post,
+                            hideModeSwitch: true
+                        )
+                        .environment(appState)
+                        .presentationDetents([.large])
+                        .presentationDragIndicator(.visible)
+                    } else {
+                        WaitingForFixView(onCancel: { showContributeCompose = false })
+                            .presentationDetents([.large])
+                    }
+                }
+            }
+            .sheet(isPresented: $showContributeCorrection) {
+                ContributeSheet(
+                    kind: .place,
+                    entityId: "",
+                    entityTitle: "",
+                    accent: AppColors.accent,
+                    preselected: contributeCorrectionIsStory ? [ContributableFields.note] : [],
+                    headerTitle: contributeCorrectionIsStory ? "STORY" : "FIX"
+                )
+                .environment(appState)
             }
             .sheet(isPresented: $showKitNudgeSheet) {
                 KitNudgeSheet(
@@ -1790,6 +1851,54 @@ struct MapView: View {
     /// clear the Kit orb.
     @ViewBuilder
     private func mapControlRow(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if showContributePills {
+                contributePillRow
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            mapControlButtons(compact: compact)
+        }
+    }
+
+    private enum ContributeKind: String, CaseIterable {
+        case photo = "POST"
+        case event = "EVENT"
+        case story = "STORY"
+        case correction = "FIX"
+    }
+
+    /// POST/EVENT open the photo picker directly; STORY/FIX open
+    /// ContributeSheet directly. No intermediate chooser sheet, no nested
+    /// sheet-in-sheet — see the fields above for why that mattered.
+    private var contributePillRow: some View {
+        HStack(spacing: 8) {
+            ForEach(ContributeKind.allCases, id: \.self) { kind in
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { showContributePills = false }
+                    PostHogService.shared.capture("contribute_kind_changed", properties: ["from": "none", "to": kind.rawValue])
+                    switch kind {
+                    case .photo, .event:
+                        contributeComposeIsEvent = (kind == .event)
+                        showContributePicker = true
+                    case .story, .correction:
+                        contributeCorrectionIsStory = (kind == .story)
+                        showContributeCorrection = true
+                    }
+                } label: {
+                    Text(kind.rawValue)
+                        .font(.appMonospacedCaption(size: 11, weight: .bold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .mapControlChrome()
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func mapControlButtons(compact: Bool) -> some View {
         // .center (not .bottom) — LAYERS, the contribute "+", and recenter
         // are all 44pt tall now, but centering here keeps them locked
         // together even if any one control's height changes later.
@@ -1840,13 +1949,13 @@ struct MapView: View {
                 // told "Not signed in", with the draft dying inside a sheet
                 // that can't raise the auth prompt over itself.
                 guard appState.requireAccount(toDo: "post what you find") else { return }
-                showContributeFlow = true
+                withAnimation(.easeOut(duration: 0.15)) { showContributePills.toggle() }
             } label: {
-                Image(systemName: "plus")
+                Image(systemName: showContributePills ? "xmark" : "plus")
                     .font(.appSubheadlineSemi)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(showContributePills ? .white : .primary)
                     .frame(width: compact ? 36 : 40)
-                    .mapControlChrome()
+                    .mapControlChrome(active: showContributePills)
             }
             .accessibilityLabel("Add a contribution")
 

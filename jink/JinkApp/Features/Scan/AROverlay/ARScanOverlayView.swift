@@ -150,19 +150,21 @@ struct ARScanOverlayView: View {
                 )
             }
             .sheet(isPresented: $showCommunityPost) {
-                if let image = communityPhoto {
-                    ContributeFlow(
-                        subject: ContributeSubject(
-                            bin: communityPhotoBin,
-                            address: communityPhotoAddress,
-                            coordinate: (locationService.smoothedLocation ?? locationService.location)?.coordinate
-                        ),
+                if let image = communityPhoto,
+                   let coord = locationService.smoothedLocation ?? locationService.location {
+                    CommunityPostSheet(
                         image: image,
-                        entry: "ar"
+                        latitude: coord.coordinate.latitude,
+                        longitude: coord.coordinate.longitude,
+                        buildingBin: communityPhotoBin,
+                        buildingAddress: communityPhotoAddress
                     )
                     .environment(appState)
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
+                } else if communityPhoto != nil {
+                    WaitingForFixView(onCancel: { showCommunityPost = false })
+                        .presentationDetents([.large])
                 }
             }
         }

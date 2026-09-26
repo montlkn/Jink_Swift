@@ -105,20 +105,65 @@ private struct ComposeFlow: ViewModifier {
     @Binding var showPhotoPicker: Bool
     let appState: AppState
     let vm: PassportViewModel
+    @Environment(LocationService.self) private var locationService
+
+    // Flat sibling sheets (picker, then composer), same shape as the map's
+    // and AR's — not wrapped in ContributeFlow. Presenting the composer as a
+    // second sheet nested inside that wrapper raced ContributePickerWrapper's
+    // own manual picker.dismiss(animated:) and silently dropped the whole
+    // flow the instant a photo was picked.
+    @State private var pickedImage: UIImage? = nil
+    @State private var pickedCoord: CLLocationCoordinate2D? = nil
+    @State private var resolvedBuilding: Building? = nil
+    @State private var showCompose = false
 
     func body(content: Content) -> some View {
         content
         .sheet(isPresented: $showPhotoPicker, onDismiss: {
+            if pickedImage != nil { showCompose = true }
+        }) {
+            ContributePickerWrapper(
+                onPick: { image, location in
+                    pickedImage = image
+                    pickedCoord = location
+                    if let location {
+                        Task {
+                            resolvedBuilding = await ExploreViewModel().nearestBuilding(lat: location.latitude, lng: location.longitude)
+                        }
+                    }
+                    showPhotoPicker = false
+                },
+                onCancel: { showPhotoPicker = false }
+            )
+            .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showCompose, onDismiss: {
+            pickedImage = nil
+            pickedCoord = nil
+            resolvedBuilding = nil
             Task {
                 if let userId = appState.currentUser?.id.uuidString {
                     await vm.load(userId: userId, force: true)
                 }
             }
         }) {
-            ContributeFlow(entry: "passport")
-                .environment(appState)
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
+            if let image = pickedImage {
+                if let coord = pickedCoord ?? locationService.location?.coordinate {
+                    CommunityPostSheet(
+                        image: image,
+                        latitude: coord.latitude,
+                        longitude: coord.longitude,
+                        buildingBin: resolvedBuilding?.bin,
+                        buildingAddress: resolvedBuilding?.address
+                    )
+                    .environment(appState)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                } else {
+                    WaitingForFixView(onCancel: { showCompose = false })
+                        .presentationDetents([.large])
+                }
+            }
         }
     }
 }

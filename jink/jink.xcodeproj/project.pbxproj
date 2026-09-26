@@ -163,7 +163,6 @@
 		CLS01BUILD01CLS01BUILD011 /* ContributeLoreSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = CLS01REF01CLS01REF01CLS01 /* ContributeLoreSheet.swift */; };
 		CPSX0001CPSX0001CPSX0001 /* CommunityPostSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = CPSX0002CPSX0002CPSX0002 /* CommunityPostSheet.swift */; };
 		CTSH0001CTSH0001CTSH0001 /* ContributeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = CTSH0002CTSH0002CTSH0002 /* ContributeSheet.swift */; };
-		CTRB0001CTRB0001CTRB0001 /* ContributeFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = CTRB0002CTRB0002CTRB0002 /* ContributeFlow.swift */; };
 		D2992D19FCBDB07588CC3EDB /* FlowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9310BE7A1251AAB2E1ED1AD3 /* FlowLayout.swift */; };
 		D809FEB26EAEF19360D35D78 /* MapKitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46895D82EC2ACD650B92DE7B /* MapKitView.swift */; };
 		D8212746CEC34CDAB9E99772 /* ArchivalPhotoSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50EAD2805FAAC1E77677FE7D /* ArchivalPhotoSection.swift */; };
@@ -437,7 +436,6 @@
 		CLS01REF01CLS01REF01CLS01 /* ContributeLoreSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContributeLoreSheet.swift; sourceTree = "<group>"; };
 		CPSX0002CPSX0002CPSX0002 /* CommunityPostSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityPostSheet.swift; sourceTree = "<group>"; };
 		CTSH0002CTSH0002CTSH0002 /* ContributeSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContributeSheet.swift; sourceTree = "<group>"; };
-		CTRB0002CTRB0002CTRB0002 /* ContributeFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContributeFlow.swift; sourceTree = "<group>"; };
 		D0867BDC725EBB08BD2F0C0A /* ArchetypeDetailSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ArchetypeDetailSheet.swift; sourceTree = "<group>"; };
 		D35939A30DA94527A2A1234C /* ArchetypeOrb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchetypeOrb.swift; sourceTree = "<group>"; };
 		FE2C0991A51845EA9F9A432F /* GlowRevealDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlowRevealDemo.swift; sourceTree = "<group>"; };
@@ -713,17 +711,8 @@
 				AA002020BB002020BB002020 /* Quiz */,
 				BB003000BB003000BB003000 /* Explore */,
 				CC001000EE001000EE001000 /* Feedback */,
-				CTRBGRP0CTRBGRP0CTRBGRP0 /* Contribute */,
 			);
 			path = Features;
-			sourceTree = "<group>";
-		};
-		CTRBGRP0CTRBGRP0CTRBGRP0 /* Contribute */ = {
-			isa = PBXGroup;
-			children = (
-				CTRB0002CTRB0002CTRB0002 /* ContributeFlow.swift */,
-			);
-			path = Contribute;
 			sourceTree = "<group>";
 		};
 		5592A8202F4D4ADF006AD44E /* Models */ = {
@@ -1143,7 +1132,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CTRB0001CTRB0001CTRB0001 /* ContributeFlow.swift in Sources */,
 				5592A82B2F4D4ADF006AD44E /* AuthView.swift in Sources */,
 				AF42A3A314EBFCCCA5BB7680 /* PostsFeedSheet.swift in Sources */,
 				B999FBD6BB896C912D94DCCF /* NotificationsView.swift in Sources */,
