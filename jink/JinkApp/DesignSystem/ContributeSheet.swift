@@ -33,6 +33,11 @@ struct ContributeSheet: View {
     @FocusState private var textFocused: Bool
     @State private var pickedImages: [UIImage] = []
     @State private var showImagePicker = false
+    /// Optional photos attached alongside a NOTE/FIX field (not the dedicated
+    /// PHOTO field above, which stands alone). Persists across field switches
+    /// — unlike `pickedImages`, picking a different field doesn't clear this.
+    @State private var attachedImages: [UIImage] = []
+    @State private var showAttachPicker = false
     /// XP this submission earned, shown briefly before the sheet closes.
     @State private var awardedXP: Int? = nil
 
@@ -137,6 +142,13 @@ struct ContributeSheet: View {
                         VStack(alignment: .leading, spacing: 8) {
                             fieldLabel(editorTitle)
                             valueEditor
+                        }
+
+                        // Optional photos alongside a text field (NOTE, FIX, etc).
+                        // The dedicated PHOTO field above is its own thing —
+                        // this doesn't apply there.
+                        if selected.input != .image {
+                            attachPhotosRow
                         }
 
                         if let error {
@@ -511,6 +523,53 @@ struct ContributeSheet: View {
         }
     }
 
+    private var attachPhotosRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            fieldLabel("PHOTOS — OPTIONAL")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(attachedImages.enumerated()), id: \.offset) { i, img in
+                        ZStack(alignment: .topTrailing) {
+                            Image(uiImage: img)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 72, height: 72)
+                                .clipped()
+                            Button {
+                                attachedImages.remove(at: i)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.white, .black.opacity(0.6))
+                                    .padding(3)
+                            }
+                        }
+                        .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+                    }
+                    Button {
+                        showAttachPicker = true
+                    } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 15, weight: .semibold))
+                            Text("ADD")
+                                .font(.appMonospacedCaption(size: 8, weight: .bold))
+                        }
+                        .frame(width: 72, height: 72)
+                        .foregroundStyle(.secondary)
+                        .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .sheet(isPresented: $showAttachPicker) {
+            MultiImagePicker(selectionLimit: 10) { images in
+                attachedImages.append(contentsOf: images)
+            }
+        }
+    }
+
     private func boxed<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
             .padding(8)
@@ -592,6 +651,24 @@ struct ContributeSheet: View {
                     userId: uid,
                     authorName: handle
                 )
+                // Best-effort: a photo attach failing shouldn't undo or block
+                // the text submission that already succeeded.
+                if case .success = outcome, !attachedImages.isEmpty {
+                    let datas = attachedImages.compactMap { img -> Data? in
+                        img.resizedToFit(maxDimension: 1920).jpegData(compressionQuality: 0.75)
+                    }
+                    let photoOutcome = await service.submitPhotos(
+                        entityType: kind.rawValue,
+                        entityId: subjectId,
+                        images: datas,
+                        caption: nil,
+                        userId: uid,
+                        authorName: handle
+                    )
+                    if case .failure(let detail) = photoOutcome {
+                        print("[ContributeSheet] attached-photo submit failed — \(detail)")
+                    }
+                }
             }
             await MainActor.run {
                 submitting = false
