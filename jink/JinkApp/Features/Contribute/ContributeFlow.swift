@@ -28,9 +28,13 @@ enum ContributeKind: String, CaseIterable {
 /// Single entry point for the app's three generic "add something" affordances
 /// (map `+`, AR's MAKE A POST, Passport `+`), which used to each duplicate
 /// their own picker → nearest-building resolve → compose chain. Four equal
-/// kind chips — POST/EVENT open the photo picker first, STORY/FIX push
-/// ContributeSheet directly. Composers are pushed, not swapped in, so the
-/// system back gesture leaves the flow instead of dismissing it.
+/// kind chips.
+///
+/// Composers are PUSHED into one NavigationStack, not presented as a second
+/// sheet — presenting a new sheet from inside another sheet's `onDismiss`
+/// raced `ContributePickerWrapper`'s own manual `picker.dismiss(animated:)`
+/// (a pre-existing quirk there) and silently dropped the whole flow instead
+/// of showing the composer. Push doesn't have that race.
 struct ContributeFlow: View {
     var subject: ContributeSubject = ContributeSubject()
     var image: UIImage? = nil
@@ -81,10 +85,9 @@ struct ContributeFlow: View {
                 }
             }
         }
-        // Deferred to onDismiss rather than done inline in onPick: pushing a
-        // navigation path at the same instant the sheet is dismissing raced
-        // the two animations and could leave the flow collapsed back at its
-        // root. Same fix this codebase already uses for the map's picker.
+        // Deferred to onDismiss rather than done inline in onPick: pushing
+        // the nav path at the same instant the picker sheet is dismissing
+        // raced the two animations.
         .sheet(isPresented: $showPicker, onDismiss: {
             if pickedImage != nil {
                 path.append(Step.compose(pendingPhotoKind))
@@ -211,7 +214,7 @@ struct ContributeFlow: View {
         }
     }
 
-    // MARK: - Step 2: hand off to the existing composer
+    // MARK: - Step 2: hand off to the existing composer, each as its own sheet
 
     @ViewBuilder
     private func composer(for kind: ContributeKind) -> some View {
@@ -240,9 +243,10 @@ struct ContributeFlow: View {
                 entityTitle: resolvedSubject.title ?? "",
                 entitySubtitle: resolvedSubject.address,
                 accent: AppColors.accent,
-                preselected: kind == .story ? ContributableFields.note : nil,
+                preselected: kind == .story ? [ContributableFields.note] : [],
                 headerTitle: kind.rawValue
             )
+            .environment(appState)
         }
     }
 }

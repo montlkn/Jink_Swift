@@ -15,8 +15,8 @@ struct ContributeSheet: View {
     let entityTitle: String
     var entitySubtitle: String? = nil
     let accent: Color
-    /// When set, opens straight onto this field.
-    var preselected: ContributableField? = nil
+    /// When set, opens with these fields already checked.
+    var preselected: [ContributableField] = []
     /// Overrides the header title (e.g. "STORY" / "FIX" from ContributeFlow)
     /// so two entry points into this same sheet don't read as one screen.
     var headerTitle: String = "CONTRIBUTE"
@@ -25,19 +25,18 @@ struct ContributeSheet: View {
     @Environment(AppState.self) private var appState
     private var service: CommunityContributionService { .shared }
 
-    @State private var selected: ContributableField
-    @State private var value = ""
+    /// Every field currently checked — architect, style, a note, a photo, etc.
+    /// all at once, submitted together as separate rows sharing one subject.
+    @State private var selectedFields: [ContributableField]
+    @State private var values: [String: String] = [:]
+    @State private var images: [String: [UIImage]] = [:]
     @State private var submitting = false
     @State private var error: String? = nil
     @State private var addressCompleter = AddressCompleter()
     @FocusState private var textFocused: Bool
-    @State private var pickedImages: [UIImage] = []
     @State private var showImagePicker = false
-    /// Optional photos attached alongside a NOTE/FIX field (not the dedicated
-    /// PHOTO field above, which stands alone). Persists across field switches
-    /// — unlike `pickedImages`, picking a different field doesn't clear this.
-    @State private var attachedImages: [UIImage] = []
-    @State private var showAttachPicker = false
+    /// Which field's "ADD" the image picker is currently filling.
+    @State private var imagePickerFieldKey: String? = nil
     /// XP this submission earned, shown briefly before the sheet closes.
     @State private var awardedXP: Int? = nil
 
@@ -59,7 +58,7 @@ struct ContributeSheet: View {
 
     init(kind: SavedRef.Kind, entityId: String, entityTitle: String,
          entitySubtitle: String? = nil, accent: Color,
-         preselected: ContributableField? = nil,
+         preselected: [ContributableField] = [],
          headerTitle: String = "CONTRIBUTE") {
         self.kind = kind
         self.entityId = entityId
@@ -70,7 +69,7 @@ struct ContributeSheet: View {
         self.headerTitle = headerTitle
         let fallback = Self.structuredFields(kind: kind, freeform: entityId.isEmpty).first
             ?? ContributableFields.note
-        _selected = State(initialValue: preselected ?? fallback)
+        _selectedFields = State(initialValue: preselected.isEmpty ? [fallback] : preselected)
         _subjectId = State(initialValue: entityId)
         _subjectTitle = State(initialValue: entityTitle)
         _subjectSubtitle = State(initialValue: entitySubtitle)
@@ -88,13 +87,16 @@ struct ContributeSheet: View {
         Self.structuredFields(kind: kind, freeform: subjectIsFreeform)
             + [ContributableFields.note, ContributableFields.link, ContributableFields.photo]
     }
-    private var canSubmit: Bool {
-        guard !submitting, !subjectMissing else { return false }
-        if selected.input == .image { return !pickedImages.isEmpty }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func hasContent(_ field: ContributableField) -> Bool {
+        if field.input == .image { return !(images[field.key]?.isEmpty ?? true) }
+        let trimmed = (values[field.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        if selected.input == .link { return Self.isPlausibleURL(trimmed) }
+        if field.input == .link { return Self.isPlausibleURL(trimmed) }
         return true
+    }
+    private var canSubmit: Bool {
+        guard !submitting, !subjectMissing, !selectedFields.isEmpty else { return false }
+        return selectedFields.contains(where: hasContent)
     }
     private static func isPlausibleURL(_ s: String) -> Bool {
         guard let url = URL(string: s), let scheme = url.scheme?.lowercased() else { return false }
@@ -117,7 +119,8 @@ struct ContributeSheet: View {
             VStack(alignment: .leading, spacing: 0) {
                 TerminalHeader(
                     title: headerTitle,
-                    backAction: { dismiss() }
+                    backAction: { dismiss() },
+                    context: .sheet
                 )
 
                 ScrollView {
@@ -130,25 +133,21 @@ struct ContributeSheet: View {
                             subjectBlock
                         }
 
-                        // Field picker
+                        // Field picker — multi-select. Pick as many as apply
+                        // (architect + style + a photo, all in one go) rather
+                        // than one field per submission.
                         VStack(alignment: .leading, spacing: 8) {
                             fieldLabel("WHAT ARE YOU ADDING?")
-                            FieldChips(options: options, selectedKey: selected.key, accent: accent) { field in
-                                selectField(field)
+                            multiFieldChips
+                        }
+
+                        // Value entry — one block per checked field, control
+                        // depends on that field's input type.
+                        ForEach(selectedFields) { field in
+                            VStack(alignment: .leading, spacing: 8) {
+                                fieldLabel(editorTitle(for: field))
+                                valueEditor(for: field)
                             }
-                        }
-
-                        // Value entry — control depends on the field's input type.
-                        VStack(alignment: .leading, spacing: 8) {
-                            fieldLabel(editorTitle)
-                            valueEditor
-                        }
-
-                        // Optional photos alongside a text field (NOTE, FIX, etc).
-                        // The dedicated PHOTO field above is its own thing —
-                        // this doesn't apply there.
-                        if selected.input != .image {
-                            attachPhotosRow
                         }
 
                         if let error {
@@ -179,7 +178,13 @@ struct ContributeSheet: View {
         }
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
-        .onAppear { seedIfNeeded(for: selected) }
+        .onAppear { for field in selectedFields { seedIfNeeded(for: field) } }
+        .sheet(isPresented: $showImagePicker) {
+            MultiImagePicker(selectionLimit: 10) { picked in
+                guard let key = imagePickerFieldKey else { return }
+                images[key, default: []].append(contentsOf: picked)
+            }
+        }
     }
 
     /// Filed-and-paid confirmation. Deliberately the same typographic register
@@ -195,7 +200,7 @@ struct ContributeSheet: View {
                 Text("+\(xp) XP")
                     .font(.appMonospacedCaption(size: 34, weight: .bold))
                     .foregroundStyle(accent)
-                Text(ContributableFields.label(forKey: selected.key))
+                Text(selectedFields.map(\.label).joined(separator: ", "))
                     .font(.appMonospacedCaption(size: 11, weight: .medium))
                     .tracking(1.2)
                     .foregroundStyle(AppColors.ink.secondary)
@@ -299,7 +304,7 @@ struct ContributeSheet: View {
                 subjectTitle = title
                 subjectSubtitle = subtitle.isEmpty ? nil : subtitle
                 subjectId = id ?? "loc:\(subjectQuery.lowercased())"
-                seedIfNeeded(for: selected)
+                for field in selectedFields { seedIfNeeded(for: field) }
             }
         }
     }
@@ -328,26 +333,34 @@ struct ContributeSheet: View {
             .foregroundStyle(.secondary)
     }
 
-    private var editorTitle: String {
-        switch selected.input {
+    private func editorTitle(for field: ContributableField) -> String {
+        switch field.input {
         case .multiline: return "THE FACT"
-        case .category:  return "\(selected.label) — PICK ONE"
-        case .location:  return "\(selected.label) — SEARCH"
-        case .year, .date: return selected.label
-        case .text:      return "\(selected.label) — VALUE"
-        case .link:      return "\(selected.label) — URL"
-        case .image:     return "\(selected.label) — CAPTION OPTIONAL"
+        case .category:  return "\(field.label) — PICK ONE"
+        case .location:  return "\(field.label) — SEARCH"
+        case .year, .date: return field.label
+        case .text:      return "\(field.label) — VALUE"
+        case .link:      return "\(field.label) — URL"
+        case .image:     return "\(field.label) — CAPTION OPTIONAL"
         }
+    }
+
+    private func valueBinding(for field: ContributableField) -> Binding<String> {
+        Binding(get: { values[field.key] ?? "" }, set: { values[field.key] = $0 })
+    }
+    private func imagesBinding(for field: ContributableField) -> Binding<[UIImage]> {
+        Binding(get: { images[field.key] ?? [] }, set: { images[field.key] = $0 })
     }
 
     // MARK: - Value editor (per input type)
 
     @ViewBuilder
-    private var valueEditor: some View {
-        switch selected.input {
+    private func valueEditor(for field: ContributableField) -> some View {
+        let value = valueBinding(for: field)
+        switch field.input {
         case .text:
             boxed {
-                TextField(selected.placeholder, text: $value)
+                TextField(field.placeholder, text: value)
                     .font(.appBody)
                     .focused($textFocused)
                     .submitLabel(.done)
@@ -357,7 +370,7 @@ struct ContributeSheet: View {
         case .link:
             VStack(alignment: .leading, spacing: 6) {
                 boxed {
-                    TextField(selected.placeholder, text: $value)
+                    TextField(field.placeholder, text: value)
                         .font(.appBody)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
@@ -366,7 +379,7 @@ struct ContributeSheet: View {
                         .submitLabel(.done)
                         .onSubmit { dismissKeyboard() }
                 }
-                if !value.isEmpty && !Self.isPlausibleURL(value) {
+                if !value.wrappedValue.isEmpty && !Self.isPlausibleURL(value.wrappedValue) {
                     Text("Needs a full link, starting with http:// or https://")
                         .font(.appMonospacedCaption(size: 10, weight: .regular))
                         .foregroundStyle(.tertiary)
@@ -374,10 +387,11 @@ struct ContributeSheet: View {
             }
 
         case .image:
+            let imgs = imagesBinding(for: field)
             VStack(alignment: .leading, spacing: 10) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(Array(pickedImages.enumerated()), id: \.offset) { i, img in
+                        ForEach(Array(imgs.wrappedValue.enumerated()), id: \.offset) { i, img in
                             ZStack(alignment: .topTrailing) {
                                 Image(uiImage: img)
                                     .resizable()
@@ -385,7 +399,7 @@ struct ContributeSheet: View {
                                     .frame(width: 90, height: 90)
                                     .clipped()
                                 Button {
-                                    pickedImages.remove(at: i)
+                                    imgs.wrappedValue.remove(at: i)
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .font(.system(size: 16))
@@ -396,6 +410,7 @@ struct ContributeSheet: View {
                             .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
                         }
                         Button {
+                            imagePickerFieldKey = field.key
                             showImagePicker = true
                         } label: {
                             VStack(spacing: 4) {
@@ -412,29 +427,24 @@ struct ContributeSheet: View {
                     }
                 }
                 boxed {
-                    TextField("Add a caption (optional)", text: $value)
+                    TextField("Add a caption (optional)", text: value)
                         .font(.appBody)
                         .focused($textFocused)
                         .submitLabel(.done)
                         .onSubmit { dismissKeyboard() }
                 }
             }
-            .sheet(isPresented: $showImagePicker) {
-                MultiImagePicker(selectionLimit: 10) { images in
-                    pickedImages.append(contentsOf: images)
-                }
-            }
 
         case .multiline:
             boxed {
                 ZStack(alignment: .topLeading) {
-                    if value.isEmpty {
-                        Text(selected.placeholder)
+                    if value.wrappedValue.isEmpty {
+                        Text(field.placeholder)
                             .font(.appBody)
                             .foregroundStyle(.tertiary)
                             .padding(.top, 8).padding(.leading, 5)
                     }
-                    TextEditor(text: $value)
+                    TextEditor(text: value)
                         .font(.appBody)
                         .frame(minHeight: 120)
                         .scrollContentBackground(.hidden)
@@ -444,8 +454,8 @@ struct ContributeSheet: View {
 
         case .year:
             Picker("", selection: Binding(
-                get: { Int(value) ?? currentYear },
-                set: { value = String($0) }
+                get: { Int(value.wrappedValue) ?? currentYear },
+                set: { value.wrappedValue = String($0) }
             )) {
                 ForEach(yearRange, id: \.self) { Text(String($0)).tag($0) }
             }
@@ -457,8 +467,8 @@ struct ContributeSheet: View {
             DatePicker(
                 "",
                 selection: Binding(
-                    get: { Self.dateFormatter.date(from: value) ?? Date() },
-                    set: { value = Self.dateFormatter.string(from: $0) }
+                    get: { Self.dateFormatter.date(from: value.wrappedValue) ?? Date() },
+                    set: { value.wrappedValue = Self.dateFormatter.string(from: $0) }
                 ),
                 in: Self.earliestDate...Date(),
                 displayedComponents: .date
@@ -470,30 +480,30 @@ struct ContributeSheet: View {
 
         case .category:
             FieldChips(
-                options: selected.options.map { ContributableField(key: $0, label: $0.uppercased(), placeholder: "") },
-                selectedKey: value,
+                options: field.options.map { ContributableField(key: $0, label: $0.uppercased(), placeholder: "") },
+                selectedKey: value.wrappedValue,
                 accent: accent
             ) { picked in
-                value = picked.key
+                value.wrappedValue = picked.key
                 dismissKeyboard()
             }
 
         case .location:
             VStack(alignment: .leading, spacing: 0) {
                 boxed {
-                    TextField(selected.placeholder, text: $value)
+                    TextField(field.placeholder, text: value)
                         .font(.appBody)
                         .focused($textFocused)
                         .autocorrectionDisabled()
                         .submitLabel(.done)
-                        .onChange(of: value) { _, newValue in addressCompleter.update(newValue) }
+                        .onChange(of: value.wrappedValue) { _, newValue in addressCompleter.update(newValue) }
                         .onSubmit { dismissKeyboard() }
                 }
                 if !addressCompleter.suggestions.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(Array(addressCompleter.suggestions.prefix(5).enumerated()), id: \.offset) { _, s in
                             Button {
-                                value = [s.title, s.subtitle].filter { !$0.isEmpty }.joined(separator: ", ")
+                                value.wrappedValue = [s.title, s.subtitle].filter { !$0.isEmpty }.joined(separator: ", ")
                                 addressCompleter.suggestions = []
                                 dismissKeyboard()
                             } label: {
@@ -523,51 +533,37 @@ struct ContributeSheet: View {
         }
     }
 
-    private var attachPhotosRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            fieldLabel("PHOTOS — OPTIONAL")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Array(attachedImages.enumerated()), id: \.offset) { i, img in
-                        ZStack(alignment: .topTrailing) {
-                            Image(uiImage: img)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 72, height: 72)
-                                .clipped()
-                            Button {
-                                attachedImages.remove(at: i)
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(.white, .black.opacity(0.6))
-                                    .padding(3)
-                            }
-                        }
+    private var multiFieldChips: some View {
+        FlowLayout(spacing: 8) {
+            ForEach(options) { field in
+                let isOn = selectedFields.contains { $0.key == field.key }
+                Button { toggleField(field) } label: {
+                    Text(field.label)
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(1)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .foregroundStyle(isOn ? .white : .primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(isOn ? accent : Color.clear)
                         .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
-                    }
-                    Button {
-                        showAttachPicker = true
-                    } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 15, weight: .semibold))
-                            Text("ADD")
-                                .font(.appMonospacedCaption(size: 8, weight: .bold))
-                        }
-                        .frame(width: 72, height: 72)
-                        .foregroundStyle(.secondary)
-                        .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
                 }
+                .buttonStyle(.plain)
             }
         }
-        .sheet(isPresented: $showAttachPicker) {
-            MultiImagePicker(selectionLimit: 10) { images in
-                attachedImages.append(contentsOf: images)
-            }
+    }
+
+    private func toggleField(_ field: ContributableField) {
+        if let idx = selectedFields.firstIndex(where: { $0.key == field.key }) {
+            selectedFields.remove(at: idx)
+            values[field.key] = nil
+            images[field.key] = nil
+        } else {
+            selectedFields.append(field)
+            seedIfNeeded(for: field)
         }
+        error = nil
     }
 
     private func boxed<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -616,6 +612,9 @@ struct ContributeSheet: View {
         .padding(.bottom, 20)
     }
 
+    /// Submits every checked field with content as its own contribution row,
+    /// all sharing this same subject. One partial failure doesn't lose the
+    /// others — each field's outcome is independent.
     private func submit() {
         guard let uid = appState.currentUser?.id.uuidString else {
             error = "Sign in to contribute."
@@ -624,70 +623,60 @@ struct ContributeSheet: View {
         dismissKeyboard()
         submitting = true
         error = nil
+        let fieldsToSubmit = selectedFields.filter(hasContent)
         Task {
             let handle = await service.authorName(for: uid)
-            let outcome: CommunityContributionService.SubmitOutcome
-            if selected.input == .image {
-                let datas = pickedImages.compactMap { img -> Data? in
-                    img.resizedToFit(maxDimension: 1920).jpegData(compressionQuality: 0.75)
-                }
-                if datas.count < pickedImages.count {
-                    print("[ContributeSheet] \(pickedImages.count - datas.count) image(s) failed JPEG encoding")
-                }
-                outcome = await service.submitPhotos(
-                    entityType: kind.rawValue,
-                    entityId: subjectId,
-                    images: datas,
-                    caption: value,
-                    userId: uid,
-                    authorName: handle
-                )
-            } else {
-                outcome = await service.submit(
-                    entityType: kind.rawValue,
-                    entityId: subjectId,
-                    fieldKey: selected.key,
-                    value: value,
-                    userId: uid,
-                    authorName: handle
-                )
-                // Best-effort: a photo attach failing shouldn't undo or block
-                // the text submission that already succeeded.
-                if case .success = outcome, !attachedImages.isEmpty {
-                    let datas = attachedImages.compactMap { img -> Data? in
+            var totalXP = 0
+            var failures: [String] = []
+            for field in fieldsToSubmit {
+                let outcome: CommunityContributionService.SubmitOutcome
+                if field.input == .image {
+                    let picked = images[field.key] ?? []
+                    let datas = picked.compactMap { img -> Data? in
                         img.resizedToFit(maxDimension: 1920).jpegData(compressionQuality: 0.75)
                     }
-                    let photoOutcome = await service.submitPhotos(
+                    outcome = await service.submitPhotos(
                         entityType: kind.rawValue,
                         entityId: subjectId,
                         images: datas,
-                        caption: nil,
+                        caption: values[field.key],
                         userId: uid,
                         authorName: handle
                     )
-                    if case .failure(let detail) = photoOutcome {
-                        print("[ContributeSheet] attached-photo submit failed — \(detail)")
-                    }
+                } else {
+                    outcome = await service.submit(
+                        entityType: kind.rawValue,
+                        entityId: subjectId,
+                        fieldKey: field.key,
+                        value: values[field.key] ?? "",
+                        userId: uid,
+                        authorName: handle
+                    )
+                }
+                switch outcome {
+                case .success(let xp): totalXP += xp
+                case .failure(let detail):
+                    print("[ContributeSheet] \(field.key) submit failed — \(detail)")
+                    failures.append(field.label)
                 }
             }
             await MainActor.run {
                 submitting = false
-                switch outcome {
-                case .success(let xp):
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    // Show what it earned before leaving. 0 means this field was
-                    // already paid for — say nothing rather than flash "+0".
-                    if xp > 0 {
-                        withAnimation(.easeOut(duration: 0.18)) { awardedXP = xp }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { dismiss() }
-                    } else {
-                        dismiss()
-                    }
-                case .failure(let detail):
-                    // Surface the real cause. The generic line hid missing
-                    // buckets / RLS blocks and made this undiagnosable.
-                    print("[ContributeSheet] submit failed — \(detail)")
-                    error = "Couldn't submit. \(detail)"
+                if failures.count == fieldsToSubmit.count {
+                    // Everything failed — surface the real cause rather than
+                    // a generic line that hid missing buckets / RLS blocks.
+                    error = "Couldn't submit. Try again."
+                    return
+                }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                if !failures.isEmpty {
+                    error = "Filed everything except: \(failures.joined(separator: ", "))."
+                }
+                if totalXP > 0 {
+                    withAnimation(.easeOut(duration: 0.18)) { awardedXP = totalXP }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { dismiss() }
+                } else if failures.isEmpty {
+                    dismiss()
                 }
             }
         }
@@ -695,32 +684,13 @@ struct ContributeSheet: View {
 
     // MARK: - Field switching + keyboard
 
-    /// Change the active field: clear the carried value, seed sensible defaults
-    /// for wheel inputs, and focus text where a keyboard is wanted.
-    private func selectField(_ field: ContributableField) {
-        guard field.key != selected.key else { return }
-        withAnimation(.easeInOut(duration: 0.12)) { selected = field }
-        value = ""
-        error = nil
-        addressCompleter.suggestions = []
-        pickedImages = []
-        seedIfNeeded(for: field)
-        // Only text-entry inputs should raise the keyboard.
-        switch field.input {
-        case .text, .multiline, .location, .link:
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { textFocused = true }
-        case .year, .date, .category, .image:
-            dismissKeyboard()
-        }
-    }
-
     /// Wheel inputs display a value even before interaction — seed it so the
     /// shown default is what gets submitted (matches picker semantics).
     private func seedIfNeeded(for field: ContributableField) {
-        guard value.isEmpty else { return }
+        guard (values[field.key] ?? "").isEmpty else { return }
         switch field.input {
-        case .year: value = String(currentYear)
-        case .date: value = Self.dateFormatter.string(from: Date())
+        case .year: values[field.key] = String(currentYear)
+        case .date: values[field.key] = Self.dateFormatter.string(from: Date())
         default:    break
         }
     }

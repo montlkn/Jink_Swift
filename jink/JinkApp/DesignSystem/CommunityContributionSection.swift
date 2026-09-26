@@ -34,7 +34,7 @@ struct CommunityContributionSection: View {
             entityTitle: entityTitle,
             entitySubtitle: entitySubtitle,
             accent: accent,
-            preselected: contributeField
+            preselected: contributeField.map { [$0] } ?? []
         )
         .environment(appState)
     }
