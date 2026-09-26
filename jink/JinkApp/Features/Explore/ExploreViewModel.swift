@@ -1063,10 +1063,16 @@ final class ExploreViewModel {
         )
         guard !terms.isEmpty else { return hits }
         return hits.filter { hit in
+            // Apostrophes dropped before splitting, and short fragments
+            // ignored: "Freeman's" split into "freeman" + "s", and "scene"
+            // has the prefix "s", so a sports shop in Schenectady passed as
+            // a match for "scene bars".
             let words = Set(
                 hit.name.lowercased()
+                    .replacingOccurrences(of: "'", with: "")
+                    .replacingOccurrences(of: "’", with: "")
                     .components(separatedBy: CharacterSet.alphanumerics.inverted)
-                    .filter { !$0.isEmpty }
+                    .filter { $0.count >= 3 }
             )
             // Prefix match, not equality, so "empire" catches "Empire State
             // Building" and "cafe" catches "Cafes".
@@ -1335,16 +1341,21 @@ final class ExploreViewModel {
             areaOnly: isAreaSearch
         )
 
-        var appleHits = await appleHitsTask
-        if let areaRadiusMeters {
-            // Apple answers around a centre with no radius; hold it to the
-            // same viewport the backend was held to.
-            let here = CLLocation(latitude: searchCenter.latitude, longitude: searchCenter.longitude)
-            appleHits = appleHits.filter { hit in
+        // MKLocalSearch's region is only a hint: "cutty bars" came back as the
+        // Cutty Sark in London and "scene bars" as Schenectady, and the camera
+        // flew there to frame them. Hold Apple to the viewport on "search
+        // this area", to the backend's own radius for anything else, and to
+        // city scale for an address, which is the one thing Apple is best at.
+        let here = CLLocation(latitude: searchCenter.latitude, longitude: searchCenter.longitude)
+        let rawAppleHits = await appleHitsTask
+        func appleNearby(intent: String?) -> [UnifiedHit] {
+            let radius = areaRadiusMeters ?? (intent == "address" ? 40_000 : 4_000)
+            return rawAppleHits.filter { hit in
                 guard let c = hit.coordinate else { return false }
-                return here.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude)) <= areaRadiusMeters
+                return here.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude)) <= radius
             }
         }
+        var appleHits = appleNearby(intent: nil)
 
         guard currentToken == token else { return }
 
@@ -1357,6 +1368,7 @@ final class ExploreViewModel {
             // we float the buildings whose address range contains it to the top,
             // preserving backend order otherwise. No-op for non-numeric queries.
             let rankedHits = Self.rerankByHouseNumber(response.hits, query: cleanQuery)
+            appleHits = appleNearby(intent: response.intent)
             unifiedHits = Self.mergeAppleHits(
                 Self.relevantAppleHits(appleHits, query: cleanQuery, intent: response.intent),
                 into: rankedHits, intent: response.intent
