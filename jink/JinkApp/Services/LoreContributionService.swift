@@ -142,19 +142,21 @@ enum LoreContributionService {
 
     // MARK: - Submit
 
-    /// Outcome of staging a contribution.
-    enum SubmitResult {
-        case published        // trusted user → live on the map now
+    /// Outcome of staging a contribution. The publish decision is now made
+    /// entirely server-side by `submit_lore` (contributor tier + the
+    /// verifier verdict it's handed) — the client can propose but never
+    /// declare its own trust or moderation status.
+    enum SubmitResult: Equatable {
+        case published        // tier-2 author + supported verdict → live now
         case pending          // staged for review
+        case duplicate(matchId: String)   // an existing lore_event already covers this
     }
 
-    /// Stage a vetted draft into `lore_submissions`. Publishing to the live map
-    /// requires BOTH a trusted author (TrustTier) AND a `supported` verifier
-    /// verdict — the second model independently confirmed the cited sources back
-    /// the claims. Anything else stages as `pending` for review (nothing lost).
-    /// Returns which path was taken, or throws on the staging insert failure.
+    /// Fact-check, then hand the draft to the server. `submit_lore` runs the
+    /// dedupe check, the rate limit, the contributor-tier lookup, and the
+    /// publish decision — this function no longer decides any of that itself.
     ///
-    /// `title`/`address` come from the resolved building so the published lore
+    /// `title`/`address` come from the resolved building so a published lore
     /// event has a human label; coordinate is always the raw pin truth.
     static func submit(
         draft: LoreDraft,
@@ -164,133 +166,50 @@ enum LoreContributionService {
         anchor: Building?,
         coordinate: CLLocationCoordinate2D
     ) async throws -> SubmitResult {
-        // Publish gate: trusted author AND independent verification passed.
-        // A verifier outage (.unreachable → supported=false) safely degrades to
-        // pending, so we never auto-publish something we couldn't fact-check.
-        let trusted = TrustTier.autoPublishes(profile: profile)
-        let shouldPublish = trusted && verdict.supported
-        let status = shouldPublish ? "published" : "pending"
         let title = contributionTitle(anchor: anchor, prose: draft.narrative)
         let sourcesJSON: [[String: String]] = draft.sources.map {
             ["label": $0.label, "url": $0.url.absoluteString]
         }
+        let verifierJSON: [String: AnyJSON] = [
+            "supported": .bool(verdict.supported),
+            "confidence": .integer(verdict.confidence),
+            "note": .string(verdict.note),
+            "unsupported": .array(verdict.unsupportedClaims.map { .string($0) })
+        ]
 
-        // 1. Always stage. lat/lng are the authoritative pin truth; bin/bbl are
-        //    the (possibly wrong-snap) anchor, retained for later correction.
-        //    The verifier verdict is persisted so the review queue can triage.
-        struct SubmissionInsert: Encodable {
-            let user_id: String
-            let bin: String?
-            let bbl: String?
-            let lat: Double
-            let lng: Double
-            let raw_lead: String
-            let formatted_narrative: String
-            let sources: [[String: String]]
-            let category: String?
-            let quality_score: Int
-            let quality_reason: String
-            let moderation_status: String
-            let verifier_supported: Bool
-            let verifier_confidence: Int
-            let verifier_note: String
-            let verifier_unsupported: [String]
+        struct SubmitLoreResult: Decodable {
+            let status: String
+            let submission_id: String?
+            let event_id: String?
+            let match_id: String?
         }
-        struct SubmissionRow: Decodable { let id: String }
 
-        let submission = SubmissionInsert(
-            user_id: userId,
-            bin: anchor?.bin,
-            bbl: anchor?.bbl,
-            lat: coordinate.latitude,
-            lng: coordinate.longitude,
-            raw_lead: draft.rawLead,
-            formatted_narrative: draft.narrative,
-            sources: sourcesJSON,
-            category: draft.category,
-            quality_score: draft.qualityScore,
-            quality_reason: draft.qualityReason,
-            moderation_status: status,
-            verifier_supported: verdict.supported,
-            verifier_confidence: verdict.confidence,
-            verifier_note: verdict.note,
-            verifier_unsupported: verdict.unsupportedClaims
-        )
+        let binJSON: AnyJSON = anchor.map { AnyJSON.string($0.bin) } ?? .null
+        let params: [String: AnyJSON] = [
+            "p_bin": binJSON,
+            "p_lat": .double(coordinate.latitude),
+            "p_lng": .double(coordinate.longitude),
+            "p_raw_lead": .string(draft.rawLead),
+            "p_formatted": .string(draft.narrative),
+            "p_sources": .array(sourcesJSON.map { row in
+                .object(row.mapValues { AnyJSON.string($0) })
+            }),
+            "p_category": draft.category.map { .string($0) } ?? .null,
+            "p_quality_score": .integer(draft.qualityScore),
+            "p_verifier": .object(verifierJSON),
+            "p_title": .string(title),
+            "p_year": .null
+        ]
 
-        let staged: [SubmissionRow] = try await SupabaseService.shared.client
-            .from("lore_submissions")
-            .insert(submission, returning: .representation)
-            .select("id")
+        let result: SubmitLoreResult = try await SupabaseService.shared.client
+            .rpc("submit_lore", params: params)
             .execute()
             .value
-        let submissionId = staged.first?.id
 
-        guard status == "published" else { return .pending }
-
-        // 2. Trusted path: publish into lore_events (reuses the whole render
-        //    pipeline) and link it back. Best-effort — a failed publish leaves a
-        //    clean 'published' submission row a verifier can replay later.
-        await publishToLoreEvents(
-            draft: draft, title: title, anchor: anchor,
-            coordinate: coordinate, userId: userId, submissionId: submissionId
-        )
-        await ProgressService.shared.awardContributionXP(userId: userId)
-        return .published
-    }
-
-    /// Insert the published lore_events row and write its id back onto the
-    /// submission. Curated rows leave contributed_by/submission_id null; ours set
-    /// them so the UI can attribute and separate community lore.
-    private static func publishToLoreEvents(
-        draft: LoreDraft,
-        title: String,
-        anchor: Building?,
-        coordinate: CLLocationCoordinate2D,
-        userId: String,
-        submissionId: String?
-    ) async {
-        struct LoreEventInsert: Encodable {
-            let title: String
-            let summary: String
-            let category: String
-            let lat: Double
-            let lng: Double
-            let address: String?
-            let source_url: String?
-            let status: String
-            let contributed_by: String
-            let submission_id: String?
-        }
-        struct InsertedRow: Decodable { let id: String }
-
-        let row = LoreEventInsert(
-            title: title,
-            summary: draft.narrative,
-            category: draft.category ?? "history",
-            lat: coordinate.latitude,
-            lng: coordinate.longitude,
-            address: anchor?.address,
-            source_url: draft.sources.first?.url.absoluteString,
-            status: "extant",
-            contributed_by: userId,
-            submission_id: submissionId
-        )
-        do {
-            let inserted: [InsertedRow] = try await SupabaseService.shared.client
-                .from("lore_events")
-                .insert(row, returning: .representation)
-                .select("id")
-                .execute()
-                .value
-            if let eventId = inserted.first?.id, let subId = submissionId {
-                try? await SupabaseService.shared.client
-                    .from("lore_submissions")
-                    .update(["published_event_id": eventId])
-                    .eq("id", value: subId)
-                    .execute()
-            }
-        } catch {
-            print("[LoreContributionService] publishToLoreEvents failed: \(error)")
+        switch result.status {
+        case "published": return .published
+        case "duplicate": return .duplicate(matchId: result.match_id ?? "")
+        default: return .pending
         }
     }
 

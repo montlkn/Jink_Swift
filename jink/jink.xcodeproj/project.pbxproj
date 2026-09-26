@@ -230,7 +230,6 @@
 		SVRS0001SVRS0001SVRS0001 /* SavedRouteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = SVRS0002SVRS0002SVRS0002 /* SavedRouteService.swift */; };
 		SVRT0001SVRT0001SVRT0001 /* SavedRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = SVRT0002SVRT0002SVRT0002 /* SavedRoute.swift */; };
 		SVRV0001SVRV0001SVRV0001 /* SavedRoutesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SVRV0002SVRV0002SVRV0002 /* SavedRoutesView.swift */; };
-		TRUST1BUILD1TRUST1BUILD11 /* TrustTier.swift in Sources */ = {isa = PBXBuildFile; fileRef = TRUST1REF01TRUST1REF01TR1 /* TrustTier.swift */; };
 		TUNE05AA05TUNE05AA05TUNE /* TuneKitSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = TUNE05BB05TUNE05BB05TUNE /* TuneKitSheet.swift */; };
 		VD00BEEF00BEEF00BEEF01 /* VenueDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = VD00FACE00FACE00FACE02 /* VenueDetailSheet.swift */; };
 		W1SH01AA01W1SH01AA01W1SH /* WishlistService.swift in Sources */ = {isa = PBXBuildFile; fileRef = W1SH01BB01W1SH01BB01W1SH /* WishlistService.swift */; };
@@ -499,7 +498,6 @@
 		SVRS0002SVRS0002SVRS0002 /* SavedRouteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRouteService.swift; sourceTree = "<group>"; };
 		SVRT0002SVRT0002SVRT0002 /* SavedRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRoute.swift; sourceTree = "<group>"; };
 		SVRV0002SVRV0002SVRV0002 /* SavedRoutesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRoutesView.swift; sourceTree = "<group>"; };
-		TRUST1REF01TRUST1REF01TR1 /* TrustTier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrustTier.swift; sourceTree = "<group>"; };
 		TUNE05BB05TUNE05BB05TUNE /* TuneKitSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TuneKitSheet.swift; sourceTree = "<group>"; };
 		VD00FACE00FACE00FACE02 /* VenueDetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VenueDetailSheet.swift; sourceTree = "<group>"; };
 		W1SH01BB01W1SH01BB01W1SH /* WishlistService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WishlistService.swift; sourceTree = "<group>"; };
@@ -734,7 +732,6 @@
 				72A7C56D57A3AC4EA1BE6D3B /* Place.swift */,
 				DD202605BD202605BD202604 /* Building+Dedup.swift */,
 				5592A81E2F4D4ADF006AD44E /* Profile.swift */,
-				TRUST1REF01TRUST1REF01TR1 /* TrustTier.swift */,
 				5592A81F2F4D4ADF006AD44E /* Walk.swift */,
 				AA002011BB002011BB002011 /* Quiz.swift */,
 				E3C7BDE6E9D4F065FA60155C /* ArchetypeInfo.swift */,
@@ -1166,7 +1163,6 @@
 				FE001003FE001003FE001003 /* BetaFeedbackView.swift in Sources */,
 				5592A8312F4D4ADF006AD44E /* AuthViewModel.swift in Sources */,
 				5592A8322F4D4ADF006AD44E /* Profile.swift in Sources */,
-				TRUST1BUILD1TRUST1BUILD11 /* TrustTier.swift in Sources */,
 				5592A8332F4D4ADF006AD44E /* JinkApp.swift in Sources */,
 				5592A8342F4D4ADF006AD44E /* WalkViewModel.swift in Sources */,
 				5592A8372F4D4ADF006AD44E /* PassportViewModel.swift in Sources */,

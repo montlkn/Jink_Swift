@@ -251,47 +251,38 @@ class CommunityPostService {
             .getPublicURL(path: storagePath)
             .absoluteString
 
-        var payload: [String: AnyJSON] = [
-            "image_url": .string(publicUrl),
-            "caption": .string(caption),
-            "latitude": .double(latitude),
-            "longitude": .double(longitude)
+        // The server owns tiers, rate limits, the 10-minute same-building
+        // dedupe, and XP — the client can no longer insert this table directly.
+        let params: [String: AnyJSON] = [
+            "p_image_url": .string(publicUrl),
+            "p_caption": .string(caption),
+            "p_lat": .double(latitude),
+            "p_lng": .double(longitude),
+            "p_building_bin": (buildingBin?.isEmpty == false) ? .string(buildingBin!) : .null,
+            "p_place_name": (placeName?.isEmpty == false) ? .string(placeName!) : .null,
+            "p_link_url": (linkUrl?.isEmpty == false) ? .string(linkUrl!) : .null,
+            "p_starts_at": startsAt.map { .string(Self.timestampFormatter.string(from: $0)) } ?? .null,
+            "p_starts_at_has_time": .bool(startsAtHasTime),
+            // Only meaningful alongside a start, and the DB CHECK agrees.
+            "p_ends_at": (endsAt != nil && startsAt != nil) ? .string(Self.timestampFormatter.string(from: endsAt!)) : .null,
+            "p_lineup": (lineup?.isEmpty == false) ? .array(lineup!.map { .string($0) }) : .null
         ]
-        if let buildingBin, !buildingBin.isEmpty {
-            payload["building_bin"] = .string(buildingBin)
-        }
-        if let name = placeName, !name.isEmpty {
-            payload["place_name"] = .string(name)
-        }
-        if let link = linkUrl, !link.isEmpty {
-            payload["link_url"] = .string(link)
-        }
-        if let startsAt {
-            payload["starts_at"] = .string(Self.timestampFormatter.string(from: startsAt))
-            payload["starts_at_has_time"] = .bool(startsAtHasTime)
-        }
-        // Only meaningful alongside a start, and the DB CHECK agrees.
-        if let endsAt, startsAt != nil {
-            payload["ends_at"] = .string(Self.timestampFormatter.string(from: endsAt))
-        }
-        if let lineup, !lineup.isEmpty {
-            payload["lineup"] = .array(lineup.map { .string($0) })
-        }
 
-        struct InsertedRow: Decodable { let id: String }
-        let rows: [InsertedRow] = try await SupabaseService.shared.client
-            .from("community_posts")
-            .insert(payload)
-            .select("id")
-            .execute()
-            .value
-        guard let id = rows.first?.id else {
-            throw NSError(
-                domain: "CommunityPostService", code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "Post saved but returned no id"]
-            )
+        do {
+            let id: String = try await SupabaseService.shared.client
+                .rpc("submit_post", params: params)
+                .execute()
+                .value
+            return id
+        } catch {
+            if "\(error)".contains("rate_limited") {
+                throw NSError(
+                    domain: "CommunityPostService", code: 3,
+                    userInfo: [NSLocalizedDescriptionKey: "You're posting a lot right now. Give it a moment."]
+                )
+            }
+            throw error
         }
-        return id
     }
 
     /// Postgres wants an ISO-8601 timestamp; the Supabase encoder would

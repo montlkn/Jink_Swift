@@ -9,9 +9,10 @@ import PostgREST
 // The "add this to the map" surface. Takes the user's AI-ask conversation as a
 // lead, runs LoreContributionService (research → corroborate → format → gate),
 // shows the drafted house-voice entry with its live sources and a quality read,
-// and lets the user stage it. Trusted users publish immediately; new users are
-// staged for review (TrustTier). The resolved building is shown with a "Not this
-// building?" escape hatch so a wrong nearest-snap can be dropped before submit.
+// and lets the user stage it via the server-side submit_lore RPC, which decides
+// tier/publish/dedupe — nothing here declares its own trust or moderation
+// status. The resolved building is shown with a "Not this building?" escape
+// hatch so a wrong nearest-snap can be dropped before submit.
 
 struct ContributeLoreSheet: View {
     let seedQuestion: String
@@ -216,16 +217,31 @@ struct ContributeLoreSheet: View {
     }
 
     private func doneView(_ result: LoreContributionService.SubmitResult) -> some View {
-        VStack(spacing: 14) {
-            Image(systemName: result == .published ? "mappin.circle.fill" : "clock.fill")
+        let icon: String
+        let headline: String
+        let body: String
+        switch result {
+        case .published:
+            icon = "mappin.circle.fill"
+            headline = "Live on the map"
+            body = "Your contribution is on the map now. +\(ProgressService.contributionXP) XP."
+        case .pending:
+            icon = "clock.fill"
+            headline = "Submitted for review"
+            body = "Thanks — we'll review this and publish it if it checks out."
+        case .duplicate:
+            icon = "doc.on.doc.fill"
+            headline = "This might already be here"
+            body = "Something very similar is already on the map nearby, so this wasn't added again."
+        }
+        return VStack(spacing: 14) {
+            Image(systemName: icon)
                 .font(.system(size: 34))
                 .foregroundStyle(AppColors.accent)
-            Text(result == .published ? "Live on the map" : "Submitted for review")
+            Text(headline)
                 .font(.appTitle2)
                 .foregroundStyle(.primary)
-            Text(result == .published
-                 ? "Your contribution is on the map now. +\(ProgressService.contributionXP) XP."
-                 : "Thanks — we'll review this and publish it if it checks out.")
+            Text(body)
                 .font(.appBody)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
