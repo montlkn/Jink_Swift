@@ -631,7 +631,7 @@ struct ARScanOverlayView: View {
                 if communityPhoto != nil { showCommunityPost = true }
             }
         }) {
-            Text("CONTRIBUTE A PHOTO")
+            Text("MAKE A POST")
                 .font(.appSubheadlineSemi)
                 .foregroundStyle(.white)
                 .padding(.horizontal, 22)
