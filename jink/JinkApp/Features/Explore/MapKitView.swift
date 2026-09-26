@@ -124,6 +124,16 @@ struct MapKitView: UIViewRepresentable {
     /// Hide base building pins so only the chosen layers show. The selected
     /// building, search results, a sonar ping and the user's own marks stay.
     var hideBaseBuildings: Bool = false
+    /// Archive layer points (every era-filtered base building, uncapped by the
+    /// per-cell thinning `buildingItems` went through). Non-empty only while
+    /// the archive is on. At city tier these feed the density field and the
+    /// ambient archive pins step aside, the same rule every other layer
+    /// follows; closer in, buildings render as pins exactly as before.
+    var archiveHeat: [CLLocationCoordinate2D] = []
+    /// The subset of `archiveHeat` the per-cell caps kept OFF the map. At
+    /// neighborhood tier these become the field under the surviving dots, so
+    /// a dense block glows instead of looking as sparse as an empty one.
+    var archiveHidden: [CLLocationCoordinate2D] = []
     /// Where the SwiftUI chrome starts and stops, in WINDOW coordinates,
     /// measured live by MapView: the bottom edge of the search bar and the top
     /// edge of the bottom controls. Marks between those edges and the screen
@@ -448,6 +458,7 @@ struct MapKitView: UIViewRepresentable {
             mapView = map
             syncBuildingPool(on: map)
             syncOverlayPool()
+            syncArchiveHeat()
             if poolDirty { densityDirty = true }
             relayoutIfNeeded(on: map)
         }
@@ -592,7 +603,11 @@ struct MapKitView: UIViewRepresentable {
         /// region change; the key check makes the camera path nearly free.
         func relayoutIfNeeded(on map: MKMapView) {
             guard map.bounds.width > 0, map.visibleMapRect.size.width > 0 else { return }
-            let mode = LayoutMode(declutter: parent.declutterLayers, hideBase: parent.hideBaseBuildings)
+            let mode = LayoutMode(
+                declutter: parent.declutterLayers,
+                hideBase: parent.hideBaseBuildings,
+                archiveHeat: !parent.archiveHeat.isEmpty
+            )
             if mode != lastMode { lastMode = mode; poolDirty = true; densityDirty = true }
             // No layer on: nothing depends on zoom, so the camera path is a
             // no-op and only a pool change re-runs layout.
@@ -622,6 +637,7 @@ struct MapKitView: UIViewRepresentable {
         private struct LayoutMode: Equatable {
             let declutter: Bool
             let hideBase: Bool
+            let archiveHeat: Bool
         }
         private var lastMode: LayoutMode?
 
@@ -635,10 +651,16 @@ struct MapKitView: UIViewRepresentable {
 
         /// Buildings that are on the map in this mode. Never decluttered:
         /// with no layer on they all show, exactly as before decluttering.
-        private func desiredBuildings() -> [String: MKAnnotation] {
+        /// Exception: archive at city tier, where the ambient archive pins
+        /// are carried by the density field and only Kit's headliner picks and
+        /// the user's own marks stay as pins over it.
+        private func desiredBuildings(tier: MapZoomTier? = nil) -> [String: MKAnnotation] {
             var out: [String: MKAnnotation] = [:]
             let hide = parent.hideBaseBuildings
-            for (bin, ann) in buildingPool where !hide || keepsBuildingWithLayersOn(ann) {
+            let heatArchive = tier == .city && !parent.archiveHeat.isEmpty
+            for (bin, ann) in buildingPool {
+                if hide && !keepsBuildingWithLayersOn(ann) { continue }
+                if heatArchive && !(keepsBuildingWithLayersOn(ann) || ann.meta.role == .pick) { continue }
                 out["b_\(bin)"] = ann
             }
             return out
@@ -654,8 +676,9 @@ struct MapKitView: UIViewRepresentable {
 
         private func layout(on map: MKMapView, tier: MapZoomTier, scale: Double) {
             // Buildings are never candidates: they are either on (kept) or
-            // hidden by the layer mode, and never feed clusters or the field.
-            var desired = desiredBuildings()
+            // hidden by the layer mode, and never feed clusters. The archive
+            // feeds the city field through `archiveHeat`, not through here.
+            var desired = desiredBuildings(tier: tier)
             var candidates: [DeclutterCandidate] = []
             candidates.reserveCapacity(overlayPool.count)
             for (id, ann) in overlayPool {
@@ -1037,19 +1060,50 @@ struct MapKitView: UIViewRepresentable {
         private var densityOverlay: DensityOverlay?
         private var densityDirty = true
         private var lastCandidates: [DeclutterCandidate] = []
+        private var lastArchiveHeatSignature: Int = 0
+
+        /// Archive points changed (pan refetch, era filter): redraw the field
+        /// and re-run layout even if the pinned building set did not move.
+        private func syncArchiveHeat() {
+            var h = Hasher()
+            h.combine(parent.archiveHeat.count)
+            for c in parent.archiveHeat { h.combine(c.latitude); h.combine(c.longitude) }
+            h.combine(parent.archiveHidden.count)
+            for c in parent.archiveHidden { h.combine(c.latitude); h.combine(c.longitude) }
+            let sig = h.finalize()
+            guard sig != lastArchiveHeatSignature else { return }
+            lastArchiveHeatSignature = sig
+            poolDirty = true
+        }
 
         /// City tier with a layer on: one tiled overlay, fed the layer marks
         /// (never buildings). The overlay object lives for as long as the
         /// city tier does; data changes swap its samples and redraw tiles in
         /// place instead of replacing it (a replace re-tiles and flashes).
         private func syncDensityOverlay(on map: MKMapView, tier: MapZoomTier) {
-            guard tier == .city, parent.declutterLayers else {
+            guard parent.declutterLayers, tier != .block else {
                 removeDensityOverlay(on: map)
                 return
             }
             densityDirty = false
-            let samples = lastCandidates.map {
-                DensitySample(point: $0.point, weight: Double($0.weight) * $0.kind.densityWeight)
+            var samples: [DensitySample] = []
+            if tier == .city {
+                samples = lastCandidates.map {
+                    DensitySample(point: $0.point, weight: Double($0.weight) * $0.kind.densityWeight)
+                }
+                // Archive buildings number in the hundreds against a few dozen
+                // layer marks; at full weight they would flatten the lore and
+                // posts peaks into one building-shaped blanket.
+                for c in parent.archiveHeat {
+                    samples.append(DensitySample(point: MKMapPoint(c), weight: MapDeclutter.archiveDensityWeight))
+                }
+            } else {
+                // Neighborhood: layer marks are pins and clusters here, so the
+                // field carries only what the caps hid. Measured in Midtown at
+                // span 0.0123: 998 loaded, 511 pinned, 487 hidden.
+                for c in parent.archiveHidden {
+                    samples.append(DensitySample(point: MKMapPoint(c), weight: MapDeclutter.archiveDensityWeight))
+                }
             }
             guard !samples.isEmpty else {
                 removeDensityOverlay(on: map)

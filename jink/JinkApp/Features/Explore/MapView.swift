@@ -165,10 +165,11 @@ struct MapView: View {
     /// `@AppStorage`): the map opens to the lens on every launch; the archive
     /// is something you open today, not a setting you left on.
     @State private var showArchive = false
-    /// Kit-picks pulsing markers (jink_score ranking). Auto-on like posts —
-    /// unlike archive, which defaults off — since picks are the map's core
-    /// recommendation signal, but still user-toggleable off.
-    @State private var showPicks = true
+    /// Kit-picks layer: the pulsing building picks AND the lens lore picks
+    /// (lore + ghost-status stories Kit promotes without a layer on). Both are
+    /// Kit's recommendations, so one toggle owns both. Persisted, unlike the
+    /// archive: turning Kit off is a preference, not a one-off peek.
+    @AppStorage("map_show_picks") private var showPicks: Bool = true
     @State private var selectedLoreItem: LoreItem? = nil
     @State private var selectedLoreEvent: LoreEvent? = nil
     @State private var selectedLoreStack: LoreStackPresentation? = nil
@@ -257,6 +258,11 @@ struct MapView: View {
     // BINs are the lookup key. The three-tier visual treatment in
     // buildingCalloutView consults these sets to render each building.
     @State private var kitPicks: Set<String> = []
+    /// Archive coordinates for the city density field. Snapshotted in
+    /// recomputeMapItems so the body never maps hundreds of buildings per pass.
+    @State private var archiveHeatPoints: [CLLocationCoordinate2D] = []
+    /// Archive coordinates the per-cell caps left off the map (neighborhood heat).
+    @State private var archiveHiddenPoints: [CLLocationCoordinate2D] = []
     @State private var kitGhosts: Set<String> = []
     /// Phase 4.2 — BINs the user has saved a conversation about. Drives the
     /// dog-ear overlay across all four pin tiers. Refreshed on .task,
@@ -1055,8 +1061,12 @@ struct MapView: View {
             // while a content layer is on; base buildings never do. With a
             // content layer on and the archive off, base pins step aside so
             // only the chosen layers show.
-            declutterLayers: contentLayerOn,
+            // The archive declutters too: at city zoom its buildings become
+            // heat like every other layer instead of a carpet of pins.
+            declutterLayers: contentLayerOn || !archiveHeatPoints.isEmpty,
             hideBaseBuildings: contentLayerOn && !showArchive && vm.searchResults.isEmpty,
+            archiveHeat: archiveHeatPoints,
+            archiveHidden: archiveHiddenPoints,
             // Chrome edges for the HUD mask. Nil while the route-preview
             // takeover hides the chrome, or before it has been measured.
             hudTopY: (routePreviewActive || hudTopEdge <= 0) ? nil : hudTopEdge,
@@ -1086,7 +1096,7 @@ struct MapView: View {
                     : (vm.searchResults.isEmpty ? vm.lensOwnLoreEvents.map { .single($0) } : [])),
             // Cross-layer picks only exist in lens mode — the full lore layer
             // or an active search supersedes them.
-            lensLorePicks: (vm.showLoreEvents || vm.showGhosts || vm.layerSearchActive || !vm.searchResults.isEmpty)
+            lensLorePicks: (!showPicks || vm.showLoreEvents || vm.showGhosts || vm.layerSearchActive || !vm.searchResults.isEmpty)
                 ? [] : vm.lensLorePicks,
             onSelectLensLorePick: { event in
                 MapFunnel.log("lore_pick_tapped")
@@ -1565,7 +1575,7 @@ struct MapView: View {
     }
 
     private var activeLayerCount: Int {
-        [showArchive, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor, vm.showPlaces, vm.showCommunityPosts]
+        [showArchive, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor, vm.showPlaces, vm.showCommunityPosts, showPicks, showWishlist]
             .filter { $0 }.count
     }
 
@@ -1762,6 +1772,11 @@ struct MapView: View {
                     LayerRow(icon: "sparkles", label: "kit picks", on: showPicks) {
                         showPicks.toggle()
                         if showPicks { MapFunnel.log("picks_layer_on") }
+                        recomputeMapItems()
+                        bumpLayerPanelIdleTimer()
+                    }
+                    LayerRow(icon: "star.fill", label: "wishlist", on: showWishlist) {
+                        showWishlist.toggle()
                         recomputeMapItems()
                         bumpLayerPanelIdleTimer()
                     }
@@ -2124,6 +2139,13 @@ struct MapView: View {
                 return showArchive ? vm.buildings : []
             }()
             let source = vm.filteredByEra(baseSource)
+            // Archive heat reads the era-filtered base set BEFORE the per-cell
+            // caps below; density built from the capped pins comes out flat.
+            let heat: [CLLocationCoordinate2D] = (isSearching || !showArchive) ? [] :
+                source.compactMap { b in
+                    guard let lat = b.latitude, let lng = b.longitude else { return nil }
+                    return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                }
             // Merge in canon picks AND ghosts that aren't already in the
             // source — the canon RPC and nearby_buildings query the same table
             // with different filters, so the sets can diverge. Without this,
@@ -2139,8 +2161,11 @@ struct MapView: View {
             // picks/ghosts/wishlist/saved-passage layers don't pile on top and
             // bury the actual hits (user feedback: "the pins dont really
             // work" — this was the root cause, not the pin styling).
+            // Picks layer off: no injection AND no pick ranking below, or picks
+            // that are also in the archive still win headliner slots and captions.
+            let activePickBuildings = showPicks ? kitPickBuildings : []
             let extraPicks = isSearching ? [] :
-                vm.filteredByEra(kitPickBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) })
+                vm.filteredByEra(activePickBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) })
             // Ghosts are archive-tier ("famous, not endorsed") — lens hides them.
             let extraGhosts = (isSearching || !showArchive) ? [] :
                 vm.filteredByEra(kitGhostBuildings.filter { !sourceBins.contains(cleanBin($0.bin)) })
@@ -2182,7 +2207,7 @@ struct MapView: View {
             // Clean BINs so the per-cell pick/ghost contest in computeMapItems
             // matches the clean-binned `filtered` buildings (canon BINs carry a
             // ".0"; the base layer doesn't).
-            let orderedPicks = kitPickBuildings.map { cleanBin($0.bin) }
+            let orderedPicks = activePickBuildings.map { cleanBin($0.bin) }
             let ghostBinSet = kitGhosts   // already cleaned at assignment
             // Complex dedup — collapse same-displayName buildings within ~25m
             // into the highest-priority representative (pick > ghost > other,
@@ -2217,7 +2242,32 @@ struct MapView: View {
                 )
             }.value
             guard !Task.isCancelled else { return }
+            #if DEBUG
+            // Where buildings leave the map, stage by stage. Answers "am I
+            // seeing everything?" with numbers instead of a guess.
+            var singles = 0
+            for item in result.items { if case .single = item { singles += 1 } }
+            var injected: Int = source.count + extraPicks.count + extraGhosts.count
+            injected += extraWishlist.count + extraSaved.count + extraSonar.count
+            let spanText: String = String(format: "%.4f", span.latitudeDelta)
+            let counts: String = "base=\(baseSource.count) era=\(source.count) injected=\(injected) lot=\(prefiltered.count) complex=\(filtered.count) items=\(singles)"
+            print("[MapCount] span=\(spanText) " + counts)
+            #endif
             mapItems = result.items
+            archiveHeatPoints = heat
+            if heat.isEmpty {
+                archiveHiddenPoints = []
+            } else {
+                var pinned = Set<String>()
+                for item in result.items {
+                    if case .single(let b) = item { pinned.insert(cleanBin(b.bin)) }
+                }
+                archiveHiddenPoints = source.compactMap { b in
+                    guard !pinned.contains(cleanBin(b.bin)),
+                          let lat = b.latitude, let lng = b.longitude else { return nil }
+                    return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                }
+            }
             demotedPickBins = result.demotedPickBins
             labeledBins = result.labeledBins
             lastClusteredSpan = span
@@ -2790,6 +2840,9 @@ struct MapView: View {
         // says is notable. Rarer and quieter is the whole point of the voice.
         guard Date().timeIntervalSince(lastBubbleTime) > 180 else { return }
         guard Double.random(in: 0..<1) < 0.18 else { return }
+        // Kit's bubble is a pointer at a pick; with the picks layer off it
+        // would point at a pin that isn't there.
+        guard showPicks else { return }
 
         // Kit only speaks when there's a real Kit pick visible on the map.
         // The vibe-lines below are paired with that pick — tapping the bubble
@@ -2949,6 +3002,7 @@ struct MapView: View {
         // map, which reads as "broken" unless Kit owns it in voice. Fires at
         // most once per canon refresh cell (this code only runs past the
         // 800m debounce) and respects the global bubble throttle.
+        guard showPicks else { return }
         if pickBuildings.isEmpty && !showArchive && vm.searchResults.isEmpty,
            Date().timeIntervalSince(lastBubbleTime) > 30 {
             MapFunnel.log("empty_lens_shown")

@@ -108,6 +108,10 @@ enum MapDeclutter {
     /// City register: how many named headliners may carry a label over the
     /// density field.
     static let cityHeadlinerCap = 7
+    /// Density weight of one archive building on the city field. Layer marks
+    /// weigh 1.0 (wiki 0.5); buildings are far more numerous, so each counts
+    /// for about a third of a story.
+    static let archiveDensityWeight: Double = 0.35
 
     /// Snap the live points-per-map-point scale DOWN to a half-zoom-level
     /// bucket. Two things depend on this:
