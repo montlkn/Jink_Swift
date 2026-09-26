@@ -1,4 +1,5 @@
 import SwiftUI
+import Auth
 
 struct ListsView: View {
     @State private var vm = ListsViewModel()
@@ -6,7 +7,10 @@ struct ListsView: View {
     @State private var editMode = false
     @State private var showRoutes = false
     @State private var routeStore = SavedRouteService.shared
+    @State private var showWishlist = false
+    private var wishlist: WishlistService { .shared }
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppState.self) private var appState
 
     let columns = [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)]
 
@@ -17,7 +21,8 @@ struct ListsView: View {
             VStack(spacing: 0) {
                 TerminalHeader(
                     title: "SAVED_LISTS",
-                    count: vm.lists.count,
+                    // +1: the Wishlist folder is a list too, just not a deletable one.
+                    count: vm.lists.count + 1,
                     status: "SYNCED",
                     backAction: { dismiss() },
                     rightView: {
@@ -45,6 +50,7 @@ struct ListsView: View {
                 // Routes sit above the grid as ONE fixed row, not as another
                 // card in it: there is exactly one route list, the user never
                 // makes or names it, and it holds walks rather than places.
+                wishlistRow
                 routesRow
 
                 Group {
@@ -99,10 +105,57 @@ struct ListsView: View {
         .navigationDestination(isPresented: $showRoutes) {
             SavedRoutesView()
         }
+        .navigationDestination(isPresented: $showWishlist) {
+            LikedView(title: "Wishlist")
+        }
         .navigationDestination(item: $selectedList) { list in
             ListDetailView(listId: list.id, vm: vm)
         }
         .onAppear { vm.load() }
+        // The folder's count reads the live store; load it in case the
+        // Passport stat row didn't warm it first.
+        .task {
+            guard wishlist.wishlisted.isEmpty,
+                  let uid = appState.currentUser?.id.uuidString else { return }
+            await wishlist.loadAll(userId: uid)
+        }
+    }
+
+    /// The default folder. Backed by `user_wishlist` (WishlistService), the
+    /// same store the map's wishlist pins and the Liked page read, so it is
+    /// never a copy that can drift. Sits outside the grid like Routes, so edit
+    /// mode can't delete it and it shows even when the user has no lists.
+    private var wishlistRow: some View {
+        Button { showWishlist = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "star.fill")
+                    .font(.appCalloutBold)
+                    .foregroundStyle(AppColors.accent)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("WISHLIST")
+                        .font(.appMonospacedCaption(size: 12, weight: .black))
+                        .tracking(1.5)
+                        .foregroundStyle(AppColors.ink.primary)
+                    Text(wishlist.wishlisted.isEmpty
+                         ? "Places you want to see"
+                         : "\(wishlist.wishlisted.count) saved")
+                        .font(.appCaption)
+                        .foregroundStyle(AppColors.ink.tertiary)
+                }
+
+                Spacer(minLength: 0)
+
+                Image(systemName: "chevron.right")
+                    .font(.appCaptionBold)
+                    .foregroundStyle(AppColors.ink.tertiary)
+            }
+            .padding(14)
+            .dossierCard(radius: 10)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
     }
 
     private var routesRow: some View {

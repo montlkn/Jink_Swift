@@ -244,7 +244,8 @@ final class PassportViewModel {
     }
 
     private func fetchListCount() async {
-        listCount = ListStorageService.shared.getAllLists().count
+        // +1 for the fixed Wishlist folder on the Lists page.
+        listCount = ListStorageService.shared.getAllLists().count + 1
     }
 
     /// Loading the wishlist here doubles as the warm-up for LikedView — the

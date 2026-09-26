@@ -13,6 +13,10 @@ struct LikedView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
 
+    /// Header title. The same page is the Passport "Liked" stat and the fixed
+    /// Wishlist folder on the Lists page — one store, two doors.
+    var title: String = "Liked"
+
     private var wishlist: WishlistService { .shared }
 
     @State private var selectedKind: SavedRef.Kind? = nil
@@ -41,7 +45,7 @@ struct LikedView: View {
 
             VStack(spacing: 0) {
                 TerminalHeader(
-                    title: "Liked",
+                    title: title,
                     count: saved.count,
                     backAction: { dismiss() }
                 )
