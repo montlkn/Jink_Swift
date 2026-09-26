@@ -10,7 +10,7 @@ import PhotosUI
 // verification — it lands as a marked community contribution alongside the
 // canonical record. Signed-in only.
 struct ContributeSheet: View {
-    let kind: SavedRef.Kind
+    let initialKind: SavedRef.Kind
     let entityId: String
     let entityTitle: String
     var entitySubtitle: String? = nil
@@ -48,8 +48,16 @@ struct ContributeSheet: View {
     @State private var subjectTitle: String
     @State private var subjectSubtitle: String?
     @State private var subjectQuery = ""
-    @State private var subjectCompleter = AddressCompleter()
+    /// DB + MapKit search (same searcher CommunityPostSheet uses), so picking
+    /// a real building here joins the contribution to its actual BIN instead
+    /// of a synthetic `loc:lat,lng` id nothing else can look up.
+    @State private var subjectSearcher = PlaceSearcher()
     @State private var resolvingSubject = false
+    /// Starts as whatever the caller passed; flips to `.building` the moment
+    /// the user picks a DB-matched result, so the right field set (and the
+    /// right entity_type on submit) follows the resolved subject, not just
+    /// the caller's initial guess.
+    @State private var currentKind: SavedRef.Kind
 
     /// True when the caller handed in no entity: the user names the spot here.
     private var subjectIsFreeform: Bool { entityId.isEmpty }
@@ -60,13 +68,14 @@ struct ContributeSheet: View {
          entitySubtitle: String? = nil, accent: Color,
          preselected: [ContributableField] = [],
          headerTitle: String = "CONTRIBUTE") {
-        self.kind = kind
+        self.initialKind = kind
         self.entityId = entityId
         self.entityTitle = entityTitle
         self.entitySubtitle = entitySubtitle
         self.accent = accent
         self.preselected = preselected
         self.headerTitle = headerTitle
+        _currentKind = State(initialValue: kind)
         let fallback = Self.structuredFields(kind: kind, freeform: entityId.isEmpty).first
             ?? ContributableFields.note
         _selectedFields = State(initialValue: preselected.isEmpty ? [fallback] : preselected)
@@ -84,7 +93,7 @@ struct ContributeSheet: View {
 
     /// Structured fields for this subject, plus the universal note + link + photo.
     private var options: [ContributableField] {
-        Self.structuredFields(kind: kind, freeform: subjectIsFreeform)
+        Self.structuredFields(kind: currentKind, freeform: subjectIsFreeform)
             + [ContributableFields.note, ContributableFields.link, ContributableFields.photo]
     }
     private func hasContent(_ field: ContributableField) -> Bool {
@@ -224,7 +233,8 @@ struct ContributeSheet: View {
                     Button("Change") {
                         subjectId = ""
                         subjectQuery = ""
-                        subjectCompleter.suggestions = []
+                        subjectSearcher.query = ""
+                        currentKind = initialKind
                     }
                     .font(.appMonospacedCaption(size: 10, weight: .bold))
                     .foregroundStyle(accent)
@@ -241,7 +251,7 @@ struct ContributeSheet: View {
                     .focused($textFocused)
                     .autocorrectionDisabled()
                     .submitLabel(.search)
-                    .onChange(of: subjectQuery) { _, new in subjectCompleter.update(new) }
+                    .onChange(of: subjectQuery) { _, new in subjectSearcher.query = new }
             }
 
             if resolvingSubject {
@@ -253,16 +263,28 @@ struct ContributeSheet: View {
                 }
             }
 
-            if !subjectCompleter.suggestions.isEmpty {
+            if !subjectSearcher.results.isEmpty {
                 VStack(spacing: 0) {
-                    ForEach(Array(subjectCompleter.suggestions.prefix(6).enumerated()), id: \.offset) { _, s in
+                    ForEach(Array(subjectSearcher.results.prefix(6).enumerated()), id: \.offset) { _, s in
                         Button {
                             resolveSubject(s)
                         } label: {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(s.title)
-                                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
-                                    .foregroundStyle(.primary)
+                                HStack(spacing: 6) {
+                                    Text(s.title)
+                                        .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                    // A DB match joins straight to the real
+                                    // building, so the user can tell before
+                                    // tapping which results actually do that.
+                                    if s.bin != nil {
+                                        Text("DB")
+                                            .font(.appMonospacedCaption(size: 8, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 5).padding(.vertical, 2)
+                                            .background(accent)
+                                    }
+                                }
                                 if !s.subtitle.isEmpty {
                                     Text(s.subtitle)
                                         .font(.appMonospacedCaption(size: 10, weight: .regular))
@@ -283,27 +305,37 @@ struct ContributeSheet: View {
         }
     }
 
-    /// Turn a picked completion into a stable subject id. Coordinates (5dp ≈ 1m)
-    /// make the id reproducible for the same spot; the text form is the fallback
-    /// when the geocode can't be resolved.
-    private func resolveSubject(_ completion: MKLocalSearchCompletion) {
+    /// A DB-matched result joins straight to the real building's BIN — the
+    /// correction lands keyed to the actual record, not a synthetic point.
+    /// A MapKit-only result (no bin) falls back to geocoding a coordinate for
+    /// a stable `loc:lat,lng` id, same as before.
+    private func resolveSubject(_ result: PlaceResult) {
         dismissKeyboard()
-        subjectCompleter.suggestions = []
-        let title = completion.title
-        let subtitle = completion.subtitle
-        subjectQuery = [title, subtitle].filter { !$0.isEmpty }.joined(separator: ", ")
+        subjectQuery = [result.title, result.subtitle].filter { !$0.isEmpty }.joined(separator: ", ")
+
+        if let bin = result.bin {
+            subjectTitle = result.title
+            subjectSubtitle = result.subtitle.isEmpty ? nil : result.subtitle
+            subjectId = bin
+            currentKind = .building
+            subjectSearcher.query = ""
+            return
+        }
+
         resolvingSubject = true
         Task {
             var id: String? = nil
-            if let response = try? await MKLocalSearch(request: .init(completion: completion)).start(),
+            if let completion = result.mapKitCompletion,
+               let response = try? await MKLocalSearch(request: .init(completion: completion)).start(),
                let coord = response.mapItems.first?.placemark.coordinate {
                 id = String(format: "loc:%.5f,%.5f", coord.latitude, coord.longitude)
             }
             await MainActor.run {
                 resolvingSubject = false
-                subjectTitle = title
-                subjectSubtitle = subtitle.isEmpty ? nil : subtitle
+                subjectTitle = result.title
+                subjectSubtitle = result.subtitle.isEmpty ? nil : result.subtitle
                 subjectId = id ?? "loc:\(subjectQuery.lowercased())"
+                subjectSearcher.query = ""
                 for field in selectedFields { seedIfNeeded(for: field) }
             }
         }
@@ -636,7 +668,7 @@ struct ContributeSheet: View {
                         img.resizedToFit(maxDimension: 1920).jpegData(compressionQuality: 0.75)
                     }
                     outcome = await service.submitPhotos(
-                        entityType: kind.rawValue,
+                        entityType: currentKind.rawValue,
                         entityId: subjectId,
                         images: datas,
                         caption: values[field.key],
@@ -645,7 +677,7 @@ struct ContributeSheet: View {
                     )
                 } else {
                     outcome = await service.submit(
-                        entityType: kind.rawValue,
+                        entityType: currentKind.rawValue,
                         entityId: subjectId,
                         fieldKey: field.key,
                         value: values[field.key] ?? "",

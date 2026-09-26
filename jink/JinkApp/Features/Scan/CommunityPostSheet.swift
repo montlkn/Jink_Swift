@@ -15,6 +15,19 @@ struct PlaceResult: Hashable {
     let title: String
     let subtitle: String
     var bin: String? = nil  // non-nil for DB results, nil for MapKit results
+    /// Carried only for MapKit-sourced results (nil `bin`) so a caller can
+    /// still geocode a coordinate for them. Not part of equality/hashing —
+    /// MKLocalSearchCompletion isn't Hashable.
+    var mapKitCompletion: MKLocalSearchCompletion? = nil
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.title == rhs.title && lhs.subtitle == rhs.subtitle && lhs.bin == rhs.bin
+    }
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(title)
+        hasher.combine(subtitle)
+        hasher.combine(bin)
+    }
 }
 
 @Observable
@@ -34,7 +47,9 @@ final class PlaceSearcher: NSObject, MKLocalSearchCompleterDelegate {
     var results: [PlaceResult] {
         var merged = dbResults
         // Filter out MapKit results that roughly match DB results by title
-        let mapKitConverted = mapKitResults.map { PlaceResult(title: $0.title, subtitle: $0.subtitle) }
+        let mapKitConverted = mapKitResults.map {
+            PlaceResult(title: $0.title, subtitle: $0.subtitle, mapKitCompletion: $0)
+        }
         for mk in mapKitConverted {
             if !merged.contains(where: { $0.title.lowercased() == mk.title.lowercased() }) {
                 merged.append(mk)
