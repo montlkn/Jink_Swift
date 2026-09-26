@@ -7,6 +7,7 @@ struct RootView: View {
     @State private var locationService = LocationService()
     @State private var selectedTab: Tab = .map
     @State private var showManifesto = false
+    @State private var manifestoIsFirstRun = false
     @State private var showFeedback = false
     @State private var showQuiz = false
     @State private var reveal = RevealStore.shared
@@ -86,7 +87,7 @@ struct RootView: View {
             // Returning-user manifesto — shown once when the app has changed
             // under a user who already onboarded on an older version.
             if showManifesto {
-                KitManifestoView(isPresented: $showManifesto)
+                KitManifestoView(isPresented: $showManifesto, isFirstRun: manifestoIsFirstRun)
                     .transition(.opacity)
             }
         }
@@ -174,8 +175,13 @@ struct RootView: View {
 
     private func present(_ presentation: OnboardingVersion.Presentation) {
         switch presentation {
-        case .none, .fullOnboarding: break
-        case .manifesto: showManifesto = true
+        case .none: break
+        case .fullOnboarding:
+            manifestoIsFirstRun = true
+            showManifesto = true
+        case .manifesto:
+            manifestoIsFirstRun = false
+            showManifesto = true
         }
     }
 

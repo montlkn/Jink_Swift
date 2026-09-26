@@ -36,7 +36,7 @@ struct KitRevealCard: View {
     // these you'd stop for", never "seed your aesthetic vector".
     private let eyebrow = "KIT"
     private let headline = "Three in. I'm starting to see it."
-    private let body_ = "Show me which buildings you'd stop for and which you'd walk past. Takes a minute, and after it I stop guessing what to point you at."
+    private let caption = "Swipe what you'd stop for."
     private let acceptTitle = "Show me buildings"
     private let dismissTitle = "Not now"
 
@@ -47,9 +47,6 @@ struct KitRevealCard: View {
                 .onTapGesture { record("dismissed_backdrop"); dismiss(onDismiss) }
 
             VStack(spacing: 18) {
-                ArchetypeOrb(aesthetic: aesthetic, size: 88, animatedGlow: false)
-                    .frame(width: 104, height: 104)
-
                 VStack(alignment: .leading, spacing: 12) {
                     Text(eyebrow)
                         .font(.appMonospacedCaption(size: 12, weight: .bold))
@@ -59,13 +56,14 @@ struct KitRevealCard: View {
                     Text(headline)
                         .font(.appHeadline.bold())
                         .fixedSize(horizontal: false, vertical: true)
-
-                    Text(body_)
-                        .font(.appSubheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+                SwipeTeachDemo(likeColor: aesthetic.dominant?.color ?? AppColors.accent)
+
+                Text(caption)
+                    .font(.appSubheadline)
+                    .foregroundStyle(.secondary)
 
                 VStack(spacing: 8) {
                     Button { record("accepted"); dismiss(onAccept) } label: {

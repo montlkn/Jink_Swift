@@ -21,6 +21,12 @@ import Accelerate
 //    points (not per tile), so neighbouring tiles agree and there are no seams.
 // MapKit caches the tiles it draws, so pan and pinch just move cached bitmaps.
 
+/// Archive heat input: a building (count 1) or a grid cell of `count` buildings.
+struct ArchiveHeatPoint: Sendable {
+    let coordinate: CLLocationCoordinate2D
+    let count: Int
+}
+
 /// One weighted point in the field.
 struct DensitySample {
     let point: MKMapPoint
@@ -273,8 +279,18 @@ final class DensityOverlayRenderer: MKOverlayRenderer {
         }
         guard err == kvImageNoError else { return nil }
 
+        // 2b. Square-root compression. The archive is 6x denser in the
+        //     Village than in Midtown (3,554 vs 574 buildings per equal box,
+        //     2026-09-26), so a linear map left Midtown at ~0.1 of the ramp,
+        //     under the fade-in, and the heatmap showed a hole there. sqrt
+        //     keeps the order but lifts mid densities into view.
+        var zero: Float = 0
+        vDSP_vthr(blurred, 1, &zero, blurred, 1, vDSP_Length(n))
+        var count = Int32(n)
+        vvsqrtf(blurred, blurred, &count)
+
         // 3. Field → ramp index (0...255) over the tile interior, with
-        //    `ref` coincident points at the top of the ramp.
+        //    `ref` coincident points (sqrt-compressed) at the top of the ramp.
         let index = UnsafeMutablePointer<UInt8>.allocate(capacity: tileW * tileH)
         defer { index.deallocate() }
         var interior = vImage_Buffer(
@@ -282,7 +298,7 @@ final class DensityOverlayRenderer: MKOverlayRenderer {
             height: vImagePixelCount(tileH), width: vImagePixelCount(tileW), rowBytes: w * 4
         )
         var idx = vImage_Buffer(data: index, height: vImagePixelCount(tileH), width: vImagePixelCount(tileW), rowBytes: tileW)
-        guard vImageConvert_PlanarFtoPlanar8(&interior, &idx, Float(ref), 0, vImage_Flags(kvImageNoFlags)) == kvImageNoError else { return nil }
+        guard vImageConvert_PlanarFtoPlanar8(&interior, &idx, Float(ref.squareRoot()), 0, vImage_Flags(kvImageNoFlags)) == kvImageNoError else { return nil }
 
         // Nothing but zeros: skip the image entirely.
         var maxIndex: UInt8 = 0

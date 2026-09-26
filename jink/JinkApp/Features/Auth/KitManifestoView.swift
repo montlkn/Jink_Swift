@@ -6,6 +6,10 @@ import SwiftUI
 /// Dismiss stamps the current version so it never shows again.
 struct KitManifestoView: View {
     @Binding var isPresented: Bool
+    /// True for a brand-new install (no prior onboarding version stamped).
+    /// Same card, same demo — only the two copy lines change, since "changed
+    /// while you were away" makes no sense to someone who was never here.
+    var isFirstRun: Bool = false
     @Environment(AppState.self) private var appState
 
     @State private var opacity: CGFloat = 0
@@ -15,33 +19,40 @@ struct KitManifestoView: View {
         appState.aestheticProfile ?? .default
     }
 
+    private var eyebrow: String { isFirstRun ? "HOW JINK WORKS" : "JINK GOT DEEPER" }
+    private var headline: String {
+        isFirstRun ? "I'm Kit. Here's the idea." : "I'm Kit. A lot changed while you were away."
+    }
+    private var caption: String {
+        isFirstRun
+            ? "Buildings that fit you light up. Tap in for the fragment, verify stops in AR to log XP."
+            : "Every building gets a fragment tailored to you. Verify stops in AR to log XP."
+    }
+
     var body: some View {
         ZStack {
             Color.black.opacity(0.55)
                 .ignoresSafeArea()
 
             VStack(spacing: 20) {
-                ArchetypeOrb(aesthetic: aesthetic, size: 120, animatedGlow: false)
-                    .frame(width: 140, height: 140)
-
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("JINK GOT DEEPER")
+                    Text(eyebrow)
                         .font(.appMonospacedCaption(size: 13, weight: .bold))
                         .foregroundStyle(AppColors.accent)
 
-                    Text("I'm Kit. A lot changed while you were away.")
+                    Text(headline)
                         .font(.appHeadline.bold())
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Text("""
-                    Every building you tap now gets a lore fragment tailored to your aesthetic — history, scandal, mythology. The dossier has a full Ask Kit conversation built in. And Jinks are smarter: verify each stop in AR to log XP and prove you were there.
+                GlowRevealDemo(aesthetic: aesthetic)
 
-                    Your passport, your fragments. Same city — sharper lens.
-                    """)
+                Text(caption)
                     .font(.appSubheadline)
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                }
 
                 Button(action: dismiss) {
                     Text("Show me")

@@ -535,6 +535,38 @@ final class ExploreViewModel {
         let minLat: Double, minLng: Double, maxLat: Double, maxLng: Double
     }
 
+    /// Per-area building counts for the archive heatmap, from the
+    /// `building_density_grid` matview on BUILDINGS. Counts, never rows. The
+    /// base-layer fetch can't feed a heatmap: it keeps 3 rows per cell at wide
+    /// zoom, and equal counts per cell is exactly what erases density.
+    /// Nil on failure (RPC not deployed, DB down) so the caller keeps its fallback.
+    func fetchDensityGrid(box: BoundingBox, cellDeg: Double) async -> [ArchiveHeatPoint]? {
+        struct Row: Decodable { let lat: Double?; let lng: Double?; let n: Int? }
+        var params: [String: AnyJSON] = [
+            "in_min_lat": .double(box.minLat),
+            "in_min_lng": .double(box.minLng),
+            "in_max_lat": .double(box.maxLat),
+            "in_max_lng": .double(box.maxLng),
+            "in_cell_deg": .double(cellDeg)
+        ]
+        if !allErasActive {
+            params["in_eras"] = .array(activeEras.map { .string($0.rawValue) })
+        }
+        do {
+            let rows: [Row] = try await SupabaseService.shared.buildingsClient
+                .rpc("building_density_in_box", params: params)
+                .execute()
+                .value
+            return rows.compactMap { r in
+                guard let lat = r.lat, let lng = r.lng, let n = r.n, n > 0 else { return nil }
+                return ArchiveHeatPoint(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng), count: n)
+            }
+        } catch {
+            print("[ExploreViewModel] density grid failed: \(error)")
+            return nil
+        }
+    }
+
     /// Fallback box for callers that only have a point and a radius (the
     /// initial load, "search here"). Inscribes the radius as a square, so it
     /// covers at least as much as the old circle did.

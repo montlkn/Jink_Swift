@@ -614,15 +614,17 @@ struct ARScanOverlayView: View {
     /// Reserved height for `fixedActionBar` (buttons + their bottom inset),
     /// so the confirm card / trust banner above it can pad themselves out of
     /// its way instead of drawing underneath it.
-    private static let fixedActionBarHeight: CGFloat = 76
+    private static let fixedActionBarHeight: CGFloat = 108
 
     /// Both buttons, always rendered together in the same spot at the
     /// bottom of the screen — never added, removed, or reordered based on
     /// AR state. A button that isn't actionable right now is dimmed and
     /// disabled in place rather than pulled out of the layout, which is
-    /// what used to make this row jump around.
+    /// what used to make this row jump around. Stacked rather than
+    /// side-by-side: they're different weights (primary CTA vs. a smaller
+    /// escape hatch), and a two-column row made that mismatch obvious.
     private var fixedActionBar: some View {
-        HStack(spacing: 12) {
+        VStack(spacing: 10) {
             contributeButton
             pickFromMapButton
         }

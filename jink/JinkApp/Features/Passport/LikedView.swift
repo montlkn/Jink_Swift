@@ -30,13 +30,16 @@ struct LikedView: View {
     /// Kinds present in the user's own saves, in the canonical order.
     private var kinds: [SavedRef.Kind] {
         let present = Set(saved.map(\.kind))
+        var seenLabels = Set<String>()
         return [.building, .lore, .plaque, .wiki, .place, .venue, .raEvent]
             .filter { present.contains($0) }
+            .filter { seenLabels.insert(SavedRefStyle.label($0)).inserted }
     }
 
     private var filtered: [SavedRef] {
         guard let selectedKind else { return saved }
-        return saved.filter { $0.kind == selectedKind }
+        let label = SavedRefStyle.label(selectedKind)
+        return saved.filter { SavedRefStyle.label($0.kind) == label }
     }
 
     var body: some View {
@@ -82,13 +85,14 @@ struct LikedView: View {
                                     .buttonStyle(.plain)
 
                                     ForEach(kinds, id: \.self) { kind in
+                                        let isSelected = selectedKind.map { SavedRefStyle.label($0) == SavedRefStyle.label(kind) } ?? false
                                         Button {
-                                            selectedKind = selectedKind == kind ? nil : kind
+                                            selectedKind = isSelected ? nil : kind
                                         } label: {
                                             ArchetypeSwatchLabel(
                                                 name: SavedRefStyle.label(kind),
                                                 color: SavedRefStyle.color(kind),
-                                                isSelected: selectedKind == kind
+                                                isSelected: isSelected
                                             )
                                         }
                                         .buttonStyle(.plain)
@@ -192,7 +196,13 @@ struct LikedView: View {
                 }
             }
         case .venue, .raEvent:
-            break
+            // Neither carries enough in a SavedRef to rebuild the live card
+            // (no fresh FSQ/RA fetch here), so the tap does the next best
+            // thing: open turn-by-turn directions on the saved coordinate,
+            // same target `open(_:)` already lands the DIRECTIONS button on.
+            guard let lat = ref.lat, let lng = ref.lng,
+                  let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") else { return }
+            UIApplication.shared.open(url)
         }
     }
 
@@ -214,8 +224,7 @@ enum SavedRefStyle {
         case .plaque:   return "Plaques"
         case .wiki:     return "Atlas"
         case .place:    return "Places"
-        case .venue:    return "Venues"
-        case .raEvent:  return "Events"
+        case .venue, .raEvent: return "Venues & Events"
         }
     }
 
@@ -226,8 +235,7 @@ enum SavedRefStyle {
         case .plaque:   return "square.text.square"
         case .wiki:     return "globe"
         case .place:    return "leaf"
-        case .venue:    return "music.note.house"
-        case .raEvent:  return "calendar"
+        case .venue, .raEvent: return "music.note.house"
         }
     }
 
@@ -238,8 +246,7 @@ enum SavedRefStyle {
         case .plaque:   return AppColors.archetypeColor(for: "Classicist")
         case .wiki:     return AppColors.archetypeColor(for: "Stylist")
         case .place:    return AppColors.archetypeColor(for: "Vernacularist")
-        case .venue:    return AppColors.archetypeColor(for: "Industrialist")
-        case .raEvent:  return AppColors.archetypeColor(for: "Austerist")
+        case .venue, .raEvent: return AppColors.archetypeColor(for: "Industrialist")
         }
     }
 }

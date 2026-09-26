@@ -205,9 +205,20 @@ final class BuildingCacheService {
         // and the same newest-first ordering.
         let rows = try await ScanQueryService.shared.history(userId: userId)
 
+        // Sort newest-first by the row's own timestamp before dedup, rather
+        // than trusting the RPC's row order. `seen` below keeps the FIRST
+        // occurrence of a BIN — if the server ever returned rows out of order
+        // (or the RPC's ordering assumption drifted), that used to silently
+        // keep a STALE scan of a re-scanned building instead of the newest
+        // one, with no client-side signal that anything was wrong.
+        let sortedRows = rows.sorted { lhs, rhs in
+            guard let l = lhs.createdAt, let r = rhs.createdAt else { return lhs.createdAt != nil }
+            return l > r
+        }
+
         var seen = Set<String>()
         var result: [(bin: String, photoUrl: String?, address: String?, date: Date?)] = []
-        for row in rows {
+        for row in sortedRows {
             guard let rawBin = row.confirmedBin, !rawBin.isEmpty, rawBin != "0", rawBin != "null" else { continue }
             let bin = rawBin.replacingOccurrences(of: ".0", with: "").trimmingCharacters(in: .whitespaces)
             guard !bin.isEmpty, !seen.contains(bin) else { continue }

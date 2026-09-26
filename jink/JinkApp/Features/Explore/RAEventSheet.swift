@@ -1,9 +1,18 @@
 import SwiftUI
 import CoreLocation
+import Auth
 
 struct RAEventSheet: View {
     let event: RAEvent
     @Environment(AppState.self) private var appState
+
+    private var isWanted: Bool { WishlistService.shared.contains(event.savedRef) }
+
+    private func toggleWant() {
+        guard appState.requireAccount(toDo: "save events"),
+              let userId = appState.currentUser?.id.uuidString else { return }
+        Task { await WishlistService.shared.toggle(event.savedRef, userId: userId) }
+    }
 
     var body: some View {
         ScrollView {
@@ -89,7 +98,7 @@ struct RAEventSheet: View {
                         lineup: event.lineupString
                     ))
 
-                    // ── Directions + Ticket buttons ──────────────────
+                    // ── Directions + Want + Ticket buttons ───────────
                     HStack(spacing: 10) {
                         Button {
                             if let coord = event.coordinate {
@@ -107,6 +116,23 @@ struct RAEventSheet: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
                             .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 13))
+                        }
+
+                        Button(action: toggleWant) {
+                            HStack(spacing: 6) {
+                                DossierGlyphs.Diamond(filled: isWanted).frame(width: 14, height: 14)
+                                Text(isWanted ? "Wanted" : "Want")
+                                    .font(.appSubheadlineSemi)
+                            }
+                            .foregroundStyle(isWanted ? AppColors.archetypeColor(for: "Austerist") : .primary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(
+                                isWanted
+                                    ? AppColors.archetypeColor(for: "Austerist").opacity(0.12)
+                                    : Color.primary.opacity(0.08),
+                                in: RoundedRectangle(cornerRadius: 13)
+                            )
                         }
 
                         if let url = event.fullUrl {

@@ -129,11 +129,11 @@ struct MapKitView: UIViewRepresentable {
     /// the archive is on. At city tier these feed the density field and the
     /// ambient archive pins step aside, the same rule every other layer
     /// follows; closer in, buildings render as pins exactly as before.
-    var archiveHeat: [CLLocationCoordinate2D] = []
+    var archiveHeat: [ArchiveHeatPoint] = []
     /// The subset of `archiveHeat` the per-cell caps kept OFF the map. At
     /// neighborhood tier these become the field under the surviving dots, so
     /// a dense block glows instead of looking as sparse as an empty one.
-    var archiveHidden: [CLLocationCoordinate2D] = []
+    var archiveHidden: [ArchiveHeatPoint] = []
     /// Where the SwiftUI chrome starts and stops, in WINDOW coordinates,
     /// measured live by MapView: the bottom edge of the search bar and the top
     /// edge of the bottom controls. Marks between those edges and the screen
@@ -1067,9 +1067,13 @@ struct MapKitView: UIViewRepresentable {
         private func syncArchiveHeat() {
             var h = Hasher()
             h.combine(parent.archiveHeat.count)
-            for c in parent.archiveHeat { h.combine(c.latitude); h.combine(c.longitude) }
+            for p in parent.archiveHeat {
+                h.combine(p.coordinate.latitude); h.combine(p.coordinate.longitude); h.combine(p.count)
+            }
             h.combine(parent.archiveHidden.count)
-            for c in parent.archiveHidden { h.combine(c.latitude); h.combine(c.longitude) }
+            for p in parent.archiveHidden {
+                h.combine(p.coordinate.latitude); h.combine(p.coordinate.longitude); h.combine(p.count)
+            }
             let sig = h.finalize()
             guard sig != lastArchiveHeatSignature else { return }
             lastArchiveHeatSignature = sig
@@ -1094,15 +1098,16 @@ struct MapKitView: UIViewRepresentable {
                 // Archive buildings number in the hundreds against a few dozen
                 // layer marks; at full weight they would flatten the lore and
                 // posts peaks into one building-shaped blanket.
-                for c in parent.archiveHeat {
-                    samples.append(DensitySample(point: MKMapPoint(c), weight: MapDeclutter.archiveDensityWeight))
+                for p in parent.archiveHeat {
+                    samples.append(DensitySample(point: MKMapPoint(p.coordinate),
+                                                 weight: MapDeclutter.archiveDensityWeight * Double(p.count)))
                 }
             } else {
                 // Neighborhood: layer marks are pins and clusters here, so the
-                // field carries only what the caps hid. Measured in Midtown at
-                // span 0.0123: 998 loaded, 511 pinned, 487 hidden.
-                for c in parent.archiveHidden {
-                    samples.append(DensitySample(point: MKMapPoint(c), weight: MapDeclutter.archiveDensityWeight))
+                // field carries only the archive under the dots.
+                for p in parent.archiveHidden {
+                    samples.append(DensitySample(point: MKMapPoint(p.coordinate),
+                                                 weight: MapDeclutter.archiveDensityWeight * Double(p.count)))
                 }
             }
             guard !samples.isEmpty else {

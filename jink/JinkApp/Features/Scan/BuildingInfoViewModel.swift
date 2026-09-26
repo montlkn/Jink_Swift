@@ -93,7 +93,16 @@ final class BuildingInfoViewModel {
 
     func load(bin: String? = nil, name: String? = nil, latitude: Double? = nil, longitude: Double? = nil, userId: String? = nil, preloadedBuilding: Building? = nil) async {
         if let preloadedBuilding {
+            // Paint immediately with whatever the caller had (map/search results
+            // are thin projections), then upgrade to the full DB row — the map
+            // primes THIN buildings (architect/year nil) into the cache, so a
+            // preloaded object can't be trusted as complete on its own.
             building = preloadedBuilding
+            if let full = await BuildingCacheService.shared.fetchFull(bin: preloadedBuilding.bin) {
+                let dbNameIsEmpty = full.name.map { $0.isEmpty || $0 == "0" } ?? true
+                let hasGoodPlaceholder = preloadedBuilding.name.map { !$0.isEmpty && $0 != "0" } ?? false
+                building = (dbNameIsEmpty && hasGoodPlaceholder) ? full.withName(preloadedBuilding.name!) : full
+            }
             await fetchContributedMaterials()
             if let userId { await fetchLikeState(userId: userId) } else { loadGuestVerdict() }
             return

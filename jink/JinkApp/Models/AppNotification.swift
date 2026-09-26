@@ -9,7 +9,7 @@ struct AppNotification: Identifiable, Decodable {
     let actorId: String?
     let type: String // "like" | "comment"
     let postId: String?
-    let readAt: Date?
+    var readAt: Date?
     let createdAt: Date?
 
     enum CodingKeys: String, CodingKey {
@@ -46,20 +46,38 @@ final class NotificationsService {
         return response.count ?? 0
     }
 
-    func markRead(ids: [String]) async {
-        guard !ids.isEmpty else { return }
-        try? await SupabaseService.shared.client
-            .from("notifications")
-            .update(["read_at": AnyJSON.string(ISO8601DateFormatter().string(from: Date()))])
-            .in("id", values: ids)
-            .execute()
+    /// Returns false (and logs) on failure instead of swallowing it — an RLS
+    /// grant that no-ops the UPDATE (0 rows affected, still 200/204) looks
+    /// identical to success unless something checks. See
+    /// supabase/migrations/20260926c_notifications_read_policy_MAIN_DB.sql.
+    @discardableResult
+    func markRead(ids: [String]) async -> Bool {
+        guard !ids.isEmpty else { return true }
+        do {
+            try await SupabaseService.shared.client
+                .from("notifications")
+                .update(["read_at": AnyJSON.string(ISO8601DateFormatter().string(from: Date()))])
+                .in("id", values: ids)
+                .execute()
+            return true
+        } catch {
+            print("[Notifications] markRead failed: \(error)")
+            return false
+        }
     }
 
-    func markAllRead() async {
-        try? await SupabaseService.shared.client
-            .from("notifications")
-            .update(["read_at": AnyJSON.string(ISO8601DateFormatter().string(from: Date()))])
-            .is("read_at", value: nil)
-            .execute()
+    @discardableResult
+    func markAllRead() async -> Bool {
+        do {
+            try await SupabaseService.shared.client
+                .from("notifications")
+                .update(["read_at": AnyJSON.string(ISO8601DateFormatter().string(from: Date()))])
+                .is("read_at", value: nil)
+                .execute()
+            return true
+        } catch {
+            print("[Notifications] markAllRead failed: \(error)")
+            return false
+        }
     }
 }
