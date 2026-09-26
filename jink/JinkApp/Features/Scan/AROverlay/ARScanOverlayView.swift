@@ -36,6 +36,7 @@ struct ARScanOverlayView: View {
     @State private var showPicker = false
     @State private var communityPhoto: UIImage? = nil
     @State private var communityPhotoBin: String? = nil
+    @State private var communityPhotoAddress: String? = nil
     @State private var showCommunityPost = false
     @State private var showCoach = false
     /// Scan-funnel instrumentation. The core loop had no success event at all —
@@ -72,12 +73,25 @@ struct ARScanOverlayView: View {
                     } else {
                         referenceStrip
                         trustBanner
-                        if allowContribute { communityAffordance }
-                        pickerAffordance
                     }
                 }
+                // Reserves the fixed action bar's own space so the confirm
+                // card / trust banner never draw underneath it.
+                .padding(.bottom, Self.fixedActionBarHeight)
                 .animation(.spring(response: 0.35, dampingFraction: 0.85), value: pendingCandidate)
                 .animation(.easeInOut(duration: 0.25), value: controller.focusedCandidate?.bin)
+
+                // Fixed action bar: "Contribute" and "Pick from Map" always
+                // render here, in this exact position, regardless of AR
+                // state (building detected or not, confirm card shown or
+                // not, trust level). They used to live inside the VStack
+                // above and get added/removed/reordered per state, which
+                // moved them on screen; now they're a separate layer pinned
+                // to the bottom and only ever dim/disable in place.
+                VStack {
+                    Spacer()
+                    fixedActionBar
+                }
 
                 if showCoach {
                     SpotlightCoachOverlay(
@@ -136,22 +150,19 @@ struct ARScanOverlayView: View {
                 )
             }
             .sheet(isPresented: $showCommunityPost) {
-                // Both conditions failing used to present an empty sheet — a
-                // white screen with no way to tell whether it was loading or
-                // broken. A post needs a location, so say so instead.
-                if let image = communityPhoto,
-                   let loc = locationService.smoothedLocation ?? locationService.location {
-                    CommunityPostSheet(
+                if let image = communityPhoto {
+                    ContributeFlow(
+                        subject: ContributeSubject(
+                            bin: communityPhotoBin,
+                            address: communityPhotoAddress,
+                            coordinate: (locationService.smoothedLocation ?? locationService.location)?.coordinate
+                        ),
                         image: image,
-                        latitude: loc.coordinate.latitude,
-                        longitude: loc.coordinate.longitude,
-                        buildingBin: communityPhotoBin
+                        entry: "ar"
                     )
+                    .environment(appState)
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
-                } else {
-                    WaitingForFixView(onCancel: { showCommunityPost = false })
-                        .presentationDetents([.large])
                 }
             }
         }
@@ -559,25 +570,16 @@ struct ARScanOverlayView: View {
         case .confident:
             EmptyView()
         case .calibrating(let reason):
-            // Labels are withheld while heading settles — tell the user what's
-            // happening and how to speed it up, plus the map escape hatch.
-            VStack(spacing: 10) {
-                Text("// CALIBRATING — \(reason)")
-                    .font(.appCaption)
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                    .padding(10)
-                    .background(.black.opacity(0.7), in: Capsule())
-                Button(action: pickFromMap) {
-                    Text("PICK FROM MAP")
-                        .font(.appSubheadlineSemi)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 12)
-                        .background(AppColors.accent, in: Capsule())
-                }
-            }
-            .padding(.bottom, 16)
+            // Labels are withheld while heading settles — tell the user
+            // what's happening. The map escape hatch is the fixed action
+            // bar below, always in the same place, so no button here.
+            Text("// CALIBRATING — \(reason)")
+                .font(.appCaption)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(10)
+                .background(.black.opacity(0.7), in: Capsule())
+                .padding(.bottom, 16)
         case .degraded:
             Text("// ALIGNMENT UNCERTAIN — LABELS APPROXIMATE")
                 .font(.appCaption)
@@ -586,22 +588,12 @@ struct ARScanOverlayView: View {
                 .background(.black.opacity(0.7), in: Capsule())
                 .padding(.bottom, 24)
         case .fallback(let reason):
-            VStack(spacing: 10) {
-                Text("// CAN'T REGISTER LABELS — \(reason)")
-                    .font(.appCaption)
-                    .foregroundStyle(.white)
-                    .padding(10)
-                    .background(.black.opacity(0.7), in: Capsule())
-                Button(action: pickFromMap) {
-                    Text("PICK FROM MAP")
-                        .font(.appSubheadlineSemi)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 12)
-                        .background(AppColors.accent, in: Capsule())
-                }
-            }
-            .padding(.bottom, 16)
+            Text("// CAN'T REGISTER LABELS — \(reason)")
+                .font(.appCaption)
+                .foregroundStyle(.white)
+                .padding(10)
+                .background(.black.opacity(0.7), in: Capsule())
+                .padding(.bottom, 16)
         }
     }
 
@@ -619,10 +611,29 @@ struct ARScanOverlayView: View {
         }
     }
 
-    /// Always-on contribution affordance (suppressed on verify surfaces via
-    /// `allowContribute`). Captures the current frame and opens the
-    /// post-compose sheet, pinning the find to the user's current location.
-    private var communityAffordance: some View {
+    /// Reserved height for `fixedActionBar` (buttons + their bottom inset),
+    /// so the confirm card / trust banner above it can pad themselves out of
+    /// its way instead of drawing underneath it.
+    private static let fixedActionBarHeight: CGFloat = 76
+
+    /// Both buttons, always rendered together in the same spot at the
+    /// bottom of the screen — never added, removed, or reordered based on
+    /// AR state. A button that isn't actionable right now is dimmed and
+    /// disabled in place rather than pulled out of the layout, which is
+    /// what used to make this row jump around.
+    private var fixedActionBar: some View {
+        HStack(spacing: 12) {
+            contributeButton
+            pickFromMapButton
+        }
+        .padding(.bottom, 20)
+    }
+
+    /// Captures the current frame and opens the post-compose sheet, pinning
+    /// the find to the user's current location. Disabled (not removed) on
+    /// verify surfaces, where `allowContribute` is false for the life of the
+    /// view.
+    private var contributeButton: some View {
         Button(action: {
             // Same reason as the map's "+": ask before the compose sheet, not
             // after the user has filled it in.
@@ -631,7 +642,9 @@ struct ARScanOverlayView: View {
             // Nearest labelable candidate at the moment of the tap — the same
             // implicit prediction distanceRankedCandidates() uses for scan
             // confirmation. Best-effort: nil just means no bin on the post.
-            communityPhotoBin = distanceRankedCandidates().first?.bin
+            let nearest = distanceRankedCandidates().first
+            communityPhotoBin = nearest?.bin
+            communityPhotoAddress = nearest?.address
             Task {
                 communityPhoto = await controller.renderPhoto(from: buffer)
                 if communityPhoto != nil { showCommunityPost = true }
@@ -645,24 +658,22 @@ struct ARScanOverlayView: View {
                 .background(.black.opacity(0.5), in: Capsule())
                 .overlay(Capsule().stroke(.white.opacity(0.25), lineWidth: 1))
         }
-        .padding(.bottom, 12)
+        .opacity(allowContribute ? 1 : 0.35)
+        .disabled(!allowContribute)
     }
 
     /// Always-available escape hatch — even with confident labels, the
-    /// building you want may be occluded or unnamed.
-    @ViewBuilder
-    private var pickerAffordance: some View {
-        if controller.trust.showsLabels {
-            Button(action: { showPicker = true }) {
-                Text("NOT SEEING IT? // MAP")
-                    .font(.appCaption)
-                    .foregroundStyle(.white.opacity(0.85))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(.black.opacity(0.5), in: Capsule())
-            }
-            .disabled(vm.pickerCandidates.isEmpty)
-            .padding(.bottom, 20)
+    /// building you want may be occluded or unnamed. `pickFromMap()` already
+    /// degrades gracefully with no candidates (dismiss, or hand off to the
+    /// map tab), so this stays enabled rather than looking dead.
+    private var pickFromMapButton: some View {
+        Button(action: pickFromMap) {
+            Text("PICK FROM MAP")
+                .font(.appCaption)
+                .foregroundStyle(.white.opacity(0.85))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(.black.opacity(0.5), in: Capsule())
         }
     }
 }

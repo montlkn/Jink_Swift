@@ -207,13 +207,6 @@ struct MapView: View {
     /// and none of them announces itself.
     @State private var showMapCoach = false
     @State private var showContributeFlow = false
-    @State private var contributePickedImage: UIImage? = nil
-    @State private var contributeImageCoord: CLLocationCoordinate2D? = nil
-    @State private var showContributeCompose = false
-    @State private var contributeResolvedBuilding: Building? = nil
-    /// Contribute tapped with no location fix — opens ContributeSheet in its
-    /// pick-a-location state (empty entityId) so the control always does something.
-    @State private var showContributeSubjectless = false
     /// Mood picker — three pills fanned on an arc around the orb. Replaced the
     /// old JinkIntentSheet bottom sheet; owned here so the tap-outside scrim and
     /// the pre-quiz nudge can drive it.
@@ -488,68 +481,15 @@ struct MapView: View {
                     )
                 }
             }
-            // No location gate here. It used to be wrapped in
-            // `if let coord = locationService.location?.coordinate`, so a user
-            // who tapped + before the first fix landed got a presented sheet
-            // with nothing in it — the permanent white screen. The coordinate
-            // is only needed by the composer below, which already falls back.
-            //
-            // The composer is raised from this sheet's onDismiss rather than
-            // after a fixed 400ms sleep: the delay was both a visible stall and
-            // a race, because a slow dismissal ate the second presentation.
-            .sheet(isPresented: $showContributeFlow, onDismiss: {
-                if contributePickedImage != nil { showContributeCompose = true }
-            }) {
-                ContributePickerWrapper(
-                    onPick: { image, location in
-                        contributePickedImage = image
-                        contributeImageCoord = location
-                        showContributeFlow = false
-                    },
-                    onCancel: { showContributeFlow = false }
-                )
-                .ignoresSafeArea()
-            }
-            .sheet(isPresented: $showContributeCompose, onDismiss: {
-                contributePickedImage = nil
-                contributeImageCoord = nil
-                contributeResolvedBuilding = nil
-                loadCommunityPosts()
-            }) {
-                if let image = contributePickedImage {
-                    // Photo EXIF coord first (a library photo is usually not
-                    // where the user is standing), live GPS as the fallback.
-                    // No coord at all means no pin to attach the post to, so
-                    // this shows a wait state instead of silently posting at 0,0.
-                    if let coord = contributeImageCoord ?? locationService.location?.coordinate {
-                        CommunityPostSheet(
-                            image: image,
-                            latitude: coord.latitude,
-                            longitude: coord.longitude,
-                            buildingBin: contributeResolvedBuilding?.bin,
-                            buildingAddress: contributeResolvedBuilding?.address
-                        )
-                        .environment(appState)
-                        .presentationDetents([.large])
-                        .presentationDragIndicator(.visible)
-                        .task {
-                            guard contributeResolvedBuilding == nil else { return }
-                            contributeResolvedBuilding = await vm.nearestBuilding(lat: coord.latitude, lng: coord.longitude)
-                        }
-                    } else {
-                        WaitingForFixView(onCancel: { showContributeCompose = false })
-                            .presentationDetents([.large])
-                    }
-                }
-            }
-            .sheet(isPresented: $showContributeSubjectless) {
-                ContributeSheet(
-                    kind: .place,
-                    entityId: "",
-                    entityTitle: "",
-                    accent: AppColors.accent
-                )
-                .environment(appState)
+            // No location gate here. A user who tapped + before the first fix
+            // landed used to get a presented sheet with nothing in it — the
+            // permanent white screen. ContributeFlow handles the no-fix case
+            // itself (WaitingForFixView) once a kind is chosen.
+            .sheet(isPresented: $showContributeFlow, onDismiss: { loadCommunityPosts() }) {
+                ContributeFlow(entry: "map")
+                    .environment(appState)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $showKitNudgeSheet) {
                 KitNudgeSheet(
@@ -1900,16 +1840,7 @@ struct MapView: View {
                 // told "Not signed in", with the draft dying inside a sheet
                 // that can't raise the auth prompt over itself.
                 guard appState.requireAccount(toDo: "post what you find") else { return }
-                if locationService.location != nil {
-                    // Photo post, tagged to where the user is standing.
-                    showContributeFlow = true
-                } else {
-                    // No fix yet — fall back to the field-contribution
-                    // sheet in its pick-a-location state (empty entityId
-                    // opens the "WHERE IS THIS?" address autocomplete), so
-                    // the button is never a dead control.
-                    showContributeSubjectless = true
-                }
+                showContributeFlow = true
             } label: {
                 Image(systemName: "plus")
                     .font(.appSubheadlineSemi)

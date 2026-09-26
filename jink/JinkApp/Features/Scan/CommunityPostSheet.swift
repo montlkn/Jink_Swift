@@ -120,6 +120,11 @@ struct CommunityPostSheet: View {
     /// wrong guess doesn't silently attach to the post.
     var buildingBin: String? = nil
     var buildingAddress: String? = nil
+    /// Set by ContributeFlow, which already asked PHOTO vs. EVENT via its own
+    /// kind chips — the sheet's internal POST/EVENT switch would otherwise
+    /// ask the same question twice.
+    var initialMode: ComposeMode = .post
+    var hideModeSwitch: Bool = false
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     @State private var resolvedBin: String? = nil
@@ -189,8 +194,10 @@ struct CommunityPostSheet: View {
                         .padding(.horizontal)
                         .onTapGesture { imageExpanded = true }
 
-                    modeSwitch
-                        .padding(.horizontal)
+                    if !hideModeSwitch {
+                        modeSwitch
+                            .padding(.horizontal)
+                    }
 
                     // Place name field (Searchable)
                     VStack(alignment: .leading, spacing: 8) {
@@ -355,6 +362,7 @@ struct CommunityPostSheet: View {
             if placeName.isEmpty, let new { placeName = new }
         }
         .onAppear {
+            mode = initialMode
             resolvedBin = buildingBin
             if placeName.isEmpty, let buildingAddress {
                 placeName = buildingAddress

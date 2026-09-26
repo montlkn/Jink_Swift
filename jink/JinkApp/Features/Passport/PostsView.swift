@@ -11,12 +11,8 @@ struct PostsSection: View {
     @Environment(AppState.self) private var appState
     private var vm: PassportViewModel { appState.passportVM }
     @State private var postToDelete: CommunityPost? = nil
-    // Photo-first contribute flow — identical to the map's "+" control:
-    // pick a photo, then compose the community post.
+    /// Opens the same ContributeFlow every other "+" in the app uses.
     @State private var showPhotoPicker = false
-    @State private var showPostCompose = false
-    @State private var pickedImage: UIImage? = nil
-    @State private var pickedCoord: CLLocationCoordinate2D? = nil
 
     private var totalCount: Int { vm.posts.count }
 
@@ -30,14 +26,7 @@ struct PostsSection: View {
     // exceeded the type-checker's budget.
     var body: some View {
         core
-            .modifier(ComposeFlow(
-                showPhotoPicker: $showPhotoPicker,
-                showPostCompose: $showPostCompose,
-                pickedImage: $pickedImage,
-                pickedCoord: $pickedCoord,
-                appState: appState,
-                vm: vm
-            ))
+            .modifier(ComposeFlow(showPhotoPicker: $showPhotoPicker, appState: appState, vm: vm))
             .modifier(DeleteDialogs(postToDelete: $postToDelete, vm: vm))
     }
 
@@ -114,66 +103,22 @@ struct PostsSection: View {
 
 private struct ComposeFlow: ViewModifier {
     @Binding var showPhotoPicker: Bool
-    @Binding var showPostCompose: Bool
-    @Binding var pickedImage: UIImage?
-    @Binding var pickedCoord: CLLocationCoordinate2D?
     let appState: AppState
     let vm: PassportViewModel
-    @Environment(LocationService.self) private var locationService
-    @State private var resolvedBuilding: Building? = nil
 
     func body(content: Content) -> some View {
         content
-        // The composer is raised from onDismiss, not after a fixed sleep —
-        // same handoff the map control uses. A timed hand-off both stalled
-        // visibly and raced a slow dismissal.
         .sheet(isPresented: $showPhotoPicker, onDismiss: {
-            if pickedImage != nil { showPostCompose = true }
-        }) {
-            ContributePickerWrapper(
-                onPick: { image, location in
-                    pickedImage = image
-                    pickedCoord = location
-                    showPhotoPicker = false
-                },
-                onCancel: { showPhotoPicker = false }
-            )
-            .ignoresSafeArea()
-        }
-        .sheet(isPresented: $showPostCompose, onDismiss: {
-            pickedImage = nil
-            pickedCoord = nil
-            resolvedBuilding = nil
             Task {
                 if let userId = appState.currentUser?.id.uuidString {
                     await vm.load(userId: userId, force: true)
                 }
             }
         }) {
-            if let image = pickedImage {
-                // EXIF location first, live location as the fallback — a photo
-                // from the library is usually not where the user is standing.
-                // No coord at all means there's nothing to pin the post to.
-                if let coord = pickedCoord ?? locationService.location?.coordinate {
-                    CommunityPostSheet(
-                        image: image,
-                        latitude: coord.latitude,
-                        longitude: coord.longitude,
-                        buildingBin: resolvedBuilding?.bin,
-                        buildingAddress: resolvedBuilding?.address
-                    )
-                    .environment(appState)
-                    .presentationDetents([.large])
-                    .presentationDragIndicator(.visible)
-                    .task {
-                        guard resolvedBuilding == nil else { return }
-                        resolvedBuilding = await ExploreViewModel().nearestBuilding(lat: coord.latitude, lng: coord.longitude)
-                    }
-                } else {
-                    WaitingForFixView(onCancel: { showPostCompose = false })
-                        .presentationDetents([.large])
-                }
-            }
+            ContributeFlow(entry: "passport")
+                .environment(appState)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
         }
     }
 }
