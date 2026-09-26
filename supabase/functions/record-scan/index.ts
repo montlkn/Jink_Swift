@@ -16,6 +16,9 @@ const MAIN_PUBLISHABLE_KEY = "sb_publishable_EgtkSDTN2WcPyClZiWTAtw_7-XyNzNL";
 
 const BUILDINGS_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+// MAIN's service key, held only here — never in the app. Lets this function
+// write verified_scans, which has no client INSERT policy at all.
+const MAIN_SERVICE_KEY = Deno.env.get("MAIN_SERVICE_ROLE_KEY")!;
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -101,5 +104,28 @@ Deno.serve(async (req) => {
     console.error("insert failed", ins.status, await ins.text());
     return json(502, { error: "insert failed" });
   }
+
+  // Best-effort mirror onto MAIN so contributor_tier can count a scan the
+  // client never touched directly. A failure here doesn't fail the scan
+  // itself — the BUILDINGS row above is the source of truth for the scan;
+  // this is only the tier-counting signal.
+  try {
+    const mirror = await fetch(`${MAIN_URL}/rest/v1/verified_scans`, {
+      method: "POST",
+      headers: {
+        apikey: MAIN_SERVICE_KEY,
+        Authorization: `Bearer ${MAIN_SERVICE_KEY}`,
+        "Content-Type": "application/json",
+        Prefer: "return=minimal,resolution=ignore-duplicates",
+      },
+      body: JSON.stringify({ scan_id: id, user_id: user.id, bin: confirmed }),
+    });
+    if (!mirror.ok && mirror.status !== 409) {
+      console.error("verified_scans mirror failed", mirror.status, await mirror.text());
+    }
+  } catch (e) {
+    console.error("verified_scans mirror threw", e);
+  }
+
   return json(200, { id });
 });
