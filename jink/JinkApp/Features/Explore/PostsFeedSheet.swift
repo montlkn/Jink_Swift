@@ -145,6 +145,7 @@ private struct PostsFeedContent: View, Equatable {
     @State private var authorNames: [String: String] = [:]
     @State private var isLoading = false
     @State private var unreadCount = 0
+    @State private var postToDelete: CommunityPost? = nil
 
     enum FeedTab { case posts, activity }
 
@@ -169,6 +170,25 @@ private struct PostsFeedContent: View, Equatable {
                 .padding(.bottom, 24)
             }
             .scrollDisabled(!isExpanded)
+        }
+        .confirmationDialog(
+            "Delete this post?",
+            isPresented: Binding(
+                get: { postToDelete != nil },
+                set: { if !$0 { postToDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                if let p = postToDelete {
+                    Task {
+                        await appState.passportVM.deletePost(id: p.id)
+                        posts.removeAll { $0.id == p.id }
+                    }
+                }
+                postToDelete = nil
+            }
+            Button("Cancel", role: .cancel) { postToDelete = nil }
         }
         .frame(maxWidth: .infinity)
         .background(
@@ -253,7 +273,7 @@ private struct PostsFeedContent: View, Equatable {
     }
 
     private var feedList: some View {
-        LazyVStack(spacing: 0) {
+        LazyVStack(spacing: 12) {
             if isLoading && posts.isEmpty {
                 ProgressView().padding(.vertical, 40)
             } else if posts.isEmpty {
@@ -265,12 +285,14 @@ private struct PostsFeedContent: View, Equatable {
                     .padding(.horizontal, 32)
             } else {
                 ForEach(posts) { post in
-                    PostFeedRow(
+                    CommunityPostPage(
                         post: post,
-                        authorName: authorNames[post.userId] ?? "Explorer",
-                        onTap: { focus(postId: post.id) }
+                        onDeleteRequest: { postToDelete = post },
+                        authorName: authorNames[post.userId] ?? "Explorer"
                     )
-                    Divider().background(AppColors.ink.hairline.opacity(0.25))
+                    .id(post.id)
+                    Divider()
+                        .background(AppColors.ink.hairline.opacity(0.3))
                         .padding(.horizontal, 16)
                 }
                 if posts.count >= 30 {
@@ -334,79 +356,6 @@ private struct PostsFeedContent: View, Equatable {
         guard !unknown.isEmpty else { return }
         if let fetched = try? await CommunityPostService.shared.fetchCommenterProfiles(userIds: Array(unknown)) {
             authorNames.merge(fetched) { _, new in new }
-        }
-    }
-}
-
-private struct PostFeedRow: View {
-    let post: CommunityPost
-    let authorName: String
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: onTap) {
-            HStack(alignment: .top, spacing: 12) {
-                let url = URL(string: post.imageUrl)
-                    ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
-                CachedAsyncImage(url: url, contentMode: .fill)
-                    .frame(width: 72, height: 72)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text("@" + authorName)
-                            .font(.appCaptionBold)
-                            .foregroundStyle(AppColors.ink.primary)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if let date = post.createdAt {
-                            Text(shortAge(date))
-                                .font(.appMonospacedCaption(size: 10, weight: .medium))
-                                .foregroundStyle(AppColors.ink.tertiary)
-                                .lineLimit(1)
-                        }
-                    }
-                    if !post.caption.isEmpty {
-                        Text(post.caption)
-                            .font(.appCaption)
-                            .foregroundStyle(AppColors.ink.secondary)
-                            .lineLimit(2)
-                    }
-                    HStack(spacing: 10) {
-                        if let place = post.placeName, !place.isEmpty {
-                            Text(place.uppercased())
-                                .font(.appMonospacedCaption(size: 10, weight: .semibold))
-                                .foregroundStyle(AppColors.ink.tertiary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                        if post.likeCount > 0 {
-                            Text("♥ \(post.likeCount)")
-                                .font(.appMonospacedCaption(size: 10, weight: .semibold))
-                                .foregroundStyle(AppColors.ink.tertiary)
-                        }
-                        if post.latitude != nil, post.longitude != nil {
-                            Button(action: openDirections) {
-                                Image(systemName: "arrow.triangle.turn.up.right.circle")
-                                    .font(.appCaption)
-                                    .foregroundStyle(AppColors.ink.secondary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func openDirections() {
-        guard let lat = post.latitude, let lng = post.longitude else { return }
-        if let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") {
-            UIApplication.shared.open(url)
         }
     }
 }

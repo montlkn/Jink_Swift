@@ -223,9 +223,13 @@ struct CommunityPostFeed: View {
     }
 }
 
-private struct CommunityPostPage: View {
+struct CommunityPostPage: View {
     let post: CommunityPost
     var onDeleteRequest: () -> Void
+    /// Shown above the caption for a feed of other people's posts (e.g. the
+    /// map's global POSTS panel). Nil on the Passport's own-posts feed, where
+    /// every post is already known to be the viewer's.
+    var authorName: String? = nil
     @Environment(AppState.self) private var appState
     @State private var isLiked = false
     @State private var likeCount = 0
@@ -302,8 +306,15 @@ private struct CommunityPostPage: View {
             } else {
                 VStack(alignment: .leading, spacing: 10) {
 
-                    // ── Timestamp ──────────────────────────────────────
+                    // ── Author / timestamp ────────────────────────────
                     HStack(spacing: 6) {
+                        if let authorName {
+                            Text("@" + authorName)
+                                .font(.appFootnoteBold)
+                                .foregroundStyle(AppColors.ink.primary)
+                            Text("·")
+                                .foregroundStyle(.secondary)
+                        }
                         if let date = post.createdAt {
                             Text(date, style: .relative)
                                 .font(.appMonospacedCaption(size: 11, weight: .semibold))
@@ -351,6 +362,15 @@ private struct CommunityPostPage: View {
                             Text(place)
                                 .font(.appCaption)
                                 .foregroundStyle(.secondary)
+                            if post.latitude != nil, post.longitude != nil {
+                                Spacer(minLength: 8)
+                                Button(action: openDirections) {
+                                    Image(systemName: "arrow.triangle.turn.up.right.circle")
+                                        .font(.appCaption)
+                                        .foregroundStyle(AppColors.ink.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                     if let linkStr = post.linkUrl, !linkStr.isEmpty, let url = URL(string: linkStr) {
@@ -473,6 +493,13 @@ private struct CommunityPostPage: View {
             async let count = CommunityPostService.shared.fetchLikeCount(postId: post.id)
             isLiked = (try? await liked) ?? false
             if let fresh = try? await count { likeCount = fresh }
+        }
+    }
+
+    private func openDirections() {
+        guard let lat = post.latitude, let lng = post.longitude else { return }
+        if let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") {
+            UIApplication.shared.open(url)
         }
     }
 
