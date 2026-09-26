@@ -1,6 +1,7 @@
 import SwiftUI
 import CoreLocation
 import UIKit
+import Auth
 
 // Venue (bar / POI) detail sheet. Mirrors BuildingInfoView's dossier design
 // language: terminal-header chrome, a 220pt hero, a hard plate rule, the
@@ -21,6 +22,10 @@ struct VenueDetailSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
+
+    private var isWanted: Bool { WishlistService.shared.contains(venue.savedRef) }
+    @State private var showAddToList = false
+    private var isListed: Bool { ListStorageService.shared.isVenueSavedAnywhere(venueId: venue.fsqId) }
 
     private var accentColor: Color { VenueCategory.color(for: venue.category) }
 
@@ -43,6 +48,9 @@ struct VenueDetailSheet: View {
         }
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
+        .sheet(isPresented: $showAddToList) {
+            VenueAddToListSheet(venue: venue).environment(appState)
+        }
     }
 
     // MARK: - Hero
@@ -130,6 +138,10 @@ struct VenueDetailSheet: View {
                 }
             }
 
+            // What people's public lists say about it.
+            VenueOnListsSection(venueId: venue.fsqId)
+                .environment(appState)
+
             // Provenance register (venues have no Grok lore yet)
             sectionRule
             provenanceSection
@@ -178,6 +190,17 @@ struct VenueDetailSheet: View {
     private var utilityStrip: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
+                utilityButton(
+                    glyph: AnyView(DossierGlyphs.Diamond(filled: isWanted).frame(width: 16, height: 16)),
+                    label: isWanted ? "WANTED" : "WANT", active: isWanted
+                ) { toggleWant() }
+                utilityDivider
+                utilityButton(glyph: isListed ? "text.badge.checkmark" : "text.badge.plus",
+                              label: isListed ? "LISTED" : "LIST") {
+                    guard appState.requireAccount(toDo: "make lists") else { return }
+                    showAddToList = true
+                }
+                utilityDivider
                 if let handle = normalizedInstagram {
                     utilityButton(glyph: "camera", label: "INSTAGRAM") { openInstagram(handle) }
                     utilityDivider
@@ -204,19 +227,31 @@ struct VenueDetailSheet: View {
     }
 
     private func utilityButton(glyph: String, label: String, action: @escaping () -> Void) -> some View {
+        utilityButton(glyph: AnyView(Image(systemName: glyph).font(.appSubheadline).foregroundStyle(.primary)),
+                      label: label, active: false, action: action)
+    }
+
+    private func utilityButton(glyph: AnyView, label: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
-                Image(systemName: glyph).font(.appSubheadline).foregroundStyle(.primary)
+                glyph.foregroundStyle(active ? accentColor : .primary)
                 Text(label)
                     .font(.appMonospacedCaption(size: 10, weight: .semibold))
                     .tracking(1)
                     .lineLimit(1)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(active ? accentColor : .primary)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 13)
+            .background(active ? accentColor.opacity(0.07) : Color.clear)
         }
         .buttonStyle(.plain)
+    }
+
+    private func toggleWant() {
+        guard appState.requireAccount(toDo: "save venues"),
+              let userId = appState.currentUser?.id.uuidString else { return }
+        Task { await WishlistService.shared.toggle(venue.savedRef, userId: userId) }
     }
 
     // MARK: - Dossier vocabulary

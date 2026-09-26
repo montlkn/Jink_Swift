@@ -83,3 +83,31 @@ extension Place: Saveable {
         )
     }
 }
+
+extension VenueHit: Saveable {
+    var savedRef: SavedRef {
+        SavedRef(
+            kind: .venue,
+            refId: fsqId,
+            title: name,
+            address: category,
+            lat: lat,
+            lng: lng,
+            imageURL: photoUrl
+        )
+    }
+}
+
+extension RAEvent: Saveable {
+    var savedRef: SavedRef {
+        SavedRef(
+            kind: .raEvent,
+            refId: id,
+            title: title,
+            address: venue.name,
+            lat: coordinate?.latitude,
+            lng: coordinate?.longitude,
+            imageURL: imageUrl
+        )
+    }
+}

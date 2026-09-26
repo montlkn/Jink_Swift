@@ -30,6 +30,8 @@ struct ListDetailView: View {
     @State private var isEditing = false
     @State private var presentedDetail: SavedDetail? = nil
     @State private var loadingLoreId: String? = nil
+    @State private var describingVenue: StoredVenue? = nil
+    @State private var openedVenue: StoredVenue? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
 
@@ -68,11 +70,28 @@ struct ListDetailView: View {
                 }
                 
                 Section {
-                    if list.buildings.isEmpty && list.lore.isEmpty {
+                    if list.isEmpty {
                         emptyState
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                     } else {
+                        ForEach(list.venues) { venue in
+                            ListVenueCard(venue: venue,
+                                          needsDescriptors: !venue.isDescribed,
+                                          onDescribe: { describingVenue = venue })
+                                .contentShape(Rectangle())
+                                .onTapGesture { openedVenue = venue }
+                                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    Button(role: .destructive) {
+                                        vm.removeVenue(rowId: venue.id, from: list.id)
+                                    } label: {
+                                        Label("Remove", systemImage: "trash")
+                                    }
+                                }
+                        }
                         ForEach(list.lore) { lore in
                             ListLoreCard(lore: lore, isLoading: loadingLoreId == lore.loreEventId)
                                 .contentShape(Rectangle())
@@ -126,6 +145,14 @@ struct ListDetailView: View {
             AddBuildingSheet(list: list, vm: vm) { building in
                 vm.addBuilding(building, to: list.id)
             }
+        }
+        .sheet(item: $describingVenue) { venue in
+            VenueNotesEditorSheet(venue: venue, listName: list.name, required: list.isPublic) { descs, comment in
+                vm.updateVenueNotes(rowId: venue.id, in: list.id, descriptors: descs, comment: comment)
+            }
+        }
+        .sheet(item: $openedVenue) { venue in
+            VenueDetailSheet(venue: VenueHit(stored: venue)).environment(appState)
         }
         .sheet(item: $presentedDetail) { detail in
             switch detail {
@@ -190,6 +217,15 @@ struct ListDetailView: View {
                 .font(.appMonospacedCaption(size: 11, weight: .bold))
                 .foregroundStyle(AppColors.ink.tertiary)
                 .tracking(1.5)
+
+            // Publishing only means something for places: they are what the
+            // public list feeds into search.
+            if let list, !list.venues.isEmpty || list.isPublic {
+                Rectangle()
+                    .fill(AppColors.ink.hairline.opacity(0.45))
+                    .frame(height: 1)
+                ListPublishControl(list: list, vm: vm) { describingVenue = $0 }
+            }
         }
         .padding(.vertical, 16)
     }
@@ -628,7 +664,15 @@ struct AddBuildingSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
+                    Button(action: { dismiss() }) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .background(Color.primary.opacity(0.06), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close")
                 }
             }
             .onAppear {

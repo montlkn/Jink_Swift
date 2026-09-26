@@ -11,8 +11,13 @@ struct DisplayList: Identifiable, Hashable {
     let mood: String
     let buildings: [DisplayBuilding]
     let lore: [DisplayLore]
+    let venues: [StoredVenue]
+    let isPublic: Bool
 
-    var entryCount: Int { buildings.count + lore.count }
+    var entryCount: Int { buildings.count + lore.count + venues.count }
+    var isEmpty: Bool { entryCount == 0 }
+    /// Places that block publishing: on a public list each needs a descriptor.
+    var undescribedVenues: [StoredVenue] { venues.filter { !$0.isDescribed } }
 }
 
 struct DisplayBuilding: Identifiable {
@@ -69,7 +74,9 @@ final class ListsViewModel {
             let lore = storage.getLore(for: stored.id).map {
                 DisplayLore(id: $0.id, loreEventId: $0.loreEventId, title: $0.title, summary: $0.summary, category: $0.category, address: $0.address, latitude: $0.latitude, longitude: $0.longitude, sourceURL: $0.sourceURL, imageURL: $0.imageURL)
             }
-            return DisplayList(id: stored.id, name: stored.name, tagline: stored.tagline, mood: stored.mood, buildings: buildings, lore: lore)
+            return DisplayList(id: stored.id, name: stored.name, tagline: stored.tagline, mood: stored.mood,
+                               buildings: buildings, lore: lore,
+                               venues: storage.getVenues(for: stored.id), isPublic: stored.isPublic)
         }
         isLoading = false
     }
@@ -106,6 +113,26 @@ final class ListsViewModel {
 
     func removeLore(loreId: String, from listId: String) {
         storage.removeLore(loreId: loreId, from: listId)
+        load()
+    }
+
+    func addVenue(_ venue: StoredVenue, to listId: String) {
+        storage.addVenue(venue, to: listId)
+        load()
+    }
+
+    func removeVenue(rowId: String, from listId: String) {
+        storage.removeVenue(rowId: rowId, from: listId)
+        load()
+    }
+
+    func updateVenueNotes(rowId: String, in listId: String, descriptors: [String], comment: String?) {
+        storage.updateVenueNotes(rowId: rowId, in: listId, descriptors: descriptors, comment: comment)
+        load()
+    }
+
+    func setPublic(_ isPublic: Bool, listId: String) async throws {
+        try await storage.setPublic(isPublic, listId: listId)
         load()
     }
 

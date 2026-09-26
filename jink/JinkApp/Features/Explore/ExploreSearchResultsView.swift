@@ -366,14 +366,23 @@ struct VenueResultRow: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    /// Apple-sourced results are labelled, so a result the app knows nothing
+    /// about doesn't read as a gap in our own data. "On N lists" is how many
+    /// public lists hold it; the venue page shows which.
+    private var accentLine: String? {
+        if hit.isApple { return "APPLE MAPS" }
+        let lists = (hit.listCount ?? 0) > 0
+            ? "ON \(hit.listCount!) LIST\(hit.listCount == 1 ? "" : "S")" : nil
+        let parts = [hit.pick == true ? "KIT PICK" : nil, lists].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var body: some View {
         CompactHitRow(
             title: hit.name,
             metaDotColor: VenueCategory.color(for: hit.category),
             metaText: metaText,
-            // Apple-sourced results are labelled, so a result the app knows
-            // nothing about doesn't read as a gap in our own data.
-            accentLine: hit.isApple ? "APPLE MAPS" : (hit.pick == true ? "KIT PICK" : nil),
+            accentLine: accentLine,
             // The backend's why is evidence now ("In the Seagram Building ·
             // 1958 international style"), never a repeat of the year, so it
             // is shown whenever it is non-empty.

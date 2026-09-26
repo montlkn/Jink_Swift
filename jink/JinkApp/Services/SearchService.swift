@@ -55,6 +55,8 @@ struct UnifiedHit: Decodable, Identifiable {
     /// extract, so a tap can open the same sheet as the Wikipedia map layer.
     var url: String? = nil
     var summary: String? = nil
+    /// Venues only: how many public lists hold this place ("On N lists").
+    var listCount: Int? = nil
 
     enum CodingKeys: String, CodingKey {
         case type, id, score, name, why, year, style, category, lat, lng
@@ -63,6 +65,7 @@ struct UnifiedHit: Decodable, Identifiable {
         case matchPct = "match_pct"
         case appleId = "apple_id"
         case url, summary, pick
+        case listCount = "list_count"
     }
 
     /// A Wikipedia hit as the LoreItem the Wikipedia layer's sheet expects.
@@ -143,6 +146,37 @@ struct UnifiedHit: Decodable, Identifiable {
         self.appleId = appleId
     }
 
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try c.decode(String.self, forKey: .type)
+        id = try c.decode(String.self, forKey: .id)
+        // The live backend omits this key on venue hits entirely (not `null`);
+        // decoding it as required threw on the first hit and silently killed
+        // every venue/vibe search (unifiedSearch's catch swallows the error and
+        // returns nil). Unused for ranking — the backend's hit order is already
+        // the rank — so defaulting a missing value to 0 is safe.
+        score = try c.decodeIfPresent(Double.self, forKey: .score) ?? 0
+        name = try c.decode(String.self, forKey: .name)
+        why = try c.decodeIfPresent(String.self, forKey: .why)
+        year = try c.decodeIfPresent(Int.self, forKey: .year)
+        style = try c.decodeIfPresent(String.self, forKey: .style)
+        category = try c.decodeIfPresent(String.self, forKey: .category)
+        lat = try c.decodeIfPresent(Double.self, forKey: .lat)
+        lng = try c.decodeIfPresent(Double.self, forKey: .lng)
+        distM = try c.decodeIfPresent(Double.self, forKey: .distM)
+        photoUrl = try c.decodeIfPresent(String.self, forKey: .photoUrl)
+        bin = try c.decodeIfPresent(String.self, forKey: .bin)
+        bbl = try c.decodeIfPresent(String.self, forKey: .bbl)
+        loreStatus = try c.decodeIfPresent(String.self, forKey: .loreStatus)
+        snippet = try c.decodeIfPresent(String.self, forKey: .snippet)
+        matchPct = try c.decodeIfPresent(Int.self, forKey: .matchPct)
+        appleId = try c.decodeIfPresent(String.self, forKey: .appleId)
+        pick = try c.decodeIfPresent(Bool.self, forKey: .pick)
+        url = try c.decodeIfPresent(String.self, forKey: .url)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        listCount = try c.decodeIfPresent(Int.self, forKey: .listCount)
+    }
+
     /// Hit type for an Apple Maps result. Kept as a `type` string rather than a
     /// separate `source` field because `type` is already a free string switched
     /// on in the row/tap/pin dispatchers — one new case, no schema change.
@@ -209,6 +243,8 @@ struct VenueHit: Identifiable {
     /// What the place is like, written from web sources by the backend's
     /// venue cards. Nil where no card exists yet.
     let about: String?
+    /// How many public lists hold it. Nil when none do or it is unknown.
+    let listCount: Int?
 
     var id: String { fsqId }
     var coordinate: CLLocationCoordinate2D? {
@@ -232,6 +268,28 @@ struct VenueHit: Identifiable {
         website = nil
         tel = nil
         about = hit.summary
+        listCount = hit.listCount
+    }
+
+    /// A venue reopened from a list. Only what the list stored is known, so
+    /// the page shows less than it does from search until searched again.
+    init(stored: StoredVenue) {
+        fsqId = stored.venueId
+        name = stored.name
+        category = stored.category
+        snippet = nil
+        score = nil
+        lat = stored.latitude
+        lng = stored.longitude
+        bin = nil
+        bbl = nil
+        buildingYear = nil
+        photoUrl = stored.photoURL
+        instagram = nil
+        website = nil
+        tel = nil
+        about = nil
+        listCount = nil
     }
 }
 

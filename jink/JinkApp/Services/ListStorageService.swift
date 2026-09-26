@@ -11,14 +11,84 @@ struct StoredList: Identifiable, Codable {
     var mood: String
     var buildingIds: [String]
     let createdAt: Date
+    /// Public lists feed search and show on venue pages. Private by default.
+    var isPublic: Bool
 
-    init(id: String = UUID().uuidString, name: String, tagline: String = "", mood: String = "", buildingIds: [String] = [], createdAt: Date = Date()) {
+    init(id: String = UUID().uuidString, name: String, tagline: String = "", mood: String = "", buildingIds: [String] = [], createdAt: Date = Date(), isPublic: Bool = false) {
         self.id = id
         self.name = name
         self.tagline = tagline
         self.mood = mood
         self.buildingIds = buildingIds
         self.createdAt = createdAt
+        self.isPublic = isPublic
+    }
+
+    // Lists cached on disk before `isPublic` existed have no such key.
+    enum CodingKeys: String, CodingKey { case id, name, tagline, mood, buildingIds, createdAt, isPublic }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        tagline = try c.decode(String.self, forKey: .tagline)
+        mood = try c.decode(String.self, forKey: .mood)
+        buildingIds = try c.decode([String].self, forKey: .buildingIds)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        isPublic = try c.decodeIfPresent(Bool.self, forKey: .isPublic) ?? false
+    }
+}
+
+/// A bar or restaurant on a list, keyed on the search backend's venue id.
+/// On a public list each one needs 1-5 descriptors; the comment is optional.
+struct StoredVenue: Identifiable, Codable {
+    let id: String
+    let venueId: String
+    let name: String
+    let category: String?
+    let latitude: Double?
+    let longitude: Double?
+    let photoURL: String?
+    var descriptors: [String]
+    var comment: String?
+    let addedAt: Date
+
+    init(id: String = UUID().uuidString, venueId: String, name: String, category: String? = nil,
+         latitude: Double? = nil, longitude: Double? = nil, photoURL: String? = nil,
+         descriptors: [String] = [], comment: String? = nil, addedAt: Date = Date()) {
+        self.id = id
+        self.venueId = venueId
+        self.name = name
+        self.category = category
+        self.latitude = latitude
+        self.longitude = longitude
+        self.photoURL = photoURL
+        self.descriptors = descriptors
+        self.comment = comment
+        self.addedAt = addedAt
+    }
+
+    init(venue: VenueHit) {
+        self.init(venueId: venue.fsqId, name: venue.name, category: venue.category,
+                  latitude: venue.lat, longitude: venue.lng, photoURL: venue.photoUrl)
+    }
+
+    var isDescribed: Bool { !descriptors.isEmpty }
+}
+
+/// The rules MAIN's `list_descriptors_ok` enforces, applied before sending so
+/// a bad descriptor is caught in the editor, not lost in a background write.
+enum ListDescriptor {
+    static let maxCount = 5
+    static let maxWords = 3
+    static let maxChars = 32
+    static let maxCommentChars = 280
+
+    /// Lowercased, single-spaced, or nil when it can't be a descriptor.
+    static func normalize(_ raw: String) -> String? {
+        let words = raw.lowercased().split(whereSeparator: \.isWhitespace)
+        let d = words.joined(separator: " ")
+        guard !d.isEmpty, words.count <= maxWords, d.count <= maxChars else { return nil }
+        return d
     }
 }
 
@@ -98,10 +168,12 @@ final class ListStorageService {
     private let listsKey = "jink_stored_lists"
     private let buildingsKey = "jink_list_buildings"
     private let loreKey = "jink_list_lore"
+    private let venuesKey = "jink_list_venues"
 
     private var lists: [StoredList] = []
     private var buildingsByListId: [String: [StoredBuilding]] = [:]
     private var loreByListId: [String: [StoredLore]] = [:]
+    private var venuesByListId: [String: [StoredVenue]] = [:]
 
     /// Set once the signed-in user is known. nil ⇒ cloud calls are skipped and
     /// the service behaves exactly as the old local-only store.
@@ -152,6 +224,7 @@ final class ListStorageService {
         lists = []
         buildingsByListId = [:]
         loreByListId = [:]
+        venuesByListId = [:]
         saveToDisk()
     }
 
@@ -167,6 +240,10 @@ final class ListStorageService {
 
     func getLore(for listId: String) -> [StoredLore] {
         return loreByListId[listId] ?? []
+    }
+
+    func getVenues(for listId: String) -> [StoredVenue] {
+        return venuesByListId[listId] ?? []
     }
 
     // MARK: - Create
@@ -188,6 +265,7 @@ final class ListStorageService {
         lists.removeAll { $0.id == id }
         buildingsByListId.removeValue(forKey: id)
         loreByListId.removeValue(forKey: id)
+        venuesByListId.removeValue(forKey: id)
         saveToDisk()
         deleteListInCloud(id: id)
     }
@@ -243,6 +321,84 @@ final class ListStorageService {
         saveToDisk()
         // Re-push each building with its new position.
         for (pos, b) in buildings.enumerated() { pushBuilding(b, to: listId, position: pos) }
+    }
+
+    // MARK: - Venues
+
+    func addVenue(_ venue: StoredVenue, to listId: String) {
+        var venues = venuesByListId[listId] ?? []
+        guard !venues.contains(where: { $0.venueId == venue.venueId }) else { return }
+        venues.append(venue)
+        venuesByListId[listId] = venues
+        saveToDisk()
+        pushVenue(venue, to: listId, position: venues.count - 1)
+    }
+
+    func removeVenue(rowId: String, from listId: String) {
+        venuesByListId[listId]?.removeAll { $0.id == rowId }
+        saveToDisk()
+        deleteVenueInCloud(rowId: rowId)
+    }
+
+    /// Descriptors are normalized and capped here, so what is stored is
+    /// always what MAIN's check accepts.
+    func updateVenueNotes(rowId: String, in listId: String, descriptors: [String], comment: String?) {
+        guard var venues = venuesByListId[listId],
+              let idx = venues.firstIndex(where: { $0.id == rowId }) else { return }
+        var clean: [String] = []
+        for d in descriptors.compactMap(ListDescriptor.normalize) where !clean.contains(d) { clean.append(d) }
+        venues[idx].descriptors = Array(clean.prefix(ListDescriptor.maxCount))
+        let c = comment?.trimmingCharacters(in: .whitespacesAndNewlines)
+        venues[idx].comment = (c?.isEmpty ?? true) ? nil : String(c!.prefix(ListDescriptor.maxCommentChars))
+        venuesByListId[listId] = venues
+        saveToDisk()
+        pushVenue(venues[idx], to: listId, position: idx)
+    }
+
+    func isVenueSavedAnywhere(venueId: String) -> Bool {
+        venuesByListId.values.contains { $0.contains { $0.venueId == venueId } }
+    }
+
+    enum PublishError: LocalizedError {
+        case notSignedIn, undescribed(Int), failed(String)
+        var errorDescription: String? {
+            switch self {
+            case .notSignedIn: return "Sign in to publish a list."
+            case .undescribed(let n): return "\(n) place\(n == 1 ? "" : "s") still need\(n == 1 ? "s" : "") a descriptor."
+            case .failed(let m): return m
+            }
+        }
+    }
+
+    /// Unlike the other writes this one is awaited: MAIN refuses to publish a
+    /// list with an undescribed place, and the toggle must show that rather
+    /// than flip locally and silently disagree with the cloud.
+    func setPublic(_ isPublic: Bool, listId: String) async throws {
+        guard let userId, let cloudId = cloudListId(for: listId) else { throw PublishError.notSignedIn }
+        if isPublic {
+            let missing = getVenues(for: listId).filter { !$0.isDescribed }.count
+            if missing > 0 { throw PublishError.undescribed(missing) }
+        }
+        guard let idx = lists.firstIndex(where: { $0.id == listId }) else { return }
+        // The list and its venue rows must exist in the cloud before the flip,
+        // or the gate checks an empty list and the rows land after it.
+        let list = lists[idx]
+        do {
+            _ = try await client.from("user_lists").upsert(
+                CloudListInsert(id: cloudId, user_id: userId, name: list.name,
+                                tagline: list.tagline, mood: list.mood)).execute()
+            for (pos, v) in getVenues(for: listId).enumerated() {
+                _ = try await client.from("user_list_venues")
+                    .upsert(cloudVenueRow(v, listId: cloudId, userId: userId, position: pos)).execute()
+            }
+            struct Flip: Encodable { let is_public: Bool }
+            _ = try await client.from("user_lists").update(Flip(is_public: isPublic))
+                .eq("id", value: cloudId).execute()
+        } catch {
+            throw PublishError.failed(error.localizedDescription)
+        }
+        lists[idx].isPublic = isPublic
+        saveToDisk()
     }
 
     // MARK: - Lore
@@ -372,6 +528,9 @@ final class ListStorageService {
         if let loreData = try? encoder.encode(loreByListId) {
             UserDefaults.standard.set(loreData, forKey: loreKey)
         }
+        if let venueData = try? encoder.encode(venuesByListId) {
+            UserDefaults.standard.set(venueData, forKey: venuesKey)
+        }
     }
 
     private func loadFromDisk() {
@@ -387,6 +546,10 @@ final class ListStorageService {
         if let loreData = UserDefaults.standard.data(forKey: loreKey),
            let decoded = try? decoder.decode([String: [StoredLore]].self, from: loreData) {
             loreByListId = decoded
+        }
+        if let venueData = UserDefaults.standard.data(forKey: venuesKey),
+           let decoded = try? decoder.decode([String: [StoredVenue]].self, from: venueData) {
+            venuesByListId = decoded
         }
     }
 
@@ -423,6 +586,45 @@ final class ListStorageService {
         let name: String
         let tagline: String
         let mood: String
+        var is_public: Bool? = nil
+    }
+    private struct CloudVenue: Codable {
+        let id: String
+        let list_id: String
+        var user_id: String? = nil
+        let venue_id: String
+        let name: String
+        let category: String?
+        let lat: Double?
+        let lng: Double?
+        let photo_url: String?
+        let descriptors: [String]
+        let comment: String?
+        var position: Int? = nil
+
+        // Synthesized encoding skips nil, so clearing a comment would leave
+        // the old one in the cloud. The comment is always sent, null included.
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(list_id, forKey: .list_id)
+            try c.encodeIfPresent(user_id, forKey: .user_id)
+            try c.encode(venue_id, forKey: .venue_id)
+            try c.encode(name, forKey: .name)
+            try c.encodeIfPresent(category, forKey: .category)
+            try c.encodeIfPresent(lat, forKey: .lat)
+            try c.encodeIfPresent(lng, forKey: .lng)
+            try c.encodeIfPresent(photo_url, forKey: .photo_url)
+            try c.encode(descriptors, forKey: .descriptors)
+            try c.encode(comment, forKey: .comment)
+            try c.encodeIfPresent(position, forKey: .position)
+        }
+    }
+
+    private func cloudVenueRow(_ v: StoredVenue, listId: String, userId: String, position: Int) -> CloudVenue {
+        CloudVenue(id: v.id, list_id: listId, user_id: userId, venue_id: v.venueId, name: v.name,
+                   category: v.category, lat: v.latitude, lng: v.longitude, photo_url: v.photoURL,
+                   descriptors: v.descriptors, comment: v.comment, position: position)
     }
     private struct CloudBuilding: Decodable {
         let id: String
@@ -475,7 +677,7 @@ final class ListStorageService {
         do {
             let rawCloudLists: [CloudList] = try await client
                 .from("user_lists")
-                .select("id, name, tagline, mood")
+                .select("id, name, tagline, mood, is_public")
                 .eq("user_id", value: userId)
                 .execute()
                 .value
@@ -493,12 +695,20 @@ final class ListStorageService {
                 .order("position", ascending: true)
                 .execute()
                 .value) ?? []
+            let rawCloudVenues: [CloudVenue] = (try? await client
+                .from("user_list_venues")
+                .select("id, list_id, venue_id, name, category, lat, lng, photo_url, descriptors, comment")
+                .eq("user_id", value: userId)
+                .order("position", ascending: true)
+                .execute()
+                .value) ?? []
 
             // Translate the default Saved Lore list's cloud UUID back to the
             // local sentinel id so it merges with (not alongside) the pinned
             // local list. Mirrors the outgoing mapping in pushList/pushLore.
             let cloudLists = rawCloudLists.map { cl in
-                CloudList(id: localListId(for: cl.id), name: cl.name, tagline: cl.tagline, mood: cl.mood)
+                CloudList(id: localListId(for: cl.id), name: cl.name, tagline: cl.tagline, mood: cl.mood,
+                          is_public: cl.is_public)
             }
             let cloudBuildings = rawCloudBuildings.map { b in
                 CloudBuilding(id: b.id, list_id: localListId(for: b.list_id), bin: b.bin, name: b.name,
@@ -524,7 +734,7 @@ final class ListStorageService {
             var mergedLists: [StoredList] = cloudLists.map { cl in
                 let bldgs = cloudBuildingsByList[cl.id] ?? []
                 return StoredList(id: cl.id, name: cl.name, tagline: cl.tagline, mood: cl.mood,
-                                  buildingIds: bldgs.map { $0.id })
+                                  buildingIds: bldgs.map { $0.id }, isPublic: cl.is_public ?? false)
             }
             var mergedBuildings: [String: [StoredBuilding]] = cloudBuildingsByList
 
@@ -586,9 +796,33 @@ final class ListStorageService {
                 }
             }
 
+            // Venues: cloud rows win; local-only rows (added offline) go up,
+            // matched onto the cloud list the same way as lore.
+            var mergedVenues: [String: [StoredVenue]] = [:]
+            for v in rawCloudVenues {
+                mergedVenues[localListId(for: v.list_id), default: []].append(
+                    StoredVenue(id: v.id, venueId: v.venue_id, name: v.name, category: v.category,
+                                latitude: v.lat, longitude: v.lng, photoURL: v.photo_url,
+                                descriptors: v.descriptors, comment: v.comment)
+                )
+            }
+            for local in lists {
+                guard let targetId = cloudIds.contains(local.id)
+                        ? local.id
+                        : cloudIdByName[local.name.lowercased()]
+                        ?? (mergedLists.contains(where: { $0.id == local.id }) ? local.id : nil)
+                else { continue }
+                let cloudVenueIds = Set((mergedVenues[targetId] ?? []).map { $0.venueId })
+                for v in venuesByListId[local.id] ?? [] where !cloudVenueIds.contains(v.venueId) {
+                    mergedVenues[targetId, default: []].append(v)
+                    pushVenue(v, to: targetId, position: (mergedVenues[targetId]?.count ?? 1) - 1)
+                }
+            }
+
             lists = mergedLists
             buildingsByListId = mergedBuildings
             loreByListId = mergedLore
+            venuesByListId = mergedVenues
             saveToDisk()
         } catch {
             print("[ListStorageService] syncFromCloud failed: \(error)")
@@ -648,6 +882,25 @@ final class ListStorageService {
             do {
                 _ = try await client.from("user_list_lore").upsert(row).execute()
             } catch { print("[ListStorageService] pushLore failed: \(error)") }
+        }
+    }
+
+    private func pushVenue(_ venue: StoredVenue, to listId: String, position: Int) {
+        guard let userId, let cloudListId = cloudListId(for: listId) else { return }
+        let row = cloudVenueRow(venue, listId: cloudListId, userId: userId, position: position)
+        Task {
+            do {
+                _ = try await client.from("user_list_venues").upsert(row).execute()
+            } catch { print("[ListStorageService] pushVenue failed: \(error)") }
+        }
+    }
+
+    private func deleteVenueInCloud(rowId: String) {
+        guard userId != nil else { return }
+        Task {
+            do {
+                _ = try await client.from("user_list_venues").delete().eq("id", value: rowId).execute()
+            } catch { print("[ListStorageService] deleteVenue(cloud) failed: \(error)") }
         }
     }
 

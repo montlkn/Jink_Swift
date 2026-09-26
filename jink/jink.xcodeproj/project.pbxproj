@@ -108,6 +108,7 @@
 		AA001011AA001011AA001011 /* StampsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001011BB001011BB001011 /* StampsViewModel.swift */; };
 		AA001012AA001012AA001012 /* StampsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001012BB001012BB001012 /* StampsView.swift */; };
 		AA001031AA001031AA001031 /* ListsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001031BB001031BB001031 /* ListsViewModel.swift */; };
+		6E79F2237A1BB8A29A63B656 /* CuratorLists.swift in Sources */ = {isa = PBXBuildFile; fileRef = 613AD3B3DA674ACA102C7E68 /* CuratorLists.swift */; };
 		AA001032AA001032AA001032 /* ListsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001032BB001032BB001032 /* ListsView.swift */; };
 		AA001033AA001033AA001033 /* ListDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001033BB001033BB001033 /* ListDetailView.swift */; };
 		AA001060AA001060AA001060 /* BuildingInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001060BB001060BB001060 /* BuildingInfoView.swift */; };
@@ -374,6 +375,7 @@
 		AA001011BB001011BB001011 /* StampsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StampsViewModel.swift; sourceTree = "<group>"; };
 		AA001012BB001012BB001012 /* StampsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StampsView.swift; sourceTree = "<group>"; };
 		AA001031BB001031BB001031 /* ListsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListsViewModel.swift; sourceTree = "<group>"; };
+		613AD3B3DA674ACA102C7E68 /* CuratorLists.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CuratorLists.swift; sourceTree = "<group>"; };
 		AA001032BB001032BB001032 /* ListsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListsView.swift; sourceTree = "<group>"; };
 		AA001033BB001033BB001033 /* ListDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListDetailView.swift; sourceTree = "<group>"; };
 		AA001060BB001060BB001060 /* BuildingInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuildingInfoView.swift; sourceTree = "<group>"; };
@@ -920,6 +922,7 @@
 			isa = PBXGroup;
 			children = (
 				AA001031BB001031BB001031 /* ListsViewModel.swift */,
+				613AD3B3DA674ACA102C7E68 /* CuratorLists.swift */,
 				SVRV0002SVRV0002SVRV0002 /* SavedRoutesView.swift */,
 				AA001032BB001032BB001032 /* ListsView.swift */,
 				AA001033BB001033BB001033 /* ListDetailView.swift */,
@@ -1206,6 +1209,7 @@
 				AA001011AA001011AA001011 /* StampsViewModel.swift in Sources */,
 				AA001012AA001012AA001012 /* StampsView.swift in Sources */,
 				AA001031AA001031AA001031 /* ListsViewModel.swift in Sources */,
+				6E79F2237A1BB8A29A63B656 /* CuratorLists.swift in Sources */,
 				SVRT0001SVRT0001SVRT0001 /* SavedRoute.swift in Sources */,
 				SVRS0001SVRS0001SVRS0001 /* SavedRouteService.swift in Sources */,
 				SVRV0001SVRV0001SVRV0001 /* SavedRoutesView.swift in Sources */,
