@@ -35,6 +35,7 @@ struct ARScanOverlayView: View {
     @State private var currentScanId: String? = nil
     @State private var showPicker = false
     @State private var communityPhoto: UIImage? = nil
+    @State private var communityPhotoBin: String? = nil
     @State private var showCommunityPost = false
     @State private var showCoach = false
     /// Scan-funnel instrumentation. The core loop had no success event at all —
@@ -143,7 +144,8 @@ struct ARScanOverlayView: View {
                     CommunityPostSheet(
                         image: image,
                         latitude: loc.coordinate.latitude,
-                        longitude: loc.coordinate.longitude
+                        longitude: loc.coordinate.longitude,
+                        buildingBin: communityPhotoBin
                     )
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
@@ -626,6 +628,10 @@ struct ARScanOverlayView: View {
             // after the user has filled it in.
             guard appState.requireAccount(toDo: "post what you find") else { return }
             guard let buffer = controller.captureFrame() else { return }
+            // Nearest labelable candidate at the moment of the tap — the same
+            // implicit prediction distanceRankedCandidates() uses for scan
+            // confirmation. Best-effort: nil just means no bin on the post.
+            communityPhotoBin = distanceRankedCandidates().first?.bin
             Task {
                 communityPhoto = await controller.renderPhoto(from: buffer)
                 if communityPhoto != nil { showCommunityPost = true }
@@ -823,8 +829,9 @@ private struct AROverlayContainer: UIViewRepresentable {
 
 
 /// Shown in place of the community composer while there is still no GPS fix.
-/// Never a blank sheet: the user gets a reason and a way out.
-private struct WaitingForFixView: View {
+/// Never a blank sheet: the user gets a reason and a way out. Shared with the
+/// map `+` and Passport composer, which hit the same no-fix case.
+struct WaitingForFixView: View {
     let onCancel: () -> Void
 
     var body: some View {

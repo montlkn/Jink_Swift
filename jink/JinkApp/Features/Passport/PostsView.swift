@@ -120,6 +120,7 @@ private struct ComposeFlow: ViewModifier {
     let appState: AppState
     let vm: PassportViewModel
     @Environment(LocationService.self) private var locationService
+    @State private var resolvedBuilding: Building? = nil
 
     func body(content: Content) -> some View {
         content
@@ -142,6 +143,7 @@ private struct ComposeFlow: ViewModifier {
         .sheet(isPresented: $showPostCompose, onDismiss: {
             pickedImage = nil
             pickedCoord = nil
+            resolvedBuilding = nil
             Task {
                 if let userId = appState.currentUser?.id.uuidString {
                     await vm.load(userId: userId, force: true)
@@ -151,15 +153,26 @@ private struct ComposeFlow: ViewModifier {
             if let image = pickedImage {
                 // EXIF location first, live location as the fallback — a photo
                 // from the library is usually not where the user is standing.
-                let live = locationService.location?.coordinate
-                CommunityPostSheet(
-                    image: image,
-                    latitude: pickedCoord?.latitude ?? live?.latitude ?? 0,
-                    longitude: pickedCoord?.longitude ?? live?.longitude ?? 0
-                )
-                .environment(appState)
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
+                // No coord at all means there's nothing to pin the post to.
+                if let coord = pickedCoord ?? locationService.location?.coordinate {
+                    CommunityPostSheet(
+                        image: image,
+                        latitude: coord.latitude,
+                        longitude: coord.longitude,
+                        buildingBin: resolvedBuilding?.bin,
+                        buildingAddress: resolvedBuilding?.address
+                    )
+                    .environment(appState)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                    .task {
+                        guard resolvedBuilding == nil else { return }
+                        resolvedBuilding = await ExploreViewModel().nearestBuilding(lat: coord.latitude, lng: coord.longitude)
+                    }
+                } else {
+                    WaitingForFixView(onCancel: { showPostCompose = false })
+                        .presentationDetents([.large])
+                }
             }
         }
     }

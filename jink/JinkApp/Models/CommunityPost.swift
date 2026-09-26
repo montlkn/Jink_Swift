@@ -11,6 +11,7 @@ struct CommunityPost: Identifiable, Decodable {
     let latitude: Double?
     let longitude: Double?
     let buildingBbl: String?
+    let buildingBin: String?
     let createdAt: Date?
     let isFlagged: Bool
     let placeName: String?
@@ -88,6 +89,7 @@ struct CommunityPost: Identifiable, Decodable {
         case caption
         case latitude, longitude
         case buildingBbl = "building_bbl"
+        case buildingBin = "building_bin"
         case createdAt = "created_at"
         case isFlagged = "is_flagged"
         case placeName = "place_name"
@@ -108,6 +110,7 @@ struct CommunityPost: Identifiable, Decodable {
         latitude = try c.decodeIfPresent(Double.self, forKey: .latitude)
         longitude = try c.decodeIfPresent(Double.self, forKey: .longitude)
         buildingBbl = try c.decodeIfPresent(String.self, forKey: .buildingBbl)
+        buildingBin = try c.decodeIfPresent(String.self, forKey: .buildingBin)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
         isFlagged = try c.decodeIfPresent(Bool.self, forKey: .isFlagged) ?? false
         placeName = try c.decodeIfPresent(String.self, forKey: .placeName)
@@ -128,7 +131,7 @@ class CommunityPostService {
     /// One column list, used by every read. Kept in a single place because it
     /// had already drifted between the two fetches once.
     static let postColumns = """
-    id, user_id, image_url, caption, latitude, longitude, building_bbl, \
+    id, user_id, image_url, caption, latitude, longitude, building_bbl, building_bin, \
     created_at, is_flagged, place_name, like_count, link_url, starts_at, \
     starts_at_has_time, ends_at, lineup
     """
@@ -228,6 +231,7 @@ class CommunityPostService {
         caption: String,
         latitude: Double,
         longitude: Double,
+        buildingBin: String? = nil,
         placeName: String? = nil,
         linkUrl: String? = nil,
         startsAt: Date? = nil,
@@ -253,6 +257,9 @@ class CommunityPostService {
             "latitude": .double(latitude),
             "longitude": .double(longitude)
         ]
+        if let buildingBin, !buildingBin.isEmpty {
+            payload["building_bin"] = .string(buildingBin)
+        }
         if let name = placeName, !name.isEmpty {
             payload["place_name"] = .string(name)
         }

@@ -210,6 +210,7 @@ struct MapView: View {
     @State private var contributePickedImage: UIImage? = nil
     @State private var contributeImageCoord: CLLocationCoordinate2D? = nil
     @State private var showContributeCompose = false
+    @State private var contributeResolvedBuilding: Building? = nil
     /// Contribute tapped with no location fix — opens ContributeSheet in its
     /// pick-a-location state (empty entityId) so the control always does something.
     @State private var showContributeSubjectless = false
@@ -260,9 +261,16 @@ struct MapView: View {
     @State private var kitPicks: Set<String> = []
     /// Archive coordinates for the city density field. Snapshotted in
     /// recomputeMapItems so the body never maps hundreds of buildings per pass.
-    @State private var archiveHeatPoints: [CLLocationCoordinate2D] = []
-    /// Archive coordinates the per-cell caps left off the map (neighborhood heat).
-    @State private var archiveHiddenPoints: [CLLocationCoordinate2D] = []
+    @State private var archiveHeatPoints: [ArchiveHeatPoint] = []
+    /// Neighborhood heat under the dots: the density grid when loaded, else the
+    /// loaded buildings the per-cell caps left off the map.
+    @State private var archiveHiddenPoints: [ArchiveHeatPoint] = []
+    /// True per-area counts for the archive heatmap (building_density_in_box).
+    /// Empty until loaded or if the RPC isn't deployed; then the heat falls
+    /// back to the thinned loaded set.
+    @State private var densityGrid: [ArchiveHeatPoint] = []
+    @State private var densityGridKey: String? = nil
+    @State private var densityGridTask: Task<Void, Never>? = nil
     @State private var kitGhosts: Set<String> = []
     /// Phase 4.2 — BINs the user has saved a conversation about. Drives the
     /// dog-ear overlay across all four pin tiers. Refreshed on .task,
@@ -505,16 +513,33 @@ struct MapView: View {
             .sheet(isPresented: $showContributeCompose, onDismiss: {
                 contributePickedImage = nil
                 contributeImageCoord = nil
+                contributeResolvedBuilding = nil
                 loadCommunityPosts()
             }) {
                 if let image = contributePickedImage {
-                    let coord = locationService.location?.coordinate
-                    let lat = contributeImageCoord?.latitude ?? coord?.latitude ?? 0
-                    let lng = contributeImageCoord?.longitude ?? coord?.longitude ?? 0
-                    CommunityPostSheet(image: image, latitude: lat, longitude: lng)
+                    // Photo EXIF coord first (a library photo is usually not
+                    // where the user is standing), live GPS as the fallback.
+                    // No coord at all means no pin to attach the post to, so
+                    // this shows a wait state instead of silently posting at 0,0.
+                    if let coord = contributeImageCoord ?? locationService.location?.coordinate {
+                        CommunityPostSheet(
+                            image: image,
+                            latitude: coord.latitude,
+                            longitude: coord.longitude,
+                            buildingBin: contributeResolvedBuilding?.bin,
+                            buildingAddress: contributeResolvedBuilding?.address
+                        )
                         .environment(appState)
                         .presentationDetents([.large])
                         .presentationDragIndicator(.visible)
+                        .task {
+                            guard contributeResolvedBuilding == nil else { return }
+                            contributeResolvedBuilding = await vm.nearestBuilding(lat: coord.latitude, lng: coord.longitude)
+                        }
+                    } else {
+                        WaitingForFixView(onCancel: { showContributeCompose = false })
+                            .presentationDetents([.large])
+                    }
                 }
             }
             .sheet(isPresented: $showContributeSubjectless) {
@@ -1212,6 +1237,7 @@ struct MapView: View {
         lastSettledRegion = endRegion
 
         loadCommunityPosts()
+        loadDensityGrid()
         Task {
             await loadKitCanon()
             await loadLensLorePicks()
@@ -1288,7 +1314,7 @@ struct MapView: View {
                 Task { await KitCanonService.shared.invalidateCache(); await refreshSavedBins(); await refreshWishlist() }
             },
             onWishlistChange: { recomputeMapItems() },
-            onErasChange: { recomputeMapItems() },
+            onErasChange: { loadDensityGrid(); recomputeMapItems() },
             onSelectionCleared: { Task { await refreshWishlist() } },
             onLayerSearchChange: { recomputeLoreMapItems() }
         )
@@ -1721,6 +1747,7 @@ struct MapView: View {
                     LayerRow(icon: "building.2.fill", label: "archive", on: showArchive) {
                         showArchive.toggle()
                         if showArchive { MapFunnel.log("archive_layer_on") }
+                        loadDensityGrid()
                         recomputeMapItems()
                         bumpLayerPanelIdleTimer()
                     }
@@ -2141,11 +2168,13 @@ struct MapView: View {
             let source = vm.filteredByEra(baseSource)
             // Archive heat reads the era-filtered base set BEFORE the per-cell
             // caps below; density built from the capped pins comes out flat.
-            let heat: [CLLocationCoordinate2D] = (isSearching || !showArchive) ? [] :
-                source.compactMap { b in
+            let archiveHeatOn = !isSearching && showArchive
+            let grid = densityGrid
+            let heat: [ArchiveHeatPoint] = !archiveHeatOn ? [] :
+                (!grid.isEmpty ? grid : source.compactMap { b in
                     guard let lat = b.latitude, let lng = b.longitude else { return nil }
-                    return CLLocationCoordinate2D(latitude: lat, longitude: lng)
-                }
+                    return ArchiveHeatPoint(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng), count: 1)
+                })
             // Merge in canon picks AND ghosts that aren't already in the
             // source — the canon RPC and nearby_buildings query the same table
             // with different filters, so the sets can diverge. Without this,
@@ -2257,6 +2286,8 @@ struct MapView: View {
             archiveHeatPoints = heat
             if heat.isEmpty {
                 archiveHiddenPoints = []
+            } else if !grid.isEmpty {
+                archiveHiddenPoints = grid
             } else {
                 var pinned = Set<String>()
                 for item in result.items {
@@ -2265,7 +2296,7 @@ struct MapView: View {
                 archiveHiddenPoints = source.compactMap { b in
                     guard !pinned.contains(cleanBin(b.bin)),
                           let lat = b.latitude, let lng = b.longitude else { return nil }
-                    return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+                    return ArchiveHeatPoint(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng), count: 1)
                 }
             }
             demotedPickBins = result.demotedPickBins
@@ -2439,6 +2470,57 @@ struct MapView: View {
                 lastLoadSpan = previousLoadSpan
                 return
             }
+            recomputeMapItems()
+        }
+    }
+
+    /// Fetch the archive density grid for the viewport. Cell size follows the
+    /// zoom (power-of-two steps of 0.001 degrees, ~1/50 of the span) and the
+    /// box is padded and snapped to that cell, so small pans reuse the result.
+    private func loadDensityGrid() {
+        guard showArchive else {
+            densityGridTask?.cancel()
+            densityGrid = []
+            densityGridKey = nil
+            return
+        }
+        let span = region.span
+        let steps = max(1.0, span.latitudeDelta / 50.0 / 0.001)
+        let cellDeg = 0.001 * pow(2.0, log2(steps).rounded(.up))
+        let snap = cellDeg * 8
+        func down(_ v: Double) -> Double { (v / snap).rounded(.down) * snap }
+        func up(_ v: Double) -> Double { (v / snap).rounded(.up) * snap }
+        let box = ExploreViewModel.BoundingBox(
+            minLat: down(region.center.latitude - span.latitudeDelta * 0.75),
+            minLng: down(region.center.longitude - span.longitudeDelta * 0.75),
+            maxLat: up(region.center.latitude + span.latitudeDelta * 0.75),
+            maxLng: up(region.center.longitude + span.longitudeDelta * 0.75)
+        )
+        let eras = vm.activeEras.map(\.rawValue).sorted().joined(separator: ",")
+        let key = "\(box.minLat),\(box.minLng),\(box.maxLat),\(box.maxLng),\(cellDeg),\(eras)"
+        guard key != densityGridKey else { return }
+        densityGridKey = key
+        densityGridTask?.cancel()
+        densityGridTask = Task {
+            // PostgREST returns at most 1,000 rows, and a cut-off grid is an
+            // arbitrary subset: whole districts vanish from the heatmap. On a
+            // full page, coarsen and ask again.
+            var cellSize = cellDeg
+            var cells = await vm.fetchDensityGrid(box: box, cellDeg: cellSize)
+            while let c = cells, c.count >= 1000, cellSize < 0.064, !Task.isCancelled {
+                cellSize *= 2
+                cells = await vm.fetchDensityGrid(box: box, cellDeg: cellSize)
+            }
+            guard !Task.isCancelled else { return }
+            guard let cells else {
+                // Retry on the next settle instead of pinning a failure.
+                densityGridKey = nil
+                return
+            }
+            #if DEBUG
+            print("[MapCount] density cells=\(cells.count) buildings=\(cells.reduce(0) { $0 + $1.count }) cell=\(cellSize)")
+            #endif
+            densityGrid = cells
             recomputeMapItems()
         }
     }

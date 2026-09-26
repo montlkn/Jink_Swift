@@ -115,8 +115,14 @@ struct CommunityPostSheet: View {
     let image: UIImage
     let latitude: Double
     let longitude: Double
+    /// Resolved nearest building, if any (AR's confirmed candidate, or the
+    /// map/passport nearest-building lookup). Cleared by "Not this?" so a
+    /// wrong guess doesn't silently attach to the post.
+    var buildingBin: String? = nil
+    var buildingAddress: String? = nil
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
+    @State private var resolvedBin: String? = nil
     @State private var caption: String = ""
     @State private var placeName: String = ""
     @State private var linkUrl: String = ""
@@ -198,12 +204,24 @@ struct CommunityPostSheet: View {
                                 showCompletions = !newValue.isEmpty
                             }
 
+                        if let address = buildingAddress, resolvedBin != nil {
+                            HStack {
+                                Text("At \(address)")
+                                    .font(.appCaption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Not this?") { resolvedBin = nil }
+                                    .font(.appCaption)
+                            }
+                        }
+
                         if showCompletions && !placeSearcher.results.isEmpty {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 0) {
                                     ForEach(placeSearcher.results, id: \.self) { result in
                                         Button {
                                             placeName = result.title
+                                            resolvedBin = result.bin
                                             showCompletions = false
                                         } label: {
                                             VStack(alignment: .leading) {
@@ -326,7 +344,21 @@ struct CommunityPostSheet: View {
         .fullScreenCover(isPresented: $imageExpanded) {
             FullScreenImageViewer(image: Image(uiImage: image), onDismiss: { imageExpanded = false })
         }
+        // The nearest-building lookup can still be in flight when this sheet
+        // first appears (map `+` resolves it after presenting), so a plain
+        // onAppear would miss it. Only apply it while the user hasn't yet
+        // picked or explicitly cleared a building themselves.
+        .onChange(of: buildingBin) { _, new in
+            if resolvedBin == nil { resolvedBin = new }
+        }
+        .onChange(of: buildingAddress) { _, new in
+            if placeName.isEmpty, let new { placeName = new }
+        }
         .onAppear {
+            resolvedBin = buildingBin
+            if placeName.isEmpty, let buildingAddress {
+                placeName = buildingAddress
+            }
             placeSearcher.setRegion(latitude: latitude, longitude: longitude)
             Task {
                 let loc = CLLocation(latitude: latitude, longitude: longitude)
@@ -726,6 +758,7 @@ struct CommunityPostSheet: View {
                     caption: caption.trimmingCharacters(in: .whitespaces),
                     latitude: latitude,
                     longitude: longitude,
+                    buildingBin: resolvedBin,
                     placeName: placeName.trimmingCharacters(in: .whitespaces),
                     linkUrl: trimmedLink.isEmpty ? nil : trimmedLink,
                     startsAt: startsAt,
