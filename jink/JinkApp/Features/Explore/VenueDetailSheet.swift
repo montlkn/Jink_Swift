@@ -118,6 +118,18 @@ struct VenueDetailSheet: View {
                 }
             }
 
+            if let about = venue.about, !about.isEmpty {
+                sectionRule
+                VStack(alignment: .leading, spacing: 10) {
+                    eyebrow("About")
+                    Text(about)
+                        .font(.appBody)
+                        .lineSpacing(6)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             // Provenance register (venues have no Grok lore yet)
             sectionRule
             provenanceSection
@@ -134,7 +146,7 @@ struct VenueDetailSheet: View {
                 year: venue.buildingYear.map(String.init),
                 architect: nil,
                 style: venue.category,
-                description: nil
+                description: venue.about
             ))
             .environment(appState)
 

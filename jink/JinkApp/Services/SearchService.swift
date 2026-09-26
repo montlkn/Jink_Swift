@@ -206,6 +206,9 @@ struct VenueHit: Identifiable {
     let instagram: String?
     let website: String?
     let tel: String?
+    /// What the place is like, written from web sources by the backend's
+    /// venue cards. Nil where no card exists yet.
+    let about: String?
 
     var id: String { fsqId }
     var coordinate: CLLocationCoordinate2D? {
@@ -228,6 +231,7 @@ struct VenueHit: Identifiable {
         instagram = nil
         website = nil
         tel = nil
+        about = hit.summary
     }
 }
 
