@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 /// Likes and comments on the user's posts. Lives inside the Posts surface
 /// (the ACTIVITY tab of the expanded feed), not as a floating button on the
@@ -68,6 +69,11 @@ struct NotificationsList: View {
                 notifications[index].readAt = now
             }
             onMarkedRead()
+            // The in-app strip badge (onMarkedRead, above) and the OS Home
+            // Screen icon badge are two separate counters — nothing else in
+            // the app ever cleared the second one, so it stuck at whatever a
+            // push last set it to even after the user read everything here.
+            try? await UNUserNotificationCenter.current().setBadgeCount(0)
         }
     }
 }

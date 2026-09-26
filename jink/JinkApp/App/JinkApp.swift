@@ -19,6 +19,11 @@ final class JinkAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
             guard settings.authorizationStatus == .authorized else { return }
             DispatchQueue.main.async { application.registerForRemoteNotifications() }
         }
+        // Nothing else in the app ever cleared the OS icon badge — once set
+        // (by any push, even one with no explicit badge field), it stuck
+        // forever regardless of what got marked read in-app. Baseline clear
+        // on every launch; NotificationsView clears it again on actual read.
+        UNUserNotificationCenter.current().setBadgeCount(0)
         return true
     }
 
