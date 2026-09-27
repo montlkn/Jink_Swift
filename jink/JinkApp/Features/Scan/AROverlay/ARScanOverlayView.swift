@@ -44,6 +44,13 @@ struct ARScanOverlayView: View {
     /// the denominator for every retention number that matters.
     @State private var scanStartedAt: Date? = nil
     @State private var didConfirmScan = false
+    /// Emphasize the map escape hatch once labels have stayed suppressed for
+    /// a few seconds — not the instant `showsLabels` goes false, which would
+    /// also fire on every normal cold-start calibration. Latches on and never
+    /// clears: once shown, the picker stays a visibly valid path even if
+    /// labels recover, instead of flashing on/off as trust flaps near bad
+    /// compass sources.
+    @State private var pickerEmphasized = false
 
     /// Below this, leaving the scan tab is a bounce, not an attempt. Set
     /// just above the AR engine's own warm-up: the world-tracking bridge
@@ -93,6 +100,15 @@ struct ARScanOverlayView: View {
                     fixedActionBar
                 }
 
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .task(id: controller.trust.showsLabels) {
+                        guard !controller.trust.showsLabels else { return }
+                        try? await Task.sleep(for: .seconds(3))
+                        guard !Task.isCancelled else { return }
+                        pickerEmphasized = true
+                    }
+
                 if showCoach {
                     SpotlightCoachOverlay(
                         surfaceKey: "scan",
@@ -117,6 +133,7 @@ struct ARScanOverlayView: View {
                     userLocation: (locationService.smoothedLocation ?? locationService.location)?.coordinate,
                     headingDegrees: controller.arHeadingDegrees ?? locationService.smoothedHeading,
                     occluderFootprints: vm.occluderFootprints,
+                    headingTrusted: controller.trust.isConfident,
                     onPick: { candidate in
                         showPicker = false
                         // Same confirm gate as an AR-label tap.
@@ -171,6 +188,7 @@ struct ARScanOverlayView: View {
         .onAppear {
             scanStartedAt = Date()
             didConfirmScan = false
+            pickerEmphasized = false
             locationService.startUpdating()
             controller.configure(locationService: locationService)
             controller.onSelect = { candidate in handleTap(candidate) }
@@ -675,10 +693,13 @@ struct ARScanOverlayView: View {
         Button(action: pickFromMap) {
             Text("PICK FROM MAP")
                 .font(.appCaption)
-                .foregroundStyle(.white.opacity(0.85))
+                .foregroundStyle(.white.opacity(pickerEmphasized ? 1 : 0.85))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 .background(.black.opacity(0.5), in: Capsule())
+                .overlay(
+                    Capsule().stroke(.white.opacity(pickerEmphasized ? 0.9 : 0), lineWidth: 1.5)
+                )
         }
     }
 }

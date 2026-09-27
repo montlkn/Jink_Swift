@@ -26,7 +26,27 @@ struct LocalBuildingPickerView: View {
     /// make a tap appear to select neighbouring buildings on a loop.
     @State private var selectedBin: String?
     /// false = forward sector (facing-aligned); true = everything nearby.
-    @State private var showAllDirections = false
+    /// Starts in facing-sector mode UNLESS the caller says heading can't be
+    /// trusted — the same heading source that ranks the sector is the one the
+    /// AR overlay itself refused to trust, so leading with it here would
+    /// reintroduce the 180°-off mislabel this whole fallback exists to avoid.
+    @State private var showAllDirections: Bool
+
+    init(
+        candidates: [OverlayCandidate],
+        userLocation: CLLocationCoordinate2D?,
+        headingDegrees: Double?,
+        occluderFootprints: [FootprintBuilding] = [],
+        headingTrusted: Bool = true,
+        onPick: @escaping (OverlayCandidate) -> Void
+    ) {
+        self.candidates = candidates
+        self.userLocation = userLocation
+        self.headingDegrees = headingDegrees
+        self.occluderFootprints = occluderFootprints
+        self.onPick = onPick
+        _showAllDirections = State(initialValue: !headingTrusted)
+    }
     @State private var camera: MapCameraPosition = .automatic
     /// Heading/location are snapshotted ONCE when the sheet opens. The live
     /// values tick many times per second (ARKit frame + GPS), and feeding them
