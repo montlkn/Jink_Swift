@@ -1237,6 +1237,23 @@ final class ExploreViewModel {
         return text.count >= 40 ? text : nil
     }
 
+    /// Our own rows (buildings, venues) before everything derived from
+    /// elsewhere (lore, plaques, contributions). "st bartholomew" returned the
+    /// Wikipedia lore item for St. Bartholomew's above the building row itself,
+    /// so the result that opens the building page, with its photo and pin,
+    /// sat second. Stable within each tier so the backend's order survives.
+    static func ourRowsFirst(_ hits: [UnifiedHit]) -> [UnifiedHit] {
+        func tier(_ hit: UnifiedHit) -> Int {
+            hit.type == "building" || hit.type == "venue" ? 0 : 1
+        }
+        return hits.enumerated()
+            .sorted { a, b in
+                let ta = tier(a.element), tb = tier(b.element)
+                return ta != tb ? ta < tb : a.offset < b.offset
+            }
+            .map(\.element)
+    }
+
     static func rerankByHouseNumber(_ hits: [UnifiedHit], query: String) -> [UnifiedHit] {
         guard let qn = leadingNumber(in: query) else { return hits }
         func tier(_ hit: UnifiedHit) -> Int {
@@ -1399,7 +1416,7 @@ final class ExploreViewModel {
             // 469-475 Broome at rank 21. When the query carries a street number
             // we float the buildings whose address range contains it to the top,
             // preserving backend order otherwise. No-op for non-numeric queries.
-            let rankedHits = Self.rerankByHouseNumber(response.hits, query: cleanQuery)
+            let rankedHits = Self.rerankByHouseNumber(Self.ourRowsFirst(response.hits), query: cleanQuery)
             appleHits = appleNearby(intent: response.intent)
             unifiedHits = Self.mergeAppleHits(
                 Self.relevantAppleHits(appleHits, query: cleanQuery, intent: response.intent),

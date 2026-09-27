@@ -5,6 +5,11 @@ import MapKit
 // Façade image source for buildings. Resolves once per BIN per session.
 //
 // Quality-first chain (all free):
+//   0. The row's own `hero_image_url`, when set. Filled offline by matching
+//      each BIN to its Wikidata item (exact BIN via P6082, else an item
+//      geotagged on the building's footprint with a matching name) and taking
+//      its Commons photo. Deterministic and verified, so it beats every live
+//      guess below and overrides whatever an earlier resolve cached.
 //   1. Architect's own project page (via /facade Worker) when an architect is
 //      known — the only building-SPECIFIC, verified source. Runs first because
 //      every coordinate-based source below grabs whatever is photogenic nearby,
@@ -53,6 +58,9 @@ actor BuildingImageProvider {
     // metadata actually used last time makes the upgrade fire once, not forever.
     private var cache: [String: (image: BuildingImage, source: ImageSource, resolvedArchitect: String?, resolvedName: String?)] = [:]
     private var inflight: [String: Task<BuildingImage, Never>] = [:]
+    /// Which `hero_image_url` a `.curated` cache entry was loaded from, so an
+    /// edited URL replaces the old photo instead of being served stale.
+    private var curatedURLByKey: [String: String] = [:]
 
     // Cross-session persistence. The in-memory `cache` above is "once per app
     // process" only — every cold launch re-ran the whole quality-first chain,
@@ -127,6 +135,7 @@ actor BuildingImageProvider {
     // buildings or whether paid Street View ever becomes worth revisiting.
     private var resolveCount = 0
     private var cacheHitCount = 0
+    private var curatedHits = 0
     private var wikimediaHits = 0
     private var geosearchHits = 0
     private var architectSiteHits = 0
@@ -147,7 +156,7 @@ actor BuildingImageProvider {
          lookAroundHits, aerialHits, unavailableCount)
     }
 
-    func image(for bin: String, name: String? = nil, address: String?, borough: String? = nil, lat: Double?, lng: Double?, architect: String? = nil) async -> BuildingImage {
+    func image(for bin: String, name: String? = nil, address: String?, borough: String? = nil, lat: Double?, lng: Double?, architect: String? = nil, heroURL: String? = nil) async -> BuildingImage {
         // BIN is the cache key, but it must NOT be the eligibility guard. Venue
         // and POI rows legitimately have no BIN (`bin: hit.bin ?? ""`), and
         // bailing here meant every one of them fell straight to a grey glyph
@@ -159,6 +168,23 @@ actor BuildingImageProvider {
         if key.isEmpty {
             guard let lat, let lng else { return .unavailable }
             key = String(format: "geo:%.5f,%.5f", lat, lng)  // ~1m precision
+        }
+
+        if let curated = heroURL.flatMap(Self.curatedURL) {
+            if let hit = cache[key], hit.source == .curated, curatedURLByKey[key] == curated.absoluteString {
+                cacheHitCount += 1
+                return hit.image
+            }
+            if let img = await RemoteImageCache.loadImage(from: curated) {
+                cache[key] = (.bytes(img), .curated, nil, nil)
+                curatedURLByKey[key] = curated.absoluteString
+                diskCache[key] = DiskEntry(source: .curated, payload: .url(curated.absoluteString), resolvedArchitect: nil, resolvedName: nil)
+                persistDiskCache()
+                curatedHits += 1
+                print("[JINKDIAG] resolve bin=\(key) CURATED \(curated.absoluteString)")
+                return .bytes(img)
+            }
+            print("[JINKDIAG] resolve bin=\(key) curated load FAILED, falling through")
         }
 
         let haveArchitect = (architect?.trimmingCharacters(in: .whitespaces)).map { !$0.isEmpty && $0 != "0" } ?? false
@@ -173,6 +199,7 @@ actor BuildingImageProvider {
         if cache[key] == nil, let stored = diskCache[key] {
             if let hydrated = await Self.hydrate(stored) {
                 cache[key] = (hydrated, stored.source, stored.resolvedArchitect, stored.resolvedName)
+                if stored.source == .curated, case .url(let u) = stored.payload { curatedURLByKey[key] = u }
                 print("[JINKDIAG] resolve DISK-HIT bin=\(key) source=\(stored.source)")
             } else {
                 diskCache.removeValue(forKey: key)
@@ -193,10 +220,10 @@ actor BuildingImageProvider {
             // is already known on every call re-runs the whole chain (and
             // re-rolls Look Around's candidate search) on every single sheet
             // open, which is what made the hero shuffle on every reopen.
-            let canUpgrade = (architectKey != nil && architectKey != hit.resolvedArchitect && hit.source != .architectSite)
+            let canUpgrade = hit.source != .curated && ((architectKey != nil && architectKey != hit.resolvedArchitect && hit.source != .architectSite)
                 || (nameKey != nil && nameKey != hit.resolvedName
                     && hit.source != .wikimedia && hit.source != .geosearch
-                    && hit.source != .architectSite && hit.source != .userPhoto)
+                    && hit.source != .architectSite && hit.source != .userPhoto))
             if !canUpgrade {
                 cacheHitCount += 1
                 print("[JINKDIAG] resolve CACHE-HIT bin=\(key) source=\(hit.source)")
@@ -216,6 +243,13 @@ actor BuildingImageProvider {
         inflight[key] = Task { await task.value.0 }
         let (resolved, source, payload) = await task.value
         inflight[key] = nil
+        // A curated photo can land while this live resolve was in flight (a
+        // thumb without `heroURL` started it, the detail sheet with one
+        // finished first). The live guess must not overwrite it, in memory or
+        // on disk, or the next open shows a different photo.
+        if let current = cache[key], current.source == .curated {
+            return current.image
+        }
         cache[key] = (resolved, source, architectKey, nameKey)
         // Look Around is deliberately excluded from disk persistence: its gate
         // is permissive by design (a mediocre façade beats the grey aerial),
@@ -229,6 +263,7 @@ actor BuildingImageProvider {
         }
         print("[JINKDIAG] resolve DONE bin=\(key) WON=\(source)")
         switch source {
+        case .curated: curatedHits += 1
         case .wikimedia: wikimediaHits += 1
         case .geosearch: geosearchHits += 1
         case .architectSite: architectSiteHits += 1
@@ -240,13 +275,20 @@ actor BuildingImageProvider {
         return resolved
     }
 
-    nonisolated func prime(bin: String, name: String? = nil, address: String?, borough: String? = nil, lat: Double, lng: Double, architect: String? = nil) {
+    nonisolated func prime(bin: String, name: String? = nil, address: String?, borough: String? = nil, lat: Double, lng: Double, architect: String? = nil, heroURL: String? = nil) {
         Task.detached(priority: .utility) {
-            _ = await BuildingImageProvider.shared.image(for: bin, name: name, address: address, borough: borough, lat: lat, lng: lng, architect: architect)
+            _ = await BuildingImageProvider.shared.image(for: bin, name: name, address: address, borough: borough, lat: lat, lng: lng, architect: architect, heroURL: heroURL)
         }
     }
 
-    private enum ImageSource: String, Equatable, Codable { case wikimedia, geosearch, architectSite, userPhoto, lookAround, aerial, none }
+    /// `hero_image_url` as a loadable URL, or nil when the column is blank.
+    private static func curatedURL(_ raw: String) -> URL? {
+        let t = raw.trimmingCharacters(in: .whitespaces)
+        guard t.hasPrefix("http") else { return nil }
+        return URL(string: t)
+    }
+
+    private enum ImageSource: String, Equatable, Codable { case curated, wikimedia, geosearch, architectSite, userPhoto, lookAround, aerial, none }
 
     // MARK: - Resolution
 

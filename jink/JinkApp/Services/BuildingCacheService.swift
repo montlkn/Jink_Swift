@@ -92,7 +92,7 @@ final class BuildingCacheService {
         let heroUrl = result.heroImageUrl
         if !binForR2.isEmpty {
             if let lat = result.latitude, let lng = result.longitude {
-                BuildingImageProvider.shared.prime(bin: binForR2, name: result.name, address: result.address, borough: result.borough, lat: lat, lng: lng, architect: result.architect)
+                BuildingImageProvider.shared.prime(bin: binForR2, name: result.name, address: result.address, borough: result.borough, lat: lat, lng: lng, architect: result.architect, heroURL: result.heroImageUrl)
             }
             Task(priority: .utility) {
                 if let heroStr = heroUrl, let heroURL = URL(string: heroStr) {
@@ -179,7 +179,7 @@ final class BuildingCacheService {
                 // Warm façade image cache (Wikimedia → Archives → Look Around → R2)
                 for bin in bins {
                     if let b = infoMap[bin], let lat = b.latitude, let lng = b.longitude {
-                        BuildingImageProvider.shared.prime(bin: bin, name: b.name, address: b.address, borough: b.borough, lat: lat, lng: lng, architect: b.architect)
+                        BuildingImageProvider.shared.prime(bin: bin, name: b.name, address: b.address, borough: b.borough, lat: lat, lng: lng, architect: b.architect, heroURL: b.heroImageUrl)
                     }
                 }
             }

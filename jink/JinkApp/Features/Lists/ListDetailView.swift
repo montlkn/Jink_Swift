@@ -398,7 +398,8 @@ struct ListBuildingCard: View {
                 borough: enriched.borough,
                 lat: enriched.latitude,
                 lng: enriched.longitude,
-                architect: enriched.architect
+                architect: enriched.architect,
+                heroURL: enriched.heroImageUrl
             )
         } else {
             Color(.systemGray6).overlay { ProgressView().scaleEffect(0.7) }

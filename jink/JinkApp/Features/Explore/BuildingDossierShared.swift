@@ -356,14 +356,14 @@ struct DossierBuildingRow: View {
                         LookAroundThumb(
                             bin: building.bin, name: building.name, address: building.address,
                             borough: building.borough, lat: building.latitude, lng: building.longitude,
-                            architect: building.architect
+                            architect: building.architect, heroURL: building.heroImageUrl
                         )
                     }
                 } else {
                     LookAroundThumb(
                         bin: building.bin, name: building.name, address: building.address,
                         borough: building.borough, lat: building.latitude, lng: building.longitude,
-                        architect: building.architect
+                        architect: building.architect, heroURL: building.heroImageUrl
                     )
                 }
             }
@@ -437,7 +437,8 @@ struct DossierBuildingRow: View {
             if let lat = building.latitude, let lng = building.longitude {
                 BuildingImageProvider.shared.prime(
                     bin: building.bin, name: building.name, address: building.address,
-                    borough: building.borough, lat: lat, lng: lng, architect: building.architect
+                    borough: building.borough, lat: lat, lng: lng, architect: building.architect,
+                    heroURL: building.heroImageUrl
                 )
             }
         }

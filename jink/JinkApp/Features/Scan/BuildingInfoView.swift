@@ -544,6 +544,7 @@ struct BuildingInfoView: View {
                 lat: lat,
                 lng: lng,
                 architect: vm.building?.architect,
+                heroURL: vm.building?.heroImageUrl,
                 contentMode: .fill,
                 snapshotSize: CGSize(width: 1200, height: 760),
                 onImage: { carouselHero = $0 },
