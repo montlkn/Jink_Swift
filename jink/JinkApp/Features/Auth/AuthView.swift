@@ -2,23 +2,9 @@ import SwiftUI
 import AuthenticationServices
 
 struct AuthView: View {
-    /// Why the user is looking at this screen, which decides what it offers.
-    ///
-    /// `.gateway` is first launch: the guest escape hatch is present, because
-    /// the whole point is that nobody has to sign up to see what this is.
-    /// `.required` is a later prompt raised by an action that genuinely needs an
-    /// account, where "look around first" would be a dead end — they are already
-    /// looking around, and the reason line explains what signing in buys.
-    enum Purpose: Equatable {
-        case gateway
-        case required(reason: String)
+    /// What signing in buys, raised by the action that needed an account.
+    let reason: String
 
-        var allowsGuest: Bool { self == .gateway }
-    }
-
-    var purpose: Purpose = .gateway
-
-    @Environment(AppState.self) private var appState
     @Environment(\.scenePhase) private var scenePhase
     @State private var vm = AuthViewModel()
     @State private var mode: AuthMode = .signIn
@@ -42,17 +28,11 @@ struct AuthView: View {
                 Text("jink")
                     .font(.appDisplayLG)
                     .foregroundStyle(AppColors.accent)
-                if case .required(let reason) = purpose {
-                    Text(reason)
-                        .font(.appSubheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 32)
-                } else {
-                    Text("Your city, curated.")
-                        .font(.appSubheadline)
-                        .foregroundStyle(.secondary)
-                }
+                Text(reason)
+                    .font(.appSubheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 32)
             }
             .padding(.top, 60)
 
@@ -193,20 +173,6 @@ struct AuthView: View {
                 .disabled(!vm.isEmailValid || vm.isLoading)
             }
 
-            // The escape hatch. Scanning a building and reading its lore needs
-            // no account to be worth anything, so nothing is gained by demanding
-            // one up front and a first-run user is lost by it. What a guest does
-            // is kept locally and folded into the account if they make one.
-            if purpose.allowsGuest {
-                Button(action: { appState.isGuest = true }) {
-                    Text("Look around first")
-                        .font(.appBody)
-                        .foregroundStyle(.secondary)
-                        .underline()
-                }
-                .disabled(vm.isLoading)
-            }
-
             Spacer()
         }
         }
@@ -248,6 +214,5 @@ struct AuthView: View {
 }
 
 #Preview {
-    AuthView()
-        .environment(AppState())
+    AuthView(reason: "Create an account to save places.")
 }

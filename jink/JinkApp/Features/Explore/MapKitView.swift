@@ -457,10 +457,14 @@ struct MapKitView: UIViewRepresentable {
         func syncAll(on map: MKMapView) {
             mapView = map
             syncBuildingPool(on: map)
+            let buildingsChanged = poolDirty
             syncOverlayPool()
             syncArchiveHeat()
             if poolDirty { densityDirty = true }
             relayoutIfNeeded(on: map)
+            // Pins usually land after the first camera settle, so logging only
+            // on settle recorded nothing for anyone who never panned.
+            if buildingsChanged { schedulePinSetLog(on: map) }
         }
 
         private func syncBuildingPool(on map: MKMapView) {

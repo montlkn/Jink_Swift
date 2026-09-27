@@ -106,7 +106,7 @@ struct RootView: View {
             get: { appState.authPromptReason != nil && !appState.isLoggedIn },
             set: { if !$0 { appState.authPromptReason = nil } }
         )) {
-            AuthView(purpose: .required(reason: appState.authPromptReason ?? ""))
+            AuthView(reason: appState.authPromptReason ?? "")
                 .environment(appState)
         }
         .onChange(of: appState.isLoggedIn) { _, loggedIn in

@@ -11,22 +11,6 @@ final class AppState {
     var currentUser: User? = nil
     var isReady: Bool = false
 
-    /// Whether someone chose to look around without an account. The app used to
-    /// render AuthView as a hard wall in front of everything, so the first thing
-    /// a stranger met was a signup form for a product they had not seen. A guest
-    /// gets the whole browsing surface; the account is asked for at the first
-    /// action that genuinely needs one to mean anything, and their work up to
-    /// that point is migrated rather than lost (see `GuestActivityStore`).
-    ///
-    /// Persisted so relaunching does not put the wall back.
-    var isGuest: Bool = UserDefaults.standard.bool(forKey: AppState.guestKey) {
-        didSet { UserDefaults.standard.set(isGuest, forKey: AppState.guestKey) }
-    }
-    fileprivate static let guestKey = "has_entered_as_guest"
-
-    /// Whether the app shell should be shown at all.
-    var canUseApp: Bool { isLoggedIn || isGuest }
-
     /// Set to raise the sign-in sheet over whatever the user is doing, carrying
     /// the reason they hit it. RootView owns the presentation so any surface can
     /// ask without needing its own sheet.
@@ -129,7 +113,7 @@ final class AppState {
             && defaults.object(forKey: "onboarding_version_seen") == nil
             && defaults.object(forKey: "onboarding_seen") == nil
             && defaults.object(forKey: "reveal_staged_enrolled") == nil
-            && defaults.object(forKey: AppState.guestKey) == nil
+            && defaults.object(forKey: "has_entered_as_guest") == nil
         defaults.set(true, forKey: AppState.installMarkerKey)
         Task {
             if freshInstall {
@@ -172,15 +156,13 @@ final class AppState {
                     }
                 case .signedIn, .tokenRefreshed, .userUpdated:
                     // Minting a guest's anonymous session fires `.signedIn`.
-                    // Letting it through would flip `isGuest` off, unlock every
-                    // surface the staged reveal exists to hold back, and hand a
-                    // throwaway uid to the call sites that read `currentUser?.id`
-                    // as permission to write real content.
+                    // Letting it through would unlock every surface the staged
+                    // reveal exists to hold back, and hand a throwaway uid to the
+                    // call sites that read `currentUser?.id` as permission to
+                    // write real content.
                     guard let signedInUser = self.account(in: session) else { break }
                     self.currentUser = signedInUser
                     self.isLoggedIn = true
-                    // The guest phase is over the moment an account exists.
-                    self.isGuest = false
                     ChoiceEventService.shared.currentUserId = signedInUser.id.uuidString
                     PostHogService.shared.identify(userId: signedInUser.id.uuidString)
                 case .signedOut:

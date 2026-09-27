@@ -67,6 +67,11 @@ final class RevealStore {
     private let quizKey = "reveal_quiz_played"
     private let enrolledKey = "reveal_staged_enrolled"
     private let narrationKey = "reveal_pending_narration"
+    private let openedKey = "reveal_opened_a_building"
+
+    /// Whether this person has opened a building yet. Kit's asks (the route
+    /// offer) wait for it, so a first minute shows a building before it asks for anything.
+    private(set) var hasOpenedBuilding: Bool = true
 
     /// The stage the UI should render. Recomputed from the stored counts, never
     /// assigned from outside.
@@ -79,6 +84,9 @@ final class RevealStore {
     private init() {
         enrollIfNeeded()
         stage = computedStage()
+        hasOpenedBuilding = !isEnrolled
+            || defaults.bool(forKey: openedKey)
+            || actions.contains { $0.hasPrefix("open:") }
         if let raw = defaults.object(forKey: narrationKey) as? Int {
             pendingNarration = RevealStage(rawValue: raw)
         }
@@ -157,6 +165,10 @@ final class RevealStore {
     /// the single view behind every entry point (map, scan, search, lists), so
     /// a scan counts for free — a confirmed scan lands on this same dossier.
     func recordBuildingOpened(bin: String) {
+        if !hasOpenedBuilding {
+            hasOpenedBuilding = true
+            defaults.set(true, forKey: openedKey)
+        }
         recordAction(verb: "open", subject: bin)
     }
 

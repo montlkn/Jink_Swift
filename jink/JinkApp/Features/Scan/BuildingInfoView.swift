@@ -50,6 +50,8 @@ struct BuildingInfoView: View {
     /// hero image is redundant chrome. Pass `true` only from a container that
     /// offers no way out at all.
     var showsCloseButton: Bool = false
+    /// A short kicker explaining why this card is open, e.g. on first launch.
+    var introLine: String? = nil
 
     /// True when opened from the map — drives the map-only chrome above.
     private var fromMap: Bool { matchScore != nil }
@@ -96,7 +98,6 @@ struct BuildingInfoView: View {
     @State private var scanRewards: ProgressService.ScanRewards? = nil
     @State private var showRewardToast = false
     @State private var showVerifyScan = false
-    @State private var showDossierCoach = false
     @State private var showScanSaveFailedBanner = false
 
     var body: some View {
@@ -196,20 +197,6 @@ struct BuildingInfoView: View {
                 // Sit above the photo banner when both are present
                 .zIndex(10)
             }
-            // Dossier coach overlay — fires once ever, first time any dossier opens
-            if showDossierCoach {
-                SpotlightCoachOverlay(
-                    surfaceKey: "dossier",
-                    steps: [
-                        CoachStep(icon: "text.book.closed.fill", title: "Kit's read", body: "The lore block is Kit's take on this building — history, style, and what makes it worth your time."),
-                        CoachStep(icon: "hand.thumbsup", title: "Like, pass, or save", body: "LIKE / PASS shapes your aesthetic. WANT wishlists it. SAVE adds it to a list."),
-                        CoachStep(icon: "bubble.left.fill", title: "Ask Kit anything", body: "Tap ASK KIT to open a full conversation about this building — materials, history, gossip."),
-                    ],
-                    isPresented: $showDossierCoach
-                )
-                .zIndex(20)
-            }
-
             // Close button — opt-in only (see `showsCloseButton`). The sheet
             // presentations own a drag indicator, which already reads as
             // "pull down to dismiss".
@@ -365,11 +352,6 @@ struct BuildingInfoView: View {
             // (scan/walk) is never downgraded.
             if locationService.location == nil {
                 locationService.startLowPowerUpdating()
-            }
-            if SpotlightCoachOverlay.shouldShow("dossier") {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    showDossierCoach = true
-                }
             }
             if fromScan, let match = scanMatch,
                let userId = appState.currentUser?.id.uuidString {
@@ -801,6 +783,15 @@ struct BuildingInfoView: View {
 
     private func buildingContent(_ building: Building) -> some View {
         VStack(alignment: .leading, spacing: 14) {
+
+            // Why this card opened by itself on first launch. One line, no tour.
+            if let introLine {
+                Text(introLine)
+                    .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                    .tracking(1.2)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+            }
 
             // ── Archetype mark + scan datum ──────────────────────────
             HStack(alignment: .center, spacing: 8) {

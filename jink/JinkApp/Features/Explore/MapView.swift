@@ -375,6 +375,8 @@ struct MapView: View {
     /// `.task` usually fires while GPS is still acquiring, so a location
     /// onChange retries the check until a real coordinate exists.
     @State private var discoveryCheckRan = false
+    @State private var firstBuildingShown = false
+    @State private var firstRunBin: String? = nil
     @State private var kitHasCrossedThreshold = false
     @State private var lastBubbleTime: Date = .distantPast
 
@@ -483,6 +485,7 @@ struct MapView: View {
                 droppedPinBuilding: $droppedPinBuilding,
                 presentedSavedConversation: $presentedSavedConversation,
                 kitScoreComponents: kitScoreComponents,
+                firstRunBin: firstRunBin,
                 onRecenter: { coord in
                     recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
                 }
@@ -705,11 +708,10 @@ struct MapView: View {
                 await loadLensLorePicks()
                 recomputeMapItems()
 
-                // Tour the map only once it has something on it. Run before
-                // the greeting bubble so a first-time user isn't reading Kit's
-                // line about a map they can't yet parse; the bubble is still
-                // there when the tour closes.
-                if SpotlightCoachOverlay.shouldShow("map"), !vm.buildings.isEmpty {
+                // Tour the map only once it has something on it, and not on the
+                // first visit: that one opens a building instead of explaining.
+                if SpotlightCoachOverlay.shouldShow("map"), !vm.buildings.isEmpty,
+                   reveal.hasOpenedBuilding, !firstBuildingShown {
                     showMapCoach = true
                 }
 
@@ -894,6 +896,10 @@ struct MapView: View {
         // a real coordinate exists.
         .onChange(of: locationService.location) { _, loc in
             guard loc != nil, !discoveryCheckRan else { return }
+            Task { await checkDiscoveryRoute() }
+        }
+        .onChange(of: reveal.hasOpenedBuilding) { _, opened in
+            guard opened, !discoveryCheckRan else { return }
             Task { await checkDiscoveryRoute() }
         }
         // Quiz-miss / wishlist redemption — no background permission needed,
@@ -2720,6 +2726,35 @@ struct MapView: View {
         )
     }
 
+    /// First run only: open the best building near you, so the first minute
+    /// shows a building instead of an empty ask. Once anything is opened,
+    /// `hasOpenedBuilding` flips and this never runs again on this install.
+    private func showFirstBuildingIfNeeded(near center: CLLocationCoordinate2D) {
+        guard !firstBuildingShown, !reveal.hasOpenedBuilding,
+              vm.selectedBuilding == nil, focusedBuilding == nil,
+              !hasSearchResults, !kitPickBuildings.isEmpty else { return }
+        let origin = locationService.location
+            ?? CLLocation(latitude: center.latitude, longitude: center.longitude)
+        // kitPickBuildings is score-ordered: the closest of the top few is both
+        // one of the best on the map and plausibly on the person's own block.
+        let nearest = kitPickBuildings
+            .prefix(5)
+            .compactMap { b -> (Building, CLLocationDistance)? in
+                guard let lat = b.latitude, let lng = b.longitude else { return nil }
+                return (b, origin.distance(from: CLLocation(latitude: lat, longitude: lng)))
+            }
+            .min { $0.1 < $1.1 }?.0
+        guard let building = nearest else { return }
+        firstBuildingShown = true
+        Task { @MainActor in
+            // Let the pins land first so the card reads as "one of these".
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard vm.selectedBuilding == nil, !reveal.hasOpenedBuilding else { return }
+            firstRunBin = building.bin
+            vm.selectedBuilding = building
+        }
+    }
+
     // MARK: - Discovery route (Kit's login offer + preview takeover)
 
     /// On a qualifying app-open (moved since last ping, or the ping went
@@ -2728,6 +2763,10 @@ struct MapView: View {
         guard !discoveryCheckRan else { return }
         guard appState.currentUser != nil else {
             print("[DiscoveryRoute] check skipped — not logged in yet")
+            return
+        }
+        guard reveal.hasOpenedBuilding else {
+            print("[DiscoveryRoute] check skipped — no building opened yet")
             return
         }
         guard let coord = locationService.location?.coordinate else {
@@ -3114,6 +3153,7 @@ struct MapView: View {
         kitCanonCenter = center
         kitCanonSpan = span.latitudeDelta
         recomputeMapItems()
+        showFirstBuildingIfNeeded(near: center)
 
         // Warm the grok_narratives cache for the strongest picks in this
         // canon refresh so tapping one is a cache hit instead of a cold (up
@@ -4463,6 +4503,8 @@ private struct ExploreSheetsModifier: ViewModifier {
     /// Per-BIN component scores from the most recent canon fetch. Detail
     /// sheet uses this to render Kit's "why this" line.
     var kitScoreComponents: [String: KitCanonService.ScoreComponents]
+    /// The building opened automatically on first launch, if any.
+    var firstRunBin: String?
     /// Recenter the map camera — used by VenueDetailSheet's "MAP" action.
     var onRecenter: (CLLocationCoordinate2D) -> Void
 
@@ -4517,7 +4559,8 @@ private struct ExploreSheetsModifier: ViewModifier {
                     anomalyReason: AnomalyBandService.shared.reason(for: b.bin),
                     isSonarPinged: SonarService.shared.litBins.contains(
                         b.bin.replacingOccurrences(of: ".0", with: "")
-                    )
+                    ),
+                    introLine: b.bin == firstRunBin ? "KIT'S PICK NEAR YOU" : nil
                 )
                     .environment(appState)
                     .presentationDetents([.medium, .large])

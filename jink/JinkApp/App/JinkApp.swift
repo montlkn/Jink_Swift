@@ -136,14 +136,12 @@ struct JinkApp: App {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if !appState.isReady {
                     Color.clear
-                } else if appState.canUseApp {
-                    RootView()
                 } else {
-                    // Only ever the FIRST launch. Once someone signs in or taps
-                    // "look around first", they land in the app and AuthView
-                    // becomes something presented at the moment an account
-                    // starts to matter, not a wall in front of the product.
-                    AuthView()
+                    // No sign-in wall, even on first launch: in the beta, 7 of 30
+                    // people opened the app and did nothing else. Guests get the
+                    // whole map; an account is asked for when an action needs one
+                    // (appState.requireAccount), and the Passport tab is the way in.
+                    RootView()
                 }
             }
             .environment(appState)
