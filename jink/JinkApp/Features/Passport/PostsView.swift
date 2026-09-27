@@ -306,8 +306,13 @@ struct CommunityPostPage: View {
             CachedAsyncImage(url: encodedUrl, contentMode: .fill)
                 .frame(maxWidth: .infinity)
                 .frame(height: 240)
-                .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 14))
+                // Clipping only clips drawing, never touches. An aspect-filled
+                // photo lays out far taller than 240pt, and the NEXT card's
+                // photo (drawn on top) overhung this card's Like/Comment row
+                // invisibly and swallowed every tap on it. The content shape
+                // cuts the hit area back to the visible frame.
+                .contentShape(RoundedRectangle(cornerRadius: 14))
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
 
@@ -409,18 +414,11 @@ struct CommunityPostPage: View {
                                 .foregroundStyle(.secondary)
                             if post.latitude != nil, post.longitude != nil {
                                 Spacer(minLength: 8)
-                                // Menu(primaryAction:), not Button -- see the
-                                // Like/Comment row for why.
-                                Menu {
-                                    Button("Directions", systemImage: "arrow.triangle.turn.up.right.circle") { openDirections() }
-                                } label: {
+                                Button(action: openDirections) {
                                     Image(systemName: "arrow.triangle.turn.up.right.circle")
                                         .font(.appCaption)
                                         .foregroundStyle(AppColors.ink.secondary)
-                                } primaryAction: {
-                                    openDirections()
                                 }
-                                .menuStyle(.button)
                                 .buttonStyle(.plain)
                             }
                         }
@@ -441,20 +439,8 @@ struct CommunityPostPage: View {
                         .frame(height: 1)
 
                     // ── Like / Comment row ────────────────────────────
-                    // Menu(primaryAction:), not Button: something in this app
-                    // silently starves plain Button's own tap recognizer
-                    // (confirmed via debug instrumentation -- a card-level
-                    // SwiftUI gesture fired on every tap, the Button action
-                    // never fired, once) while Menu -- a different
-                    // interaction model entirely -- kept working throughout.
-                    // This routes the same behavior through Menu's tap
-                    // (primaryAction fires on a plain tap; the menu itself
-                    // only opens on long-press) rather than chase the root
-                    // cause further under release pressure.
                     HStack(spacing: 18) {
-                        Menu {
-                            Button("Like", systemImage: isLiked ? "heart.fill" : "heart") { toggleLike() }
-                        } label: {
+                        Button(action: toggleLike) {
                             HStack(spacing: 6) {
                                 Image(systemName: isLiked ? "heart.fill" : "heart")
                                     .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
@@ -462,14 +448,11 @@ struct CommunityPostPage: View {
                                     .font(.appMonospacedCaption(size: 12, weight: .semibold))
                                     .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
                             }
-                        } primaryAction: {
-                            toggleLike()
+                            .contentShape(Rectangle())
                         }
                         .disabled(isTogglingLike)
 
-                        Menu {
-                            Button("Comment", systemImage: "text.bubble") { toggleComments() }
-                        } label: {
+                        Button(action: toggleComments) {
                             HStack(spacing: 6) {
                                 Image(systemName: "text.bubble")
                                     .foregroundStyle(AppColors.ink.secondary)
@@ -477,13 +460,11 @@ struct CommunityPostPage: View {
                                     .font(.appMonospacedCaption(size: 12, weight: .semibold))
                                     .foregroundStyle(AppColors.ink.secondary)
                             }
-                        } primaryAction: {
-                            toggleComments()
+                            .contentShape(Rectangle())
                         }
 
                         Spacer()
                     }
-                    .menuStyle(.button)
                     .buttonStyle(.plain)
 
                     // ── Comments (expand on demand) ───────────────────
@@ -561,6 +542,7 @@ struct CommunityPostPage: View {
     }
 
     private func toggleLike() {
+        guard appState.requireAccount(toDo: "like posts") else { return }
         guard !isTogglingLike, let userId = appState.currentUser?.id.uuidString else { return }
         isTogglingLike = true
         Task {
@@ -591,7 +573,8 @@ struct CommunityPostPage: View {
 
     private func postComment() {
         let trimmed = draftComment.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let userId = appState.currentUser?.id.uuidString, !isPostingComment else { return }
+        guard !trimmed.isEmpty, appState.requireAccount(toDo: "comment on posts") else { return }
+        guard let userId = appState.currentUser?.id.uuidString, !isPostingComment else { return }
         isPostingComment = true
         draftComment = ""
         composerFocused = false
