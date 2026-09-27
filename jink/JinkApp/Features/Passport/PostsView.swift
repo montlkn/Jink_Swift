@@ -454,7 +454,9 @@ struct CommunityPostPage: View {
                                     .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
                             }
                         }
+                        .buttonStyle(.plain)
                         .disabled(isTogglingLike)
+                        .contentShape(Rectangle())
 
                         Button {
                             showComments.toggle()
@@ -470,9 +472,12 @@ struct CommunityPostPage: View {
                                     .foregroundStyle(AppColors.ink.secondary)
                             }
                         }
+                        .buttonStyle(.plain)
+                        .contentShape(Rectangle())
 
                         Spacer()
                     }
+                    .contentShape(Rectangle())
 
                     // ── Comments (expand on demand) ───────────────────
                     if showComments {
