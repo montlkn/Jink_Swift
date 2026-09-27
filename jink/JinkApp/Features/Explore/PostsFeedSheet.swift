@@ -4,60 +4,140 @@ import SwiftUI
 /// and the strip swipes up into a feed of every community post (the social
 /// layer without panning around to find it).
 ///
-/// This used to be a hand-rolled panel (manual offset + DragGesture + a
-/// clipped oversized frame sitting on top of the map). Two attempts at
-/// fixing why nothing inside it responded to touch (removing an
-/// `.equatable()` optimization, then double-checking the gesture wiring)
-/// didn't resolve it, and the panel was never proven working code to begin
-/// with. Replaced with `.sheet` + `presentationDetents` +
-/// `presentationBackgroundInteraction` — Apple's own mechanism for exactly
-/// this "small persistent bar that expands into a scrollable sheet with the
-/// content behind still interactive" pattern, so touch handling is Apple's
-/// problem, not hand-rolled gesture math.
+/// The strip sits inside the tab's safe area, so it stays above the tab bar
+/// and clear of the home indicator. A swipe on it never reaches the system's
+/// app-switcher gesture.
 struct MapWithPostsView: View {
+    @State private var containerHeight: CGFloat = 0
+
     static let stripHeight: CGFloat = 58
     private let mapCornerRadius: CGFloat = 26
 
-    /// Never set back to false — this is a persistent strip, not a
-    /// dismissible sheet. `interactiveDismissDisabled` backs that up.
-    @State private var showFeed = true
-    @State private var selectedDetent: PresentationDetent = .height(MapWithPostsView.stripHeight)
-
     var body: some View {
-        MapView()
-            // Masked rather than clipped: a clip cuts at the frame, which
-            // stops at the top safe-area edge, while MapView draws under
-            // the status bar. The mask reaches past the top so only the
-            // bottom corners are cut.
-            .mask(alignment: .bottom) {
-                UnevenRoundedRectangle(
-                    bottomLeadingRadius: mapCornerRadius,
-                    bottomTrailingRadius: mapCornerRadius,
-                    style: .continuous
-                )
-                .padding(.top, -400)
-            }
-            // Paper runs behind the rounded corners and under the floating
-            // tab bar, so the map's cut reads as a cut and not as map tiles
-            // peeking around the tab pill.
-            .background(AppColors.paper.background.ignoresSafeArea())
-            .sheet(isPresented: $showFeed) {
-                PostsFeedContent(
-                    isExpanded: selectedDetent != .height(Self.stripHeight),
-                    onSetExpanded: { open in
-                        withAnimation { selectedDetent = open ? .large : .height(Self.stripHeight) }
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                MapView()
+                    // Masked rather than clipped: a clip cuts at the frame,
+                    // which stops at the top safe-area edge, while MapView
+                    // draws under the status bar. The mask reaches past the
+                    // top so only the bottom corners are cut.
+                    .mask(alignment: .bottom) {
+                        UnevenRoundedRectangle(
+                            bottomLeadingRadius: mapCornerRadius,
+                            bottomTrailingRadius: mapCornerRadius,
+                            style: .continuous
+                        )
+                        .padding(.top, -400)
                     }
-                )
-                .presentationDetents([.height(Self.stripHeight), .medium, .large], selection: $selectedDetent)
-                .presentationBackgroundInteraction(.enabled(upThrough: .height(Self.stripHeight)))
-                .presentationDragIndicator(.hidden)
-                .interactiveDismissDisabled()
+                // Reserves the strip's space so the map stops above it.
+                Color.clear.frame(height: Self.stripHeight)
             }
+
+            // Its own view so drag state lives there: a frame of drag
+            // re-renders the panel, never this container or the map.
+            PostsPanel(containerHeight: containerHeight)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { containerHeight = $0 }
+        // Paper runs behind the rounded corners and under the floating tab
+        // bar, so the map's cut reads as a cut and not as map tiles peeking
+        // around the tab pill.
+        .background(AppColors.paper.background.ignoresSafeArea())
     }
 }
 
-/// The feed itself: a persistent-strip header (POSTS · count · NEW) that
-/// expands via the sheet's own drag, RECENT/ACTIVITY tabs, and the list.
+/// The POSTS strip and the feed it opens into.
+///
+/// The panel is always laid out at its full open height and slid with
+/// `offset`, so a drag moves one layer instead of resizing and re-laying out
+/// the list every frame.
+///
+/// Drag state lives here; the feed itself lives in `PostsFeedContent`, kept
+/// as a separate view so a frame of drag re-renders this small wrapper and
+/// its offset, not the list and its image rows.
+private struct PostsPanel: View {
+    let containerHeight: CGFloat
+
+    @State private var isExpanded = false
+    /// Plain state, not `@GestureState`: a gesture state snaps back to 0
+    /// outside the release animation, so the panel jumped home for a frame
+    /// and then sprang (the flicker). Resetting it inside the same
+    /// `withAnimation` as `isExpanded` hands the finger's position straight
+    /// to the spring.
+    @State private var drag: CGFloat = 0
+
+    private var stripHeight: CGFloat { MapWithPostsView.stripHeight }
+    /// How much map stays visible above the open feed, measured from the top
+    /// of the tab's safe area. Enough to keep the ASK KIT bar and a band of
+    /// map in view so the feed reads as a layer over the map.
+    private let mapSliver: CGFloat = 132
+    private let settle = Animation.spring(response: 0.34, dampingFraction: 0.86)
+
+    private var openHeight: CGFloat { max(stripHeight, containerHeight - mapSliver) }
+    /// How far down the panel sits when docked: everything but the strip is
+    /// below the container's bottom edge and clipped away.
+    private var closedOffset: CGFloat { openHeight - stripHeight }
+
+    private var offset: CGFloat {
+        let base = isExpanded ? 0 : closedOffset
+        return min(closedOffset, max(0, base + drag))
+    }
+
+    var body: some View {
+        PostsFeedContent(
+            isExpanded: isExpanded,
+            onSetExpanded: { setExpanded($0) }
+        )
+        // `.equatable()` used to sit here as a drag-frame perf optimization.
+        // Combined with this view's internal @State (like/comment toggles,
+        // tap gestures), EquatableView suppressed the diffing SwiftUI needs
+        // to keep gesture recognizers attached — the feed rendered fine but
+        // NOTHING inside it responded to touch. `drag` lives in this parent,
+        // not in what EquatableView compared, so it wasn't even serving its
+        // intended purpose. Removed.
+        // The strip is the handle. An overlay, not a gesture inside the
+        // content, so dragging never touches the content's state; the tab
+        // row below stays tappable.
+        .overlay(alignment: .top) {
+            Color.clear
+                .frame(height: stripHeight)
+                .contentShape(Rectangle())
+                .gesture(dragGesture)
+                .onTapGesture { setExpanded(!isExpanded) }
+        }
+        .frame(height: openHeight, alignment: .top)
+        .offset(y: offset)
+        // Hide the part slid below the container so it never draws behind
+        // the tab bar. The clip is on a frame the size of the open panel,
+        // bottom-aligned, so it never cuts the map above.
+        .frame(height: openHeight, alignment: .top)
+        .clipped()
+    }
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+            .onChanged { value in
+                // Track the finger 1:1; the spring only runs on release.
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { drag = value.translation.height }
+            }
+            .onEnded { value in
+                // Where the panel would come to rest, including the fling.
+                let base = isExpanded ? 0 : closedOffset
+                let projected = base + value.predictedEndTranslation.height
+                setExpanded(projected < closedOffset / 2)
+            }
+    }
+
+    private func setExpanded(_ open: Bool) {
+        withAnimation(settle) {
+            isExpanded = open
+            drag = 0
+        }
+    }
+}
+
+/// The feed itself. Owns its data so the panel's drag never re-renders it.
 private struct PostsFeedContent: View {
     let isExpanded: Bool
     let onSetExpanded: (Bool) -> Void
@@ -93,6 +173,15 @@ private struct PostsFeedContent: View {
                 }
                 .padding(.bottom, 24)
             }
+            // Toggling scrollDisabled dynamically (true while collapsed,
+            // false once expanded) is a known SwiftUI hazard: it can leave
+            // the underlying scroll view's interaction disabled even after
+            // switching back to false, blocking taps on everything inside
+            // it, not just panning. Collapsed content is clipped away by
+            // the panel below anyway, so there's nothing to gain from
+            // disabling scroll while collapsed — just leave it enabled
+            // always and let the header's own drag/tap overlay own expand
+            // vs. collapse.
         }
         .confirmationDialog(
             "Delete this post?",
@@ -114,6 +203,17 @@ private struct PostsFeedContent: View {
             Button("Cancel", role: .cancel) { postToDelete = nil }
         }
         .frame(maxWidth: .infinity)
+        .background(
+            AppColors.paper.background
+                .clipShape(UnevenRoundedRectangle(
+                    topLeadingRadius: 22,
+                    topTrailingRadius: 22,
+                    style: .continuous
+                ))
+                // Tied to the resting state, not the drag, so the shadow is
+                // not recomputed every frame.
+                .shadow(color: .black.opacity(isExpanded ? 0.14 : 0), radius: 14, y: -4)
+        )
         .task {
             await loadFeed()
             await refreshUnread()
@@ -123,7 +223,11 @@ private struct PostsFeedContent: View {
             }
         }
         .task(id: isExpanded) {
+            // Refresh after the spring has settled, so rows never change
+            // under a moving panel.
             guard isExpanded else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
             await loadFeed()
             await refreshUnread()
         }
@@ -156,8 +260,6 @@ private struct PostsFeedContent: View {
             .padding(.horizontal, 20)
         }
         .frame(height: stripHeight, alignment: .top)
-        .contentShape(Rectangle())
-        .onTapGesture { onSetExpanded(!isExpanded) }
     }
 
     private var tabPicker: some View {
