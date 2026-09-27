@@ -55,26 +55,25 @@ struct NotificationsList: View {
         }
         // Mark read both locally (instant badge clear, no round trip needed
         // for the count the user just saw) and remotely (so it stays clear
-        // next launch and on other devices). The remote write is verified,
-        // not fire-and-forget: if it fails (e.g. an RLS grant regression),
-        // the badge is left alone instead of quietly relying on a write that
-        // never took — that mismatch (badge clears, then comes back on the
-        // next poll) was the reported bug.
+        // next launch and on other devices).
         let unreadIds = fetched.filter { $0.readAt == nil }.map(\.id)
-        guard !unreadIds.isEmpty else { return }
-        let now = Date()
-        let ok = await NotificationsService.shared.markAllRead()
-        if ok {
-            for index in notifications.indices where unreadIds.contains(notifications[index].id) {
-                notifications[index].readAt = now
+        if !unreadIds.isEmpty {
+            let now = Date()
+            if await NotificationsService.shared.markAllRead() {
+                for index in notifications.indices where unreadIds.contains(notifications[index].id) {
+                    notifications[index].readAt = now
+                }
             }
-            onMarkedRead()
-            // The in-app strip badge (onMarkedRead, above) and the OS Home
-            // Screen icon badge are two separate counters — nothing else in
-            // the app ever cleared the second one, so it stuck at whatever a
-            // push last set it to even after the user read everything here.
-            try? await UNUserNotificationCenter.current().setBadgeCount(0)
         }
+        // Cleared unconditionally, not only when this visit had something
+        // NEW to mark: gating it on `!unreadIds.isEmpty` meant that once the
+        // rows were marked read exactly once, every later visit saw an
+        // already-empty unreadIds and the OS badge clear became unreachable
+        // — so if it ever drifted out of sync again (any push, any missed
+        // write), nothing could clear it a second time. Viewing Activity
+        // with nothing left unread should always leave the badge at zero.
+        onMarkedRead()
+        try? await UNUserNotificationCenter.current().setBadgeCount(0)
     }
 }
 

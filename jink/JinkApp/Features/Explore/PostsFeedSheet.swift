@@ -51,9 +51,9 @@ struct MapWithPostsView: View {
 /// `offset`, so a drag moves one layer instead of resizing and re-laying out
 /// the list every frame.
 ///
-/// Drag state lives here and the feed lives in `PostsFeedContent`, which is
-/// `Equatable` on the resting state only. A frame of drag re-renders this
-/// small view and its offset, never the list and its image rows.
+/// Drag state lives here; the feed itself lives in `PostsFeedContent`, kept
+/// as a separate view so a frame of drag re-renders this small wrapper and
+/// its offset, not the list and its image rows.
 private struct PostsPanel: View {
     let containerHeight: CGFloat
 
@@ -87,7 +87,13 @@ private struct PostsPanel: View {
             isExpanded: isExpanded,
             onSetExpanded: { setExpanded($0) }
         )
-        .equatable()
+        // `.equatable()` used to sit here as a drag-frame perf optimization.
+        // Combined with this view's internal @State (like/comment toggles,
+        // tap gestures), EquatableView suppressed the diffing SwiftUI needs
+        // to keep gesture recognizers attached — the feed rendered fine but
+        // NOTHING inside it responded to touch. `drag` lives in this parent,
+        // not in what EquatableView compared, so it wasn't even serving its
+        // intended purpose. Removed.
         // The strip is the handle. An overlay, not a gesture inside the
         // content, so dragging never touches the content's state; the tab
         // row below stays tappable.
@@ -132,11 +138,9 @@ private struct PostsPanel: View {
 }
 
 /// The feed itself. Owns its data so the panel's drag never re-renders it.
-private struct PostsFeedContent: View, Equatable {
+private struct PostsFeedContent: View {
     let isExpanded: Bool
     let onSetExpanded: (Bool) -> Void
-
-    static func == (a: Self, b: Self) -> Bool { a.isExpanded == b.isExpanded }
 
     @Environment(AppState.self) private var appState
 
