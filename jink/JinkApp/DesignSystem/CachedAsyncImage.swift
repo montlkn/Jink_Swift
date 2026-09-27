@@ -188,10 +188,6 @@ enum RemoteImageCache {
 struct CachedAsyncImage: View {
     let url: URL?
     var contentMode: ContentMode = .fill
-    /// Shape of the loading / failed placeholder. A `.fit` image with no fixed
-    /// frame takes its height from the photo, and before it loads there is no
-    /// photo to take it from, so the placeholder needs a shape of its own.
-    var placeholderAspectRatio: CGFloat? = nil
 
     @State private var image: UIImage?
     /// URL the current `image` was loaded for. A stale image from a previous
@@ -201,10 +197,9 @@ struct CachedAsyncImage: View {
     /// Bumped by a tap on the failed state to re-run the load task.
     @State private var attempt = 0
 
-    init(url: URL?, contentMode: ContentMode = .fill, placeholderAspectRatio: CGFloat? = nil) {
+    init(url: URL?, contentMode: ContentMode = .fill) {
         self.url = url
         self.contentMode = contentMode
-        self.placeholderAspectRatio = placeholderAspectRatio
         let hit = url.flatMap { RemoteImageCache.cachedUIImage(for: $0) }
         _image = State(initialValue: hit)
         _loadedKey = State(initialValue: hit != nil ? url?.absoluteString : nil)
@@ -223,14 +218,12 @@ struct CachedAsyncImage: View {
                             .font(.appCaption)
                             .foregroundStyle(.tertiary)
                     }
-                    .aspectRatio(placeholderAspectRatio, contentMode: .fit)
                     .contentShape(Rectangle())
                     .onTapGesture { attempt += 1 }
                     .accessibilityLabel("Image unavailable. Tap to retry.")
             } else {
                 Color(.systemGray6)
                     .overlay { ProgressView().scaleEffect(0.7) }
-                    .aspectRatio(placeholderAspectRatio, contentMode: .fit)
             }
         }
         .task(id: "\(url?.absoluteString ?? "_nil_")#\(attempt)") {

@@ -303,13 +303,16 @@ struct CommunityPostPage: View {
         VStack(alignment: .leading, spacing: 12) {
 
             let encodedUrl: URL? = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
-            // Whole photo at its own aspect ratio, never cropped. It used to
-            // be aspect-filled into a 240pt band, and since clipping only
-            // clips drawing, the overflow of the NEXT card's photo sat over
-            // this card's Like/Comment row and swallowed every tap. Fit has
-            // no overflow; the content shape stays as a guard.
-            CachedAsyncImage(url: encodedUrl, contentMode: .fit, placeholderAspectRatio: 4.0 / 3.0)
+            // Square, full width. New posts are cropped to 1:1 at upload, so
+            // this crop only bites on older posts. The photo lives in an
+            // overlay of a square box so its fill overflow never changes the
+            // card's layout, and the content shape keeps that overflow from
+            // taking touches: an overflowing photo once sat invisibly over the
+            // previous card's Like/Comment row and swallowed every tap.
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
                 .frame(maxWidth: .infinity)
+                .overlay { CachedAsyncImage(url: encodedUrl, contentMode: .fill) }
                 .clipShape(RoundedRectangle(cornerRadius: 14))
                 .contentShape(RoundedRectangle(cornerRadius: 14))
                 .padding(.horizontal, 16)

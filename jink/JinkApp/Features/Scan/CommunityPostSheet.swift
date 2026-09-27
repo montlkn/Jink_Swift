@@ -199,15 +199,30 @@ struct CommunityPostSheet: View {
 
             ScrollView {
                 VStack(spacing: 20) {
-                    // Preview image — tap to expand
-                    Image(uiImage: image)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                        .frame(height: 200)
-                        .clipped()
-                        .cornerRadius(12)
-                        .padding(.horizontal)
-                        .onTapGesture { imageExpanded = true }
+                    // Preview image — tap to expand. A post previews as the
+                    // square it will be posted as; an event flyer keeps its
+                    // whole shape, since cropping could cut its date or lineup.
+                    if mode == .event {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(height: 200)
+                            .clipped()
+                            .cornerRadius(12)
+                            .padding(.horizontal)
+                            .onTapGesture { imageExpanded = true }
+                    } else {
+                        Color.clear
+                            .frame(width: 220, height: 220)
+                            .overlay {
+                                Image(uiImage: image)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .contentShape(RoundedRectangle(cornerRadius: 12))
+                            .onTapGesture { imageExpanded = true }
+                    }
 
                     if !hideModeSwitch {
                         modeSwitch
@@ -750,20 +765,22 @@ struct CommunityPostSheet: View {
         }
         isSubmitting = true
         let source = image
+        let isEvent = mode == .event
         Task {
             do {
                 // Resize + JPEG encode off the main actor. On the main thread a
                 // 12MP encode froze the button for the better part of a second
                 // before anything appeared to happen.
                 let imageData: Data = try await Task.detached(priority: .userInitiated) {
-                    let resized = source.resizedToFit(maxDimension: 1920)
+                    // Posts are square. Event flyers keep their shape.
+                    let shaped = isEvent ? source : source.centerSquareCropped()
+                    let resized = shaped.resizedToFit(maxDimension: 1920)
                     guard let data = resized.jpegData(compressionQuality: 0.75) else {
                         throw CommunityPostImageError.encodeFailed
                     }
                     return data
                 }.value
 
-                let isEvent = mode == .event
                 // A date-only event is stored at the start of its day, so the
                 // map can't claim a party began at midnight and the expiry
                 // check doesn't drop it hours early.
@@ -835,6 +852,19 @@ struct FullScreenImageViewer: View {
 // MARK: - Capture Notification
 
 private extension UIImage {
+    /// Center crop to a square. Drawn through a renderer so the photo's EXIF
+    /// orientation is baked in rather than lost with the crop.
+    func centerSquareCropped() -> UIImage {
+        let side = min(size.width, size.height)
+        guard side > 0, size.width != size.height else { return self }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        let origin = CGPoint(x: (side - size.width) / 2, y: (side - size.height) / 2)
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            draw(at: origin)
+        }
+    }
+
     func resizedToFit(maxDimension: CGFloat) -> UIImage {
         let longest = max(size.width, size.height)
         guard longest > maxDimension else { return self }
