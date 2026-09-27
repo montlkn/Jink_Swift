@@ -34,10 +34,11 @@ struct KitLivePanel: View {
 // empty but the backend was unreachable.
 
 /// Tap dispatch for a unified hit — shared by every detent of the one
-/// `KitSearchSurface` sheet. A row tap takes you TO the pin: it recentres and
-/// selects it, and the pin tap opens the detail. Jumping straight into the
-/// sheet skipped the map entirely, so you never saw where the thing was.
-/// Only a hit with no coordinate (nothing to fly to) opens its detail here.
+/// `KitSearchSurface` sheet. A row tap recentres the map on the pin AND opens
+/// its detail sheet in the same tap — recentering alone (no detail) read as a
+/// dead tap, since the sheet closing and the map panning is the only visible
+/// feedback. A hit with no coordinate (nothing to fly to) still opens its
+/// detail directly.
 func handleUnifiedHitTap(
     _ hit: UnifiedHit,
     vm: ExploreViewModel,
@@ -54,7 +55,6 @@ func handleUnifiedHitTap(
     }
     if let coordinate {
         onRecenter(coordinate)
-        return
     }
     switch hit.type {
     case "building":
