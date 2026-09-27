@@ -70,8 +70,20 @@ private struct SwipeBackEnablerView: UIViewRepresentable {
     /// keeps it cooperating with sibling gestures (e.g. horizontal ScrollViews);
     /// a nil delegate let the recognizer fire but dropped that coordination.
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        // Unconditional `true` here removed the screen-edge-only constraint a
+        // plain UIScreenEdgePanGestureRecognizer normally enforces on its own,
+        // letting the interactive-pop pan begin recognizing from ANY touch
+        // ANYWHERE on screen -- not just the left edge. That pan then competed
+        // with (and starved) every Button's own tap recognizer on every screen
+        // using this modifier: Like, Comment, and Directions all went
+        // completely dead, while Menu (a different interaction model entirely)
+        // and SwiftUI's own `.simultaneousGesture` weren't subject to that same
+        // native gesture-arbitration competition and kept working. Restoring
+        // the edge check fixes both — the swipe-to-go-back gesture and every
+        // ordinary button on the screen.
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            true
+            guard let view = gestureRecognizer.view else { return true }
+            return gestureRecognizer.location(in: view).x < 24
         }
         func gestureRecognizer(
             _ gestureRecognizer: UIGestureRecognizer,
