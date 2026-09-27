@@ -45,12 +45,13 @@ Two or three lines, only what CHANGED. You already have the previous values
 from the `get` you ran before publishing. Call out
 specifically:
 
-- whether `scan_confirmed` has appeared (it has never fired in Postgres —
-  the first one is the headline)
-- whether a new `install_id` appeared (more than one install means a real
-  tester, not the developer)
+- new people (`summary.installs`) and today's DAU / WAU (`activity`, last row)
+- any change in `summary.activated` or `first_session.engaged`
 - whether `integration_health` rows are still arriving (they stopped once for
   three days and nothing noticed)
+
+Internal testers are excluded in the database (`beta_internal_users` plus
+simulator installs), not in this query. Never re-add them here.
 
 If nothing changed, say so in one line.
 
