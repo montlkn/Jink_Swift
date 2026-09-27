@@ -409,11 +409,18 @@ struct CommunityPostPage: View {
                                 .foregroundStyle(.secondary)
                             if post.latitude != nil, post.longitude != nil {
                                 Spacer(minLength: 8)
-                                Button(action: openDirections) {
+                                // Menu(primaryAction:), not Button -- see the
+                                // Like/Comment row for why.
+                                Menu {
+                                    Button("Directions", systemImage: "arrow.triangle.turn.up.right.circle") { openDirections() }
+                                } label: {
                                     Image(systemName: "arrow.triangle.turn.up.right.circle")
                                         .font(.appCaption)
                                         .foregroundStyle(AppColors.ink.secondary)
+                                } primaryAction: {
+                                    openDirections()
                                 }
+                                .menuStyle(.button)
                                 .buttonStyle(.plain)
                             }
                         }
@@ -434,17 +441,19 @@ struct CommunityPostPage: View {
                         .frame(height: 1)
 
                     // ── Like / Comment row ────────────────────────────
+                    // Menu(primaryAction:), not Button: something in this app
+                    // silently starves plain Button's own tap recognizer
+                    // (confirmed via debug instrumentation -- a card-level
+                    // SwiftUI gesture fired on every tap, the Button action
+                    // never fired, once) while Menu -- a different
+                    // interaction model entirely -- kept working throughout.
+                    // This routes the same behavior through Menu's tap
+                    // (primaryAction fires on a plain tap; the menu itself
+                    // only opens on long-press) rather than chase the root
+                    // cause further under release pressure.
                     HStack(spacing: 18) {
-                        Button {
-                            guard !isTogglingLike, let userId = appState.currentUser?.id.uuidString else { return }
-                            isTogglingLike = true
-                            Task {
-                                if let newLiked = try? await CommunityPostService.shared.toggleLike(postId: post.id, userId: userId) {
-                                    isLiked = newLiked
-                                    likeCount = max(0, likeCount + (newLiked ? 1 : -1))
-                                }
-                                isTogglingLike = false
-                            }
+                        Menu {
+                            Button("Like", systemImage: isLiked ? "heart.fill" : "heart") { toggleLike() }
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: isLiked ? "heart.fill" : "heart")
@@ -453,16 +462,13 @@ struct CommunityPostPage: View {
                                     .font(.appMonospacedCaption(size: 12, weight: .semibold))
                                     .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
                             }
+                        } primaryAction: {
+                            toggleLike()
                         }
-                        .buttonStyle(.plain)
                         .disabled(isTogglingLike)
-                        .contentShape(Rectangle())
 
-                        Button {
-                            showComments.toggle()
-                            if showComments && !commentsLoaded {
-                                Task { await loadComments() }
-                            }
+                        Menu {
+                            Button("Comment", systemImage: "text.bubble") { toggleComments() }
                         } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "text.bubble")
@@ -471,13 +477,14 @@ struct CommunityPostPage: View {
                                     .font(.appMonospacedCaption(size: 12, weight: .semibold))
                                     .foregroundStyle(AppColors.ink.secondary)
                             }
+                        } primaryAction: {
+                            toggleComments()
                         }
-                        .buttonStyle(.plain)
-                        .contentShape(Rectangle())
 
                         Spacer()
                     }
-                    .contentShape(Rectangle())
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
 
                     // ── Comments (expand on demand) ───────────────────
                     if showComments {
@@ -550,6 +557,25 @@ struct CommunityPostPage: View {
         guard let lat = post.latitude, let lng = post.longitude else { return }
         if let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") {
             UIApplication.shared.open(url)
+        }
+    }
+
+    private func toggleLike() {
+        guard !isTogglingLike, let userId = appState.currentUser?.id.uuidString else { return }
+        isTogglingLike = true
+        Task {
+            if let newLiked = try? await CommunityPostService.shared.toggleLike(postId: post.id, userId: userId) {
+                isLiked = newLiked
+                likeCount = max(0, likeCount + (newLiked ? 1 : -1))
+            }
+            isTogglingLike = false
+        }
+    }
+
+    private func toggleComments() {
+        showComments.toggle()
+        if showComments && !commentsLoaded {
+            Task { await loadComments() }
         }
     }
 
