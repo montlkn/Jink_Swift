@@ -303,15 +303,14 @@ struct CommunityPostPage: View {
         VStack(alignment: .leading, spacing: 12) {
 
             let encodedUrl: URL? = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
-            CachedAsyncImage(url: encodedUrl, contentMode: .fill)
+            // Whole photo at its own aspect ratio, never cropped. It used to
+            // be aspect-filled into a 240pt band, and since clipping only
+            // clips drawing, the overflow of the NEXT card's photo sat over
+            // this card's Like/Comment row and swallowed every tap. Fit has
+            // no overflow; the content shape stays as a guard.
+            CachedAsyncImage(url: encodedUrl, contentMode: .fit, placeholderAspectRatio: 4.0 / 3.0)
                 .frame(maxWidth: .infinity)
-                .frame(height: 240)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
-                // Clipping only clips drawing, never touches. An aspect-filled
-                // photo lays out far taller than 240pt, and the NEXT card's
-                // photo (drawn on top) overhung this card's Like/Comment row
-                // invisibly and swallowed every tap on it. The content shape
-                // cuts the hit area back to the visible frame.
                 .contentShape(RoundedRectangle(cornerRadius: 14))
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
