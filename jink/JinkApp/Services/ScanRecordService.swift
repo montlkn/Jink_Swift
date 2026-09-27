@@ -17,8 +17,10 @@ final class ScanRecordService {
     /// The in-flight insert for the most recent confirmed scan. BuildingInfoView
     /// awaits this before running the XP pipeline — `checkIsNewScan`'s dedup
     /// needs the row to exist, and awaiting the actual write beats the old
-    /// blind 3-second sleep.
-    @MainActor var lastConfirmedWrite: Task<Void, Never>? = nil
+    /// blind 3-second sleep. `true` means the row is confirmed written; `false`
+    /// means the insert failed even after retry, so the caller must NOT award
+    /// XP or claim the building was scanned.
+    @MainActor var lastConfirmedWrite: Task<Bool, Never>? = nil
 
     /// `/api/scan-photo` on the backend base from `SCAN_API_URL`
     /// (Secrets.xcconfig), so the Render↔Railway cutover is a config change.
@@ -105,21 +107,31 @@ final class ScanRecordService {
             print("[ScanRecordService] no signed-in session, scan not recorded remotely")
             return nil
         }
-        do {
-            try await SupabaseService.shared.buildingsClient.functions.invoke(
-                "record-scan",
-                options: FunctionInvokeOptions(
-                    headers: ["Authorization": "Bearer \(token)"],
-                    body: row
+        // One retry after a short delay: a scan confirmation happens once per
+        // building and silently losing it to a transient network blip (the
+        // symptom this was written to fix — confirm succeeds, XP shows, but
+        // the building never appears as scanned) is worse than a half-second
+        // delay on the rare real failure.
+        for attempt in 0..<2 {
+            do {
+                try await SupabaseService.shared.buildingsClient.functions.invoke(
+                    "record-scan",
+                    options: FunctionInvokeOptions(
+                        headers: ["Authorization": "Bearer \(token)"],
+                        body: row
+                    )
                 )
-            )
-            print("[ScanRecordService] inserted scan \(scanId) bin=\(cleanBin) method=\(verificationMethod)")
-            if let userId { await recordScanTasteEvent(userId: userId, bin: cleanBin) }
-            return scanId
-        } catch {
-            print("[ScanRecordService] scan insert failed: \(error)")
-            return nil
+                print("[ScanRecordService] inserted scan \(scanId) bin=\(cleanBin) method=\(verificationMethod)")
+                if let userId { await recordScanTasteEvent(userId: userId, bin: cleanBin) }
+                return scanId
+            } catch {
+                print("[ScanRecordService] scan insert failed (attempt \(attempt + 1)): \(error)")
+                if attempt == 0 {
+                    try? await Task.sleep(nanoseconds: 800_000_000)
+                }
+            }
         }
+        return nil
     }
 
     /// Record the scan as a taste event on MAIN.
@@ -187,7 +199,25 @@ final class ScanRecordService {
     func uploadPhoto(scanId: String, image: UIImage) {
         guard let jpeg = image.jpegData(compressionQuality: 0.85) else { return }
         let endpoint = photoEndpoint
+        // SAVE dismisses the banner immediately, so the user is very likely to
+        // close the sheet or background the app before this finishes — the
+        // retry ladder alone spans up to 35s. A plain detached Task has no
+        // protection from suspension the moment the app backgrounds, which
+        // silently dropped photos mid-upload (the photo never appears on the
+        // building). `beginBackgroundTask` buys the OS-granted grace window to
+        // actually finish the request.
+        var bgTaskId: UIBackgroundTaskIdentifier = .invalid
+        bgTaskId = UIApplication.shared.beginBackgroundTask(withName: "scan-photo-upload-\(scanId)") {
+            UIApplication.shared.endBackgroundTask(bgTaskId)
+            bgTaskId = .invalid
+        }
         Task.detached(priority: .utility) {
+            defer {
+                if bgTaskId != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgTaskId)
+                    bgTaskId = .invalid
+                }
+            }
             let delays: [Double] = [0, 5, 30]
             var refreshedAfter401 = false
             for (attempt, delay) in delays.enumerated() {

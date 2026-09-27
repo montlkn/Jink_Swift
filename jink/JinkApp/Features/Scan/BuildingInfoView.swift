@@ -97,6 +97,7 @@ struct BuildingInfoView: View {
     @State private var showRewardToast = false
     @State private var showVerifyScan = false
     @State private var showDossierCoach = false
+    @State private var showScanSaveFailedBanner = false
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -135,6 +136,43 @@ struct BuildingInfoView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 .animation(.easeInOut(duration: 0.3), value: showPhotoBanner)
+            }
+
+            // Scan save failed — the confirm succeeded on-device but the row
+            // never landed in `scans` (network failure after retry), so this
+            // building will NOT show up as scanned. Distinct from the reward
+            // toast so a failure never looks like a success.
+            if showScanSaveFailedBanner {
+                VStack {
+                    Spacer()
+                    HStack(spacing: 12) {
+                        Text("COULDN'T SAVE THIS SCAN — CHECK YOUR CONNECTION AND TRY AGAIN")
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            .tracking(0.5)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("DISMISS") {
+                            withAnimation { showScanSaveFailedBanner = false }
+                        }
+                        .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                        .tracking(0.5)
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    .background(Color(uiColor: .systemBackground))
+                    .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 32)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showScanSaveFailedBanner)
+                .zIndex(10)
+                .task {
+                    try? await Task.sleep(nanoseconds: 6_000_000_000)
+                    withAnimation { showScanSaveFailedBanner = false }
+                }
             }
 
             // Reward toast — slides up when the scan earned XP and/or stamps
@@ -339,17 +377,30 @@ struct BuildingInfoView: View {
                     // Wait for the scan row insert to actually land —
                     // checkIsNewScan's dedup reads it — with a timeout fallback
                     // in case the write hangs. Replaces the old blind 3s sleep.
+                    // `nil` means "still unknown at the 3s timeout" (proceed
+                    // optimistically, same as the old blind-sleep behavior);
+                    // `false` means the write definitively failed after its own
+                    // retry — that must NOT award XP for a scan that isn't
+                    // actually saved (was showing the XP toast regardless).
+                    var writeSucceeded = true
                     if let write = ScanRecordService.shared.lastConfirmedWrite {
-                        await withTaskGroup(of: Void.self) { group in
+                        writeSucceeded = await withTaskGroup(of: Bool?.self) { group -> Bool in
                             group.addTask { await write.value }
-                            group.addTask { try? await Task.sleep(nanoseconds: 3_000_000_000) }
-                            await group.next()
+                            group.addTask { try? await Task.sleep(nanoseconds: 3_000_000_000); return nil }
+                            let first = await group.next() ?? nil
                             group.cancelAll()
+                            return first ?? true
                         }
                     } else {
                         try? await Task.sleep(nanoseconds: 3_000_000_000)
                     }
                     guard !Task.isCancelled else { return }
+                    guard writeSucceeded else {
+                        await MainActor.run {
+                            withAnimation { showScanSaveFailedBanner = true }
+                        }
+                        return
+                    }
                     let rewards = await ProgressService.shared.processScan(userId: userId, match: match)
                     await MainActor.run {
                         appState.passportRefreshTrigger += 1

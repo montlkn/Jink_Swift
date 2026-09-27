@@ -407,7 +407,7 @@ struct ARScanOverlayView: View {
             // Handle retained so BuildingInfoView can await the row before running
             // the XP pipeline (replaces the old blind 3s sleep).
             ScanRecordService.shared.lastConfirmedWrite = Task {
-                _ = await ScanRecordService.shared.recordConfirmedScan(
+                let result = await ScanRecordService.shared.recordConfirmedScan(
                     scanId: scanId,
                     userId: userId,
                     bin: candidate.bin,
@@ -421,6 +421,7 @@ struct ARScanOverlayView: View {
                     topMatchBin: topMatchBin,
                     topConfidence: trustConfidence
                 )
+                return result != nil
             }
         } else {
             // No account yet. Held on-device and replayed on sign-up rather
