@@ -40,8 +40,87 @@ actor BuildingImageProvider {
     // was nil → Look Around) can be UPGRADED once the building is hydrated and
     // an architect becomes available. Without this, the first architect-less
     // resolve permanently pins the wrong neighbour photo for the session.
-    private var cache: [String: (image: BuildingImage, source: ImageSource)] = [:]
+    //
+    // Also stores the architect/name that were ACTUALLY IN EFFECT for that
+    // resolve. The upgrade check below only compares "do we have metadata now"
+    // against "did we have it then" — it never recorded what "then" was, so
+    // once a building landed on Look Around/aerial with a name already known,
+    // EVERY subsequent call (every sheet open) still saw `haveName == true`
+    // and re-ran the entire chain, and Look Around's own candidate search
+    // isn't perfectly repeatable run-to-run (network timing on
+    // `panoShowsBuilding`'s gate snapshot). That's what made the hero reshuffle
+    // on every reopen, not just across cold launches. Comparing against the
+    // metadata actually used last time makes the upgrade fire once, not forever.
+    private var cache: [String: (image: BuildingImage, source: ImageSource, resolvedArchitect: String?, resolvedName: String?)] = [:]
     private var inflight: [String: Task<BuildingImage, Never>] = [:]
+
+    // Cross-session persistence. The in-memory `cache` above is "once per app
+    // process" only — every cold launch re-ran the whole quality-first chain,
+    // and since several tiers depend on live network calls (facade Worker,
+    // Wikipedia, Look Around availability) whose success can vary transiently
+    // between sessions, a different tier could win on a different day and the
+    // hero visibly "shifted." This disk cache pins the winning choice per bin
+    // so a repeat visit reloads the SAME image/pano directly instead of
+    // re-running the resolution chain. Not written for `.userPhoto` (meant to
+    // improve as more photos land) or `.aerial`/`.none` (already deterministic
+    // or not worth pinning).
+    private var diskCache: [String: DiskEntry]
+
+    private struct DiskEntry: Codable {
+        let source: ImageSource
+        let payload: PersistPayload
+        let resolvedArchitect: String?
+        let resolvedName: String?
+    }
+
+    private enum PersistPayload: Codable {
+        case url(String)
+        case lookAround(lat: Double, lng: Double)
+    }
+
+    private static let diskCacheURL: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("BuildingImageCache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        return base.appendingPathComponent("hero_image_choices.json")
+    }()
+
+    private static func loadDiskCache() -> [String: DiskEntry] {
+        guard let data = try? Data(contentsOf: diskCacheURL),
+              let decoded = try? JSONDecoder().decode([String: DiskEntry].self, from: data)
+        else { return [:] }
+        // Look Around picks are never persisted going forward (see the write
+        // site below) — drop any that were written by an earlier build before
+        // that guard existed. Its own quality gate is deliberately permissive
+        // (a mediocre façade beats the grey aerial), so a wrong or mediocre
+        // pano pinned here would otherwise survive forever instead of getting
+        // another shot at Wikipedia/architect next launch.
+        return decoded.filter { $0.value.source != .lookAround }
+    }
+
+    private func persistDiskCache() {
+        let snapshot = diskCache
+        Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            try? data.write(to: BuildingImageProvider.diskCacheURL, options: .atomic)
+        }
+    }
+
+    /// Reconstruct the image directly from a pinned choice — skips the whole
+    /// candidate/gate search, so a repeat visit is fast AND stable. Returns
+    /// nil when the pinned choice no longer resolves (dead link, pano gone),
+    /// in which case the caller drops the entry and re-runs the full chain.
+    private static func hydrate(_ entry: DiskEntry) async -> BuildingImage? {
+        switch entry.payload {
+        case .url(let urlString):
+            guard let url = URL(string: urlString), let img = await RemoteImageCache.loadImage(from: url) else { return nil }
+            return .bytes(img)
+        case .lookAround(let lat, let lng):
+            let req = MKLookAroundSceneRequest(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng))
+            guard let scene = try? await req.scene else { return nil }
+            return .lookAround(scene)
+        }
+    }
 
     // Diagnostic counters (read via `stats()` from any context for verification).
     // Per-source counters let us measure whether the free chain covers enough
@@ -56,7 +135,9 @@ actor BuildingImageProvider {
     private var aerialHits = 0
     private var unavailableCount = 0
 
-    private init() {}
+    private init() {
+        diskCache = Self.loadDiskCache()
+    }
 
     func stats() -> (resolves: Int, hits: Int, entries: Int,
                      wikimedia: Int, geosearch: Int, architectSite: Int, userPhoto: Int,
@@ -82,6 +163,22 @@ actor BuildingImageProvider {
 
         let haveArchitect = (architect?.trimmingCharacters(in: .whitespaces)).map { !$0.isEmpty && $0 != "0" } ?? false
         let haveName = (name?.trimmingCharacters(in: .whitespaces)).map { !$0.isEmpty && $0 != "0" && $0 != "Building" } ?? false
+        let architectKey = haveArchitect ? architect?.trimmingCharacters(in: .whitespaces) : nil
+        let nameKey = haveName ? name?.trimmingCharacters(in: .whitespaces) : nil
+
+        // Cold-launch hydrate: pin the choice a prior session already resolved
+        // instead of re-running the whole chain (which can pick a different
+        // tier this time and make the hero visibly shift). Falls through to a
+        // full resolve if the pinned choice no longer loads.
+        if cache[key] == nil, let stored = diskCache[key] {
+            if let hydrated = await Self.hydrate(stored) {
+                cache[key] = (hydrated, stored.source, stored.resolvedArchitect, stored.resolvedName)
+                print("[JINKDIAG] resolve DISK-HIT bin=\(key) source=\(stored.source)")
+            } else {
+                diskCache.removeValue(forKey: key)
+                persistDiskCache()
+            }
+        }
         if let hit = cache[key] {
             // Serve the cache UNLESS we can now do better. Two upgrade triggers,
             // both fired post-hydration when the thin first resolve fell to a
@@ -91,15 +188,21 @@ actor BuildingImageProvider {
             //     exact-title / geosearch tier can win. Without this a thin
             //     first resolve (name nil) permanently pins the wrong neighbour
             //     Look Around even after "Vessel"/"Little Island" arrives.
-            let canUpgrade = (haveArchitect && hit.source != .architectSite)
-                || (haveName && hit.source != .wikimedia && hit.source != .geosearch
+            // Gated on the metadata VALUE changing since the last resolve, not
+            // just "is metadata present now" — otherwise a building whose name
+            // is already known on every call re-runs the whole chain (and
+            // re-rolls Look Around's candidate search) on every single sheet
+            // open, which is what made the hero shuffle on every reopen.
+            let canUpgrade = (architectKey != nil && architectKey != hit.resolvedArchitect && hit.source != .architectSite)
+                || (nameKey != nil && nameKey != hit.resolvedName
+                    && hit.source != .wikimedia && hit.source != .geosearch
                     && hit.source != .architectSite && hit.source != .userPhoto)
             if !canUpgrade {
                 cacheHitCount += 1
                 print("[JINKDIAG] resolve CACHE-HIT bin=\(key) source=\(hit.source)")
                 return hit.image
             }
-            print("[JINKDIAG] resolve CACHE-UPGRADE bin=\(key) was=\(hit.source) (architect=\(haveArchitect) name=\(haveName) now available)")
+            print("[JINKDIAG] resolve CACHE-UPGRADE bin=\(key) was=\(hit.source) (architect=\(architectKey ?? "nil") name=\(nameKey ?? "nil") changed)")
         }
         if let task = inflight[key] {
             return await task.value
@@ -107,13 +210,23 @@ actor BuildingImageProvider {
 
         resolveCount += 1
         print("[JINKDIAG] resolve START bin=\(key) name=\(name ?? "nil") architect=\(architect ?? "nil")")
-        let task = Task<(BuildingImage, ImageSource), Never> { [key, name, address, borough, lat, lng, architect] in
+        let task = Task<(BuildingImage, ImageSource, PersistPayload?), Never> { [key, name, address, borough, lat, lng, architect] in
             await Self.resolve(bin: key, name: name, address: address, borough: borough, lat: lat, lng: lng, architect: architect)
         }
         inflight[key] = Task { await task.value.0 }
-        let (resolved, source) = await task.value
+        let (resolved, source, payload) = await task.value
         inflight[key] = nil
-        cache[key] = (resolved, source)
+        cache[key] = (resolved, source, architectKey, nameKey)
+        // Look Around is deliberately excluded from disk persistence: its gate
+        // is permissive by design (a mediocre façade beats the grey aerial),
+        // so a wrong/mediocre pick pinned here would survive forever instead
+        // of getting another shot at Wikipedia/architect on the next launch.
+        // It still lives in the in-memory `cache` above, so it stays stable
+        // for the rest of THIS session.
+        if let payload, source != .lookAround {
+            diskCache[key] = DiskEntry(source: source, payload: payload, resolvedArchitect: architectKey, resolvedName: nameKey)
+            persistDiskCache()
+        }
         print("[JINKDIAG] resolve DONE bin=\(key) WON=\(source)")
         switch source {
         case .wikimedia: wikimediaHits += 1
@@ -133,11 +246,11 @@ actor BuildingImageProvider {
         }
     }
 
-    private enum ImageSource: Equatable { case wikimedia, geosearch, architectSite, userPhoto, lookAround, aerial, none }
+    private enum ImageSource: String, Equatable, Codable { case wikimedia, geosearch, architectSite, userPhoto, lookAround, aerial, none }
 
     // MARK: - Resolution
 
-    private static func resolve(bin: String, name: String?, address: String?, borough: String?, lat: Double?, lng: Double?, architect: String?) async -> (BuildingImage, ImageSource) {
+    private static func resolve(bin: String, name: String?, address: String?, borough: String?, lat: Double?, lng: Double?, architect: String?) async -> (BuildingImage, ImageSource, PersistPayload?) {
         let cleanName = name.flatMap { let t = $0.trimmingCharacters(in: .whitespaces); return (t.isEmpty || t == "0") ? nil : t }
         // Bracketed annotations ride along in this column — "Shreve, Lamb &
         // Harmon [william Lamb]" — and querying a firm's site with the brackets
@@ -160,8 +273,8 @@ actor BuildingImageProvider {
         //    Most rows (no architect) skip this and fall straight through.
         if let cleanArchitect, let subject = cleanName ?? address.flatMap({ $0.isEmpty ? nil : $0 }) {
             print("[JINKDIAG] architect-branch ENTERED architect=\(cleanArchitect) subject=\(subject)")
-            if let img = await architectSiteImage(architect: cleanArchitect, subject: subject) {
-                return (.bytes(img), .architectSite)
+            if let (img, url) = await architectSiteImage(architect: cleanArchitect, subject: subject) {
+                return (.bytes(img), .architectSite, .url(url.absoluteString))
             }
         } else {
             print("[JINKDIAG] architect-branch SKIPPED cleanArchitect=\(cleanArchitect ?? "nil") cleanName=\(cleanName ?? "nil") address=\(address ?? "nil")")
@@ -178,8 +291,8 @@ actor BuildingImageProvider {
         //    the building — a real named building has an on-site geotag; a car /
         //    person / far-away place does not, and we fall through to a real
         //    street photo instead of pinning a confident wrong hero.
-        if let img = await wikimediaImage(name: cleanName, lat: lat, lng: lng) {
-            return (.bytes(img), .wikimedia)
+        if let (img, url) = await wikimediaImage(name: cleanName, lat: lat, lng: lng) {
+            return (.bytes(img), .wikimedia, .url(url.absoluteString))
         }
 
         // 2.5. Wikipedia geosearch — coordinate-GATED. The exact-title path
@@ -192,8 +305,8 @@ actor BuildingImageProvider {
         //    portraits. A landmark (Vessel/Little Island) has an article
         //    geotagged on its footprint and passes; a generic lot (a U-Haul
         //    garage) has no on-site geotagged article and falls through.
-        if let lat, let lng, let img = await geosearchImage(lat: lat, lng: lng) {
-            return (.bytes(img), .geosearch)
+        if let lat, let lng, let (img, url) = await geosearchImage(lat: lat, lng: lng) {
+            return (.bytes(img), .geosearch, .url(url.absoluteString))
         }
 
         // 3. A photo a user took of this building.
@@ -217,7 +330,7 @@ actor BuildingImageProvider {
                 guard let url = URL(string: candidate) else { continue }
                 if let img = await RemoteImageCache.loadImage(from: url) {
                     print("[JINKDIAG] resolve bin=\(bin) userPhoto HIT")
-                    return (.bytes(img), .userPhoto)
+                    return (.bytes(img), .userPhoto, nil)
                 }
             }
         }
@@ -230,12 +343,13 @@ actor BuildingImageProvider {
            let mapItem = await searchMapItem(address: address, borough: borough, lat: lat, lng: lng) {
             let req = MKLookAroundSceneRequest(mapItem: mapItem)
             if let scene = try? await req.scene, await panoShowsBuilding(scene, label: "mapItem") {
-                return (.lookAround(scene), .lookAround)
+                let coord = mapItem.placemark.location?.coordinate
+                return (.lookAround(scene), .lookAround, coord.map { .lookAround(lat: $0.latitude, lng: $0.longitude) })
             }
             if let snapped = mapItem.placemark.location?.coordinate {
                 let coordReq = MKLookAroundSceneRequest(coordinate: snapped)
                 if let scene = try? await coordReq.scene, await panoShowsBuilding(scene, label: "snapped") {
-                    return (.lookAround(scene), .lookAround)
+                    return (.lookAround(scene), .lookAround, .lookAround(lat: snapped.latitude, lng: snapped.longitude))
                 }
             }
         }
@@ -246,7 +360,7 @@ actor BuildingImageProvider {
             for coord in acrossStreetCandidates(lat: lat, lng: lng) {
                 let req = MKLookAroundSceneRequest(coordinate: coord)
                 if let scene = try? await req.scene, await panoShowsBuilding(scene, label: "across-street") {
-                    return (.lookAround(scene), .lookAround)
+                    return (.lookAround(scene), .lookAround, .lookAround(lat: coord.latitude, lng: coord.longitude))
                 }
             }
         }
@@ -255,7 +369,7 @@ actor BuildingImageProvider {
         // BIN only: coordinate-keyed callers (venues/POIs with no BIN) carry a
         // synthetic "geo:lat,lng" key that would build a guaranteed-404 URL and
         // burn two round-trips before falling through.
-        guard bin.allSatisfy(\.isNumber), !bin.isEmpty else { return (.unavailable, .none) }
+        guard bin.allSatisfy(\.isNumber), !bin.isEmpty else { return (.unavailable, .none, nil) }
         let candidates = [
             "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(bin)/0deg_40pitch.jpg",
             "https://pub-234fc67c039149b2b46b864a1357763d.r2.dev/\(bin)/0deg_0pitch.jpg"
@@ -263,10 +377,10 @@ actor BuildingImageProvider {
         for str in candidates {
             guard let url = URL(string: str) else { continue }
             if let img = await RemoteImageCache.loadImage(from: url) {
-                return (.bytes(img), .aerial)
+                return (.bytes(img), .aerial, nil)
             }
         }
-        return (.unavailable, .none)
+        return (.unavailable, .none, nil)
     }
 
     // MARK: - Architect site (Cloudflare Worker)
@@ -290,7 +404,7 @@ actor BuildingImageProvider {
     /// search, finds the firm-domain result, scrapes its og:image, and caches
     /// the answer at the edge — so this is one cheap request, no LLM. Returns
     /// nil on any miss; the caller falls through to Look Around.
-    private static func architectSiteImage(architect: String, subject: String) async -> UIImage? {
+    private static func architectSiteImage(architect: String, subject: String) async -> (UIImage, URL)? {
         // Always production: /facade is a public read-only route and there's no
         // reason to require a locally-running Worker just to see hero images in
         // the simulator (unlike the archive routes, which devs run locally).
@@ -337,7 +451,7 @@ actor BuildingImageProvider {
             return nil
         }
         print("[JINKDIAG] facade image_url=\(imgStr) loadImage=OK")
-        return img
+        return (img, imgUrl)
     }
 
 
@@ -454,7 +568,7 @@ actor BuildingImageProvider {
     /// Radiator Building, and unrelated street scenes for 16 W 40th). A wrong
     /// confident photo is worse than falling through to Look Around.
     /// Returns nil on any miss; the caller falls through to the next source.
-    private static func wikimediaImage(name: String?, lat: Double?, lng: Double?) async -> UIImage? {
+    private static func wikimediaImage(name: String?, lat: Double?, lng: Double?) async -> (UIImage, URL)? {
         guard let name, let (url, articleCoord) = await wikipediaPageImageURL(title: name) else { return nil }
         // Subject-verification gate: when we know where the building is, the
         // matched article must be geotagged near it. Rejects name-collision
@@ -479,7 +593,7 @@ actor BuildingImageProvider {
             print("[JINKDIAG] wikimedia REJECT logo-heuristic url=\(url.absoluteString)")
             return nil
         }
-        return img
+        return (img, url)
     }
 
     /// Substrings that mark a Wikipedia page-image as a logo / crest / icon
@@ -601,7 +715,7 @@ actor BuildingImageProvider {
     /// `maxDistance` of the centroid) is the safety net: it rejects the
     /// neighbour/portrait false-matches that got the ungated geosearch removed.
     /// Returns nil on any miss; the caller falls through to Look Around.
-    private static func geosearchImage(lat: Double, lng: Double) async -> UIImage? {
+    private static func geosearchImage(lat: Double, lng: Double) async -> (UIImage, URL)? {
         // On-footprint only. A NYC lot is ~7.5m wide × ~30m deep, so a building's
         // OWN Wikipedia article geotags within ~15m of its centroid (geocode
         // error). At 60m this gate spanned ~8 lots and every neighbour inherited
@@ -639,7 +753,7 @@ actor BuildingImageProvider {
                 continue
             }
             print("[JINKDIAG] geosearch WON title=\(cand.title) dist=\(Int(cand.dist))m")
-            return img
+            return (img, url)
         }
         return nil
     }
