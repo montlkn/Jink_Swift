@@ -1659,6 +1659,7 @@ struct MapView: View {
                     .mask(chipStripFade)
                     .padding(.vertical, 2)
                     .transition(.opacity.combined(with: .offset(y: 8)))
+                    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in bumpLayerPanelIdleTimer() })
                 }
 
                 // Event kind chips — shown when Events & Music is on. Same
@@ -1692,6 +1693,7 @@ struct MapView: View {
                     .mask(chipStripFade)
                     .padding(.vertical, 2)
                     .transition(.opacity.combined(with: .offset(y: 8)))
+                    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in bumpLayerPanelIdleTimer() })
                 }
 
                 // Era filter chips — shown when the buildings layer is active.
@@ -1727,6 +1729,7 @@ struct MapView: View {
                     .mask(chipStripFade)
                     .padding(.vertical, 2)
                     .transition(.opacity.combined(with: .offset(y: 8)))
+                    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in bumpLayerPanelIdleTimer() })
                 }
 
                 VStack(alignment: .leading, spacing: 0) {
