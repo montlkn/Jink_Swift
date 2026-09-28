@@ -175,7 +175,8 @@ enum SavedRefStyle {
         case .plaque:   return "Plaques"
         case .wiki:     return "Atlas"
         case .place:    return "Places"
-        case .venue, .raEvent, .culturalEvent: return "Venues & Events"
+        case .venue:    return "Venues"
+        case .raEvent, .culturalEvent: return "Events"
         }
     }
 
@@ -186,7 +187,8 @@ enum SavedRefStyle {
         case .plaque:   return "square.text.square"
         case .wiki:     return "globe"
         case .place:    return "leaf"
-        case .venue, .raEvent, .culturalEvent: return "music.note.house"
+        case .venue:    return "music.note.house"
+        case .raEvent, .culturalEvent: return "ticket"
         }
     }
 
@@ -197,7 +199,8 @@ enum SavedRefStyle {
         case .plaque:   return AppColors.archetypeColor(for: "Classicist")
         case .wiki:     return AppColors.archetypeColor(for: "Stylist")
         case .place:    return AppColors.archetypeColor(for: "Vernacularist")
-        case .venue, .raEvent, .culturalEvent: return AppColors.archetypeColor(for: "Industrialist")
+        case .venue:    return AppColors.archetypeColor(for: "Industrialist")
+        case .raEvent, .culturalEvent: return AppColors.archetypeColor(for: "Pop Culturalist")
         }
     }
 }
