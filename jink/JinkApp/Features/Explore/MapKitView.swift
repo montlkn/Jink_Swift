@@ -964,7 +964,7 @@ struct MapKitView: UIViewRepresentable {
         /// place / lore-pick tag pills. A dropped label leaves the glyph.
         private static func tagFootprint(label: String) -> MarkFootprint {
             let w = MapPillLabel.fittedWidth(of: label).map { $0 + 4 } ?? 0
-            return MarkFootprint(width: 14 + w + 14, height: 28)
+            return MarkFootprint(width: 14 + w + 14, height: 32)
         }
 
         // MARK: HUD mask
@@ -1451,17 +1451,17 @@ final class BuildingDotAnnotationView: MKAnnotationView, MapStackBadgeHosting, H
         // was the wall the map kept becoming.
         switch role {
         case .demotedPick:
-            diameter = 19; glyphColor = base
+            diameter = 24; glyphColor = base
             glow = UIColor.black.withAlphaComponent(0.28); glowRadius = 2.5
         case .ghost:
             // Famous but unendorsed: the same mark, drawn faint. Presence
             // without endorsement.
-            diameter = 16; glyphColor = base.withAlphaComponent(0.5)
+            diameter = 20; glyphColor = base.withAlphaComponent(0.5)
             glow = UIColor.black.withAlphaComponent(0.16); glowRadius = 1.5
         default: // .defaultLandmark
             // Ambient tier — smallest and quietest. Contrast between "look at
             // this" and "this is context" comes from weight, not from count.
-            diameter = 12; glyphColor = base.withAlphaComponent(0.8)
+            diameter = 16; glyphColor = base.withAlphaComponent(0.8)
             glow = UIColor.black.withAlphaComponent(0.14); glowRadius = 1
         }
 

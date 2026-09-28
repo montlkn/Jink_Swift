@@ -3454,7 +3454,7 @@ struct BuildingCallout: View {
     /// `Building.mapLabel` already shortens names, and `labelMinScale` earns
     /// back a few characters, so a tighter budget drops fewer names than it
     /// looks like it should.
-    private static let maxLabelWidth: CGFloat = 88
+    private static let maxLabelWidth: CGFloat = 106
 
     /// How far the label may shrink to fit its pill. This is what earns back the
     /// long names, in place of a hand-maintained abbreviation table: scaling to
@@ -3474,7 +3474,7 @@ struct BuildingCallout: View {
 
     /// Caption width under the block-zoom dot form. Narrower than the pill, so
     /// a name can fit the pill and still be dropped from the caption.
-    private static let maxCaptionWidth: CGFloat = 72
+    private static let maxCaptionWidth: CGFloat = 88
 
     /// The caption's own measured width, capped at the budget. Captions hang
     /// under a 44pt dot box; without an explicit width (and `fixedSize` on the
@@ -3509,7 +3509,7 @@ struct BuildingCallout: View {
     /// How much the pill form is visually shrunk. `scaleEffect` does NOT change
     /// the measured height, so the anchor math has to know this number too —
     /// hence one definition read by both `pickCallout` and `mapCenterOffsetY`.
-    private var pillScale: CGFloat { 0.7 + 0.3 * ((registerStrength - 0.4) / 0.6) }
+    private var pillScale: CGFloat { 1.0 }
 
     /// True when `tierBody` will render the labelled pill (nub-at-the-bottom)
     /// rather than one of the dot forms.
@@ -3548,7 +3548,7 @@ struct BuildingCallout: View {
             markHalf = 10          // memoryPin — 20pt quote glyph
         } else {
             switch role {
-            case .pick:        markHalf = 8   // pickDotWithCaption — 16pt dot
+            case .pick:        markHalf = 13  // pickDotWithCaption — 26pt glyph
             case .wantToVisit: markHalf = 7   // wishlistStar — 14pt star
             default:           return 0       // plain dots are centred in a 44pt box
             }
@@ -3696,8 +3696,8 @@ struct BuildingCallout: View {
                 // Always labelled, so the pill widens rather than truncating
                 // a name that will not fit the usual budget.
                 .frame(width: sonarLabelWidth)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
                 .background(AppColors.paper.card)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(
@@ -3731,8 +3731,8 @@ struct BuildingCallout: View {
                 // `labelFits` (or a search result, which always carries its
                 // name) widens the pill a little instead of truncating.
                 .frame(width: sonarLabelWidth)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
                 .background(
                     ZStack {
                         AppColors.paper.card
@@ -3775,7 +3775,7 @@ struct BuildingCallout: View {
         // still reads as belonging to its dot rather than floating away.
         let staggerY = CGFloat((abs(building.bin.hashValue) % 3)) * 4.0
         return VStack(spacing: 1) {
-            BuildingGlyphView(size: 21, color: color)
+            BuildingGlyphView(size: 26, color: color)
                 .overlay(alignment: .topTrailing) {
                     if hasMemory {
                         DogEar(tint: dogEarTint, onTap: onMemoryTap)
@@ -3783,7 +3783,7 @@ struct BuildingCallout: View {
                     }
                 }
                 .scaleEffect(isSelected ? 1.15 : 1.0)
-                .background(anomalyGlow(diameter: 21))
+                .background(anomalyGlow(diameter: 26))
                 .animation(.easeOut(duration: 0.15), value: isSelected)
             if labelAllowed, labelFits(Self.maxCaptionWidth) {
                 Text(label)
@@ -3809,14 +3809,14 @@ struct BuildingCallout: View {
     // it reads as part of the same family as the headliner pill) and gets a
     // bold white ring so the user can tell it apart from ghosts and defaults.
     private var demotedPickDot: some View {
-        BuildingGlyphView(size: 19, color: color)
+        BuildingGlyphView(size: 24, color: color)
             .overlay(alignment: .topTrailing) {
                 if hasMemory {
                     DogEar(tint: dogEarTint, onTap: onMemoryTap)
                         .offset(x: 8, y: -10)
                 }
             }
-            .background(anomalyGlow(diameter: 19))
+            .background(anomalyGlow(diameter: 24))
             .frame(width: 44, height: 44)
             .contentShape(Circle())
     }
@@ -3829,7 +3829,7 @@ struct BuildingCallout: View {
     private var ghostDot: some View {
         Circle()
             .fill(Color.black.opacity(0.55))
-            .frame(width: 13, height: 13)
+            .frame(width: 17, height: 17)
             .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 1))
             .overlay(alignment: .topTrailing) {
                 if hasMemory {
@@ -3849,7 +3849,7 @@ struct BuildingCallout: View {
     private var defaultDot: some View {
         Circle()
             .fill(color.opacity(0.85))
-            .frame(width: 10, height: 10)
+            .frame(width: 14, height: 14)
             .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 0.75))
             .overlay(alignment: .topTrailing) {
                 if hasMemory {

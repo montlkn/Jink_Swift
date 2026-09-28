@@ -79,8 +79,8 @@ enum MapLabelFont {
         return f
     }
 
-    /// `.appNanoBold`: Atkinson Hyperlegible Bold 9pt.
-    static var nanoBold: UIFont { scaled("AtkinsonHyperlegible-Bold", size: 9) }
+    /// `.appNanoBold`: Atkinson Hyperlegible Bold 11pt.
+    static var nanoBold: UIFont { scaled("AtkinsonHyperlegible-Bold", size: 11) }
     /// `.appMicroSemi`, measured on the bold cut (semibold is synthesised on
     /// the regular cut, so bold is the safe side).
     static var microSemi: UIFont { scaled("AtkinsonHyperlegible-Bold", size: 10) }

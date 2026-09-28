@@ -100,7 +100,7 @@ extension Font {
     static let appMicroBold       = workSans(size: 10, weight: .bold)
     static let appMicroSemi       = workSans(size: 10, weight: .semibold)
     static let appNano            = workSans(size: 9)
-    static let appNanoBold        = workSans(size: 9, weight: .bold)
+    static let appNanoBold        = workSans(size: 11, weight: .bold)
 
     // ── Italic (Atkinson Hyperlegible) ────────────────────────────────────────
     static let appSubheadlineItalic = workSans(size: 15, weight: .medium, italic: true)
