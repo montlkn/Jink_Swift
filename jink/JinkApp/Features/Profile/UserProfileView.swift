@@ -14,6 +14,7 @@ struct UserProfileView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var profile: Profile?
+    @State private var aestheticProfile: AestheticProfile?
     @State private var relationship: FollowRelationship = .notFollowing
     @State private var followsViewer = false
     @State private var followerCount = 0
@@ -72,27 +73,28 @@ struct UserProfileView: View {
 
     private var headerSection: some View {
         VStack(spacing: 16) {
-            // Archetype orb doubles as the avatar slot until a real avatar
-            // pipeline exists (`avatarUrl` is on `Profile` now, but nothing
-            // uploads to it yet). TODO: once there's a fetch for another
-            // user's AestheticProfile, swap in a real ArchetypeOrb(aesthetic:)
-            // sized down (~96pt) instead of this placeholder ring.
-            ZStack {
+            // The orb IS the identity here, not a stand-in for a photo avatar
+            // — there is no photo upload in this app, and there shouldn't be
+            // one bolted onto profiles either. Static glow (not the animated
+            // pulse Passport uses) since this is a small, incidental instance
+            // on a screen that isn't about the orb the way Passport is.
+            // Falls back to an initial in a plain ring only when the user
+            // hasn't taken the aesthetic quiz yet, so a nil profile doesn't
+            // render as a "broken" empty orb.
+            if let aestheticProfile {
+                ArchetypeOrb(aesthetic: aestheticProfile, size: 72, animatedGlow: false)
+            } else {
                 Circle()
                     .fill(AppColors.paper.inset)
                     .frame(width: 96, height: 96)
                     .overlay(
                         Circle().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1)
                     )
-                if let avatarUrl = profile?.avatarUrl, let url = URL(string: avatarUrl) {
-                    CachedAsyncImage(url: url)
-                        .frame(width: 96, height: 96)
-                        .clipShape(Circle())
-                } else {
-                    Text(String(profile?.username?.first ?? "?").uppercased())
-                        .font(.appMonospacedCaption(size: 28, weight: .bold))
-                        .foregroundStyle(AppColors.ink.secondary)
-                }
+                    .overlay(
+                        Text(String(profile?.username?.first ?? "?").uppercased())
+                            .font(.appMonospacedCaption(size: 28, weight: .bold))
+                            .foregroundStyle(AppColors.ink.secondary)
+                    )
             }
 
             VStack(spacing: 4) {
@@ -295,6 +297,15 @@ struct UserProfileView: View {
                 relationship = rel
                 followsViewer = viewerFollowed
             }
+
+            // `AestheticService.fetchProfile(userId:)` takes any userId in its
+            // signature, but every existing call site passes the signed-in
+            // user's own id — reading a STRANGER's `user_aesthetic_profiles`
+            // row through it is untested territory. TODO: confirm that
+            // table's RLS actually permits this before shipping; if it
+            // doesn't, this needs the same `can_view_user_content` gate the
+            // stamps RPC TODO below already calls out.
+            aestheticProfile = await AestheticService.shared.fetchProfile(userId: profileId)
 
             let counts = try await FollowService.shared.followCounts(profileId: profileId)
             followerCount = counts.followers

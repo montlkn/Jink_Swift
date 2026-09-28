@@ -14,8 +14,10 @@ struct Profile: Codable, Identifiable {
     // 20260928_social_graph_MAIN_DB.sql is applied every row has an
     // `is_private` (default false), so `isPrivate` reads false, not nil,
     // even before a user has visited a privacy setting.
+    // No avatarUrl: the app has no photo-upload avatar. ArchetypeOrb (from
+    // the user's AestheticProfile) is the only identity visual — see
+    // UserProfileView.headerSection.
     let bio: String?
-    let avatarUrl: String?
     let isPrivate: Bool
 
     enum CodingKeys: String, CodingKey {
@@ -25,7 +27,6 @@ struct Profile: Codable, Identifiable {
         case levelTier = "level_tier"
         case streakCount = "daily_streak_count"
         case createdAt = "created_at"
-        case avatarUrl = "avatar_url"
         case isPrivate = "is_private"
     }
 
@@ -40,13 +41,12 @@ struct Profile: Codable, Identifiable {
         streakCount = try c.decodeIfPresent(Int.self, forKey: .streakCount) ?? 0
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
         bio = try c.decodeIfPresent(String.self, forKey: .bio)
-        avatarUrl = try c.decodeIfPresent(String.self, forKey: .avatarUrl)
         isPrivate = try c.decodeIfPresent(Bool.self, forKey: .isPrivate) ?? false
     }
 
     init(id: String, username: String?, totalXp: Int, level: Int, levelTitle: String?,
          levelTier: String?, dailyStreakCount: Int, createdAt: Date? = nil,
-         bio: String? = nil, avatarUrl: String? = nil, isPrivate: Bool = false) {
+         bio: String? = nil, isPrivate: Bool = false) {
         self.id = id
         self.username = username
         self.totalXp = totalXp
@@ -56,7 +56,6 @@ struct Profile: Codable, Identifiable {
         self.streakCount = dailyStreakCount
         self.createdAt = createdAt
         self.bio = bio
-        self.avatarUrl = avatarUrl
         self.isPrivate = isPrivate
     }
 }

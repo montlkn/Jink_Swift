@@ -1122,11 +1122,11 @@ struct BuildingInfoView: View {
             return (latest?.isEmpty == false) ? latest : canonical
         }
         return [
-            ("Architect", corrected("architect", building.architect)),
-            ("Style", corrected("style", building.style)),
-            ("Materials", corrected("materials", building.materials ?? vm.contributedMaterials)),
-            ("Use", corrected("use", building.use)),
-            ("Built", corrected("year_built", building.yearBuilt?.replacingOccurrences(of: ".0", with: ""))),
+            ("ARCHITECT", corrected("architect", building.architect)),
+            ("STYLE", corrected("style", building.style)),
+            ("MATERIALS", corrected("materials", building.materials ?? vm.contributedMaterials)),
+            ("USE", corrected("use", building.use)),
+            ("BUILT", corrected("year_built", building.yearBuilt?.replacingOccurrences(of: ".0", with: ""))),
         ].compactMap { label, val -> (String, String)? in
             guard let v = val, !v.isEmpty else { return nil }
             let lower = v.lowercased().trimmingCharacters(in: .whitespaces)
@@ -1138,7 +1138,7 @@ struct BuildingInfoView: View {
     /// Maps the ledger's uppercase label back to the filter's column field name.
     private func filterField(for label: String) -> String {
         switch label {
-        case "Built": return "Year Built"
+        case "BUILT": return "Year Built"
         default:      return label.capitalized
         }
     }

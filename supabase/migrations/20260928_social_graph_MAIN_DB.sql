@@ -42,9 +42,11 @@ begin;
 -- ============================================================================
 -- 1. Profile privacy columns
 -- ============================================================================
+-- No avatar_url: the app has no photo-upload avatar. ArchetypeOrb (built
+-- from user_aesthetic_profiles) is the only identity visual — see
+-- UserProfileView.swift.
 alter table public.profiles
   add column if not exists bio text,
-  add column if not exists avatar_url text,
   add column if not exists is_private boolean not null default false;
 
 alter table public.profiles
