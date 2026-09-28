@@ -659,8 +659,12 @@ struct VenueOnListsSection: View {
     @State private var entries: [CuratorListService.PublicListEntry] = []
     @State private var flagged: Set<String> = []
 
+    // A VStack, not a Group: a Group with nothing in it is no view at all, so
+    // its .task never ran and the section could never load itself.
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 0) {
+            // Zero-height anchor so the stack always has a child to appear.
+            Color.clear.frame(height: 0)
             if !entries.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("ON \(entries.count) LIST\(entries.count == 1 ? "" : "S")")
