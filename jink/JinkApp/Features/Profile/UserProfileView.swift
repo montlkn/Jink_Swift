@@ -24,6 +24,8 @@ struct UserProfileView: View {
     @State private var confirmRemoveFollower = false
     @State private var showReport = false
     @State private var reportSent = false
+    /// Grabs the live orb's frame for Share profile.
+    @State private var orbSnapshotter = OrbSnapshotter()
 
     init(profileId: String) {
         self.profileId = profileId
@@ -114,19 +116,16 @@ struct UserProfileView: View {
                     // Their orb as the picture, the @handle as the words. No
                     // link: jink.quest has no profile pages yet.
                     if let username = summary.username {
-                        let caption = "Find @\(username) on jink"
-                        if let image = vm.shareImage {
-                            ShareLink(
-                                item: Image(uiImage: image),
-                                message: Text(caption),
-                                preview: SharePreview(caption, image: Image(uiImage: image))
-                            ) {
-                                Label("Share profile", systemImage: "square.and.arrow.up")
+                        Button {
+                            Task {
+                                await ProfileSharer.share(
+                                    username: username,
+                                    aesthetic: vm.orb ?? AestheticProfile.default,
+                                    snapshotter: orbSnapshotter
+                                )
                             }
-                        } else {
-                            ShareLink(item: caption) {
-                                Label("Share profile", systemImage: "square.and.arrow.up")
-                            }
+                        } label: {
+                            Label("Share profile", systemImage: "square.and.arrow.up")
                         }
                     }
                     if summary.relationship != .isSelf && appState.isLoggedIn {
@@ -346,7 +345,7 @@ struct UserProfileView: View {
     @ViewBuilder
     private var orbSection: some View {
         VStack(spacing: 4) {
-            ArchetypeOrb(aesthetic: vm.orb ?? AestheticProfile.default, size: 200)
+            ArchetypeOrb(aesthetic: vm.orb ?? AestheticProfile.default, size: 200, snapshotter: orbSnapshotter)
             if let dominant = vm.dominantArchetype {
                 HStack(spacing: 6) {
                     Rectangle()
@@ -551,8 +550,6 @@ final class OtherPassportViewModel {
 
     var summary: ProfileSummary? = nil
     var orb: AestheticProfile? = nil
-    /// Still of the orb for Share profile, rendered once the orb loads.
-    var shareImage: UIImage? = nil
     var posts: [CommunityPost] = []
     /// From BUILDINGS. Nil while loading or when content is hidden.
     var scanCount: Int? = nil
@@ -604,7 +601,6 @@ final class OtherPassportViewModel {
                 clearContent()
             }
             orb = await orbTask
-            shareImage = ShareCardRenderer.image(OrbShareCard(aesthetic: orb ?? AestheticProfile.default))
         } catch {
             loadError = true
         }

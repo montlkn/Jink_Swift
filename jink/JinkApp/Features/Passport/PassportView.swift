@@ -7,6 +7,8 @@ struct PassportView: View {
     @Environment(AppState.self) private var appState
     private var vm: PassportViewModel { appState.passportVM }
     @State private var showProfileDetail = false
+    /// Grabs your live orb for the Passport share card.
+    @State private var orbSnapshotter = OrbSnapshotter()
     @State private var showScannedBuildings = false
     @State private var showDailyPuzzle = false
     @State private var showMyContributions = false
@@ -117,11 +119,11 @@ struct PassportView: View {
             let orbAesthetic = appState.aestheticProfile ?? vm.aestheticProfile ?? AestheticProfile.default
             ScrollView {
                 VStack(spacing: 0) {
-                    PassportHeaderView(vm: vm)
+                    PassportHeaderView(vm: vm, aesthetic: orbAesthetic, snapshotter: orbSnapshotter)
 
                     ArchetypeOrb(aesthetic: orbAesthetic, tapAction: {
                         if appState.hasTakenQuiz == false { showQuiz = true } else { showProfileDetail = true }
-                    })
+                    }, snapshotter: orbSnapshotter)
                     .overlay(alignment: .bottom) {
                         // No quiz yet: the orb is a default, not them. It says
                         // so and offers the way to make it theirs.
@@ -276,6 +278,9 @@ struct PassportView: View {
 // MARK: - Passport Header
 struct PassportHeaderView: View {
     let vm: PassportViewModel
+    /// Your orb, for the share card.
+    var aesthetic: AestheticProfile = .default
+    var snapshotter: OrbSnapshotter? = nil
 
     @State private var isEditingUsername = false
     @State private var draftUsername = ""
@@ -343,6 +348,20 @@ struct PassportHeaderView: View {
 
                         PrivacyChip(isPrivate: profile.isPrivate, isSaving: isSavingPrivacy) {
                             confirmPrivacy = true
+                        }
+
+                        ShareChip {
+                            // A share says "Find @you", so it needs a handle.
+                            guard let username = profile.username, !username.isEmpty else {
+                                draftUsername = ""
+                                usernameError = "Pick a username to share your Passport."
+                                isEditingUsername = true
+                                usernameFocused = true
+                                return
+                            }
+                            Task {
+                                await ProfileSharer.share(username: username, aesthetic: aesthetic, snapshotter: snapshotter)
+                            }
                         }
                     }
                     if let privacyError {
@@ -481,6 +500,26 @@ struct PrivacyChip: View {
         .buttonStyle(.plain)
         .disabled(isSaving)
         .accessibilityLabel(isPrivate ? "Private account. Tap to change." : "Public account. Tap to change.")
+    }
+}
+
+/// Share your Passport. Same capsule as PrivacyChip so the two read as a pair.
+struct ShareChip: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "square.and.arrow.up")
+                .font(.appMicro)
+                .foregroundStyle(AppColors.ink.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(AppColors.paper.inset, in: Capsule())
+                .overlay(Capsule().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Share your Passport")
     }
 }
 

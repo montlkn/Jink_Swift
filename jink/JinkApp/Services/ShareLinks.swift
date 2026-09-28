@@ -52,7 +52,7 @@ enum JinkLink {
     static func forSaved(kind: SavedRef.Kind, id: String) -> URL {
         switch kind {
         case .building: return building(bin: id)
-        case .place, .venue, .raEvent: return place(id: id)
+        case .place, .venue, .raEvent, .culturalEvent: return place(id: id)
         case .lore, .plaque, .wiki: return lore(id: id)
         }
     }

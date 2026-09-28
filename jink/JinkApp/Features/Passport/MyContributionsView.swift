@@ -262,7 +262,7 @@ struct MyContributionsView: View {
                     if let place = places?.first { presentedDetail = .place(place) }
                 }
             }
-        case .venue, .raEvent:
+        case .venue, .raEvent, .culturalEvent:
             break
         }
     }

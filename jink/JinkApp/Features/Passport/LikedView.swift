@@ -24,9 +24,7 @@ struct LikedView: View {
     private var wishlist: WishlistService { .shared }
 
     @State private var selectedKind: SavedRef.Kind? = nil
-    @State private var selectedBuilding: SavedRef? = nil
-    @State private var presentedDetail: SavedDetail? = nil
-    @State private var presentedVenue: VenueHit? = nil
+    @State private var presentedPage: SavedRefPage? = nil
     @State private var loadingRefKey: String? = nil
     @State private var loading = false
 
@@ -36,7 +34,7 @@ struct LikedView: View {
     private var kinds: [SavedRef.Kind] {
         let present = Set(saved.map(\.kind))
         var seenLabels = Set<String>()
-        return [.building, .lore, .plaque, .wiki, .place, .venue, .raEvent]
+        return [.building, .lore, .plaque, .wiki, .place, .venue, .raEvent, .culturalEvent]
             .filter { present.contains($0) }
             .filter { seenLabels.insert(SavedRefStyle.label($0)).inserted }
     }
@@ -142,81 +140,20 @@ struct LikedView: View {
             await wishlist.loadAll(userId: uid)
             loading = false
         }
-        .sheet(item: $selectedBuilding) { ref in
-            BuildingInfoView(
-                bin: ref.refId,
-                name: ref.title,
-                address: ref.address ?? "",
-                latitude: ref.lat,
-                longitude: ref.lng,
-                preloadedBuilding: BuildingCacheService.shared.cachedBuilding(for: ref.refId)
-            )
-            .presentationDetents([.large])
-        }
-        .sheet(item: $presentedVenue) { venue in
-            VenueDetailSheet(venue: venue)
-                .environment(appState)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
-        .sheet(item: $presentedDetail) { detail in
-            switch detail {
-            case .lore(let event):   LoreEventSheet(event: event).environment(appState)
-            case .plaque(let plaque): PlaqueSheet(plaque: plaque).environment(appState)
-            case .wiki(let item):    LoreDetailSheet(item: item).environment(appState)
-            case .place(let place):  PlaceDetailSheet(place: place).environment(appState)
-            }
-        }
+        .savedRefSheet($presentedPage)
     }
 
     // MARK: - Actions
 
-    /// Route a saved entry back to its detail sheet. Buildings and lore have a
-    /// real record to reopen; plaques and places rebuild from the saved fields.
-    /// Wiki entries can't be reconstructed — the wishlist row doesn't carry the
-    /// page URL a LoreItem needs — so those open on the map coordinate instead.
+    /// Every kind opens its in-app sheet first. Kinds that need a fetch show
+    /// a spinner on the card until the page is ready.
     private func open(_ ref: SavedRef) {
         guard loadingRefKey == nil else { return }
-        switch ref.kind {
-        case .building:
-            selectedBuilding = ref
-        case .plaque:
-            presentedDetail = .plaque(PlaqueMark(
-                id: ref.refId, title: ref.title, inscription: nil,
-                lat: ref.lat ?? 0, lng: ref.lng ?? 0, address: ref.address,
-                subject: nil, year: nil, series: nil, sourceUrl: nil, imageUrl: ref.imageURL
-            ))
-        case .place:
-            presentedDetail = .place(Place(
-                id: ref.refId, name: ref.title, kind: .landmark, borough: ref.address,
-                acres: nil, latitude: ref.lat ?? 0, longitude: ref.lng ?? 0,
-                wikipedia: nil, distanceMeters: nil
-            ))
-        case .lore, .wiki:
-            // Both live in `lore_events` when they were saved from the map.
-            loadingRefKey = ref.key
-            Task {
-                let events: [LoreEvent]? = try? await SupabaseService.shared.client
-                    .from("lore_events")
-                    .select("id,title,summary,category,lat,lng,address,year,source_url,image_url,status,media,contributed_by")
-                    .eq("id", value: ref.refId)
-                    .limit(1)
-                    .execute()
-                    .value
-                await MainActor.run {
-                    loadingRefKey = nil
-                    if let event = events?.first { presentedDetail = .lore(event) }
-                }
-            }
-        case .venue:
-            // Same stored-fields venue page a list opens.
-            presentedVenue = VenueHit(saved: ref)
-        case .raEvent:
-            // An RA event carries too little in a SavedRef to rebuild its
-            // card, so the tap opens walking directions to it instead.
-            guard let lat = ref.lat, let lng = ref.lng,
-                  let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") else { return }
-            UIApplication.shared.open(url)
+        loadingRefKey = ref.key
+        Task {
+            let page = await SavedRefResolver.page(for: ref)
+            loadingRefKey = nil
+            presentedPage = page
         }
     }
 
@@ -238,7 +175,7 @@ enum SavedRefStyle {
         case .plaque:   return "Plaques"
         case .wiki:     return "Atlas"
         case .place:    return "Places"
-        case .venue, .raEvent: return "Venues & Events"
+        case .venue, .raEvent, .culturalEvent: return "Venues & Events"
         }
     }
 
@@ -249,7 +186,7 @@ enum SavedRefStyle {
         case .plaque:   return "square.text.square"
         case .wiki:     return "globe"
         case .place:    return "leaf"
-        case .venue, .raEvent: return "music.note.house"
+        case .venue, .raEvent, .culturalEvent: return "music.note.house"
         }
     }
 
@@ -260,7 +197,7 @@ enum SavedRefStyle {
         case .plaque:   return AppColors.archetypeColor(for: "Classicist")
         case .wiki:     return AppColors.archetypeColor(for: "Stylist")
         case .place:    return AppColors.archetypeColor(for: "Vernacularist")
-        case .venue, .raEvent: return AppColors.archetypeColor(for: "Industrialist")
+        case .venue, .raEvent, .culturalEvent: return AppColors.archetypeColor(for: "Industrialist")
         }
     }
 }

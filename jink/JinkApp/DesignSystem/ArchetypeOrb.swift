@@ -12,6 +12,8 @@ struct ArchetypeOrb: View {
     /// by the docked map orb, which is always on screen and otherwise burns GPU
     /// competing with map compositing. Passport keeps the full animated glow.
     var animatedGlow: Bool = true
+    /// Lets the screen grab the live orb's frame for a share card.
+    var snapshotter: OrbSnapshotter? = nil
     @Environment(\.scenePhase) private var scenePhase
     @State private var isOnScreen = false
     @State private var pulse = false
@@ -28,7 +30,8 @@ struct ArchetypeOrb: View {
         doubleTapAction: (() -> Void)? = nil,
         namespace: Namespace.ID? = nil,
         matchedGeometryId: String? = nil,
-        animatedGlow: Bool = true
+        animatedGlow: Bool = true,
+        snapshotter: OrbSnapshotter? = nil
     ) {
         self.aesthetic = aesthetic
         self.size = size
@@ -37,6 +40,7 @@ struct ArchetypeOrb: View {
         self.namespace = namespace
         self.matchedGeometryId = matchedGeometryId
         self.animatedGlow = animatedGlow
+        self.snapshotter = snapshotter
     }
     
     // Pre-create haptic generators to avoid first-tap freeze
@@ -132,7 +136,8 @@ var topThree: [(name: String, score: Double, color: Color, bio: String)] {
                 // Metal orb
                 MetalOrbView(colors: orbColors, weights: orbWeights, dominantColor: dominantColor, size: size,
                              rotation: orbRotation, isDragging: isRotating,
-                             paused: !isOnScreen || scenePhase != .active)
+                             paused: !isOnScreen || scenePhase != .active,
+                             snapshotter: snapshotter)
                     .frame(width: size, height: size)
                     // No drop shadows. A black shadow under clear glass reads
                     // as a dark ring around the ball; the tinted halo behind it

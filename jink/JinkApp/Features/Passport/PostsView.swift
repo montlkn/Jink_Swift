@@ -295,6 +295,7 @@ struct CommunityPostPage: View {
     @State private var confirmReport = false
     @State private var reported = false
     @State private var showLikers = false
+    @State private var pendingLikerId: String? = nil
     @FocusState private var composerFocused: Bool
 
     private let accent = AppColors.accent
@@ -577,8 +578,17 @@ struct CommunityPostPage: View {
                 .padding(.horizontal, 16)
             }
         }
-        .sheet(isPresented: $showLikers) {
-            LikersView(postId: post.id)
+        .sheet(isPresented: $showLikers, onDismiss: {
+            // Open the liker's page once the sheet is fully gone.
+            if let id = pendingLikerId {
+                pendingLikerId = nil
+                appState.presentedProfile = ProfileRoute(id: id)
+            }
+        }) {
+            LikersView(postId: post.id, onOpenProfile: { id in
+                pendingLikerId = id
+                showLikers = false
+            })
                 .environment(appState)
                 .presentationDetents([.medium, .large])
         }

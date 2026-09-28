@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreLocation
+import Auth
 
 // MARK: - Pin
 
@@ -127,6 +128,16 @@ struct CulturalEventSheet: View {
 
 private struct CulturalEventRow: View {
     let event: CulturalEvent
+    @Environment(AppState.self) private var appState
+
+    private var isWanted: Bool { WishlistService.shared.contains(event.savedRef) }
+
+    /// Same Want as RA events: saves into Liked (the wishlist).
+    private func toggleWant() {
+        guard appState.requireAccount(toDo: "save events"),
+              let userId = appState.currentUser?.id.uuidString else { return }
+        Task { await WishlistService.shared.toggle(event.savedRef, userId: userId) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -161,17 +172,38 @@ private struct CulturalEventRow: View {
                     .lineLimit(4)
             }
 
-            if let link = event.link {
-                Link(destination: link) {
+            HStack(spacing: 14) {
+                Button(action: toggleWant) {
                     HStack(spacing: 5) {
-                        Text(event.kind == .music || event.kind == .film ? "Tickets & info" : "More info")
+                        DossierGlyphs.Diamond(filled: isWanted).frame(width: 11, height: 11)
+                        Text(isWanted ? "Wanted" : "Want")
                             .font(.appCaptionBold)
-                        Image(systemName: "arrow.up.right")
-                            .font(.appCaption2)
                     }
-                    .foregroundStyle(AppColors.accent)
+                    .foregroundStyle(isWanted ? AppColors.archetypeColor(for: "Austerist") : .primary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        isWanted
+                            ? AppColors.archetypeColor(for: "Austerist").opacity(0.12)
+                            : Color.primary.opacity(0.08),
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+
+                if let link = event.link {
+                    Link(destination: link) {
+                        HStack(spacing: 5) {
+                            Text(event.kind == .music || event.kind == .film ? "Tickets & info" : "More info")
+                                .font(.appCaptionBold)
+                            Image(systemName: "arrow.up.right")
+                                .font(.appCaption2)
+                        }
+                        .foregroundStyle(AppColors.accent)
+                    }
                 }
             }
+            .padding(.top, 2)
         }
     }
 }

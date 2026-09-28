@@ -46,7 +46,7 @@ extension SavedRef.Kind {
         case .lore, .wiki: return .loreEvent
         case .plaque: return .plaque
         case .place: return .place
-        case .venue, .raEvent: return nil
+        case .venue, .raEvent, .culturalEvent: return nil
         }
     }
 

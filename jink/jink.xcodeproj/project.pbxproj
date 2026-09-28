@@ -22,6 +22,7 @@
 		1436001803F3F6B793A2E24C /* AppleMapsDirectionsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = D451A0F1FEBA4649B56ABF08 /* AppleMapsDirectionsService.swift */; };
 		144B1EBF8A8D4AE5F9E2B099 /* WalkARProximityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19C74FDFCD4B0DCC1EB56075 /* WalkARProximityView.swift */; };
 		15EDB6EAC352AD3DBCDCC97F /* WalkStopInsightsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7D63DCECBADFE5F0989092E /* WalkStopInsightsView.swift */; };
+		1796C6C9AE63B90CECE699FC /* SavedRefSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8789CDD3514A64B1F3DE86C /* SavedRefSheets.swift */; };
 		20209C2DCED04DCB865C2F0D /* PostsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39102CAF462A4EAFA38646F1 /* PostsView.swift */; };
 		20A9DBC1A3B1B99627CD5BA7 /* RouteRatingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8521840899765CB8B381FEBB /* RouteRatingService.swift */; };
 		212DDF2E8F734F05AF0E026F /* PerforatedStampShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A85AC39E9824D7AA6FDF993 /* PerforatedStampShape.swift */; };
@@ -423,6 +424,7 @@
 		C2AC7B214B16AD9FDBC3201D /* WorkSans-Regular.ttf */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file; path = "WorkSans-Regular.ttf"; sourceTree = "<group>"; };
 		C31DF0342B2F8175561727FE /* SonarService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SonarService.swift; sourceTree = "<group>"; };
 		C7B8A9D0E1F2334455667789 /* GuestActivityStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuestActivityStore.swift; sourceTree = "<group>"; };
+		C8789CDD3514A64B1F3DE86C /* SavedRefSheets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SavedRefSheets.swift; sourceTree = "<group>"; };
 		C8D14EF492588D16492CFC69 /* WalkNavFooter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkNavFooter.swift; sourceTree = "<group>"; };
 		CAFE000400000000000000A1 /* ARSelectionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARSelectionCard.swift; sourceTree = "<group>"; };
 		CAFE000600000000000000A1 /* RewardToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RewardToast.swift; sourceTree = "<group>"; };
@@ -669,6 +671,7 @@
 				BB11AA22CC33DD44EE55A102 /* LikedView.swift */,
 				5B70D4F93859453E50FAE8F1 /* SavedConversationDetailView.swift */,
 				39102CAF462A4EAFA38646F1 /* PostsView.swift */,
+				C8789CDD3514A64B1F3DE86C /* SavedRefSheets.swift */,
 			);
 			path = Passport;
 			sourceTree = "<group>";
@@ -1358,6 +1361,7 @@
 				C6F9333A5CB422D3B4A76BE7 /* SocialService.swift in Sources */,
 				75E611076F07C730DDBB9D54 /* UserProfileView.swift in Sources */,
 				253FC3CEE5A2D5C5B6A81F3E /* SocialViews.swift in Sources */,
+				1796C6C9AE63B90CECE699FC /* SavedRefSheets.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

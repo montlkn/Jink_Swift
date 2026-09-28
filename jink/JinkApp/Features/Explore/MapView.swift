@@ -4146,6 +4146,7 @@ struct CommunityPostDetailSheet: View {
     /// This is already a sheet, so a profile opened from it is presented
     /// here rather than from RootView.
     @State private var profileRoute: ProfileRoute? = nil
+    @State private var pendingLikerId: String? = nil
     @State private var showLikers = false
     @State private var showReportConfirm = false
     @State private var reported = false
@@ -4414,8 +4415,17 @@ struct CommunityPostDetailSheet: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
-        .sheet(isPresented: $showLikers) {
-            LikersView(postId: post.id)
+        .sheet(isPresented: $showLikers, onDismiss: {
+            // Open the liker's page once the sheet is fully gone.
+            if let id = pendingLikerId {
+                pendingLikerId = nil
+                profileRoute = ProfileRoute(id: id)
+            }
+        }) {
+            LikersView(postId: post.id, onOpenProfile: { id in
+                pendingLikerId = id
+                showLikers = false
+            })
                 .environment(appState)
                 .environment(locationService)
                 .presentationDetents([.medium, .large])

@@ -144,6 +144,9 @@ struct PeopleSuggestionsLane: View {
 /// pushes their Passport here instead of fighting the sheet for the screen.
 struct LikersView: View {
     let postId: String
+    /// Set by callers that show profiles as a full page. The caller closes
+    /// this sheet and opens the page; nil pushes inside the sheet instead.
+    var onOpenProfile: ((String) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var people: [PersonRow] = []
@@ -172,7 +175,9 @@ struct LikersView: View {
                         ScrollView {
                             LazyVStack(spacing: 8) {
                                 ForEach(people) { person in
-                                    Button { selected = person } label: {
+                                    Button {
+                                        if let onOpenProfile { onOpenProfile(person.id) } else { selected = person }
+                                    } label: {
                                         PersonRowView(person: person) {
                                             Image(systemName: "chevron.right")
                                                 .font(.appCaption2)
@@ -355,9 +360,8 @@ struct PublicListDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var items: [ProfileListItem] = []
     @State private var loading = true
-    @State private var selectedBuilding: SavedRef? = nil
-    @State private var presentedDetail: SavedDetail? = nil
-    @State private var presentedVenue: VenueHit? = nil
+    @State private var presentedPage: SavedRefPage? = nil
+    @State private var loadingKey: String? = nil
 
     var body: some View {
         ZStack {
@@ -387,7 +391,7 @@ struct PublicListDetailView: View {
                             ForEach(items) { item in
                                 VStack(alignment: .leading, spacing: 6) {
                                     Button { open(item) } label: {
-                                        SavedRefCard(ref: item.savedRef)
+                                        SavedRefCard(ref: item.savedRef, isLoading: loadingKey == item.savedRef.key)
                                     }
                                     .buttonStyle(.plain)
                                     if let descriptors = item.descriptors, !descriptors.isEmpty {
@@ -415,53 +419,18 @@ struct PublicListDetailView: View {
             items = await SocialService.shared.listItems(listId: list.id)
             loading = false
         }
-        .sheet(item: $selectedBuilding) { ref in
-            BuildingInfoView(
-                bin: ref.refId,
-                name: ref.title,
-                address: ref.address ?? "",
-                latitude: ref.lat,
-                longitude: ref.lng,
-                preloadedBuilding: BuildingCacheService.shared.cachedBuilding(for: ref.refId)
-            )
-            .presentationDetents([.large])
-        }
-        .sheet(item: $presentedDetail) { detail in
-            switch detail {
-            case .lore(let event):    LoreEventSheet(event: event).environment(appState)
-            case .plaque(let plaque): PlaqueSheet(plaque: plaque).environment(appState)
-            case .wiki(let wikiItem): LoreDetailSheet(item: wikiItem).environment(appState)
-            case .place(let place):   PlaceDetailSheet(place: place).environment(appState)
-            }
-        }
-        .sheet(item: $presentedVenue) { venue in
-            VenueDetailSheet(venue: venue)
-                .environment(appState)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
+        .savedRefSheet($presentedPage)
     }
 
-    /// Same routing as the Liked page: buildings and lore reopen their real
-    /// record, venues open the in-app venue page.
+    /// Same routing as the Liked page: every kind opens its in-app sheet.
     private func open(_ item: ProfileListItem) {
         let ref = item.savedRef
-        switch ref.kind {
-        case .building:
-            selectedBuilding = ref
-        case .venue:
-            presentedVenue = VenueHit(saved: ref)
-        default:
-            Task {
-                let events: [LoreEvent]? = try? await SupabaseService.shared.client
-                    .from("lore_events")
-                    .select("id,title,summary,category,lat,lng,address,year,source_url,image_url,status,media,contributed_by")
-                    .eq("id", value: ref.refId)
-                    .limit(1)
-                    .execute()
-                    .value
-                if let event = events?.first { presentedDetail = .lore(event) }
-            }
+        guard loadingKey == nil else { return }
+        loadingKey = ref.key
+        Task {
+            let page = await SavedRefResolver.page(for: ref)
+            loadingKey = nil
+            presentedPage = page
         }
     }
 }

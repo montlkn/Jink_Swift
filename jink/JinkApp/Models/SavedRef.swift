@@ -8,7 +8,7 @@ import CoreLocation
 // shapes.
 struct SavedRef: Codable, Hashable, Identifiable {
     enum Kind: String, Codable, Sendable {
-        case building, lore, plaque, wiki, venue, raEvent, place
+        case building, lore, plaque, wiki, venue, raEvent, place, culturalEvent
     }
 
     let kind: Kind
@@ -107,6 +107,20 @@ extension RAEvent: Saveable {
             address: venue.name,
             lat: coordinate?.latitude,
             lng: coordinate?.longitude,
+            imageURL: imageUrl
+        )
+    }
+}
+
+extension CulturalEvent: Saveable {
+    var savedRef: SavedRef {
+        SavedRef(
+            kind: .culturalEvent,
+            refId: String(id),
+            title: title,
+            address: venueName,
+            lat: lat,
+            lng: lng,
             imageURL: imageUrl
         )
     }

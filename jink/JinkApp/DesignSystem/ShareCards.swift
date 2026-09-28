@@ -349,6 +349,9 @@ struct StampShareCard: View {
 
 struct OrbShareCard: View {
     let aesthetic: AestheticProfile
+    /// A frame captured from the live Metal orb. When present the card shows
+    /// the real orb; the painted gradient below is only the fallback.
+    var orbImage: UIImage? = nil
 
     private let side: CGFloat = 360
     private let orb: CGFloat = 240
@@ -383,28 +386,41 @@ struct OrbShareCard: View {
                 .frame(width: orb + 70, height: orb + 70)
                 .blur(radius: 30)
 
-            ZStack {
-                Circle()
-                    .fill(AngularGradient(gradient: Gradient(stops: stops), center: .center))
-                    .blur(radius: 26)
-                Circle()
-                    .fill(RadialGradient(colors: [.clear, dominant.opacity(0.55)],
-                                         center: .center, startRadius: orb * 0.15, endRadius: orb * 0.55))
-                Circle()
-                    .fill(RadialGradient(colors: [.white.opacity(0.85), .white.opacity(0)],
-                                         center: UnitPoint(x: 0.32, y: 0.28),
-                                         startRadius: 0, endRadius: orb * 0.22))
+            if let orbImage {
+                Image(uiImage: orbImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+                    .frame(width: orb, height: orb)
+                    .clipShape(Circle())
+            } else {
+                paintedOrb(dominant: dominant)
             }
-            .frame(width: orb, height: orb)
-            .clipShape(Circle())
-            .overlay(
-                Circle().strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.8), .white.opacity(0.05)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: 3)
-            )
         }
         .frame(width: side, height: side)
+    }
+
+    private func paintedOrb(dominant: Color) -> some View {
+        ZStack {
+            Circle()
+                .fill(AngularGradient(gradient: Gradient(stops: stops), center: .center))
+                .blur(radius: 26)
+            Circle()
+                .fill(RadialGradient(colors: [.clear, dominant.opacity(0.55)],
+                                     center: .center, startRadius: orb * 0.15, endRadius: orb * 0.55))
+            Circle()
+                .fill(RadialGradient(colors: [.white.opacity(0.85), .white.opacity(0)],
+                                     center: UnitPoint(x: 0.32, y: 0.28),
+                                     startRadius: 0, endRadius: orb * 0.22))
+        }
+        .frame(width: orb, height: orb)
+        .clipShape(Circle())
+        .overlay(
+            Circle().strokeBorder(
+                LinearGradient(colors: [.white.opacity(0.8), .white.opacity(0.05)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: 3)
+        )
     }
 }
 
@@ -426,5 +442,24 @@ enum ShareCardRenderer {
             print("[SHARE] card FAILED to render — sharing link only")
         }
         return image
+    }
+}
+
+// MARK: - Profile share
+
+/// Shares a Passport: the orb as an image, plus "Find @name on jink".
+/// Goes through UIActivityViewController, not ShareLink: a ShareLink carrying
+/// a SwiftUI Image only offered AirDrop.
+enum ProfileSharer {
+    @MainActor
+    static func share(username: String?, aesthetic: AestheticProfile, snapshotter: OrbSnapshotter?) async {
+        let frame = await snapshotter?.capture()
+        let card = ShareCardRenderer.image(OrbShareCard(aesthetic: aesthetic, orbImage: frame))
+        let name = username?.trimmingCharacters(in: .whitespaces) ?? ""
+        let text = name.isEmpty ? "Find me on jink" : "Find @\(name) on jink"
+        var items: [Any] = []
+        if let card { items.append(card) }
+        items.append(text)
+        SharePresenter.present(items)
     }
 }
