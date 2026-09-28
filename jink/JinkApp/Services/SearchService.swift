@@ -84,6 +84,19 @@ struct UnifiedHit: Decodable, Identifiable {
         return CLLocationCoordinate2D(latitude: lat, longitude: lng)
     }
 
+    /// A park, cemetery or landmark hit (type "place") as the map's Place.
+    /// The backend id is "place:<id>"; the places table uses the bare id.
+    /// Carries no Wikipedia slug, so a tap fetches the full row first
+    /// (PlacesService.place(id:)) and uses this only if that fails.
+    var standInPlace: Place? {
+        guard type == "place", let lat, let lng else { return nil }
+        let bare = id.hasPrefix("place:") ? String(id.dropFirst("place:".count)) : id
+        return Place(id: bare, name: name,
+                     kind: Place.Kind(rawValue: (category ?? "").lowercased()) ?? .landmark,
+                     borough: nil, acres: nil, latitude: lat, longitude: lng,
+                     wikipedia: nil, distanceMeters: distM)
+    }
+
     /// Clean BIN (no ".0" suffix) for building hydration lookups.
     var cleanBin: String? {
         bin?.replacingOccurrences(of: ".0", with: "")

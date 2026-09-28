@@ -427,6 +427,8 @@ struct MapView: View {
             if let b = hit.cleanBin.flatMap({ vm.buildingsByBin[$0] }) { vm.selectedBuilding = b }
         case "wiki":
             vm.pendingLoreItem = hit.wikiLoreItem
+        case "place":
+            vm.openPlace(hit)
         case "venue", "apple":
             vm.selectedVenue = VenueHit(hit: hit)
         case "plaque":
@@ -4696,6 +4698,11 @@ private struct ExploreSheetsModifier: ViewModifier {
                 guard id != nil, let group = vm.pendingEventGroup else { return }
                 selectedEventGroup = group
                 vm.pendingEventGroup = nil
+            }
+            .onChange(of: vm.pendingPlace?.id) { _, id in
+                guard id != nil, let place = vm.pendingPlace else { return }
+                selectedPlace = place
+                vm.pendingPlace = nil
             }
             .onChange(of: vm.pendingLoreItem?.id) { _, id in
                 guard id != nil, let item = vm.pendingLoreItem else { return }

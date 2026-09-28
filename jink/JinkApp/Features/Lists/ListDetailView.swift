@@ -607,8 +607,12 @@ enum ListAddition {
                                             latitude: hit.lat, longitude: hit.lng))
         case "venue", UnifiedHit.appleType:
             self = .venue(StoredVenue(venue: VenueHit(hit: hit)))
+        case "place":
+            guard let p = hit.standInPlace else { return nil }
+            self = .lore(StoredLore(loreEventId: p.id, title: p.name, summary: hit.snippet ?? "",
+                                    category: p.kind.rawValue, latitude: p.latitude, longitude: p.longitude,
+                                    imageURL: hit.photoUrl))
         case "plaque":
-            self = .lore(StoredLore(loreEventId: hit.id, title: hit.name, summary: hit.snippet ?? "",
                                     category: "plaque", latitude: hit.lat, longitude: hit.lng,
                                     imageURL: hit.photoUrl))
         case "lore":
@@ -914,6 +918,8 @@ struct ListSearchAddSheet: View {
         switch hit.type {
         case "venue", UnifiedHit.appleType:
             return (hit.category ?? "Place").uppercased()
+        case "place":
+            return (hit.category ?? "place").uppercased()
         default:
             return hit.type.uppercased()
         }
