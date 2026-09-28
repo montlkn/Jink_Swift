@@ -24,10 +24,14 @@
 --      their LIVE bodies, changing only the id comparison to lower(...).
 --      Guards, limits and grants are unchanged (grants re-stated explicitly).
 --
--- HOW TO RUN (SQL editor, BUILDINGS project):
---   Dry run: run the whole file as is. The last block reports what happened
---   as an ERROR, which rolls everything back. Send Claude that error text.
---   Real run: delete the DRY RUN GUARD block at the bottom, run again.
+-- HOW TO RUN (SQL editor, BUILDINGS project): run the whole file. It is one
+-- transaction, so it applies completely or not at all, and it backs up every
+-- row it touches first. (A raise-and-roll-back dry run doesn't work in the
+-- Supabase editor: it reports "Success" and hides the message.)
+--
+-- Orphan check 2026-09-28: all 9 real user ids in scans still have accounts
+-- on MAIN, so no deleted account's scans need anonymizing. The other ids
+-- (smoke_18, ocr_smoketest, ...) are test rows and are already lowercase.
 
 begin;
 
@@ -235,31 +239,5 @@ grant  execute on function public.scan_photos_for_bins(text, text[])            
 grant  execute on function public.scan_count_for_bin(text, text, timestamp)          to anon, authenticated;
 grant  execute on function public.scan_photos_for_bin(text, text, integer)           to anon, authenticated;
 revoke execute on function public.anonymize_scans_for_users(text[])                  from public, anon, authenticated;
-
--- ── DRY RUN GUARD ────────────────────────────────────────────────────────────
--- Reports the result as an error, which rolls back everything above.
--- DELETE THIS BLOCK for the real run.
-do $$
-declare
-  v_report jsonb;
-begin
-  select jsonb_build_object(
-    'backed_up_rows', (select count(*) from public._scans_bak_20260928_casing),
-    'duplicate_rows_unlinked', (select count(*) from _dup where rn > 1),
-    'uppercase_rows_left', (select count(*) from public.scans where user_id <> lower(user_id)),
-    'linked_rows_now', (select count(*) from public.scans where user_id is not null),
-    'users_now', (select count(distinct user_id) from public.scans where user_id is not null),
-    'upper_and_lower_queries_agree', (
-      select bool_and(
-        (select count(*) from public.scan_bins_for_user(upper(u))) =
-        (select count(*) from public.scan_bins_for_user(u)))
-      from (select distinct user_id as u from public.scans where user_id is not null) x),
-    'tables_with_fk_to_scans', (
-      select coalesce(jsonb_agg(conrelid::regclass::text), '[]'::jsonb)
-      from pg_constraint where confrelid = 'public.scans'::regclass),
-    'user_ids', (select jsonb_agg(distinct user_id) from public.scans where user_id is not null)
-  ) into v_report;
-  raise exception 'DRY RUN, nothing was saved: %', v_report;
-end $$;
 
 commit;

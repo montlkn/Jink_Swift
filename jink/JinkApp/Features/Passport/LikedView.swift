@@ -26,6 +26,7 @@ struct LikedView: View {
     @State private var selectedKind: SavedRef.Kind? = nil
     @State private var selectedBuilding: SavedRef? = nil
     @State private var presentedDetail: SavedDetail? = nil
+    @State private var presentedVenue: VenueHit? = nil
     @State private var loadingRefKey: String? = nil
     @State private var loading = false
 
@@ -152,6 +153,12 @@ struct LikedView: View {
             )
             .presentationDetents([.large])
         }
+        .sheet(item: $presentedVenue) { venue in
+            VenueDetailSheet(venue: venue)
+                .environment(appState)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
         .sheet(item: $presentedDetail) { detail in
             switch detail {
             case .lore(let event):   LoreEventSheet(event: event).environment(appState)
@@ -201,11 +208,12 @@ struct LikedView: View {
                     if let event = events?.first { presentedDetail = .lore(event) }
                 }
             }
-        case .venue, .raEvent:
-            // Neither carries enough in a SavedRef to rebuild the live card
-            // (no fresh FSQ/RA fetch here), so the tap does the next best
-            // thing: open turn-by-turn directions on the saved coordinate,
-            // same target `open(_:)` already lands the DIRECTIONS button on.
+        case .venue:
+            // Same stored-fields venue page a list opens.
+            presentedVenue = VenueHit(saved: ref)
+        case .raEvent:
+            // An RA event carries too little in a SavedRef to rebuild its
+            // card, so the tap opens walking directions to it instead.
             guard let lat = ref.lat, let lng = ref.lng,
                   let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") else { return }
             UIApplication.shared.open(url)

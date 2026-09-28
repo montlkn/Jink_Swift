@@ -285,7 +285,8 @@ struct CommunityPostPage: View {
     @State private var editLinkUrl = ""
     @State private var isSaving = false
 
-    @State private var showComments = false
+    /// Open by default: a post's conversation is part of the post.
+    @State private var showComments = true
     @State private var comments: [CommunityPostComment] = []
     @State private var commenterNames: [String: String] = [:]
     @State private var commentsLoaded = false
@@ -489,9 +490,12 @@ struct CommunityPostPage: View {
                             .disabled(isTogglingLike)
                             if likeCount > 0 {
                                 Button { showLikers = true } label: {
-                                    Text("\(likeCount)")
+                                    Text("\(likeCount) \(likeCount == 1 ? "like" : "likes")")
                                         .font(.appMonospacedCaption(size: 12, weight: .semibold))
                                         .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                                        .underline()
+                                        .padding(.vertical, 8)
+                                        .padding(.horizontal, 4)
                                         .contentShape(Rectangle())
                                 }
                                 .accessibilityLabel("\(likeCount) likes. Show who liked this.")
@@ -590,6 +594,7 @@ struct CommunityPostPage: View {
         }
         .task {
             likeCount = post.likeCount
+            if !commentsLoaded { await loadComments() }
             guard let userId = appState.currentUser?.id.uuidString else { return }
             async let liked = CommunityPostService.shared.hasUserLiked(postId: post.id, userId: userId)
             async let count = CommunityPostService.shared.fetchLikeCount(postId: post.id)

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Someone else's Passport: a simplified version of your own. Their orb,
 /// streak and level, what they've scanned, liked, added, stamped and listed,
@@ -110,12 +111,22 @@ struct UserProfileView: View {
 
             if let summary {
                 Menu {
-                    // Plain text, not a bare URL: jink.quest has no profile
-                    // pages yet (JinkLink.profile points at the home page),
-                    // so the @handle is what lets someone find them in-app.
+                    // Their orb as the picture, the @handle as the words. No
+                    // link: jink.quest has no profile pages yet.
                     if let username = summary.username {
-                        ShareLink(item: "Find @\(username) on jink: search @\(username) in the app. \(JinkLink.profile(username: username).absoluteString)") {
-                            Label("Share profile", systemImage: "square.and.arrow.up")
+                        let caption = "Find @\(username) on jink"
+                        if let image = vm.shareImage {
+                            ShareLink(
+                                item: Image(uiImage: image),
+                                message: Text(caption),
+                                preview: SharePreview(caption, image: Image(uiImage: image))
+                            ) {
+                                Label("Share profile", systemImage: "square.and.arrow.up")
+                            }
+                        } else {
+                            ShareLink(item: caption) {
+                                Label("Share profile", systemImage: "square.and.arrow.up")
+                            }
                         }
                     }
                     if summary.relationship != .isSelf && appState.isLoggedIn {
@@ -540,6 +551,8 @@ final class OtherPassportViewModel {
 
     var summary: ProfileSummary? = nil
     var orb: AestheticProfile? = nil
+    /// Still of the orb for Share profile, rendered once the orb loads.
+    var shareImage: UIImage? = nil
     var posts: [CommunityPost] = []
     /// From BUILDINGS. Nil while loading or when content is hidden.
     var scanCount: Int? = nil
@@ -576,16 +589,22 @@ final class OtherPassportViewModel {
 
             async let orbTask = SocialService.shared.orb(of: userId)
             if fresh.canView && !fresh.youBlocked {
+                // Count from the same list the Buildings page shows (scans of
+                // buildings the DB doesn't know are dropped there, as on your
+                // own Passport), so the number and the list always agree.
                 async let postsTask = CommunityPostService.shared.fetchUserPosts(userId: userId, limit: 60)
-                async let binsTask = ScanQueryService.shared.scannedBins(userId: userId)
+                async let scansTask = BuildingCacheService.shared.fetchScannedBuildings(forUser: userId)
                 posts = (try? await postsTask) ?? []
-                scanCount = await binsTask.count
+                let loadedScans = await scansTask
+                scans = loadedScans
+                scanCount = loadedScans.count
             } else {
                 posts = []
                 scanCount = nil
                 clearContent()
             }
             orb = await orbTask
+            shareImage = ShareCardRenderer.image(OrbShareCard(aesthetic: orb ?? AestheticProfile.default))
         } catch {
             loadError = true
         }

@@ -341,6 +341,73 @@ struct StampShareCard: View {
     }
 }
 
+// MARK: - Orb card (profile share)
+//
+// A still of someone's orb. The live orb is Metal, which ImageRenderer can't
+// capture, so this paints the same top three archetype colours, weighted the
+// same way, as layered gradients: a swirl, a tinted edge, a highlight, a rim.
+
+struct OrbShareCard: View {
+    let aesthetic: AestheticProfile
+
+    private let side: CGFloat = 360
+    private let orb: CGFloat = 240
+
+    /// Top three archetypes, as the live orb picks them.
+    private var ranked: [(color: Color, weight: Double)] {
+        let top = aesthetic.all.sorted { $0.score > $1.score }.prefix(3)
+        let total = top.reduce(0) { $0 + $1.score }
+        guard total > 0 else { return [(AppColors.accent, 1)] }
+        return top.map { (color: $0.color, weight: $0.score / total) }
+    }
+
+    /// Angular stops sized by weight, closing back on the first colour.
+    private var stops: [Gradient.Stop] {
+        var out: [Gradient.Stop] = []
+        var position = 0.0
+        for entry in ranked {
+            out.append(.init(color: entry.color, location: position))
+            position += entry.weight
+        }
+        out.append(.init(color: ranked[0].color, location: 1))
+        return out
+    }
+
+    var body: some View {
+        let dominant = ranked[0].color
+        ZStack {
+            AppColors.paper.background
+
+            Circle()
+                .fill(dominant.opacity(0.18))
+                .frame(width: orb + 70, height: orb + 70)
+                .blur(radius: 30)
+
+            ZStack {
+                Circle()
+                    .fill(AngularGradient(gradient: Gradient(stops: stops), center: .center))
+                    .blur(radius: 26)
+                Circle()
+                    .fill(RadialGradient(colors: [.clear, dominant.opacity(0.55)],
+                                         center: .center, startRadius: orb * 0.15, endRadius: orb * 0.55))
+                Circle()
+                    .fill(RadialGradient(colors: [.white.opacity(0.85), .white.opacity(0)],
+                                         center: UnitPoint(x: 0.32, y: 0.28),
+                                         startRadius: 0, endRadius: orb * 0.22))
+            }
+            .frame(width: orb, height: orb)
+            .clipShape(Circle())
+            .overlay(
+                Circle().strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.8), .white.opacity(0.05)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 3)
+            )
+        }
+        .frame(width: side, height: side)
+    }
+}
+
 // MARK: - Rendering
 
 enum ShareCardRenderer {

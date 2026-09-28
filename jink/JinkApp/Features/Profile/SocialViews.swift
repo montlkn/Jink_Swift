@@ -357,6 +357,7 @@ struct PublicListDetailView: View {
     @State private var loading = true
     @State private var selectedBuilding: SavedRef? = nil
     @State private var presentedDetail: SavedDetail? = nil
+    @State private var presentedVenue: VenueHit? = nil
 
     var body: some View {
         ZStack {
@@ -433,19 +434,23 @@ struct PublicListDetailView: View {
             case .place(let place):   PlaceDetailSheet(place: place).environment(appState)
             }
         }
+        .sheet(item: $presentedVenue) { venue in
+            VenueDetailSheet(venue: venue)
+                .environment(appState)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
     }
 
     /// Same routing as the Liked page: buildings and lore reopen their real
-    /// record, venues open walking directions.
+    /// record, venues open the in-app venue page.
     private func open(_ item: ProfileListItem) {
         let ref = item.savedRef
         switch ref.kind {
         case .building:
             selectedBuilding = ref
         case .venue:
-            guard let lat = ref.lat, let lng = ref.lng,
-                  let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") else { return }
-            UIApplication.shared.open(url)
+            presentedVenue = VenueHit(saved: ref)
         default:
             Task {
                 let events: [LoreEvent]? = try? await SupabaseService.shared.client

@@ -4294,9 +4294,13 @@ struct CommunityPostDetailSheet: View {
                         // The count opens who liked it.
                         if likeCount > 0 {
                             Button { showLikers = true } label: {
-                                Text("\(likeCount)")
+                                Text("\(likeCount) \(likeCount == 1 ? "like" : "likes")")
                                     .font(.appMonospacedCaption(size: 12, weight: .semibold))
                                     .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                                    .underline()
+                                    .padding(.vertical, 8)
+                                    .padding(.horizontal, 4)
+                                    .contentShape(Rectangle())
                             }
                             .padding(.leading, -12)
                             .accessibilityLabel("\(likeCount) likes. Show who liked this.")

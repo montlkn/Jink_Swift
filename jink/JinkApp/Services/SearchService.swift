@@ -271,6 +271,26 @@ struct VenueHit: Identifiable {
         listCount = hit.listCount
     }
 
+    /// A venue reopened from Liked. Only what the like stored is known.
+    init(saved ref: SavedRef) {
+        fsqId = ref.refId
+        name = ref.title
+        category = nil
+        snippet = nil
+        score = nil
+        lat = ref.lat
+        lng = ref.lng
+        bin = nil
+        bbl = nil
+        buildingYear = nil
+        photoUrl = ref.imageURL
+        instagram = nil
+        website = nil
+        tel = nil
+        about = nil
+        listCount = nil
+    }
+
     /// A venue reopened from a list. Only what the list stored is known, so
     /// the page shows less than it does from search until searched again.
     init(stored: StoredVenue) {
