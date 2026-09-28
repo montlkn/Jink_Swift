@@ -7,10 +7,10 @@ import UIKit
 // hands the image to `SharePresenter` alongside a `JinkLink` URL.
 //
 // The register is BuildingInfoView's, not a separate "share" look: paper
-// ground, hard 1pt rules, tracked mono eyebrows, the archetype accent square,
-// and the ledger's dotted-leader rows (`LedgerRow`). A building share is meant
-// to read as the info sheet cut off mid-scroll — hence the 3-line lore teaser
-// and the literal READ MORE… line where the sheet would continue.
+// ground, hard 1pt rules, tracked mono eyebrows, the archetype accent square.
+// A building share leads with the photo and the story, not the fact ledger:
+// what gets sent to a friend should read as "look at this", not a data sheet.
+// Hence the 3-line lore teaser and the literal READ MORE… line.
 //
 // Cards are always light: they are printed objects, and the ground is paper.
 // `ShareCardRenderer` pins the color scheme so a device in dark mode doesn't
@@ -214,15 +214,6 @@ struct BuildingShareCard: View {
                             .tracking(1)
                             .foregroundStyle(AppColors.ink.secondary)
                             .lineLimit(1)
-                    }
-                }
-
-                if !facts.isEmpty {
-                    ShareRule()
-                    VStack(alignment: .leading, spacing: 7) {
-                        ForEach(facts, id: \.0) { label, value in
-                            LedgerRow(label: label, value: value)
-                        }
                     }
                 }
 
