@@ -435,6 +435,38 @@ struct VenueAddToListSheet: View {
     }
 }
 
+// MARK: - Thumbnail for non-building list entries
+
+/// The same 56pt square the building cards use: the entry's own photo first,
+/// else a Look Around still of where it is, else a plain tile.
+struct ListEntryThumb: View {
+    let name: String
+    let photoURL: String?
+    let lat: Double?
+    let lng: Double?
+
+    var body: some View {
+        Group {
+            if let url = photoURL.flatMap(URL.init(string:)) {
+                CachedFirstAvailableImage(urls: [url], contentMode: .fill) { lookAround }
+            } else {
+                lookAround
+            }
+        }
+        .frame(width: 56, height: 56)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder private var lookAround: some View {
+        if lat != nil, lng != nil {
+            // No BIN: the provider keys these by coordinates.
+            LookAroundThumb(bin: "", name: name, lat: lat, lng: lng)
+        } else {
+            AppColors.paper.inset
+        }
+    }
+}
+
 // MARK: - Venue card inside a list
 
 struct ListVenueCard: View {
@@ -444,6 +476,8 @@ struct ListVenueCard: View {
     let onDescribe: () -> Void
 
     var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+        ListEntryThumb(name: venue.name, photoURL: venue.photoURL, lat: venue.latitude, lng: venue.longitude)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Rectangle().fill(VenueCategory.color(for: venue.category)).frame(width: 8, height: 8)
@@ -485,6 +519,7 @@ struct ListVenueCard: View {
                     .foregroundStyle(AppColors.ink.secondary)
                     .lineLimit(3)
             }
+        }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

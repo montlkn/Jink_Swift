@@ -530,6 +530,8 @@ struct ListLoreCard: View {
     }
 
     var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+        ListEntryThumb(name: lore.title, photoURL: lore.imageURL, lat: lore.latitude, lng: lore.longitude)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text(categoryIcon)
@@ -571,6 +573,7 @@ struct ListLoreCard: View {
                 ListDescriptorStrip(descriptors: lore.descriptors, comment: lore.comment,
                                     onDescribe: onDescribe)
             }
+        }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
