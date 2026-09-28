@@ -249,6 +249,7 @@ final class AppState {
     func signOut() async throws {
         WishlistProximityService.shared.stop()
         WishlistService.shared.clear()
+        LikesService.shared.clear()
         RouteRatingService.shared.resetForSignOut()
         ListStorageService.shared.signOutReset()
         SavedRouteService.shared.signOutReset()
@@ -277,6 +278,7 @@ final class AppState {
         // sign-out would, so nothing keeps querying with a dead uid.
         WishlistProximityService.shared.stop()
         WishlistService.shared.clear()
+        LikesService.shared.clear()
         RouteRatingService.shared.resetForSignOut()
         ListStorageService.shared.signOutReset()
         SavedRouteService.shared.signOutReset()

@@ -54,6 +54,15 @@ final class BuildingQueryService {
         await buildings(bins: [bin]).first
     }
 
+    /// By tax lot. Building likes are keyed by BBL, and one lot can hold
+    /// several buildings; the RPC returns them all and callers pick one.
+    func buildings(bbls: [String]) async -> [Building] {
+        let cleaned = Array(Set(bbls.map { $0.replacingOccurrences(of: ".0", with: "") }
+            .filter { !$0.isEmpty })).prefix(500)
+        guard !cleaned.isEmpty else { return [] }
+        return await call("buildings_by_bbls", ["p_bbls": .array(cleaned.map { .string($0) })])
+    }
+
     // MARK: - Geo
 
     /// Fixed-bbox lookup.

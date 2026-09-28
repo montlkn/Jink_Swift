@@ -106,7 +106,7 @@ struct ListsView: View {
             SavedRoutesView()
         }
         .navigationDestination(isPresented: $showWishlist) {
-            LikedView(title: "Wishlist")
+            LikedView(title: "Wishlist", source: .wishlist)
         }
         .navigationDestination(item: $selectedList) { list in
             ListDetailView(listId: list.id, vm: vm)

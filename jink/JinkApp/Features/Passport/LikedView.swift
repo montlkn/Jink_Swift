@@ -13,22 +13,30 @@ struct LikedView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
 
-    /// Header title. The same page is the Passport "Liked" stat and the fixed
-    /// Wishlist folder on the Lists page — one store, two doors.
+    /// Which store this page shows. Liked is buildings you gave a thumbs up
+    /// (LikesService); Wishlist is everything you tapped Want on
+    /// (WishlistService), the fixed folder on the Lists page.
+    enum Source { case liked, wishlist }
+
     var title: String = "Liked"
+    var source: Source = .liked
 
     /// Another user's liked items, already loaded. Nil shows your own, with
     /// the unlike action.
     var profileRefs: [SavedRef]? = nil
 
     private var wishlist: WishlistService { .shared }
+    private var likes: LikesService { .shared }
 
     @State private var selectedKind: SavedRef.Kind? = nil
     @State private var presentedPage: SavedRefPage? = nil
     @State private var loadingRefKey: String? = nil
     @State private var loading = false
 
-    private var saved: [SavedRef] { profileRefs ?? wishlist.wishlisted }
+    private var saved: [SavedRef] {
+        if let profileRefs { return profileRefs }
+        return source == .liked ? likes.liked : wishlist.wishlisted
+    }
 
     /// Kinds present in the user's own saves, in the canonical order.
     private var kinds: [SavedRef.Kind] {
@@ -58,13 +66,15 @@ struct LikedView: View {
 
                 if saved.isEmpty {
                     VStack(spacing: 12) {
-                        Image(systemName: "heart")
+                        Image(systemName: source == .liked ? "hand.thumbsup" : "star")
                             .font(.appLargeTitle)
                             .foregroundStyle(.secondary)
-                        Text(loading ? "Loading…" : "Nothing liked yet")
+                        Text(loading ? "Loading…" : (source == .liked ? "Nothing liked yet" : "Nothing wanted yet"))
                             .foregroundStyle(.secondary)
                         if !loading && profileRefs == nil {
-                            Text("Tap the heart on a building, a story or a plaque and it lands here.")
+                            Text(source == .liked
+                                 ? "Tap Like on a building and it lands here."
+                                 : "Tap Want on a building, a story or an event and it lands here.")
                                 .font(.appCaption)
                                 .foregroundStyle(.tertiary)
                                 .multilineTextAlignment(.center)
@@ -119,7 +129,8 @@ struct LikedView: View {
                                         Button(role: .destructive) {
                                             unlike(ref)
                                         } label: {
-                                            Label("Remove from liked", systemImage: "heart.slash")
+                                            Label(source == .liked ? "Remove from liked" : "Remove from wishlist",
+                                                  systemImage: source == .liked ? "minus.circle" : "star.slash")
                                         }
                                     }
                                 }
@@ -137,7 +148,10 @@ struct LikedView: View {
         .task {
             guard profileRefs == nil, let uid = appState.currentUser?.id.uuidString else { return }
             loading = true
-            await wishlist.loadAll(userId: uid)
+            switch source {
+            case .liked:    await likes.loadAll(userId: uid)
+            case .wishlist: await wishlist.loadAll(userId: uid)
+            }
             loading = false
         }
         .savedRefSheet($presentedPage)
@@ -159,7 +173,12 @@ struct LikedView: View {
 
     private func unlike(_ ref: SavedRef) {
         guard let uid = appState.currentUser?.id.uuidString else { return }
-        Task { await wishlist.remove(ref, userId: uid) }
+        Task {
+            switch source {
+            case .liked:    await likes.remove(ref, userId: uid)
+            case .wishlist: await wishlist.remove(ref, userId: uid)
+            }
+        }
     }
 }
 

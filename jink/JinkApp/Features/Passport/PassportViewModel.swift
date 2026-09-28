@@ -254,10 +254,13 @@ final class PassportViewModel {
         listCount = ListStorageService.shared.getAllLists().count + 1
     }
 
-    /// Loading the wishlist here doubles as the warm-up for LikedView — the
-    /// page then opens on real rows instead of an empty state that fills in.
+    /// Liked = building likes. Loading them here doubles as the warm-up for
+    /// LikedView, so the page opens on real rows. The wishlist is warmed too:
+    /// Want state on every sheet reads it.
     private func fetchLikedCount(userId: String) async {
-        likedCount = await WishlistService.shared.loadAll(userId: userId).count
+        async let wishlist = WishlistService.shared.loadAll(userId: userId)
+        likedCount = await LikesService.shared.loadAll(userId: userId).count
+        _ = await wishlist
     }
 
     private func fetchFieldContributionCount(userId: String) async {

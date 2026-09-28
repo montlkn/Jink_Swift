@@ -224,6 +224,7 @@ final class BuildingInfoViewModel {
         if isLiked {
             // Un-like: remove row only, no aesthetic event
             isLiked = false
+            LikesService.shared.noteUnliked(bbl: bbl)
             Task {
                 try? await SupabaseService.shared.client
                     .from("user_building_likes")
@@ -240,12 +241,15 @@ final class BuildingInfoViewModel {
                 struct LikeRow: Encodable {
                     let user_id: String
                     let building_bbl: String
+                    let building_bin: String
                 }
+                let bin = building.bin.replacingOccurrences(of: ".0", with: "")
                 do {
                     try await SupabaseService.shared.client
                         .from("user_building_likes")
-                        .insert(LikeRow(user_id: userId, building_bbl: bbl))
+                        .insert(LikeRow(user_id: userId, building_bbl: bbl, building_bin: bin))
                         .execute()
+                    LikesService.shared.noteLiked(building, bbl: bbl)
                     // Insert succeeded → new like → fire aesthetic event
                     sendAestheticEvent(userId: userId, building: building, subtype: "like", appState: appState)
                 } catch {
@@ -292,15 +296,28 @@ final class BuildingInfoViewModel {
     private func fetchLikeState(userId: String) async {
         guard let bbl = (building?.bbl ?? building?.bin)?
             .replacingOccurrences(of: ".0", with: "") else { return }
-        let rows: [[String: String]]? = try? await SupabaseService.shared.client
+        struct Row: Decodable { let building_bin: String? }
+        let rows: [Row]? = try? await SupabaseService.shared.client
             .from("user_building_likes")
-            .select("building_bbl")
+            .select("building_bin")
             .eq("user_id", value: userId)
             .eq("building_bbl", value: bbl)
             .limit(1)
             .execute()
             .value
         await MainActor.run { self.isLiked = (rows?.isEmpty == false) }
+
+        // Older likes were stored by BBL only. Opening the building fills in
+        // its BIN so the Liked page can show it without a lot lookup.
+        if let row = rows?.first, row.building_bin == nil,
+           let bin = building?.bin.replacingOccurrences(of: ".0", with: ""), !bin.isEmpty {
+            _ = try? await SupabaseService.shared.client
+                .from("user_building_likes")
+                .update(["building_bin": bin])
+                .eq("user_id", value: userId)
+                .eq("building_bbl", value: bbl)
+                .execute()
+        }
     }
 
     func recordDwellTime(userId: String, timeSpentSeconds: TimeInterval, appState: AppState) {

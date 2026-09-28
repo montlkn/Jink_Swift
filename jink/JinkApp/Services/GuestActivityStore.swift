@@ -248,6 +248,7 @@ final class GuestActivityStore {
         struct LikeRow: Encodable {
             let user_id: String
             let building_bbl: String
+            let building_bin: String
         }
         var failed: [PendingOpinion] = []
         for row in rows {
@@ -262,7 +263,8 @@ final class GuestActivityStore {
             do {
                 try await SupabaseService.shared.client
                     .from("user_building_likes")
-                    .insert(LikeRow(user_id: userId, building_bbl: row.bbl))
+                    .insert(LikeRow(user_id: userId, building_bbl: row.bbl,
+                                    building_bin: row.bin.replacingOccurrences(of: ".0", with: "")))
                     .execute()
                 try? await AestheticService.shared.insertScanEvent(
                     userId: userId, buildingBin: row.bin,

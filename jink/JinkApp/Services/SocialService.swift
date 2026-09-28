@@ -69,23 +69,18 @@ final class SocialService {
         }
     }
 
+    /// Their liked buildings (thumbs up), newest first. Hidden when private
+    /// and you don't follow them, or when blocked (the RPC returns nothing).
     func liked(of userId: String) async -> [SavedRef] {
         struct Row: Decodable {
-            let kind: String
-            let ref_id: String
-            let title: String?
-            let address: String?
-            let lat: Double?
-            let lng: Double?
+            let building_bbl: String?
+            let building_bin: String?
         }
         let rows: [Row] = (try? await client.rpc("profile_liked", params: owner(userId)).execute().value) ?? []
-        var refs: [SavedRef] = rows.compactMap { row in
-            guard let kind = SavedRef.Kind(rawValue: row.kind) else { return nil }
-            return SavedRef(kind: kind, refId: row.ref_id, title: row.title ?? "",
-                            address: row.address, lat: row.lat, lng: row.lng)
+        let keys: [LikesService.Key] = rows.compactMap { row in
+            row.building_bbl.map { LikesService.Key(bin: row.building_bin, bbl: $0) }
         }
-        await WishlistService.shared.resolveImages(&refs)
-        return refs
+        return await LikesService.resolve(keys).map(\.ref)
     }
 
     /// Public lists only. Private lists never leave their owner.
