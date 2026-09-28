@@ -272,16 +272,16 @@ struct BuildingInfoView: View {
             )
         }
         .sheet(isPresented: $showAddToList) {
-            AddToListSheet(
-                bin: vm.building?.bin ?? bin,
-                buildingName: vm.building?.displayName ?? name,
-                address: vm.building?.address ?? address,
-                aestheticVector: vm.building?.aestheticProfile.map { profile in
-                    var dict: [String: Double] = [:]
-                    for item in profile.all { dict[item.name.lowercased()] = item.score }
-                    return dict
-                }
+            let saveBin = (vm.building?.bin ?? bin).replacingOccurrences(of: ".0", with: "")
+            SaveToListSheet(
+                item: .building(StoredBuilding(bin: saveBin,
+                                               name: vm.building?.displayName ?? name,
+                                               address: vm.building?.address ?? address,
+                                               latitude: vm.building?.latitude,
+                                               longitude: vm.building?.longitude)),
+                onAdded: { recordListSave(bin: saveBin) }
             )
+            .environment(appState)
         }
         .sheet(isPresented: $showSimilar) {
             if let building = vm.building {
@@ -500,6 +500,28 @@ struct BuildingInfoView: View {
             .font(.appMonospacedCaption(size: 10, weight: .bold))
             .tracking(2)
             .foregroundStyle(.secondary)
+    }
+
+    /// Saving a building to a list is a taste signal: record it and refresh
+    /// the profile, as the old building add sheet did.
+    private func recordListSave(bin saveBin: String) {
+        guard let userId = appState.currentUser?.id.uuidString else { return }
+        let vector = vm.building?.aestheticProfile.map { profile in
+            var dict: [String: Double] = [:]
+            for item in profile.all { dict[item.name.lowercased()] = item.score }
+            return dict
+        }
+        Task {
+            do {
+                try await AestheticService.shared.insertScanEvent(
+                    userId: userId, buildingBin: saveBin, aestheticVector: vector, subtype: "save")
+            } catch {
+                print("[BuildingInfoView] list save event failed: \(error)")
+            }
+            _ = await AestheticService.shared.processProfile(userId: userId)
+            await appState.refreshAestheticProfile()
+            await MainActor.run { appState.passportRefreshTrigger += 1 }
+        }
     }
 
     // MARK: - Subviews

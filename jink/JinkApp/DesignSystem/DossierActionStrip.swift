@@ -12,7 +12,7 @@ import Auth
 // LIKE  → LikesService (`user_likes`), shown on the owner's Passport
 //         "Liked" and their profile. No taste event, so it never moves the
 //         algorithm. WANT stays the wishlist.
-// SAVE  → opens the list picker (LoreAddToListSheet) exactly like a building's
+// SAVE  → opens the list picker (SaveToListSheet) exactly like a building's
 //         SAVE. Lists are containers for lore as well as buildings.
 // WANT  → unified WishlistService toggle — the exact same store + proximity
 //         push notifications buildings use, via SavedRef.
@@ -174,7 +174,7 @@ struct DossierActionStrip: View {
         .background(Color(uiColor: .systemBackground))
         .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
         .sheet(isPresented: $showAddToList) {
-            LoreAddToListSheet(lore: lore)
+            SaveToListSheet(item: .lore(lore))
                 .environment(appState)
         }
         // Always modal, in a stack of its own. The push branch this replaces

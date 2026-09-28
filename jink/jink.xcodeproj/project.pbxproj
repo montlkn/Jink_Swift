@@ -130,7 +130,6 @@
 		B1P00001B1P00001B1P00001 /* BuildingImageProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1R00001B1R00001B1R00001 /* BuildingImageProvider.swift */; };
 		B1P00002B1P00002B1P00002 /* LookAroundThumb.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1R00002B1R00002B1R00002 /* LookAroundThumb.swift */; };
 		B40AFDFB0A5042678971EFA8 /* SearchSuggestionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ACA4FB6D4AF4190BE0C0B98 /* SearchSuggestionsView.swift */; };
-		B79B288B25EF1A731E68D87E /* BuildingAddToListSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59753354450AEAB0807A3215 /* BuildingAddToListSheet.swift */; };
 		B7CF1DAC9CB327CC3F7BBA92 /* PlaceNarrativeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DC1CD75BC78BE87B4ADD240 /* PlaceNarrativeService.swift */; };
 		B97B938B1403CC444FF371C8 /* VenueNearbyService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D15B418E3CD518BF46155D2 /* VenueNearbyService.swift */; };
 		B999FBD6BB896C912D94DCCF /* NotificationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD5D692E2B6342D7AE6C6F0B /* NotificationsView.swift */; };
@@ -206,7 +205,6 @@
 		K1T0RB01AA01K1T0RB01AA01 /* KitOrbBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = K1T0RB01BB01K1T0RB01BB01 /* KitOrbBadge.swift */; };
 		K1TBRF01AA01K1TBRF01AA01 /* KitAreaBriefService.swift in Sources */ = {isa = PBXBuildFile; fileRef = K1TBRF01BB01K1TBRF01BB01 /* KitAreaBriefService.swift */; };
 		K1TC4N01AA01K1TC4N01AA01 /* KitCanonService.swift in Sources */ = {isa = PBXBuildFile; fileRef = K1TC4N01BB01K1TC4N01BB01 /* KitCanonService.swift */; };
-		LADD1008AA001008AA001008 /* LoreAddToListSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = LADD1008BB001008BB001008 /* LoreAddToListSheet.swift */; };
 		LCS01BUILD01LCS01BUILD011 /* LoreContributionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LCS01REF01LCS01REF01LCS01 /* LoreContributionService.swift */; };
 		LL001001AA001001AA001001 /* LoreItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001001BB001001BB001001 /* LoreItem.swift */; };
 		LL001003AA001003AA001003 /* LoreService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LL001003BB001003BB001003 /* LoreService.swift */; };
@@ -325,7 +323,6 @@
 		559B6B482F5A1145004117CF /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		57150843F40A3A7EAAD085D4 /* AppFonts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppFonts.swift; sourceTree = "<group>"; };
 		5941C4F6FCDEF28D49513657 /* VenueHoursService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VenueHoursService.swift; sourceTree = "<group>"; };
-		59753354450AEAB0807A3215 /* BuildingAddToListSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingAddToListSheet.swift; sourceTree = "<group>"; };
 		5AD37AA3CECF41F68D0F45AF /* PlaqueSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaqueSheet.swift; sourceTree = "<group>"; };
 		5B70D4F93859453E50FAE8F1 /* SavedConversationDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SavedConversationDetailView.swift; sourceTree = "<group>"; };
 		5F3D8151A39E019D91081F33 /* RatingDial.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RatingDial.swift; sourceTree = "<group>"; };
@@ -481,7 +478,6 @@
 		K1T0RB01BB01K1T0RB01BB01 /* KitOrbBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitOrbBadge.swift; sourceTree = "<group>"; };
 		K1TBRF01BB01K1TBRF01BB01 /* KitAreaBriefService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitAreaBriefService.swift; sourceTree = "<group>"; };
 		K1TC4N01BB01K1TC4N01BB01 /* KitCanonService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitCanonService.swift; sourceTree = "<group>"; };
-		LADD1008BB001008BB001008 /* LoreAddToListSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreAddToListSheet.swift; sourceTree = "<group>"; };
 		LCS01REF01LCS01REF01LCS01 /* LoreContributionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreContributionService.swift; sourceTree = "<group>"; };
 		LL001001BB001001BB001001 /* LoreItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreItem.swift; sourceTree = "<group>"; };
 		LL001003BB001003BB001003 /* LoreService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreService.swift; sourceTree = "<group>"; };
@@ -684,7 +680,6 @@
 				AA001060BB001060BB001060 /* BuildingInfoView.swift */,
 				CPSX0002CPSX0002CPSX0002 /* CommunityPostSheet.swift */,
 				30A4098B6BFFB7DBD2FB75CE /* BuildingInfoViewModel.swift */,
-				59753354450AEAB0807A3215 /* BuildingAddToListSheet.swift */,
 				ACF54F34DAF5460C8393A089 /* WrongBuildingPickerView.swift */,
 				A0A20F0000000000000000B1 /* AROverlay */,
 			);
@@ -973,7 +968,6 @@
 				MCV2DO01BB01MCV2DO01BB01 /* MapDensityOverlay.swift */,
 				MCV2DC01BB01MCV2DC01BB01 /* MapDeclutter.swift */,
 				LL001008BB001008BB001008 /* LoreEventSheet.swift */,
-				LADD1008BB001008BB001008 /* LoreAddToListSheet.swift */,
 				CLS01REF01CLS01REF01CLS01 /* ContributeLoreSheet.swift */,
 				LL001009BB001009BB001009 /* LoreStackSheet.swift */,
 				0B489FD96BC042F1840456F0 /* PlaquePin.swift */,
@@ -1257,7 +1251,6 @@
 				A0A20F0000000000000000BD /* ARScanOverlayView.swift in Sources */,
 				A0A20F0000000000000000C1 /* LocalBuildingPickerView.swift in Sources */,
 				A34A564CF72049FCB4F6F572 /* WrongBuildingPickerView.swift in Sources */,
-				B79B288B25EF1A731E68D87E /* BuildingAddToListSheet.swift in Sources */,
 				BFCA011A7810349AC8C0438F /* ArchetypeDetailSheet.swift in Sources */,
 				2C00F5B39E029648765AEA27 /* ArchetypeInfo.swift in Sources */,
 				BB990012BB990012BB990012 /* CommunityPost.swift in Sources */,
@@ -1280,7 +1273,6 @@
 				MCV2DO01AA01MCV2DO01AA01 /* MapDensityOverlay.swift in Sources */,
 				MCV2DC01AA01MCV2DC01AA01 /* MapDeclutter.swift in Sources */,
 				LL001008AA001008AA001008 /* LoreEventSheet.swift in Sources */,
-				LADD1008AA001008AA001008 /* LoreAddToListSheet.swift in Sources */,
 				CLS01BUILD01CLS01BUILD011 /* ContributeLoreSheet.swift in Sources */,
 				LL001009AA001009AA001009 /* LoreStackSheet.swift in Sources */,
 				D2992D19FCBDB07588CC3EDB /* FlowLayout.swift in Sources */,

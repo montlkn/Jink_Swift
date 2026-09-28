@@ -446,6 +446,22 @@ struct ProfileDetailView: View {
 
                             Divider()
 
+                            // What lists share. The curator-lists design
+                            // promised this is stated in settings.
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Lists")
+                                    .font(.appLabelSM)
+                                    .foregroundStyle(.tertiary)
+                                Text("Private lists stay private. The only thing they share is an anonymous \u{201C}saved by\u{201D} count on a place, and only once 5 or more people have saved it, so no one person's list can be worked out. Public lists, with their names, descriptors and comments, can be seen by anyone and help search.")
+                                    .font(.appCaption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.horizontal, AppMetrics.hPad)
+                            .padding(.vertical, AppMetrics.rowGap)
+
+                            Divider()
+
                             // Apple requires the privacy policy to be reachable
                             // from inside the app, not only from App Store
                             // metadata. Built from one base URL and one list so

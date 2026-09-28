@@ -329,70 +329,70 @@ struct CreateListSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-            ZStack {
-                AppColors.paper.background.ignoresSafeArea()
+        ZStack {
+            AppColors.paper.background.ignoresSafeArea()
 
-                VStack(spacing: 24) {
-                    HStack(spacing: 12) {
-                        Button(action: { dismiss() }) {
-                            Image(systemName: "xmark")
-                                .font(.appHeadline.bold())
-                                .foregroundStyle(AppColors.accent)
-                                .frame(width: 32, height: 32, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Close")
-                        Text("NEW_LIST")
-                            .font(.appMonospacedCaption(size: 14, weight: .bold))
-                            .foregroundStyle(AppColors.ink.primary)
-                        Spacer()
+            VStack(spacing: 24) {
+                HStack(spacing: 12) {
+                    Button(action: { dismiss() }) {
+                        Image(systemName: "xmark")
+                            .font(.appHeadline.bold())
+                            .foregroundStyle(AppColors.accent)
+                            .frame(width: 32, height: 32, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 20)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        DossierSectionLabel(text: "LIST DETAILS", tint: AppColors.accent)
-                            .padding(.horizontal, 20)
-
-                        VStack(spacing: 0) {
-                            TacticalField(label: "NAME", text: $vm.newListName, placeholder: "e.g. Modernist Masterpieces")
-                            Rectangle()
-                                .fill(AppColors.ink.hairline.opacity(0.45))
-                                .frame(height: 1)
-                                .padding(.leading, 16)
-                            TacticalField(label: "TAGLINE", text: $vm.newListTagline, placeholder: "A short summary")
-                            Rectangle()
-                                .fill(AppColors.ink.hairline.opacity(0.45))
-                                .frame(height: 1)
-                                .padding(.leading, 16)
-                            TacticalField(label: "DETAILS", text: $vm.newListMood, placeholder: "e.g. Bold geometry and raw concrete", isMultiline: true)
-                        }
-                        .dossierCard()
-                        .padding(.horizontal, 20)
-                    }
-
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close")
+                    Text("NEW_LIST")
+                        .font(.appMonospacedCaption(size: 14, weight: .bold))
+                        .foregroundStyle(AppColors.ink.primary)
                     Spacer()
-
-                    Button(action: {
-                        vm.createList()
-                        dismiss()
-                    }) {
-                        Text("CREATE LIST")
-                            .font(.appHeadline)
-                            .tracking(1)
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .background(
-                                vm.newListName.isEmpty ? AppColors.ink.tertiary : AppColors.accent,
-                                in: RoundedRectangle(cornerRadius: 14)
-                            )
-                    }
-                    .disabled(vm.newListName.isEmpty)
-                    .padding(20)
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 20)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    DossierSectionLabel(text: "LIST DETAILS", tint: AppColors.accent)
+                        .padding(.horizontal, 20)
+
+                    VStack(spacing: 0) {
+                        TacticalField(label: "NAME", text: $vm.newListName, placeholder: "e.g. Modernist Masterpieces")
+                        Rectangle()
+                            .fill(AppColors.ink.hairline.opacity(0.45))
+                            .frame(height: 1)
+                            .padding(.leading, 16)
+                        TacticalField(label: "TAGLINE", text: $vm.newListTagline, placeholder: "A short summary")
+                        Rectangle()
+                            .fill(AppColors.ink.hairline.opacity(0.45))
+                            .frame(height: 1)
+                            .padding(.leading, 16)
+                        TacticalField(label: "DETAILS", text: $vm.newListMood, placeholder: "e.g. Bold geometry and raw concrete", isMultiline: true)
+                    }
+                    .dossierCard()
+                    .padding(.horizontal, 20)
+                }
+
+                Spacer()
+
+                Button(action: {
+                    vm.createList()
+                    dismiss()
+                }) {
+                    Text("CREATE LIST")
+                        .font(.appHeadline)
+                        .tracking(1)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                        .background(
+                            vm.newListName.isEmpty ? AppColors.ink.tertiary : AppColors.accent,
+                            in: RoundedRectangle(cornerRadius: 14)
+                        )
+                }
+                .disabled(vm.newListName.isEmpty)
+                .padding(20)
             }
+        }
     }
 }
 

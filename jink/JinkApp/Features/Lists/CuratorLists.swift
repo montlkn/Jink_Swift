@@ -96,6 +96,15 @@ struct DescribeTarget: Identifiable {
         kind = .building; rowId = b.id; key = "bin:\(b.bin)"; name = b.name
         descriptors = b.descriptors; comment = b.comment
     }
+    /// Before it is on a list: the row id is the one it will be stored under.
+    init(building b: StoredBuilding) {
+        kind = .building; rowId = b.id; key = "bin:\(b.bin)"; name = b.name
+        descriptors = b.descriptors; comment = b.comment
+    }
+    init(storedLore l: StoredLore) {
+        kind = .place; rowId = l.id; key = "place:\(l.loreEventId)"; name = l.title
+        descriptors = l.descriptors; comment = l.comment
+    }
     init(lore l: DisplayLore) {
         kind = .place; rowId = l.id; key = "place:\(l.loreEventId)"; name = l.title
         descriptors = l.descriptors; comment = l.comment
@@ -302,31 +311,44 @@ struct VenueNotesEditorSheet: View {
     }
 }
 
-// MARK: - Add a venue to a list
+// MARK: - Save one thing to a list (venue, building, place or lore pages)
 
-struct VenueAddToListSheet: View {
-    let venue: VenueHit
+/// The one "add to list" sheet every detail page opens. On a public list a
+/// venue, building or place gets its descriptors first, since an undescribed
+/// entry stays out of search.
+struct SaveToListSheet: View {
+    let item: ListAddition
+    /// Runs after the item lands on a list (the building page records it as a
+    /// taste signal).
+    var onAdded: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var vm = ListsViewModel()
     @State private var isCreatingNew = false
     @State private var newListName = ""
     /// A public list needs descriptors first, so the editor opens before the add.
-    @State private var describing: (list: DisplayList, venue: StoredVenue)? = nil
+    @State private var describing: (list: DisplayList, target: DescribeTarget)? = nil
     @FocusState private var newListFieldFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
-                title: "ADD_TO_LIST",
-                status: "SYNCED",
-                backAction: { dismiss() },
-                context: .sheet,
-                rightView: {
-                    AnyView(Button(action: { dismiss() }) {
-                        Text("DONE").font(.appCaptionBold).tracking(1).foregroundStyle(AppColors.accent)
-                    })
+            HStack(spacing: 12) {
+                Button(action: { dismiss() }) {
+                    Image(systemName: "xmark")
+                        .font(.appHeadline.bold())
+                        .foregroundStyle(AppColors.accent)
+                        .frame(width: 32, height: 32, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
-            )
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+                Text("ADD_TO_LIST")
+                    .font(.appMonospacedCaption(size: 14, weight: .bold))
+                    .foregroundStyle(AppColors.ink.primary)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 20)
+            .padding(.bottom, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     newListRow
@@ -338,15 +360,11 @@ struct VenueAddToListSheet: View {
             }
         }
         .background(AppColors.paper.background.ignoresSafeArea())
-        .terminalHeaderScreenChrome()
         .onAppear { vm.load() }
         .sheet(isPresented: Binding(get: { describing != nil }, set: { if !$0 { describing = nil } })) {
             if let d = describing {
-                VenueNotesEditorSheet(target: DescribeTarget(venue: d.venue), listName: d.list.name, required: true) { descs, comment in
-                    var v = d.venue
-                    v.descriptors = descs
-                    v.comment = comment
-                    vm.addVenue(v, to: d.list.id)
+                VenueNotesEditorSheet(target: d.target, listName: d.list.name, required: true) { descs, comment in
+                    store(item.described(descs, comment), in: d.list.id)
                 }
             }
         }
@@ -392,7 +410,7 @@ struct VenueAddToListSheet: View {
     }
 
     private func listRow(_ list: DisplayList) -> some View {
-        let inList = list.venues.contains { $0.venueId == venue.fsqId }
+        let inList = item.isOn(list)
         return Button { add(to: list) } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -416,22 +434,31 @@ struct VenueAddToListSheet: View {
         .disabled(inList)
     }
 
+    /// A new list is private, so no descriptors are asked for yet.
     private func createAndAdd() {
         let trimmed = newListName.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
         let list = ListStorageService.shared.createList(name: trimmed)
-        ListStorageService.shared.addVenue(StoredVenue(venue: venue), to: list.id)
+        store(item, in: list.id)
         dismiss()
     }
 
     private func add(to list: DisplayList) {
-        guard !list.venues.contains(where: { $0.venueId == venue.fsqId }) else { return }
-        let stored = StoredVenue(venue: venue)
-        if list.isPublic {
-            describing = (list, stored)
+        guard !item.isOn(list) else { return }
+        if list.isPublic, let target = item.describeTarget {
+            describing = (list, target)
         } else {
-            vm.addVenue(stored, to: list.id)
+            store(item, in: list.id)
         }
+    }
+
+    private func store(_ addition: ListAddition, in listId: String) {
+        switch addition {
+        case .building(let b): vm.addBuilding(b, to: listId)
+        case .venue(let v):    vm.addVenue(v, to: listId)
+        case .lore(let l):     vm.addLore(l, to: listId)
+        }
+        onAdded?()
     }
 }
 

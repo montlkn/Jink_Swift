@@ -620,6 +620,26 @@ enum ListAddition {
         }
     }
 
+    /// What the descriptor editor edits, or nil for lore, plaques and wiki.
+    var describeTarget: DescribeTarget? {
+        switch self {
+        case .building(let b): return DescribeTarget(building: b)
+        case .venue(let v):    return DescribeTarget(venue: v)
+        case .lore(let l):     return l.takesDescriptors ? DescribeTarget(storedLore: l) : nil
+        }
+    }
+
+    /// The same item carrying descriptors and a comment, cleaned the way
+    /// storage stores them.
+    func described(_ descriptors: [String], _ comment: String?) -> ListAddition {
+        let (d, c) = ListDescriptor.clean(descriptors, comment)
+        switch self {
+        case .building(var b): b.descriptors = d; b.comment = c; return .building(b)
+        case .venue(var v):    v.descriptors = d; v.comment = c; return .venue(v)
+        case .lore(var l):     l.descriptors = d; l.comment = c; return .lore(l)
+        }
+    }
+
     var dedupeKey: String {
         switch self {
         case .building(let b): return "b:\(b.bin)"
