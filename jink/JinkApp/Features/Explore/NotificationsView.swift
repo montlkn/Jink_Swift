@@ -1,5 +1,6 @@
 import SwiftUI
 import UserNotifications
+import Auth
 
 /// Likes and comments on the user's posts, plus follows, follow requests and
 /// accepted requests. Lives inside the Posts surface (the Activity tab of the
