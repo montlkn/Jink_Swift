@@ -3,7 +3,19 @@ import Supabase
 
 
 struct DisplayList: Identifiable, Hashable {
-    static func == (lhs: DisplayList, rhs: DisplayList) -> Bool { lhs.id == rhs.id }
+    /// Contents count toward equality: with id alone, a list that gained an
+    /// entry compared equal to its old self and the detail screen kept
+    /// showing the old one until it was reopened. Hash stays on id.
+    static func == (lhs: DisplayList, rhs: DisplayList) -> Bool {
+        lhs.id == rhs.id && lhs.name == rhs.name && lhs.tagline == rhs.tagline
+            && lhs.isPublic == rhs.isPublic
+            && lhs.buildings.map(\.id) == rhs.buildings.map(\.id)
+            && lhs.buildings.map(\.descriptors) == rhs.buildings.map(\.descriptors)
+            && lhs.lore.map(\.id) == rhs.lore.map(\.id)
+            && lhs.lore.map(\.descriptors) == rhs.lore.map(\.descriptors)
+            && lhs.venues.map(\.id) == rhs.venues.map(\.id)
+            && lhs.venues.map(\.descriptors) == rhs.venues.map(\.descriptors)
+    }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
     let id: String
     let name: String

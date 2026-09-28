@@ -143,7 +143,7 @@ struct ListDetailView: View {
             }
         }
         .terminalHeaderScreenChrome()
-        .fullScreenCover(isPresented: $showAddBuilding) {
+        .fullScreenCover(isPresented: $showAddBuilding, onDismiss: { vm.load() }) {
             ListSearchAddSheet(list: list, vm: vm) { add($0, to: list) }
         }
         .sheet(item: $describing) { target in
