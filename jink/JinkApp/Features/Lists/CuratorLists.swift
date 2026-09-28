@@ -611,7 +611,9 @@ struct ListPublishControl: View {
     }
 }
 
-// MARK: - "On these lists" (venue page)
+// MARK: - "On these lists" (venue, building and place pages)
+
+/// `venueId` is the list key: a venue id, "bin:<bin>" or "place:<id>".
 
 struct VenueOnListsSection: View {
     let venueId: String

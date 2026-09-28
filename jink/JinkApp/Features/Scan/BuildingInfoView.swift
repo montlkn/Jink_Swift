@@ -973,6 +973,11 @@ struct BuildingInfoView: View {
             )
             .environment(appState)
 
+            // ── On public lists ──────────────────────────────────────
+            VenueOnListsSection(venueId: "bin:\(building.bin.replacingOccurrences(of: ".0", with: ""))")
+                .environment(appState)
+                .padding(.top, 16)
+
             // ── Your passage (prior conversation memory) ─────────────
             if let convo = vm.priorConversation {
                 sectionRule

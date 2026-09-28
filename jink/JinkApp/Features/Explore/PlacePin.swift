@@ -359,6 +359,9 @@ struct PlaceDetailSheet: View {
                         )
                     }
 
+                    // ── On public lists ──────────────────────────────
+                    VenueOnListsSection(venueId: "place:\(place.id)")
+
                     // ── Action strip: SAVE / WANT / SHARE ────────────
                     DossierActionStrip(
                         lore: storedLore,
