@@ -9,9 +9,9 @@ import Auth
 //   Row 1 :  LIKE │ DIRECTIONS │ SAVE │ SOURCE
 //   Row 2 :  CONTRIBUTE │ WANT │ SHARE
 //
-// LIKE  → lore only. LikesService (`user_likes`), shown on the owner's
-//         Passport "Liked" and their profile. No taste event. WANT stays the
-//         wishlist.
+// LIKE  → LikesService (`user_likes`), shown on the owner's Passport
+//         "Liked" and their profile. No taste event, so it never moves the
+//         algorithm. WANT stays the wishlist.
 // SAVE  → opens the list picker (LoreAddToListSheet) exactly like a building's
 //         SAVE. Lists are containers for lore as well as buildings.
 // WANT  → unified WishlistService toggle — the exact same store + proximity

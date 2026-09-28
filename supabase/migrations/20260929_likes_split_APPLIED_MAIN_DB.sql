@@ -1,9 +1,8 @@
 -- MAIN (gzzvhmmywaaxljpmoacm): split Liked from Wishlist.
 --
--- Update 2026-09-29, after apply: the app offers LIKE on buildings and
--- lore only. Plaques, wiki and places have no aesthetic vector and likes
--- read as taste, so they were dropped from the UI. The table still allows
--- those kinds; user_likes rows send no taste events either way.
+-- Note: user_likes rows send no taste events, so LIKE on lore, plaques,
+-- wiki and places never moves the aesthetic algorithm. Only building likes
+-- (user_building_likes) feed it.
 --
 -- Liked = LIKE (thumbs up). Buildings keep user_building_likes (the taste
 -- engine reads it). Lore-family items (lore, plaque, wiki) and places (parks,

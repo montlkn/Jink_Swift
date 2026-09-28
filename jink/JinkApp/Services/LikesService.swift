@@ -11,20 +11,21 @@ import PostgREST
 //   keyed by BBL (or by BIN when the building has none); newer rows also
 //   carry `building_bin`. Buildings are looked up by BIN, so a BBL-only row
 //   resolves through `buildings_by_bbls` on BUILDINGS.
-// - `user_likes`: lore stories. Stores the SavedRef fields, like the
-//   wishlist does. Sends NO taste event: only building likes feed the
-//   aesthetic algorithm, where they can be scored as a vector. (Also holds
-//   a few rows copied from the old Liked page, e.g. one venue.)
+// - `user_likes`: lore, plaques, wiki entries and places (parks,
+//   cemeteries, landmarks). Stores the SavedRef fields, like the wishlist
+//   does. Sends NO taste event, so these never move the aesthetic
+//   algorithm: only building likes do, where they score as a vector.
+//   (Also holds a few rows copied from the old Liked page, e.g. one venue.)
 @MainActor
 @Observable
 final class LikesService {
     static let shared = LikesService()
     private init() {}
 
-    /// Kinds with a LIKE button. Buildings use their own table. Plaques,
-    /// wiki entries and places are left out on purpose: they have no
-    /// aesthetic vector, and likes are read as a taste signal.
-    static let likeableKinds: Set<SavedRef.Kind> = [.building, .lore]
+    /// Kinds with a LIKE button. Buildings use their own table (and feed
+    /// the algorithm); the rest are profile-only likes with no taste event.
+    /// Events and venues have no LIKE.
+    static let likeableKinds: Set<SavedRef.Kind> = [.building, .lore, .plaque, .wiki, .place]
 
     /// Everything you liked, newest first.
     private(set) var liked: [SavedRef] = []
@@ -118,9 +119,9 @@ final class LikesService {
         bblByKey = [:]
     }
 
-    // MARK: - Lore
+    // MARK: - Lore, plaques, wiki, places
 
-    /// LIKE on a lore sheet. Buildings go through
+    /// LIKE on a lore-family or place sheet. Never sends a taste event. Buildings go through
     /// BuildingInfoViewModel.toggleLike, which also sends the taste event.
     func toggle(_ ref: SavedRef, userId: String) async {
         guard ref.kind != .building, Self.likeableKinds.contains(ref.kind), !ref.refId.isEmpty else { return }
