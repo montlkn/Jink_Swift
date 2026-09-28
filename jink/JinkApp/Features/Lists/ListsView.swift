@@ -329,11 +329,28 @@ struct CreateListSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
             ZStack {
                 AppColors.paper.background.ignoresSafeArea()
 
                 VStack(spacing: 24) {
+                    HStack(spacing: 12) {
+                        Button(action: { dismiss() }) {
+                            Image(systemName: "xmark")
+                                .font(.appHeadline.bold())
+                                .foregroundStyle(AppColors.ink.primary)
+                                .frame(width: 32, height: 32, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Close")
+                        Text("NEW_LIST")
+                            .font(.appMonospacedCaption(size: 14, weight: .bold))
+                            .foregroundStyle(AppColors.ink.primary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 20)
+
                     VStack(alignment: .leading, spacing: 8) {
                         DossierSectionLabel(text: "LIST DETAILS", tint: AppColors.accent)
                             .padding(.horizontal, 20)
@@ -354,7 +371,6 @@ struct CreateListSheet: View {
                         .dossierCard()
                         .padding(.horizontal, 20)
                     }
-                    .padding(.top, 20)
 
                     Spacer()
 
@@ -377,14 +393,6 @@ struct CreateListSheet: View {
                     .padding(20)
                 }
             }
-            .navigationTitle("New List")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
-        }
     }
 }
 

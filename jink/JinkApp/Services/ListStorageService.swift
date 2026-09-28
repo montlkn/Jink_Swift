@@ -38,7 +38,7 @@ struct StoredList: Identifiable, Codable {
     }
 }
 
-/// A bar or restaurant on a list, keyed on the search backend's venue id.
+/// A venue or Apple Maps place on a list, keyed on its search hit id.
 /// On a public list each one needs 1-5 descriptors; the comment is optional.
 struct StoredVenue: Identifiable, Codable {
     let id: String
@@ -90,6 +90,16 @@ enum ListDescriptor {
         guard !d.isEmpty, words.count <= maxWords, d.count <= maxChars else { return nil }
         return d
     }
+
+    /// Normalized, deduped and capped descriptors plus a trimmed comment:
+    /// what MAIN's checks accept.
+    static func clean(_ descriptors: [String], _ comment: String?) -> ([String], String?) {
+        var out: [String] = []
+        for d in descriptors.compactMap(normalize) where !out.contains(d) { out.append(d) }
+        let c = comment?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanComment = (c?.isEmpty ?? true) ? nil : String(c!.prefix(maxCommentChars))
+        return (Array(out.prefix(maxCount)), cleanComment)
+    }
 }
 
 struct StoredBuilding: Identifiable, Codable {
@@ -100,8 +110,12 @@ struct StoredBuilding: Identifiable, Codable {
     let latitude: Double?
     let longitude: Double?
     let addedAt: Date
+    /// Same rules as a venue's: required on a public list, optional otherwise.
+    var descriptors: [String]
+    var comment: String?
 
-    init(id: String = UUID().uuidString, bin: String, name: String, address: String, latitude: Double? = nil, longitude: Double? = nil, addedAt: Date = Date()) {
+    init(id: String = UUID().uuidString, bin: String, name: String, address: String, latitude: Double? = nil, longitude: Double? = nil, addedAt: Date = Date(),
+         descriptors: [String] = [], comment: String? = nil) {
         self.id = id
         self.bin = bin
         self.name = name
@@ -109,7 +123,26 @@ struct StoredBuilding: Identifiable, Codable {
         self.latitude = latitude
         self.longitude = longitude
         self.addedAt = addedAt
+        self.descriptors = descriptors
+        self.comment = comment
     }
+
+    // Buildings cached on disk before descriptors existed have no such keys.
+    enum CodingKeys: String, CodingKey { case id, bin, name, address, latitude, longitude, addedAt, descriptors, comment }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        bin = try c.decode(String.self, forKey: .bin)
+        name = try c.decode(String.self, forKey: .name)
+        address = try c.decode(String.self, forKey: .address)
+        latitude = try c.decodeIfPresent(Double.self, forKey: .latitude)
+        longitude = try c.decodeIfPresent(Double.self, forKey: .longitude)
+        addedAt = try c.decode(Date.self, forKey: .addedAt)
+        descriptors = try c.decodeIfPresent([String].self, forKey: .descriptors) ?? []
+        comment = try c.decodeIfPresent(String.self, forKey: .comment)
+    }
+
+    var isDescribed: Bool { !descriptors.isEmpty }
 }
 
 struct StoredLore: Identifiable, Codable {
@@ -126,8 +159,13 @@ struct StoredLore: Identifiable, Codable {
     let sourceURL: String?
     let imageURL: String?
     let addedAt: Date
+    /// Only places (parks, cemeteries, landmarks) take descriptors. Lore,
+    /// plaques and wiki entries are stories, not somewhere to go.
+    var descriptors: [String]
+    var comment: String?
 
-    init(id: String = UUID().uuidString, loreEventId: String, title: String, summary: String, category: String, address: String? = nil, latitude: Double? = nil, longitude: Double? = nil, sourceURL: String? = nil, imageURL: String? = nil, addedAt: Date = Date()) {
+    init(id: String = UUID().uuidString, loreEventId: String, title: String, summary: String, category: String, address: String? = nil, latitude: Double? = nil, longitude: Double? = nil, sourceURL: String? = nil, imageURL: String? = nil, addedAt: Date = Date(),
+         descriptors: [String] = [], comment: String? = nil) {
         self.id = id
         self.loreEventId = loreEventId
         self.title = title
@@ -139,14 +177,39 @@ struct StoredLore: Identifiable, Codable {
         self.sourceURL = sourceURL
         self.imageURL = imageURL
         self.addedAt = addedAt
+        self.descriptors = descriptors
+        self.comment = comment
     }
+
+    enum CodingKeys: String, CodingKey {
+        case id, loreEventId, title, summary, category, address, latitude, longitude, sourceURL, imageURL, addedAt, descriptors, comment
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        loreEventId = try c.decode(String.self, forKey: .loreEventId)
+        title = try c.decode(String.self, forKey: .title)
+        summary = try c.decode(String.self, forKey: .summary)
+        category = try c.decode(String.self, forKey: .category)
+        address = try c.decodeIfPresent(String.self, forKey: .address)
+        latitude = try c.decodeIfPresent(Double.self, forKey: .latitude)
+        longitude = try c.decodeIfPresent(Double.self, forKey: .longitude)
+        sourceURL = try c.decodeIfPresent(String.self, forKey: .sourceURL)
+        imageURL = try c.decodeIfPresent(String.self, forKey: .imageURL)
+        addedAt = try c.decode(Date.self, forKey: .addedAt)
+        descriptors = try c.decodeIfPresent([String].self, forKey: .descriptors) ?? []
+        comment = try c.decodeIfPresent(String.self, forKey: .comment)
+    }
+
+    var takesDescriptors: Bool { kind == .place }
+    var isDescribed: Bool { !descriptors.isEmpty }
 
     /// Which detail sheet this reopens to, derived from `category`.
     var kind: SavedRef.Kind {
         switch category.lowercased() {
         case "plaque":                       return .plaque
         case "wikipedia", "atlasobscura", "wiki": return .wiki
-        case "park", "cemetery", "place":    return .place
+        case "park", "cemetery", "landmark", "place": return .place
         default:                             return .lore
         }
     }
@@ -345,14 +408,35 @@ final class ListStorageService {
     func updateVenueNotes(rowId: String, in listId: String, descriptors: [String], comment: String?) {
         guard var venues = venuesByListId[listId],
               let idx = venues.firstIndex(where: { $0.id == rowId }) else { return }
-        var clean: [String] = []
-        for d in descriptors.compactMap(ListDescriptor.normalize) where !clean.contains(d) { clean.append(d) }
-        venues[idx].descriptors = Array(clean.prefix(ListDescriptor.maxCount))
-        let c = comment?.trimmingCharacters(in: .whitespacesAndNewlines)
-        venues[idx].comment = (c?.isEmpty ?? true) ? nil : String(c!.prefix(ListDescriptor.maxCommentChars))
+        (venues[idx].descriptors, venues[idx].comment) = ListDescriptor.clean(descriptors, comment)
         venuesByListId[listId] = venues
         saveToDisk()
         pushVenue(venues[idx], to: listId, position: idx)
+    }
+
+    func updateBuildingNotes(rowId: String, in listId: String, descriptors: [String], comment: String?) {
+        guard var buildings = buildingsByListId[listId],
+              let idx = buildings.firstIndex(where: { $0.id == rowId }) else { return }
+        (buildings[idx].descriptors, buildings[idx].comment) = ListDescriptor.clean(descriptors, comment)
+        buildingsByListId[listId] = buildings
+        saveToDisk()
+        pushBuilding(buildings[idx], to: listId, position: idx)
+    }
+
+    func updateLoreNotes(rowId: String, in listId: String, descriptors: [String], comment: String?) {
+        guard var items = loreByListId[listId],
+              let idx = items.firstIndex(where: { $0.id == rowId }) else { return }
+        (items[idx].descriptors, items[idx].comment) = ListDescriptor.clean(descriptors, comment)
+        loreByListId[listId] = items
+        saveToDisk()
+        pushLore(items[idx], to: listId, position: idx)
+    }
+
+    /// Everything on a list that must be described before it can be public.
+    func undescribedCount(listId: String) -> Int {
+        getVenues(for: listId).filter { !$0.isDescribed }.count
+            + getBuildings(for: listId).filter { !$0.isDescribed }.count
+            + getLore(for: listId).filter { $0.takesDescriptors && !$0.isDescribed }.count
     }
 
     func isVenueSavedAnywhere(venueId: String) -> Bool {
@@ -376,7 +460,7 @@ final class ListStorageService {
     func setPublic(_ isPublic: Bool, listId: String) async throws {
         guard let userId, let cloudId = cloudListId(for: listId) else { throw PublishError.notSignedIn }
         if isPublic {
-            let missing = getVenues(for: listId).filter { !$0.isDescribed }.count
+            let missing = undescribedCount(listId: listId)
             if missing > 0 { throw PublishError.undescribed(missing) }
         }
         guard let idx = lists.firstIndex(where: { $0.id == listId }) else { return }
@@ -390,6 +474,14 @@ final class ListStorageService {
             for (pos, v) in getVenues(for: listId).enumerated() {
                 _ = try await client.from("user_list_venues")
                     .upsert(cloudVenueRow(v, listId: cloudId, userId: userId, position: pos)).execute()
+            }
+            for (pos, b) in getBuildings(for: listId).enumerated() {
+                _ = try await client.from("user_list_buildings")
+                    .upsert(cloudBuildingRow(b, listId: cloudId, userId: userId, position: pos)).execute()
+            }
+            for (pos, l) in getLore(for: listId).enumerated() {
+                _ = try await client.from("user_list_lore")
+                    .upsert(cloudLoreRow(l, listId: cloudId, userId: userId, position: pos)).execute()
             }
             struct Flip: Encodable { let is_public: Bool }
             _ = try await client.from("user_lists").update(Flip(is_public: isPublic))
@@ -578,6 +670,41 @@ final class ListStorageService {
         let latitude: Double?
         let longitude: Double?
         let position: Int
+        let descriptors: [String]
+        let comment: String?
+
+        // Comment always sent, null included, so clearing it clears the cloud.
+        enum CodingKeys: String, CodingKey {
+            case id, list_id, user_id, bin, name, address, latitude, longitude, position, descriptors, comment
+        }
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(list_id, forKey: .list_id)
+            try c.encode(user_id, forKey: .user_id)
+            try c.encode(bin, forKey: .bin)
+            try c.encode(name, forKey: .name)
+            try c.encode(address, forKey: .address)
+            try c.encodeIfPresent(latitude, forKey: .latitude)
+            try c.encodeIfPresent(longitude, forKey: .longitude)
+            try c.encode(position, forKey: .position)
+            try c.encode(descriptors, forKey: .descriptors)
+            try c.encode(comment, forKey: .comment)
+        }
+    }
+
+    private func cloudBuildingRow(_ b: StoredBuilding, listId: String, userId: String, position: Int) -> CloudBuildingInsert {
+        CloudBuildingInsert(id: b.id, list_id: listId, user_id: userId, bin: b.bin, name: b.name,
+                            address: b.address, latitude: b.latitude, longitude: b.longitude,
+                            position: position, descriptors: b.descriptors, comment: b.comment)
+    }
+
+    private func cloudLoreRow(_ l: StoredLore, listId: String, userId: String, position: Int) -> CloudLoreInsert {
+        CloudLoreInsert(id: l.id, list_id: listId, user_id: userId,
+                        lore_event_id: l.loreEventId, title: l.title, summary: l.summary,
+                        category: l.category, address: l.address, lat: l.latitude, lng: l.longitude,
+                        source_url: l.sourceURL, image_url: l.imageURL, position: position,
+                        descriptors: l.descriptors, comment: l.comment)
     }
 
     /// Decoded on read.
@@ -634,6 +761,8 @@ final class ListStorageService {
         let address: String
         let latitude: Double?
         let longitude: Double?
+        var descriptors: [String]? = nil
+        var comment: String? = nil
     }
     private struct CloudLoreInsert: Encodable {
         let id: String
@@ -649,6 +778,31 @@ final class ListStorageService {
         let source_url: String?
         let image_url: String?
         let position: Int
+        let descriptors: [String]
+        let comment: String?
+
+        enum CodingKeys: String, CodingKey {
+            case id, list_id, user_id, lore_event_id, title, summary, category, address, lat, lng
+            case source_url, image_url, position, descriptors, comment
+        }
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(list_id, forKey: .list_id)
+            try c.encode(user_id, forKey: .user_id)
+            try c.encode(lore_event_id, forKey: .lore_event_id)
+            try c.encode(title, forKey: .title)
+            try c.encode(summary, forKey: .summary)
+            try c.encode(category, forKey: .category)
+            try c.encodeIfPresent(address, forKey: .address)
+            try c.encodeIfPresent(lat, forKey: .lat)
+            try c.encodeIfPresent(lng, forKey: .lng)
+            try c.encodeIfPresent(source_url, forKey: .source_url)
+            try c.encodeIfPresent(image_url, forKey: .image_url)
+            try c.encode(position, forKey: .position)
+            try c.encode(descriptors, forKey: .descriptors)
+            try c.encode(comment, forKey: .comment)
+        }
     }
     private struct CloudLore: Decodable {
         let id: String
@@ -662,6 +816,8 @@ final class ListStorageService {
         let lng: Double?
         let source_url: String?
         let image_url: String?
+        var descriptors: [String]? = nil
+        var comment: String? = nil
     }
 
     /// Attach the signed-in user and reconcile local ⇄ cloud. Cloud wins on
@@ -683,14 +839,14 @@ final class ListStorageService {
                 .value
             let rawCloudBuildings: [CloudBuilding] = try await client
                 .from("user_list_buildings")
-                .select("id, list_id, bin, name, address, latitude, longitude")
+                .select("id, list_id, bin, name, address, latitude, longitude, descriptors, comment")
                 .eq("user_id", value: userId)
                 .order("position", ascending: true)
                 .execute()
                 .value
             var cloudLore: [CloudLore] = (try? await client
                 .from("user_list_lore")
-                .select("id, list_id, lore_event_id, title, summary, category, address, lat, lng, source_url, image_url")
+                .select("id, list_id, lore_event_id, title, summary, category, address, lat, lng, source_url, image_url, descriptors, comment")
                 .eq("user_id", value: userId)
                 .order("position", ascending: true)
                 .execute()
@@ -712,13 +868,15 @@ final class ListStorageService {
             }
             let cloudBuildings = rawCloudBuildings.map { b in
                 CloudBuilding(id: b.id, list_id: localListId(for: b.list_id), bin: b.bin, name: b.name,
-                              address: b.address, latitude: b.latitude, longitude: b.longitude)
+                              address: b.address, latitude: b.latitude, longitude: b.longitude,
+                              descriptors: b.descriptors, comment: b.comment)
             }
             cloudLore = cloudLore.map { l in
                 CloudLore(id: l.id, list_id: localListId(for: l.list_id), lore_event_id: l.lore_event_id,
                           title: l.title, summary: l.summary, category: l.category,
                           address: l.address, lat: l.lat, lng: l.lng,
-                          source_url: l.source_url, image_url: l.image_url)
+                          source_url: l.source_url, image_url: l.image_url,
+                          descriptors: l.descriptors, comment: l.comment)
             }
 
             // Index cloud buildings by list.
@@ -726,7 +884,8 @@ final class ListStorageService {
             for b in cloudBuildings {
                 cloudBuildingsByList[b.list_id, default: []].append(
                     StoredBuilding(id: b.id, bin: b.bin, name: b.name, address: b.address,
-                                   latitude: b.latitude, longitude: b.longitude)
+                                   latitude: b.latitude, longitude: b.longitude,
+                                   descriptors: b.descriptors ?? [], comment: b.comment)
                 )
             }
 
@@ -779,7 +938,8 @@ final class ListStorageService {
                 mergedLore[l.list_id, default: []].append(
                     StoredLore(id: l.id, loreEventId: l.lore_event_id, title: l.title, summary: l.summary,
                                category: l.category, address: l.address, latitude: l.lat, longitude: l.lng,
-                               sourceURL: l.source_url, imageURL: l.image_url)
+                               sourceURL: l.source_url, imageURL: l.image_url,
+                               descriptors: l.descriptors ?? [], comment: l.comment)
                 )
             }
             for local in lists {
@@ -842,10 +1002,7 @@ final class ListStorageService {
 
     private func pushBuilding(_ building: StoredBuilding, to listId: String, position: Int) {
         guard let userId, let cloudListId = cloudListId(for: listId) else { return }
-        let row = CloudBuildingInsert(id: building.id, list_id: cloudListId, user_id: userId,
-                                      bin: building.bin, name: building.name, address: building.address,
-                                      latitude: building.latitude, longitude: building.longitude,
-                                      position: position)
+        let row = cloudBuildingRow(building, listId: cloudListId, userId: userId, position: position)
         Task {
             do {
                 _ = try await client.from("user_list_buildings").upsert(row).execute()
@@ -873,11 +1030,7 @@ final class ListStorageService {
 
     private func pushLore(_ lore: StoredLore, to listId: String, position: Int) {
         guard let userId, let cloudListId = cloudListId(for: listId) else { return }
-        let row = CloudLoreInsert(id: lore.id, list_id: cloudListId, user_id: userId,
-                                  lore_event_id: lore.loreEventId, title: lore.title, summary: lore.summary,
-                                  category: lore.category, address: lore.address,
-                                  lat: lore.latitude, lng: lore.longitude,
-                                  source_url: lore.sourceURL, image_url: lore.imageURL, position: position)
+        let row = cloudLoreRow(lore, listId: cloudListId, userId: userId, position: position)
         Task {
             do {
                 _ = try await client.from("user_list_lore").upsert(row).execute()

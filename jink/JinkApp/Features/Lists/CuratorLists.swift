@@ -1,10 +1,11 @@
 import SwiftUI
 import Supabase
 
-// Curator lists: bars and restaurants on lists, with a public toggle.
+// Curator lists: anything you can search for, on lists, with a public toggle.
 // Design: nyc_scan/backend/docs/VIBE_SEARCH.md, "Curator lists".
 //
-// A public list is a curator. Each place on it carries 1-5 short descriptors
+// A public list is a curator. Each venue, building and place (park, cemetery,
+// landmark) on it carries 1-5 short descriptors
 // (and an optional comment), which the search backend reads as local
 // knowledge. Private lists never leave the phone's owner; they only feed an
 // anonymous "saved by" count once five different people save a place.
@@ -70,6 +71,36 @@ enum CuratorListService {
     }
 }
 
+// MARK: - What can be described
+
+/// One list entry that takes descriptors. Lore, plaques and wiki entries don't.
+struct DescribeTarget: Identifiable {
+    enum Kind { case venue, building, place }
+    let kind: Kind
+    let rowId: String
+    /// The id other lists know this entry by, for suggestions.
+    let key: String
+    let name: String
+    let descriptors: [String]
+    let comment: String?
+
+    var id: String { rowId }
+    var isDescribed: Bool { !descriptors.isEmpty }
+
+    init(venue v: StoredVenue) {
+        kind = .venue; rowId = v.id; key = v.venueId; name = v.name
+        descriptors = v.descriptors; comment = v.comment
+    }
+    init(building b: DisplayBuilding) {
+        kind = .building; rowId = b.id; key = b.bin; name = b.name
+        descriptors = b.descriptors; comment = b.comment
+    }
+    init(lore l: DisplayLore) {
+        kind = .place; rowId = l.id; key = l.loreEventId; name = l.title
+        descriptors = l.descriptors; comment = l.comment
+    }
+}
+
 // MARK: - Shared chip
 
 struct DescriptorChip: View {
@@ -104,7 +135,7 @@ struct DescriptorChip: View {
 /// The publish gate for one place. `required` (the list is public) means at
 /// least one descriptor before it can be saved.
 struct VenueNotesEditorSheet: View {
-    let venue: StoredVenue
+    let target: DescribeTarget
     let listName: String
     let required: Bool
     let onSave: (_ descriptors: [String], _ comment: String?) -> Void
@@ -140,7 +171,7 @@ struct VenueNotesEditorSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(venue.name)
+                        Text(target.name)
                             .font(.appMonospacedCaption(size: 22, weight: .bold))
                             .foregroundStyle(AppColors.ink.primary)
                         Text("ON \(listName.uppercased())")
@@ -220,10 +251,10 @@ struct VenueNotesEditorSheet: View {
         .background(AppColors.paper.background.ignoresSafeArea())
         .terminalHeaderScreenChrome()
         .onAppear {
-            picked = venue.descriptors
-            comment = venue.comment ?? ""
+            picked = target.descriptors
+            comment = target.comment ?? ""
         }
-        .task { suggestions = await CuratorListService.suggestions(venueId: venue.venueId) }
+        .task { suggestions = await CuratorListService.suggestions(venueId: target.key) }
     }
 
     private func suggestionBlock(_ title: String, _ items: [CuratorListService.Suggestion]) -> some View {
@@ -310,7 +341,7 @@ struct VenueAddToListSheet: View {
         .onAppear { vm.load() }
         .sheet(isPresented: Binding(get: { describing != nil }, set: { if !$0 { describing = nil } })) {
             if let d = describing {
-                VenueNotesEditorSheet(venue: d.venue, listName: d.list.name, required: true) { descs, comment in
+                VenueNotesEditorSheet(target: DescribeTarget(venue: d.venue), listName: d.list.name, required: true) { descs, comment in
                     var v = d.venue
                     v.descriptors = descs
                     v.comment = comment
@@ -460,13 +491,57 @@ struct ListVenueCard: View {
     }
 }
 
+// MARK: - Descriptors on building and place cards
+
+/// Descriptor chips and an EDIT/DESCRIBE button, under a building or place
+/// card. Borderless style so the tap doesn't fall through to the row's link.
+struct ListDescriptorStrip: View {
+    let descriptors: [String]
+    let comment: String?
+    let onDescribe: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                if descriptors.isEmpty {
+                    Text("NO DESCRIPTORS")
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(AppColors.ink.tertiary)
+                } else {
+                    FlowLayout(spacing: 6) {
+                        ForEach(descriptors, id: \.self) { DescriptorChip(text: $0) }
+                    }
+                }
+                Spacer(minLength: 0)
+                Button(action: onDescribe) {
+                    Text(descriptors.isEmpty ? "DESCRIBE" : "EDIT")
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(AppColors.accent)
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .overlay(Rectangle().stroke(AppColors.accent, lineWidth: 1))
+                }
+                .buttonStyle(.borderless)
+            }
+            if let comment, !comment.isEmpty {
+                Text("\u{201C}\(comment)\u{201D}")
+                    .font(.appCaption)
+                    .italic()
+                    .foregroundStyle(AppColors.ink.secondary)
+                    .lineLimit(3)
+            }
+        }
+    }
+}
+
 // MARK: - Public toggle (list hero)
 
 struct ListPublishControl: View {
     let list: DisplayList
     let vm: ListsViewModel
     /// Opens the editor on the first place still missing descriptors.
-    let onDescribeNext: (StoredVenue) -> Void
+    let onDescribeNext: (DescribeTarget) -> Void
 
     @Environment(AppState.self) private var appState
     @State private var isWorking = false
@@ -494,8 +569,8 @@ struct ListPublishControl: View {
                 .buttonStyle(.plain)
                 .disabled(isWorking)
             }
-            Text(list.venues.isEmpty
-                 ? "Only bars and restaurants appear publicly and help search. Add one from its page with LIST."
+            Text(list.describables.isEmpty
+                 ? "Places, buildings, parks and venues on a public list help search find them. Add some with +."
                  : list.isPublic
                  ? "Anyone can see this list. Its places and descriptors help search find them."
                  : "Only you can see this list. If five or more people save a place, it counts toward an anonymous \u{201C}saved by\u{201D} number; nothing else leaves it.")
@@ -515,8 +590,8 @@ struct ListPublishControl: View {
         let goingPublic = !list.isPublic
         if goingPublic {
             guard appState.requireAccount(toDo: "publish lists") else { return }
-            if let next = list.undescribedVenues.first {
-                let n = list.undescribedVenues.count
+            if let next = list.undescribed.first {
+                let n = list.undescribed.count
                 error = "\(n) place\(n == 1 ? "" : "s") need\(n == 1 ? "s" : "") a descriptor first."
                 onDescribeNext(next)
                 return

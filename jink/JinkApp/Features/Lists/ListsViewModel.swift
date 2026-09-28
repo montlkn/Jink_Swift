@@ -16,8 +16,14 @@ struct DisplayList: Identifiable, Hashable {
 
     var entryCount: Int { buildings.count + lore.count + venues.count }
     var isEmpty: Bool { entryCount == 0 }
-    /// Places that block publishing: on a public list each needs a descriptor.
-    var undescribedVenues: [StoredVenue] { venues.filter { !$0.isDescribed } }
+    /// Everything that can carry descriptors, in display order.
+    var describables: [DescribeTarget] {
+        venues.map(DescribeTarget.init(venue:))
+            + lore.filter(\.takesDescriptors).map(DescribeTarget.init(lore:))
+            + buildings.map(DescribeTarget.init(building:))
+    }
+    /// Entries that block publishing: on a public list each needs a descriptor.
+    var undescribed: [DescribeTarget] { describables.filter { !$0.isDescribed } }
 }
 
 struct DisplayBuilding: Identifiable {
@@ -27,6 +33,8 @@ struct DisplayBuilding: Identifiable {
     let address: String
     let latitude: Double?
     let longitude: Double?
+    let descriptors: [String]
+    let comment: String?
 }
 
 struct DisplayLore: Identifiable {
@@ -40,13 +48,17 @@ struct DisplayLore: Identifiable {
     let longitude: Double?
     let sourceURL: String?
     let imageURL: String?
+    let descriptors: [String]
+    let comment: String?
+
+    var takesDescriptors: Bool { kind == .place }
 
     /// Which detail sheet this reopens to, derived from `category`.
     var kind: SavedRef.Kind {
         switch category.lowercased() {
         case "plaque":                            return .plaque
         case "wikipedia", "atlasobscura", "wiki": return .wiki
-        case "park", "cemetery", "place":         return .place
+        case "park", "cemetery", "landmark", "place": return .place
         default:                                  return .lore
         }
     }
@@ -69,10 +81,12 @@ final class ListsViewModel {
 
         lists = storage.getAllLists().map { stored in
             let buildings = storage.getBuildings(for: stored.id).map {
-                DisplayBuilding(id: $0.id, bin: $0.bin, name: $0.name, address: $0.address, latitude: $0.latitude, longitude: $0.longitude)
+                DisplayBuilding(id: $0.id, bin: $0.bin, name: $0.name, address: $0.address, latitude: $0.latitude, longitude: $0.longitude,
+                                descriptors: $0.descriptors, comment: $0.comment)
             }
             let lore = storage.getLore(for: stored.id).map {
-                DisplayLore(id: $0.id, loreEventId: $0.loreEventId, title: $0.title, summary: $0.summary, category: $0.category, address: $0.address, latitude: $0.latitude, longitude: $0.longitude, sourceURL: $0.sourceURL, imageURL: $0.imageURL)
+                DisplayLore(id: $0.id, loreEventId: $0.loreEventId, title: $0.title, summary: $0.summary, category: $0.category, address: $0.address, latitude: $0.latitude, longitude: $0.longitude, sourceURL: $0.sourceURL, imageURL: $0.imageURL,
+                            descriptors: $0.descriptors, comment: $0.comment)
             }
             return DisplayList(id: stored.id, name: stored.name, tagline: stored.tagline, mood: stored.mood,
                                buildings: buildings, lore: lore,
@@ -126,8 +140,12 @@ final class ListsViewModel {
         load()
     }
 
-    func updateVenueNotes(rowId: String, in listId: String, descriptors: [String], comment: String?) {
-        storage.updateVenueNotes(rowId: rowId, in: listId, descriptors: descriptors, comment: comment)
+    func updateNotes(_ target: DescribeTarget, in listId: String, descriptors: [String], comment: String?) {
+        switch target.kind {
+        case .venue:    storage.updateVenueNotes(rowId: target.rowId, in: listId, descriptors: descriptors, comment: comment)
+        case .building: storage.updateBuildingNotes(rowId: target.rowId, in: listId, descriptors: descriptors, comment: comment)
+        case .place:    storage.updateLoreNotes(rowId: target.rowId, in: listId, descriptors: descriptors, comment: comment)
+        }
         load()
     }
 
