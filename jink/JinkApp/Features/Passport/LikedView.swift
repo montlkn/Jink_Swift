@@ -73,7 +73,7 @@ struct LikedView: View {
                             .foregroundStyle(.secondary)
                         if !loading && profileRefs == nil {
                             Text(source == .liked
-                                 ? "Tap Like on a building and it lands here."
+                                 ? "Tap Like on a building, a story or a park and it lands here."
                                  : "Tap Want on a building, a story or an event and it lands here.")
                                 .font(.appCaption)
                                 .foregroundStyle(.tertiary)

@@ -100,7 +100,7 @@ struct PassportView: View {
             CoachStep(
                 icon: "number",
                 title: "Your tallies",
-                body: "\(sectionList). Tap any to open it — Scans is every building you've logged, Liked is every building you gave a thumbs up, Added is every fact and photo you've contributed, Stamps are what you've earned."
+                body: "\(sectionList). Tap any to open it — Scans is every building you've logged, Liked is everything you gave a thumbs up, Added is every fact and photo you've contributed, Stamps are what you've earned."
             ),
             CoachStep(
                 icon: "star.square.fill",

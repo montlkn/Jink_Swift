@@ -287,7 +287,10 @@ final class AppState {
     }
 
     func refreshWishlistProximity(userId: String) async {
+        // Likes load alongside so LIKE on every sheet opens in the right state.
+        async let likes = LikesService.shared.loadAll(userId: userId)
         await WishlistService.shared.loadAll(userId: userId)
+        _ = await likes
         // Build lore coordinate list from saved lore events
         let loreItems = await fetchSavedLoreCoordinates(userId: userId)
         WishlistProximityService.shared.updateLoreCoordinates(loreItems)

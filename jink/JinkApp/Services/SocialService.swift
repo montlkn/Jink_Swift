@@ -69,18 +69,41 @@ final class SocialService {
         }
     }
 
-    /// Their liked buildings (thumbs up), newest first. Hidden when private
-    /// and you don't follow them, or when blocked (the RPC returns nothing).
+    /// Everything they liked (thumbs up), newest first: buildings plus lore,
+    /// plaques, wiki entries and places. Empty when private and you don't
+    /// follow them, or when blocked (the RPC returns nothing).
     func liked(of userId: String) async -> [SavedRef] {
         struct Row: Decodable {
+            let kind: String
+            let ref_id: String
+            let title: String?
+            let address: String?
+            let lat: Double?
+            let lng: Double?
             let building_bbl: String?
             let building_bin: String?
         }
         let rows: [Row] = (try? await client.rpc("profile_liked", params: owner(userId)).execute().value) ?? []
-        let keys: [LikesService.Key] = rows.compactMap { row in
-            row.building_bbl.map { LikesService.Key(bin: row.building_bin, bbl: $0) }
+
+        // Buildings resolve in one batch; order is the RPC's (newest first).
+        let buildingKeys: [LikesService.Key] = rows.compactMap { row in
+            guard row.kind == "building", let bbl = row.building_bbl else { return nil }
+            return LikesService.Key(bin: row.building_bin, bbl: bbl)
         }
-        return await LikesService.resolve(keys).map(\.ref)
+        let resolved = await LikesService.resolve(buildingKeys)
+        var buildingByBbl: [String: SavedRef] = [:]
+        for r in resolved where buildingByBbl[r.bbl] == nil { buildingByBbl[r.bbl] = r.ref }
+
+        var refs: [SavedRef] = rows.compactMap { row in
+            if row.kind == "building" {
+                return row.building_bbl.flatMap { buildingByBbl[$0] }
+            }
+            guard let kind = SavedRef.Kind(rawValue: row.kind) else { return nil }
+            return SavedRef(kind: kind, refId: row.ref_id, title: row.title ?? "",
+                            address: row.address, lat: row.lat, lng: row.lng)
+        }
+        await WishlistService.shared.resolveImages(&refs)
+        return refs
     }
 
     /// Public lists only. Private lists never leave their owner.
