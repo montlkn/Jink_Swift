@@ -144,7 +144,7 @@ struct ListDetailView: View {
         }
         .terminalHeaderScreenChrome()
         .fullScreenCover(isPresented: $showAddBuilding) {
-            AddToListSheet(list: list, vm: vm) { add($0, to: list) }
+            ListSearchAddSheet(list: list, vm: vm) { add($0, to: list) }
         }
         .sheet(item: $describing) { target in
             VenueNotesEditorSheet(target: target, listName: list.name, required: list.isPublic) { descs, comment in
@@ -631,7 +631,7 @@ enum ListAddition {
     }
 }
 
-struct AddToListSheet: View {
+struct ListSearchAddSheet: View {
     let list: DisplayList
     let vm: ListsViewModel
     let onAdd: (ListAddition) -> Void
