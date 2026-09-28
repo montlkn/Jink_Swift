@@ -576,6 +576,8 @@ struct ListDescriptorStrip: View {
 struct ListPublishControl: View {
     let list: DisplayList
     let vm: ListsViewModel
+    /// Called after the list's visibility changed, so the host can redraw.
+    var onChanged: () -> Void = {}
     /// Opens the editor on the first place still missing descriptors.
     let onDescribeNext: (DescribeTarget) -> Void
 
@@ -637,6 +639,7 @@ struct ListPublishControl: View {
         Task {
             do {
                 try await vm.setPublic(goingPublic, listId: list.id)
+                onChanged()
                 if goingPublic { PostHogService.shared.capture("list_published", properties: ["venues": list.venues.count]) }
             } catch {
                 self.error = error.localizedDescription

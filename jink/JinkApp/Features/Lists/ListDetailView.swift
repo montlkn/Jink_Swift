@@ -31,6 +31,10 @@ struct ListDetailView: View {
     @State private var presentedDetail: SavedDetail? = nil
     @State private var loadingLoreId: String? = nil
     @State private var describing: DescribeTarget? = nil
+    /// Bumped after every change made from this screen. Rebuilding the List
+    /// on it is what makes the change show at once: without it a publish or
+    /// an add only appeared after leaving and reopening the list.
+    @State private var refreshTick = 0
     @State private var openedVenue: StoredVenue? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -87,6 +91,7 @@ struct ListDetailView: View {
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button(role: .destructive) {
                                         vm.removeVenue(rowId: venue.id, from: list.id)
+                                        refreshTick += 1
                                     } label: {
                                         Label("Remove", systemImage: "trash")
                                     }
@@ -103,6 +108,7 @@ struct ListDetailView: View {
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button(role: .destructive) {
                                         vm.removeLore(loreId: lore.id, from: list.id)
+                                        refreshTick += 1
                                     } label: {
                                         Label("Remove", systemImage: "trash")
                                     }
@@ -124,6 +130,7 @@ struct ListDetailView: View {
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button(role: .destructive) {
                                     vm.removeBuilding(buildingId: building.id, from: list.id)
+                                        refreshTick += 1
                                 } label: {
                                     Label("Remove", systemImage: "trash")
                                 }
@@ -137,16 +144,17 @@ struct ListDetailView: View {
                     }
                 }
             }
+            .id(refreshTick)
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.editMode, .constant(.inactive)) // Keep interactive links
             }
         }
         .terminalHeaderScreenChrome()
-        .fullScreenCover(isPresented: $showAddBuilding, onDismiss: { vm.load() }) {
+        .fullScreenCover(isPresented: $showAddBuilding, onDismiss: { vm.load(); refreshTick += 1 }) {
             ListSearchAddSheet(list: list, vm: vm) { add($0, to: list) }
         }
-        .sheet(item: $describing) { target in
+        .sheet(item: $describing, onDismiss: { refreshTick += 1 }) { target in
             VenueNotesEditorSheet(target: target, listName: list.name, required: list.isPublic) { descs, comment in
                 vm.updateNotes(target, in: list.id, descriptors: descs, comment: comment)
             }
@@ -222,7 +230,7 @@ struct ListDetailView: View {
                 Rectangle()
                     .fill(AppColors.ink.hairline.opacity(0.45))
                     .frame(height: 1)
-                ListPublishControl(list: list, vm: vm) { describing = $0 }
+                ListPublishControl(list: list, vm: vm, onChanged: { refreshTick += 1 }) { describing = $0 }
             }
         }
         .padding(.vertical, 16)
@@ -721,7 +729,7 @@ struct ListSearchAddSheet: View {
             Button(action: { dismiss() }) {
                 Image(systemName: "xmark")
                     .font(.appHeadline.bold())
-                    .foregroundStyle(AppColors.ink.primary)
+                    .foregroundStyle(AppColors.accent)
                     .frame(width: 32, height: 32, alignment: .leading)
                     .contentShape(Rectangle())
             }
@@ -813,20 +821,38 @@ struct ListSearchAddSheet: View {
             guard !Task.isCancelled else { return }
             var unified: [UnifiedHit]? = nil
             var apple: [UnifiedHit] = []
-            await withTaskGroup(of: (Bool, [UnifiedHit]?).self) { group in
+            var holdOver = false
+            var appleDone = false
+            // 0 = backend, 1 = Apple, 2 = hold timer. Apple rows wait for the
+            // backend (up to the hold) so a place both know is added under
+            // our venue id, the one its page and search use. Added early
+            // under Apple's id, the list entry never matched the venue page.
+            await withTaskGroup(of: (Int, [UnifiedHit]?).self) { group in
                 group.addTask {
                     // No location at all: a list isn't "near me", so a name
                     // should find the place wherever it is.
                     let r = await SearchService.shared.unifiedSearch(query: text, limit: 30)
-                    return (true, r?.hits)
+                    return (0, r?.hits)
                 }
                 group.addTask {
-                    (false, await AppleSearchService.shared.search(query: text, center: nil, limit: 10))
+                    (1, await AppleSearchService.shared.search(query: text, center: nil, limit: 10))
                 }
-                for await (isUnified, hits) in group {
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    return (2, nil)
+                }
+                for await (source, hits) in group {
                     guard !Task.isCancelled else { return }
-                    if isUnified { unified = hits ?? [] } else { apple = hits ?? [] }
-                    results = merge(unified ?? [], apple, [])
+                    switch source {
+                    case 0: unified = hits ?? []
+                    case 1: apple = hits ?? []; appleDone = true
+                    default: holdOver = true
+                    }
+                    if unified != nil || holdOver {
+                        results = merge(unified ?? [], apple, [])
+                    }
+                    // Both answered: stop the hold timer.
+                    if unified != nil, appleDone { group.cancelAll() }
                 }
             }
             guard !Task.isCancelled else { return }

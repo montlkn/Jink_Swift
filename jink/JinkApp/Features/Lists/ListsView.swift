@@ -337,7 +337,7 @@ struct CreateListSheet: View {
                         Button(action: { dismiss() }) {
                             Image(systemName: "xmark")
                                 .font(.appHeadline.bold())
-                                .foregroundStyle(AppColors.ink.primary)
+                                .foregroundStyle(AppColors.accent)
                                 .frame(width: 32, height: 32, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
