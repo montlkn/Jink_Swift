@@ -99,13 +99,18 @@ struct BuildingInfoView: View {
     @State private var showRewardToast = false
     @State private var showVerifyScan = false
     @State private var showScanSaveFailedBanner = false
+    @State private var tourArmed = false
+    @State private var tourStop: DossierTourStop? = nil
+    @State private var tourCancelled = false
 
     var body: some View {
         ZStack(alignment: .top) {
+            ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
                     // Top Image Section
                     carouselSection
+                        .id("dossier_top")
                     Rectangle().fill(Color.primary).frame(height: 2)  // hard plate rule
 
                     if vm.isLoading {
@@ -127,6 +132,17 @@ struct BuildingInfoView: View {
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .ignoresSafeArea(edges: .top)
             .clipped()
+            // Any touch ends the tour and hands the card back.
+            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+                guard tourArmed, !tourCancelled else { return }
+                tourCancelled = true
+                withAnimation(.easeOut(duration: 0.2)) { tourStop = nil }
+            })
+            .task(id: tourArmed) {
+                guard tourArmed else { return }
+                await runDossierTour(proxy)
+            }
+            }
 
             // Photo save banner — shown when scan has a scanId (photo was uploaded to backend)
             if showPhotoBanner && !photoBannerDismissed {
@@ -352,6 +368,12 @@ struct BuildingInfoView: View {
             // (scan/walk) is never downgraded.
             if locationService.location == nil {
                 locationService.startLowPowerUpdating()
+            }
+            // The card tour plays on the second building, never the first: the
+            // first is a building, not a lesson. Read before `.task` records this open.
+            if introLine == nil, RevealStore.shared.hasOpenedBuilding,
+               SpotlightCoachOverlay.shouldShow("dossier_tour") {
+                tourArmed = true
             }
             if fromScan, let match = scanMatch,
                let userId = appState.currentUser?.id.uuidString {
@@ -781,6 +803,36 @@ struct BuildingInfoView: View {
         .buttonStyle(.plain)
     }
 
+    /// Walks the card's sections once: scroll each into view, outline it, hang
+    /// its tag, move on. Stops for good on any touch.
+    private func runDossierTour(_ proxy: ScrollViewProxy) async {
+        SpotlightCoachOverlay.markSeen("dossier_tour")
+        for _ in 0..<30 where vm.isLoading || vm.building == nil {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+        guard let building = vm.building, !tourCancelled else { return }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        let stops = DossierTourStop.allCases.filter { stop in
+            switch stop {
+            case .read: return fromMap && kitScore?.kitReadLine(for: building, nearbyLore: nearbyLore) != nil
+            case .facts: return !ledgerFacts(building).isEmpty
+            case .lore, .actions: return true
+            }
+        }
+        for stop in stops {
+            guard !tourCancelled, !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.6)) { proxy.scrollTo(stop.rawValue, anchor: UnitPoint(x: 0.5, y: 0.22)) }
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !tourCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) { tourStop = stop }
+            try? await Task.sleep(nanoseconds: 1_700_000_000)
+        }
+        guard !tourCancelled else { return }
+        withAnimation(.easeOut(duration: 0.25)) { tourStop = nil }
+        withAnimation(.easeInOut(duration: 0.7)) { proxy.scrollTo("dossier_top", anchor: .top) }
+        tourCancelled = true   // done: later touches have nothing to cancel
+    }
+
     private func buildingContent(_ building: Building) -> some View {
         VStack(alignment: .leading, spacing: 14) {
 
@@ -881,6 +933,7 @@ struct BuildingInfoView: View {
                     .font(.appMonospacedCaption(size: 12, weight: .regular))
                     .foregroundStyle(.primary.opacity(0.78))
                     .fixedSize(horizontal: false, vertical: true)
+                    .dossierTourMark(.read, active: tourStop)
             }
 
             // ── Pulse caption (why this building is glowing/lit on the map) ──
@@ -906,6 +959,7 @@ struct BuildingInfoView: View {
                         .buttonStyle(.plain)
                     }
                 }
+                .dossierTourMark(.facts, active: tourStop)
             }
 
             // ── From the community (field-level contributions) ───────
@@ -932,6 +986,7 @@ struct BuildingInfoView: View {
             // ── Lore ─────────────────────────────────────────────────
             sectionRule
             loreSection(building)
+                .dossierTourMark(.lore, active: tourStop)
 
             // ── Reading (aesthetic arc) ──────────────────────────────
             sectionRule
@@ -946,6 +1001,7 @@ struct BuildingInfoView: View {
             // ── Actions ──────────────────────────────────────────────
             sectionRule
             utilityStrip(building)
+                .dossierTourMark(.actions, active: tourStop)
 
             // Ask Kit — inked block (shared AskMoreButton)
             AskMoreButton(context: .fullBuilding(building: building, perception: scanPerception))

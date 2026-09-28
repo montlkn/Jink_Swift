@@ -205,7 +205,8 @@ struct MapView: View {
     /// First-run tour of this screen. The map is the one surface where nothing
     /// is self-evident: a pill, a dot and a bloom are three different claims
     /// and none of them announces itself.
-    @State private var showMapCoach = false
+    @State private var mapTourBeats: [(beat: MapTourBeat, target: CLLocationCoordinate2D?)] = []
+    @State private var mapTourReturnRegion: MKCoordinateRegion? = nil
     /// Pill fan-out (POST/EVENT/STORY/FIX) shown above the layers row when
     /// `+` is tapped. Each pill opens its own TOP-LEVEL sheet directly — not
     /// wrapped in an intermediate ContributeFlow sheet. Nesting the photo
@@ -490,15 +491,6 @@ struct MapView: View {
                     recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
                 }
             ))
-            .overlay {
-                if showMapCoach {
-                    SpotlightCoachOverlay(
-                        surfaceKey: "map",
-                        steps: mapCoachSteps,
-                        isPresented: $showMapCoach
-                    )
-                }
-            }
             .sheet(isPresented: $showContributePicker, onDismiss: {
                 if contributePickedImage != nil { showContributeCompose = true }
             }) {
@@ -708,11 +700,15 @@ struct MapView: View {
                 await loadLensLorePicks()
                 recomputeMapItems()
 
-                // Tour the map only once it has something on it, and not on the
-                // first visit: that one opens a building instead of explaining.
-                if SpotlightCoachOverlay.shouldShow("map"), !vm.buildings.isEmpty,
-                   reveal.hasOpenedBuilding, !firstBuildingShown {
-                    showMapCoach = true
+                // Anyone who has already opened a building (an existing user)
+                // gets the tour here. A first-run user gets it when their first
+                // card closes instead; see the selectedBuilding onChange.
+                if reveal.hasOpenedBuilding, !firstBuildingShown {
+                    Task { @MainActor in
+                        // Give tiles and pins time to draw before pointing at them.
+                        try? await Task.sleep(nanoseconds: 2_500_000_000)
+                        startMapTourIfNeeded()
+                    }
                 }
 
                 await loadAreaBrief()
@@ -745,10 +741,32 @@ struct MapView: View {
             }
     }
 
+    private var mapWithTour: some View {
+        mapLayerView.overlay { mapTourLayer }
+    }
+
+    @ViewBuilder
+    private var mapTourLayer: some View {
+        if !mapTourBeats.isEmpty {
+            MapTourOverlay(
+                beats: mapTourBeats.map(\.beat),
+                onBeat: { i in
+                    guard let target = mapTourBeats[i].target else { return }
+                    recenter(to: target)
+                },
+                onFinish: {
+                    mapTourBeats = []
+                    if let back = mapTourReturnRegion { recenter(to: back.center, span: back.span) }
+                    mapTourReturnRegion = nil
+                }
+            )
+        }
+    }
+
     @ViewBuilder
     private var mainContentView: some View {
         ZStack(alignment: .top) {
-            mapLayerView
+            mapWithTour
 
             // Top scrim removed — the search bar's own material backing
             // provides sufficient legibility against the map. The previous
@@ -901,6 +919,15 @@ struct MapView: View {
         .onChange(of: reveal.hasOpenedBuilding) { _, opened in
             guard opened, !discoveryCheckRan else { return }
             Task { await checkDiscoveryRoute() }
+        }
+        // The first card just closed: the person is back on the map and
+        // wondering what the rest of it is. That's when the tour plays.
+        .onChange(of: vm.selectedBuilding?.bin) { old, new in
+            guard new == nil, let old, old == firstRunBin else { return }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                startMapTourIfNeeded()
+            }
         }
         // Quiz-miss / wishlist redemption — no background permission needed,
         // this only runs while the map is open and already receiving updates.
@@ -1562,43 +1589,6 @@ struct MapView: View {
         .animation(.easeInOut(duration: 0.25), value: isTierKeyZoom)
     }
 
-    /// The map tour. Six cards, each naming a control that is actually on
-    /// screen — the labels are read off the same values the controls render
-    /// (`sonarBadge`, the live layer count) so the copy can't drift from the UI.
-    private var mapCoachSteps: [CoachStep] {
-        [
-            CoachStep(
-                icon: "magnifyingglass",
-                title: "Search by vibe",
-                body: "The bar at the top is not an address field. Ask for \"cast iron with fire escapes\" or \"somewhere gloomy and grand\" and it searches on meaning, not on spelling."
-            ),
-            CoachStep(
-                icon: "hand.tap.fill",
-                title: "Hold anywhere to ask",
-                body: "Press and hold a spot on the map to drop a pin and ask Kit about it — what stood there, who built it, what happened on that corner."
-            ),
-            CoachStep(
-                icon: "mappin.and.ellipse",
-                title: "What the marks mean",
-                body: "A named pill is a pick chosen for your taste. The small tinted marks are context — the faintest are famous but unendorsed. A dark centre means you have already scanned it, and a soft bloom underneath means the building is an outlier for its block."
-            ),
-            CoachStep(
-                icon: "square.grid.2x2.fill",
-                title: "Colour is archetype",
-                body: "Every mark is tinted by its architectural archetype. Tap LAYERS to switch what the map is drawing\(activeLayerCount > 0 ? "; \(activeLayerCount) on right now" : ""), and Legend to see which colour is which."
-            ),
-            CoachStep(
-                icon: "dot.radiowaves.left.and.right",
-                title: "Plus and sonar",
-                body: "+ files what you found: a photo, a flyer, a correction, pinned where you stood. The sonar pings the area around you and lights up what is worth a detour. The first one each day is free."
-            ),
-            CoachStep(
-                icon: "circle.hexagongrid.fill",
-                title: "Tap the orb for the wheel",
-                body: "Kit's orb sits bottom right. Tap it to spin the wheel: pick an intent and it builds a walk out of places that match your taste, not a top-ten list."
-            ),
-        ]
-    }
 
     /// Any content layer on (everything but the archive, which IS the
     /// building layer).
@@ -2753,6 +2743,46 @@ struct MapView: View {
             firstRunBin = building.bin
             vm.selectedBuilding = building
         }
+    }
+
+    /// Build the tour from what is on this person's map right now: the best
+    /// nearby pick, a standout pin if there is one, and a spot to hold.
+    private func startMapTourIfNeeded() {
+        guard SpotlightCoachOverlay.shouldShow("map_tour"), mapTourBeats.isEmpty,
+              vm.selectedBuilding == nil, !routePreviewActive else { return }
+        let origin = locationService.location
+            ?? CLLocation(latitude: region.center.latitude, longitude: region.center.longitude)
+        func coord(_ b: Building) -> CLLocationCoordinate2D? {
+            guard let lat = b.latitude, let lng = b.longitude else { return nil }
+            return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+        }
+        func nearest(_ list: [Building]) -> Building? {
+            list.compactMap { b -> (Building, CLLocationDistance)? in
+                guard let c = coord(b) else { return nil }
+                return (b, origin.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude)))
+            }.min { $0.1 < $1.1 }?.0
+        }
+        // Only pins actually drawn right now: a pick folded into a cluster or
+        // deduped away would leave the spotlight on empty street.
+        let singles: [Building] = mapItems.compactMap { if case .single(let b) = $0 { return b } else { return nil } }
+        let drawnPicks = singles.filter { kitPicks.contains($0.bin.replacingOccurrences(of: ".0", with: "")) }
+        guard let pick = nearest(drawnPicks.isEmpty ? singles : drawnPicks), let pickCoord = coord(pick) else { return }
+        var beats: [(beat: MapTourBeat, target: CLLocationCoordinate2D?)] = [
+            (MapTourBeat(kind: .pick, label: "KIT'S PICK FOR YOU",
+                         tint: archetypeColor(for: pick.primaryAesthetic ?? pick.style)), pickCoord)
+        ]
+        let standouts = singles.filter { AnomalyBandService.shared.band(for: $0.bin.replacingOccurrences(of: ".0", with: "")) == "high" }
+        if let odd = nearest(standouts), let oddCoord = coord(odd) {
+            beats.append((MapTourBeat(kind: .pulse, label: "A GLOW = ODD FOR ITS BLOCK",
+                                      tint: archetypeColor(for: odd.primaryAesthetic ?? odd.style)), oddCoord))
+        }
+        // Hold on the street just below the pick, not on the pin itself.
+        let holdSpot = CLLocationCoordinate2D(latitude: pickCoord.latitude - region.span.latitudeDelta * 0.2,
+                                              longitude: pickCoord.longitude)
+        beats.append((MapTourBeat(kind: .press, label: "HOLD ANYWHERE TO ASK KIT"), holdSpot))
+        SpotlightCoachOverlay.markSeen("map_tour")
+        mapTourReturnRegion = region
+        mapTourBeats = beats
     }
 
     // MARK: - Discovery route (Kit's login offer + preview takeover)
