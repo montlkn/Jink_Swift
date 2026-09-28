@@ -39,6 +39,11 @@ struct NotificationsList: View {
                         actorName: notif.actorId.flatMap { actorNames[$0] } ?? "Someone",
                         isResponding: responding == notif.id,
                         onTap: { open(notif) },
+                        onOpenProfile: {
+                            if let actorId = notif.actorId {
+                                appState.presentedProfile = ProfileRoute(id: actorId)
+                            }
+                        },
                         onRespond: { accept in Task { await respond(to: notif, accept: accept) } }
                     )
                     Divider().background(AppColors.ink.hairline.opacity(0.3))
@@ -114,6 +119,7 @@ private struct NotificationCard: View {
     let actorName: String
     let isResponding: Bool
     let onTap: () -> Void
+    let onOpenProfile: () -> Void
     let onRespond: (Bool) -> Void
 
     private var icon: String {
@@ -126,20 +132,39 @@ private struct NotificationCard: View {
         }
     }
 
-    private var message: String {
+    /// What happened, without the name: the name is its own button above.
+    private var action: String {
         switch notification.type {
-        case "like":            return "\(actorName) liked your post"
-        case "comment":         return "\(actorName) commented on your post"
-        case "follow_request":  return "\(actorName) wants to follow you"
-        case "follow_accepted": return "\(actorName) accepted your follow request"
-        default:                return "\(actorName) started following you"
+        case "like":            return "liked your post"
+        case "comment":         return "commented on your post"
+        case "follow_request":  return "wants to follow you"
+        case "follow_accepted": return "accepted your follow request"
+        default:                return "started following you"
         }
     }
 
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
+                    // Name and initial open the person; the rest of the row
+                    // opens the post (or the person, for follow events).
+                    Button(action: onOpenProfile) {
+                        HStack(spacing: 8) {
+                            Text(String(actorName.prefix(1)).uppercased())
+                                .font(.appCaptionBold)
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(AppColors.accent, in: Circle())
+                            Text("@" + actorName)
+                                .font(.appSubheadlineSemi)
+                                .foregroundStyle(AppColors.ink.primary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens their Passport")
+
                     Image(systemName: icon)
                         .font(.appCaption2)
                         .foregroundStyle(AppColors.accent)
@@ -154,7 +179,7 @@ private struct NotificationCard: View {
                     }
                 }
 
-                Text(message)
+                Text(action)
                     .font(.appBodySemibold)
                     .foregroundStyle(notification.readAt == nil ? AppColors.ink.primary : AppColors.ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)

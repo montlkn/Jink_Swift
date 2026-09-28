@@ -97,7 +97,9 @@ struct KitAskBar: View {
                         onSearch()
                     },
                     onTextChange: { text in
-                        liveText = text
+                        // Only track live text around an @ query, so ordinary
+                        // typing doesn't redraw this bar on every key.
+                        if text.hasPrefix("@") || liveText.hasPrefix("@") { liveText = text }
                         guard !text.hasPrefix("@") else { return }
                         onTextChange(text)
                     },

@@ -10,8 +10,6 @@ import SwiftUI
 /// account this screen simply doesn't fetch them.
 struct UserProfileView: View {
     let profileId: String
-    /// The first profile in the sheet closes it; pushed profiles go back.
-    var isRoot: Bool = false
 
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
@@ -26,9 +24,8 @@ struct UserProfileView: View {
     @State private var showReport = false
     @State private var reportSent = false
 
-    init(profileId: String, isRoot: Bool = false) {
+    init(profileId: String) {
         self.profileId = profileId
-        self.isRoot = isRoot
         _vm = State(initialValue: OtherPassportViewModel(userId: profileId))
     }
 
@@ -100,24 +97,26 @@ struct UserProfileView: View {
     private var topBar: some View {
         HStack {
             Button { dismiss() } label: {
-                Image(systemName: isRoot ? "chevron.down" : "chevron.left")
+                Image(systemName: "chevron.left")
                     .font(.appHeadline.bold())
                     .foregroundStyle(AppColors.ink.primary)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(isRoot ? "Close" : "Back")
+            .accessibilityLabel("Back")
 
             Spacer()
 
             if let summary {
                 Menu {
-                    ShareLink(
-                        item: JinkLink.profile(username: summary.username ?? ""),
-                        message: Text("Find \(handle) on jink")
-                    ) {
-                        Label("Share profile", systemImage: "square.and.arrow.up")
+                    // Plain text, not a bare URL: jink.quest has no profile
+                    // pages yet (JinkLink.profile points at the home page),
+                    // so the @handle is what lets someone find them in-app.
+                    if let username = summary.username {
+                        ShareLink(item: "Find @\(username) on jink: search @\(username) in the app. \(JinkLink.profile(username: username).absoluteString)") {
+                            Label("Share profile", systemImage: "square.and.arrow.up")
+                        }
                     }
                     if summary.relationship != .isSelf && appState.isLoggedIn {
                         if summary.followsYou {
@@ -416,20 +415,20 @@ struct UserProfileView: View {
     private func destinationView(_ dest: ProfileDestination) -> some View {
         switch dest {
         case .scans:
-            ProfileLoadingGate(title: "Buildings", isReady: vm.scans != nil, load: vm.loadScans) {
-                ScansView(profileBuildings: vm.scans ?? [])
+            ProfileLoadingGate(title: "Buildings", vm: vm, isReady: { $0.scans != nil }, load: vm.loadScans) {
+                ScansView(profileBuildings: $0.scans ?? [])
             }
         case .liked:
-            ProfileLoadingGate(title: "Liked", isReady: vm.liked != nil, load: vm.loadLiked) {
-                LikedView(profileRefs: vm.liked ?? [])
+            ProfileLoadingGate(title: "Liked", vm: vm, isReady: { $0.liked != nil }, load: vm.loadLiked) {
+                LikedView(profileRefs: $0.liked ?? [])
             }
         case .added:
-            ProfileLoadingGate(title: "Contributions", isReady: vm.fields != nil, load: vm.loadAdded) {
-                MyContributionsView(profileFields: vm.fields ?? [], profileLore: vm.lore ?? [])
+            ProfileLoadingGate(title: "Contributions", vm: vm, isReady: { $0.fields != nil }, load: vm.loadAdded) {
+                MyContributionsView(profileFields: $0.fields ?? [], profileLore: $0.lore ?? [])
             }
         case .stamps:
-            ProfileLoadingGate(title: "Stamps", isReady: vm.stamps != nil, load: vm.loadStamps) {
-                StampsView(profileStamps: vm.stamps ?? [])
+            ProfileLoadingGate(title: "Stamps", vm: vm, isReady: { $0.stamps != nil }, load: vm.loadStamps) {
+                StampsView(profileStamps: $0.stamps ?? [])
             }
         case .lists:
             PublicListsView(ownerId: profileId, ownerHandle: handle)
@@ -681,20 +680,22 @@ struct ProfileStatRow: View {
 
 // MARK: - Loading gate
 
-/// Shows a header and spinner until `isReady`, then the real page. Keeps each
-/// pushed page's own header, so the loaded page takes over cleanly.
+/// Shows a header and spinner until the data lands, then the real page.
+/// Reads the view model inside its own body: a navigation destination is
+/// built once, so a Bool passed in at push time would never flip to ready.
 private struct ProfileLoadingGate<Content: View>: View {
     let title: String
-    let isReady: Bool
+    let vm: OtherPassportViewModel
+    let isReady: (OtherPassportViewModel) -> Bool
     let load: () async -> Void
-    @ViewBuilder let content: () -> Content
+    @ViewBuilder let content: (OtherPassportViewModel) -> Content
 
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         Group {
-            if isReady {
-                content()
+            if isReady(vm) {
+                content(vm)
             } else {
                 ZStack {
                     AppColors.paper.background.ignoresSafeArea()

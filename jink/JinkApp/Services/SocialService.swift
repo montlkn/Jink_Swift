@@ -118,6 +118,14 @@ final class SocialService {
             .value) ?? []
     }
 
+    /// Who liked a post, if you can see the post. Blocked people are left out.
+    func likers(of postId: String) async -> [PersonRow] {
+        (try? await client
+            .rpc("post_likers", params: ["p_post_id": AnyJSON.string(postId)])
+            .execute()
+            .value) ?? []
+    }
+
     // MARK: - Your own graph
 
     func followRequests() async -> [PersonRow] {

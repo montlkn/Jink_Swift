@@ -138,6 +138,68 @@ struct PeopleSuggestionsLane: View {
     }
 }
 
+// MARK: - Liked by
+
+/// Who liked a post. A sheet with its own navigation, so tapping a person
+/// pushes their Passport here instead of fighting the sheet for the screen.
+struct LikersView: View {
+    let postId: String
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var people: [PersonRow] = []
+    @State private var loading = true
+    @State private var selected: PersonRow? = nil
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AppColors.paper.background.ignoresSafeArea()
+
+                VStack(spacing: 0) {
+                    TerminalHeader(title: "Liked by", count: loading ? nil : people.count,
+                                   backAction: { dismiss() }, context: .sheet)
+
+                    if loading {
+                        ProgressView()
+                            .tint(AppColors.accent)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if people.isEmpty {
+                        Text("No likes yet.")
+                            .font(.appSubheadline)
+                            .foregroundStyle(AppColors.ink.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ScrollView {
+                            LazyVStack(spacing: 8) {
+                                ForEach(people) { person in
+                                    Button { selected = person } label: {
+                                        PersonRowView(person: person) {
+                                            Image(systemName: "chevron.right")
+                                                .font(.appCaption2)
+                                                .foregroundStyle(AppColors.ink.tertiary)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal)
+                            .padding(.vertical, 8)
+                        }
+                    }
+                }
+            }
+            .navigationBarHidden(true)
+            .navigationDestination(item: $selected) { person in
+                UserProfileView(profileId: person.id)
+            }
+        }
+        .task {
+            people = await SocialService.shared.likers(of: postId)
+            loading = false
+        }
+    }
+}
+
 // MARK: - Followers / following
 
 struct FollowListView: View {

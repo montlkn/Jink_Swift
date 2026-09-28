@@ -113,18 +113,18 @@ struct RootView: View {
             if loggedIn { appState.authPromptReason = nil }
         }
         // Someone's Passport, opened from a post author, a commenter, an
-        // Activity row or a follow push.
-        .sheet(item: Binding(
+        // Activity row or a follow push. A full page, not a sheet, so the
+        // pages it pushes (Buildings, Stamps...) get the whole screen.
+        .fullScreenCover(item: Binding(
             get: { appState.presentedProfile },
             set: { appState.presentedProfile = $0 }
         )) { route in
             NavigationStack {
-                UserProfileView(profileId: route.id, isRoot: true)
+                UserProfileView(profileId: route.id)
             }
             .environment(appState)
             .environment(BuildingCacheService.shared)
             .environment(locationService)
-            .presentationDragIndicator(.visible)
         }
         .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in
             showFeedback = true

@@ -4146,6 +4146,7 @@ struct CommunityPostDetailSheet: View {
     /// This is already a sheet, so a profile opened from it is presented
     /// here rather than from RootView.
     @State private var profileRoute: ProfileRoute? = nil
+    @State private var showLikers = false
     @State private var showReportConfirm = false
     @State private var reported = false
     @State private var imageExpanded = false
@@ -4281,12 +4282,25 @@ struct CommunityPostDetailSheet: View {
                             HStack(spacing: 6) {
                                 Image(systemName: isLiked ? "heart.fill" : "heart")
                                     .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
-                                Text(likeCount > 0 ? "\(likeCount)" : "Like")
-                                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
-                                    .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                                if likeCount == 0 {
+                                    Text("Like")
+                                        .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                        .foregroundStyle(AppColors.ink.secondary)
+                                }
                             }
                         }
                         .disabled(isTogglingLike)
+
+                        // The count opens who liked it.
+                        if likeCount > 0 {
+                            Button { showLikers = true } label: {
+                                Text("\(likeCount)")
+                                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                    .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                            }
+                            .padding(.leading, -12)
+                            .accessibilityLabel("\(likeCount) likes. Show who liked this.")
+                        }
 
                         HStack(spacing: 6) {
                             Image(systemName: "text.bubble")
@@ -4396,14 +4410,19 @@ struct CommunityPostDetailSheet: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
-        .sheet(item: $profileRoute) { route in
+        .sheet(isPresented: $showLikers) {
+            LikersView(postId: post.id)
+                .environment(appState)
+                .environment(locationService)
+                .presentationDetents([.medium, .large])
+        }
+        .fullScreenCover(item: $profileRoute) { route in
             NavigationStack {
-                UserProfileView(profileId: route.id, isRoot: true)
+                UserProfileView(profileId: route.id)
             }
             .environment(appState)
             .environment(BuildingCacheService.shared)
             .environment(locationService)
-            .presentationDragIndicator(.visible)
         }
         .task {
             likeCount = post.likeCount

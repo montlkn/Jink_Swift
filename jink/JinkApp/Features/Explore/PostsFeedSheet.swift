@@ -155,6 +155,8 @@ private struct PostsFeedContent: View {
     @State private var isLoading = false
     @State private var unreadCount = 0
     @State private var postToDelete: CommunityPost? = nil
+    /// Bumped to rebuild Activity, which loads itself on appear.
+    @State private var activityReload = 0
 
     enum FeedTab { case following, everyone, activity }
 
@@ -183,10 +185,12 @@ private struct PostsFeedContent: View {
                             onOpenPost: { focus(postId: $0) },
                             onMarkedRead: { unreadCount = 0 }
                         )
+                        .id(activityReload)
                     }
                 }
                 .padding(.bottom, 24)
             }
+            .refreshable { await refresh() }
             // Toggling scrollDisabled dynamically (true while collapsed,
             // false once expanded) is a known SwiftUI hazard: it can leave
             // the underlying scroll view's interaction disabled even after
@@ -263,8 +267,9 @@ private struct PostsFeedContent: View {
                 .frame(width: 36, height: 4)
                 .padding(.top, 8)
             HStack(spacing: 8) {
-                Text("Posts")
-                    .font(.appHeadlineSM)
+                Text("POSTS")
+                    .font(.syne(size: 22, weight: .heavy))
+                    .tracking(1.2)
                     .foregroundStyle(AppColors.ink.primary)
                 if !posts.isEmpty {
                     Text("\(posts.count)")
@@ -384,6 +389,16 @@ private struct PostsFeedContent: View {
         if let count = try? await NotificationsService.shared.unreadCount(), count != unreadCount {
             unreadCount = count
         }
+    }
+
+    /// Pull to refresh. Activity reloads itself when rebuilt.
+    private func refresh() async {
+        if tab == .activity {
+            activityReload += 1
+        } else {
+            await loadFeed()
+        }
+        await refreshUnread()
     }
 
     private func loadFeed() async {

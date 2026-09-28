@@ -293,6 +293,7 @@ struct CommunityPostPage: View {
     @State private var isPostingComment = false
     @State private var confirmReport = false
     @State private var reported = false
+    @State private var showLikers = false
     @FocusState private var composerFocused: Bool
 
     private let accent = AppColors.accent
@@ -471,17 +472,31 @@ struct CommunityPostPage: View {
 
                     // ── Like / Comment row ────────────────────────────
                     HStack(spacing: 18) {
-                        Button(action: toggleLike) {
-                            HStack(spacing: 6) {
-                                Image(systemName: isLiked ? "heart.fill" : "heart")
-                                    .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
-                                Text(likeCount > 0 ? "\(likeCount)" : "Like")
-                                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
-                                    .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                        // Heart likes; the count opens who liked it.
+                        HStack(spacing: 6) {
+                            Button(action: toggleLike) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: isLiked ? "heart.fill" : "heart")
+                                        .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                                    if likeCount == 0 {
+                                        Text("Like")
+                                            .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                            .foregroundStyle(AppColors.ink.secondary)
+                                    }
+                                }
+                                .contentShape(Rectangle())
                             }
-                            .contentShape(Rectangle())
+                            .disabled(isTogglingLike)
+                            if likeCount > 0 {
+                                Button { showLikers = true } label: {
+                                    Text("\(likeCount)")
+                                        .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                        .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                                        .contentShape(Rectangle())
+                                }
+                                .accessibilityLabel("\(likeCount) likes. Show who liked this.")
+                            }
                         }
-                        .disabled(isTogglingLike)
 
                         Button(action: toggleComments) {
                             HStack(spacing: 6) {
@@ -557,6 +572,11 @@ struct CommunityPostPage: View {
                 }
                 .padding(.horizontal, 16)
             }
+        }
+        .sheet(isPresented: $showLikers) {
+            LikersView(postId: post.id)
+                .environment(appState)
+                .presentationDetents([.medium, .large])
         }
         .confirmationDialog("Report this post?", isPresented: $confirmReport, titleVisibility: .visible) {
             Button("Report as inappropriate", role: .destructive) {

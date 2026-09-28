@@ -51,9 +51,24 @@ final class ScanQueryService {
         }
     }
 
+    /// `scans.user_id` is text, compared exactly, and was written in two
+    /// spellings: the app sent `UUID.uuidString` (UPPERCASE) before
+    /// record-scan, which writes the auth id (lowercase). Every per-user read
+    /// asks for both until BUILDINGS normalizes the column.
+    private static func idSpellings(_ userId: String) -> (lower: String, upper: String) {
+        (userId.lowercased(), userId.uppercased())
+    }
+
     /// Distinct confirmed BINs for a user, already `.0`-stripped by the RPC.
     /// Optionally windowed by `created_at`.
     func scannedBins(userId: String, from: Date? = nil, to: Date? = nil) async -> Set<String> {
+        let ids = Self.idSpellings(userId)
+        async let lower = scannedBins(exactUserId: ids.lower, from: from, to: to)
+        async let upper = scannedBins(exactUserId: ids.upper, from: from, to: to)
+        return await lower.union(upper)
+    }
+
+    private func scannedBins(exactUserId userId: String, from: Date?, to: Date?) async -> Set<String> {
         struct Row: Decodable { let confirmed_bin: String? }
         var params: [String: AnyJSON] = ["p_user_id": .string(userId)]
         params["p_from"] = from.map { .string(Self.pgTimestamp.string(from: $0)) } ?? .null
@@ -67,6 +82,16 @@ final class ScanQueryService {
 
     /// Full scan history, newest first. BIN is `.0`-stripped by the RPC.
     func history(userId: String, limit: Int = 500) async throws -> [HistoryRow] {
+        let ids = Self.idSpellings(userId)
+        async let lower = history(exactUserId: ids.lower, limit: limit)
+        async let upper = history(exactUserId: ids.upper, limit: limit)
+        let merged = try await lower + upper
+        return Array(merged
+            .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+            .prefix(limit))
+    }
+
+    private func history(exactUserId userId: String, limit: Int) async throws -> [HistoryRow] {
         let params: [String: AnyJSON] = [
             "p_user_id": .string(userId),
             "p_limit": .integer(limit),
@@ -125,6 +150,13 @@ final class ScanQueryService {
 
     /// How many times this user has scanned this BIN, optionally since a date.
     func scanCount(userId: String, bin: String, since: Date? = nil) async -> Int {
+        let ids = Self.idSpellings(userId)
+        async let lower = scanCount(exactUserId: ids.lower, bin: bin, since: since)
+        async let upper = scanCount(exactUserId: ids.upper, bin: bin, since: since)
+        return await lower + upper
+    }
+
+    private func scanCount(exactUserId userId: String, bin: String, since: Date?) async -> Int {
         var params: [String: AnyJSON] = [
             "p_user_id": .string(userId),
             "p_bin": .string(bin),
