@@ -20,6 +20,8 @@ struct AuthView: View {
     static let authButtonHeight: CGFloat = 50
     static let authButtonCornerRadius: CGFloat = 12
 
+    @Namespace private var modeGlide
+
     var body: some View {
         NavigationStack {
         VStack(spacing: 32) {
@@ -30,46 +32,66 @@ struct AuthView: View {
                     .foregroundStyle(AppColors.accent)
                 Text(reason)
                     .font(.appSubheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColors.ink.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 32)
             }
             .padding(.top, 60)
 
-            // Mode picker
-            Picker("", selection: $mode) {
-                Text("Sign In").tag(AuthMode.signIn)
-                Text("Sign Up").tag(AuthMode.signUp)
+            // Mode picker — a two-button glide track instead of the stock
+            // segmented control, so it reads as part of the paper/ink system
+            // rather than default iOS chrome.
+            HStack(spacing: 0) {
+                ForEach([AuthMode.signIn, AuthMode.signUp], id: \.self) { candidate in
+                    Button {
+                        guard mode != candidate else { return }
+                        withAnimation(.easeInOut(duration: 0.2)) { mode = candidate }
+                        vm.resetTransientState()
+                    } label: {
+                        Text(candidate == .signIn ? "Sign In" : "Sign Up")
+                            .font(.appHeadlineSM)
+                            .foregroundStyle(mode == candidate ? .white : AppColors.ink.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background {
+                                if mode == candidate {
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .fill(AppColors.accent)
+                                        .matchedGeometryEffect(id: "modeGlide", in: modeGlide)
+                                }
+                            }
+                    }
+                }
             }
-            .pickerStyle(.segmented)
+            .padding(4)
+            .background(AppColors.paper.inset, in: RoundedRectangle(cornerRadius: 14))
             .padding(.horizontal)
-            .onChange(of: mode) { _, _ in vm.resetTransientState() }
 
             // Fields
             VStack(spacing: 16) {
                 TextField("Email", text: $vm.email)
-                    .textFieldStyle(.roundedBorder)
+                    .dossierFieldStyle()
                     .textInputAutocapitalization(.never)
                     .textContentType(.emailAddress)
                     .autocorrectionDisabled()
                     .keyboardType(.emailAddress)
 
                 SecureField("Password", text: $vm.password)
-                    .textFieldStyle(.roundedBorder)
+                    .dossierFieldStyle()
                     .textContentType(mode == .signUp ? .newPassword : .password)
 
                 // A disabled CTA with no reason reads as a broken button.
                 if !vm.email.isEmpty && !vm.isEmailValid && !vm.password.isEmpty {
                     Text("Enter a valid email address.")
                         .font(.appCaption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColors.ink.tertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 if mode == .signUp && !vm.password.isEmpty && !vm.isPasswordValid {
                     Text("Password must be at least 6 characters.")
                         .font(.appCaption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColors.ink.tertiary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
@@ -133,9 +155,13 @@ struct AuthView: View {
                     }
                     .font(.appBody.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: AuthView.authButtonHeight)
-                    .background(Color(.systemGray5))
-                    .foregroundStyle(.primary)
+                    .background(AppColors.paper.card)
+                    .foregroundStyle(AppColors.ink.primary)
                     .clipShape(RoundedRectangle(cornerRadius: AuthView.authButtonCornerRadius))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: AuthView.authButtonCornerRadius)
+                            .stroke(AppColors.ink.hairline.opacity(0.6), lineWidth: 1)
+                    )
                 }
                 .disabled(vm.isLoading)
                 .opacity(vm.isLoading ? 0.5 : 1)
@@ -175,6 +201,7 @@ struct AuthView: View {
 
             Spacer()
         }
+        .background(AppColors.paper.background.ignoresSafeArea())
         }
         // Coming back from the confirmation email: the tap confirmed the
         // account, so try the credentials still in the form, quietly. Not yet
@@ -211,6 +238,27 @@ struct AuthView: View {
             }
         }
     }
+}
+
+/// Text field skin matching the paper/ink system: an inset well with a
+/// hairline edge instead of the stock rounded-border chrome.
+private struct DossierFieldStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.appBody)
+            .foregroundStyle(AppColors.ink.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .background(AppColors.paper.inset, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1)
+            )
+    }
+}
+
+private extension View {
+    func dossierFieldStyle() -> some View { modifier(DossierFieldStyle()) }
 }
 
 #Preview {

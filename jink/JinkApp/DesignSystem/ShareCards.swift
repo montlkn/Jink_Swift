@@ -191,25 +191,6 @@ struct BuildingShareCard: View {
         return label.isEmpty ? "Building" : label
     }
 
-    /// Same fields, same order, same cleaning rules as the info sheet's ledger
-    /// (BuildingInfoView.ledgerFacts) — trimmed to what fits a card.
-    private var facts: [(String, String)] {
-        [
-            ("ARCHITECT", building.architect),
-            ("STYLE", building.style),
-            ("MATERIALS", building.materials),
-            ("USE", building.use),
-            ("BUILT", building.yearBuilt?.replacingOccurrences(of: ".0", with: "")),
-        ].compactMap { label, val -> (String, String)? in
-            guard let v = val?.trimmingCharacters(in: .whitespaces), !v.isEmpty else { return nil }
-            let lower = v.lowercased()
-            if ["unknown", "nd", "not determined", "n/a", "0"].contains(lower) { return nil }
-            return (label, v.titleCasedFact())
-        }
-        .prefix(4)
-        .map { $0 }
-    }
-
     var body: some View {
         ShareCardChrome {
             ShareCardHeader(kindLabel: kindLabel, accent: accent)

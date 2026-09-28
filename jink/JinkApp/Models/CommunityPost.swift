@@ -193,6 +193,41 @@ class CommunityPostService {
         return posts
     }
 
+    // MARK: - Following-scoped reads
+    //
+    // What changes here once `20260928_social_graph_MAIN_DB.sql` (design,
+    // not yet applied) ships:
+    //
+    // `fetchGlobalFeed` and `fetchUserPosts` need NO CODE CHANGE. Both already
+    // do a bare `SELECT` against `community_posts` with no visibility logic of
+    // their own -- that logic lives entirely in the table's RLS policy. Once
+    // the new `community_posts_read` policy is live, the exact same queries
+    // start silently returning fewer rows for a private `user_id`: the
+    // server, not the client, enforces "owner, or accepted follower, or
+    // (public account and no privacy issue)". `fetchUserPosts` calling this
+    // for a private profile the viewer doesn't follow now just returns `[]` --
+    // `UserProfileView` handles that case explicitly via `contentIsLocked`
+    // rather than trusting an empty array to mean "no posts yet".
+    //
+    // `fetchGlobalFeed` itself: per the migration's stated assumption, a
+    // PUBLIC account's posts keep appearing in it for everyone (RLS lets them
+    // through unconditionally), so today's "chronological + upvote
+    // resurfacing across all public posts" behavior is unchanged. A private
+    // account's posts simply never appear in anyone's global feed but their
+    // own and their accepted followers' -- there is no separate "following
+    // feed" query, because the existing bbox/global queries already become
+    // follow-aware for free.
+    //
+    // If the founder instead wants a literal "Following" tab (only posts from
+    // people the viewer follows, EXCLUDING other public accounts they don't
+    // follow -- a stricter filter than what RLS alone gives you), that DOES
+    // need a new method here: add a `.in("user_id", values: followingIds)`
+    // clause fed by `FollowService`'s follow list, or a small
+    // `following_feed(p_user_id)` RPC that joins `follows` server-side so the
+    // client isn't shipping a potentially-large id list on every page load.
+    // Not built here since it depends on that product decision --
+    // see the task report for the exact question to put to the founder.
+
     func deletePost(id: String) async throws {
         try await SupabaseService.shared.client
             .from("community_posts")

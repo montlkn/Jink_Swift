@@ -9,14 +9,24 @@ struct Profile: Codable, Identifiable {
     let levelTier: String?
     let streakCount: Int
     let createdAt: Date?
+    // MARK: - Social (added for the follow/privacy design, 2026-09-28).
+    // Nil-safe on decode: these columns don't exist on MAIN yet. Once
+    // 20260928_social_graph_MAIN_DB.sql is applied every row has an
+    // `is_private` (default false), so `isPrivate` reads false, not nil,
+    // even before a user has visited a privacy setting.
+    let bio: String?
+    let avatarUrl: String?
+    let isPrivate: Bool
 
     enum CodingKeys: String, CodingKey {
-        case id, username, level
+        case id, username, level, bio
         case totalXp = "total_xp"
         case levelTitle = "level_title"
         case levelTier = "level_tier"
         case streakCount = "daily_streak_count"
         case createdAt = "created_at"
+        case avatarUrl = "avatar_url"
+        case isPrivate = "is_private"
     }
 
     init(from decoder: Decoder) throws {
@@ -29,10 +39,14 @@ struct Profile: Codable, Identifiable {
         levelTier = try c.decodeIfPresent(String.self, forKey: .levelTier)
         streakCount = try c.decodeIfPresent(Int.self, forKey: .streakCount) ?? 0
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
+        bio = try c.decodeIfPresent(String.self, forKey: .bio)
+        avatarUrl = try c.decodeIfPresent(String.self, forKey: .avatarUrl)
+        isPrivate = try c.decodeIfPresent(Bool.self, forKey: .isPrivate) ?? false
     }
 
     init(id: String, username: String?, totalXp: Int, level: Int, levelTitle: String?,
-         levelTier: String?, dailyStreakCount: Int, createdAt: Date? = nil) {
+         levelTier: String?, dailyStreakCount: Int, createdAt: Date? = nil,
+         bio: String? = nil, avatarUrl: String? = nil, isPrivate: Bool = false) {
         self.id = id
         self.username = username
         self.totalXp = totalXp
@@ -41,6 +55,9 @@ struct Profile: Codable, Identifiable {
         self.levelTier = levelTier
         self.streakCount = dailyStreakCount
         self.createdAt = createdAt
+        self.bio = bio
+        self.avatarUrl = avatarUrl
+        self.isPrivate = isPrivate
     }
 }
 

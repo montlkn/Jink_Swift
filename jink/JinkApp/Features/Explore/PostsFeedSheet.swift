@@ -240,20 +240,18 @@ private struct PostsFeedContent: View {
                 .frame(width: 36, height: 4)
                 .padding(.top, 8)
             HStack(spacing: 8) {
-                Text("POSTS")
-                    .font(.appMonospacedCaption(size: 16, weight: .bold))
-                    .tracking(1.5)
+                Text("Posts")
+                    .font(.appHeadlineSM)
                     .foregroundStyle(AppColors.ink.primary)
                 if !posts.isEmpty {
                     Text("\(posts.count)")
-                        .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                        .font(.appFootnoteMedium)
                         .foregroundStyle(AppColors.ink.tertiary)
                 }
                 Spacer()
                 if unreadCount > 0 {
-                    Text("\(unreadCount > 9 ? "9+" : "\(unreadCount)") NEW")
-                        .font(.appMonospacedCaption(size: 10, weight: .bold))
-                        .tracking(1)
+                    Text(unreadCount > 9 ? "9+ new" : "\(unreadCount) new")
+                        .font(.appCaptionSemi)
                         .foregroundStyle(AppColors.accent)
                 }
             }
@@ -264,8 +262,8 @@ private struct PostsFeedContent: View {
 
     private var tabPicker: some View {
         HStack(spacing: 20) {
-            tabButton("RECENT", .posts)
-            tabButton(unreadCount > 0 ? "ACTIVITY ·" : "ACTIVITY", .activity)
+            tabButton("Recent", .posts)
+            tabButton(unreadCount > 0 ? "Activity ·" : "Activity", .activity)
             Spacer()
         }
         .padding(.horizontal, 20)
@@ -277,8 +275,7 @@ private struct PostsFeedContent: View {
             tab = value
         } label: {
             Text(title)
-                .font(.appMonospacedCaption(size: 11, weight: .bold))
-                .tracking(1)
+                .font(.appCalloutSemi)
                 .foregroundStyle(tab == value ? AppColors.accent : AppColors.ink.tertiary)
         }
         .buttonStyle(.plain)
@@ -289,7 +286,7 @@ private struct PostsFeedContent: View {
             if isLoading && posts.isEmpty {
                 ProgressView().padding(.vertical, 40)
             } else if posts.isEmpty {
-                Text("No posts yet. Add one from the map with +.")
+                Text("Nothing here yet — be the first to drop a pin from the map with +.")
                     .font(.appCaption)
                     .foregroundStyle(AppColors.ink.tertiary)
                     .multilineTextAlignment(.center)
@@ -311,9 +308,8 @@ private struct PostsFeedContent: View {
                     Button {
                         Task { await loadMore() }
                     } label: {
-                        Text(isLoading ? "LOADING" : "LOAD MORE")
-                            .font(.appMonospacedCaption(size: 11, weight: .bold))
-                            .tracking(1)
+                        Text(isLoading ? "Loading…" : "Load more")
+                            .font(.appCalloutSemi)
                             .foregroundStyle(AppColors.accent)
                     }
                     .buttonStyle(.plain)
