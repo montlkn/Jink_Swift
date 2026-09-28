@@ -632,7 +632,6 @@ struct ListSearchAddSheet: View {
     let onAdd: (ListAddition) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
-    @Environment(LocationService.self) private var locationService
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>? = nil
     @State private var isSearching = false
@@ -800,14 +799,12 @@ struct ListSearchAddSheet: View {
     }
 
     /// Our unified backend and Apple Maps, the same two corpora Explore
-    /// searches, ranked around the user but not limited to their area. Apple answers in a few hundred ms and
+    /// searches, with no location or radius. Apple answers in a few hundred ms and
     /// the backend can take seconds, so each shows as soon as it lands.
     private func runSearch(_ text: String) {
         searchTask?.cancel()
         guard text.count >= 2 else { results = []; isSearching = false; return }
         isSearching = true
-        let center = locationService.location?.coordinate
-            ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
         searchTask = Task {
             try? await Task.sleep(nanoseconds: 200_000_000)
             guard !Task.isCancelled else { return }
@@ -815,14 +812,13 @@ struct ListSearchAddSheet: View {
             var apple: [UnifiedHit] = []
             await withTaskGroup(of: (Bool, [UnifiedHit]?).self) { group in
                 group.addTask {
-                    // No radius: for names and venues the backend treats it
-                    // as a hard cutoff, and a list is not "near me". The
-                    // center alone only ranks nearer matches first.
-                    let r = await SearchService.shared.unifiedSearch(query: text, center: center, limit: 30)
+                    // No location at all: a list isn't "near me", so a name
+                    // should find the place wherever it is.
+                    let r = await SearchService.shared.unifiedSearch(query: text, limit: 30)
                     return (true, r?.hits)
                 }
                 group.addTask {
-                    (false, await AppleSearchService.shared.search(query: text, center: center, limit: 10))
+                    (false, await AppleSearchService.shared.search(query: text, center: nil, limit: 10))
                 }
                 for await (isUnified, hits) in group {
                     guard !Task.isCancelled else { return }
