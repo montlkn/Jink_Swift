@@ -586,8 +586,8 @@ enum ListAddition {
     case venue(StoredVenue)
     case lore(StoredLore)
 
-    /// Maps a unified search hit onto what a list stores. Contributions have
-    /// no saved form, so they are left out.
+    /// Maps a unified search hit onto what a list stores. Wikipedia and
+    /// contributions are left out.
     init?(hit: UnifiedHit) {
         switch hit.type {
         case "building":
@@ -596,11 +596,6 @@ enum ListAddition {
                                             latitude: hit.lat, longitude: hit.lng))
         case "venue", UnifiedHit.appleType:
             self = .venue(StoredVenue(venue: VenueHit(hit: hit)))
-        case "wiki":
-            self = .lore(StoredLore(loreEventId: hit.id, title: hit.name,
-                                    summary: hit.summary ?? hit.snippet ?? "", category: "wikipedia",
-                                    latitude: hit.lat, longitude: hit.lng,
-                                    sourceURL: hit.url, imageURL: hit.photoUrl))
         case "plaque":
             self = .lore(StoredLore(loreEventId: hit.id, title: hit.name, summary: hit.snippet ?? "",
                                     category: "plaque", latitude: hit.lat, longitude: hit.lng,
@@ -637,6 +632,7 @@ struct ListSearchAddSheet: View {
     let onAdd: (ListAddition) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
+    @Environment(LocationService.self) private var locationService
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>? = nil
     @State private var isSearching = false
@@ -803,54 +799,74 @@ struct ListSearchAddSheet: View {
         .disabled(onList)
     }
 
-    /// Our unified backend and Apple Maps side by side, the same two corpora
-    /// Explore searches, so anything findable there can go on a list.
+    /// Our unified backend and Apple Maps, the same two corpora Explore
+    /// searches, around the same center. Apple answers in a few hundred ms and
+    /// the backend can take seconds, so each shows as soon as it lands.
     private func runSearch(_ text: String) {
         searchTask?.cancel()
         guard text.count >= 2 else { results = []; isSearching = false; return }
         isSearching = true
+        let center = locationService.location?.coordinate
+            ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
         searchTask = Task {
             try? await Task.sleep(nanoseconds: 200_000_000)
             guard !Task.isCancelled else { return }
-            async let unified = SearchService.shared.unifiedSearch(query: text, limit: 30)
-            async let apple = AppleSearchService.shared.search(query: text, center: nil, limit: 10)
-            let (u, a) = await (unified, apple)
-            // Direct DB text search only when the backend is down.
-            var fallback: [StoredBuilding] = []
-            if u == nil { fallback = await vm.searchBuildings(query: text) }
+            var unified: [UnifiedHit]? = nil
+            var apple: [UnifiedHit] = []
+            await withTaskGroup(of: (Bool, [UnifiedHit]?).self) { group in
+                group.addTask {
+                    let r = await SearchService.shared.unifiedSearch(query: text, center: center,
+                                                                     radiusMeters: 4000, limit: 30)
+                    return (true, r?.hits)
+                }
+                group.addTask {
+                    (false, await AppleSearchService.shared.search(query: text, center: center, limit: 10))
+                }
+                for await (isUnified, hits) in group {
+                    guard !Task.isCancelled else { return }
+                    if isUnified { unified = hits ?? [] } else { apple = hits ?? [] }
+                    results = merge(unified ?? [], apple, [])
+                }
+            }
             guard !Task.isCancelled else { return }
-
-            var candidates: [Row] = []
-            var seenNames = Set<String>()
-            for hit in u?.hits ?? [] {
-                guard let add = ListAddition(hit: hit) else { continue }
-                seenNames.insert(hit.name.lowercased())
-                candidates.append(Row(id: hit.id, title: hit.name, subtitle: hit.snippet ?? hit.why,
-                                      kindLabel: Self.kindLabel(hit), addition: add))
+            // Direct DB text search only when the backend returned nothing.
+            if unified?.isEmpty ?? true {
+                let fallback = await vm.searchBuildings(query: text)
+                guard !Task.isCancelled else { return }
+                results = merge(unified ?? [], apple, fallback)
             }
-            for hit in a where !seenNames.contains(hit.name.lowercased()) {
-                guard let add = ListAddition(hit: hit) else { continue }
-                candidates.append(Row(id: hit.id, title: hit.name, subtitle: hit.snippet,
-                                      kindLabel: Self.kindLabel(hit), addition: add))
-            }
-            for bldg in fallback {
-                candidates.append(Row(id: bldg.id, title: bldg.name,
-                                      subtitle: bldg.address.isEmpty ? nil : bldg.address,
-                                      kindLabel: "BUILDING", addition: .building(bldg)))
-            }
-            var seen = Set<String>()
-            let rows = candidates.filter { seen.insert($0.addition.dedupeKey).inserted }
-            results = rows
             isSearching = false
         }
+    }
+
+    /// Backend hits first, then Apple places the backend didn't have, then
+    /// fallback buildings, one row per stored item.
+    private func merge(_ unified: [UnifiedHit], _ apple: [UnifiedHit], _ fallback: [StoredBuilding]) -> [Row] {
+        var candidates: [Row] = []
+        let names = Set(unified.map { $0.name.lowercased() })
+        for hit in unified {
+            guard let add = ListAddition(hit: hit) else { continue }
+            candidates.append(Row(id: hit.id, title: hit.name, subtitle: hit.snippet ?? hit.why,
+                                  kindLabel: Self.kindLabel(hit), addition: add))
+        }
+        for hit in apple where !names.contains(hit.name.lowercased()) {
+            guard let add = ListAddition(hit: hit) else { continue }
+            candidates.append(Row(id: hit.id, title: hit.name, subtitle: hit.snippet,
+                                  kindLabel: Self.kindLabel(hit), addition: add))
+        }
+        for bldg in fallback {
+            candidates.append(Row(id: bldg.id, title: bldg.name,
+                                  subtitle: bldg.address.isEmpty ? nil : bldg.address,
+                                  kindLabel: "BUILDING", addition: .building(bldg)))
+        }
+        var seen = Set<String>()
+        return candidates.filter { seen.insert($0.addition.dedupeKey).inserted }
     }
 
     private static func kindLabel(_ hit: UnifiedHit) -> String {
         switch hit.type {
         case "venue", UnifiedHit.appleType:
             return (hit.category ?? "Place").uppercased()
-        case "wiki":
-            return "WIKIPEDIA"
         default:
             return hit.type.uppercased()
         }
