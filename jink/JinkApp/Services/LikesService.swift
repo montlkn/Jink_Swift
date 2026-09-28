@@ -68,7 +68,7 @@ final class LikesService {
 
     @discardableResult
     func loadAll(userId: String) async -> [SavedRef] {
-        let client = SupabaseService.shared.client
+        let client: SupabaseClient = SupabaseService.shared.client
         do {
             async let buildingRows: [BuildingRow] = client
                 .from("user_building_likes")
@@ -153,7 +153,7 @@ final class LikesService {
         guard keys.contains(ref.key) else { return }
         keys.remove(ref.key)
         liked.removeAll { $0.key == ref.key }
-        let client = SupabaseService.shared.client
+        let client: SupabaseClient = SupabaseService.shared.client
         do {
             if ref.kind == .building {
                 guard let bbl = bblByKey.removeValue(forKey: ref.key) else { return }
