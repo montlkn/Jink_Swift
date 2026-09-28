@@ -800,7 +800,7 @@ struct ListSearchAddSheet: View {
     }
 
     /// Our unified backend and Apple Maps, the same two corpora Explore
-    /// searches, around the same center. Apple answers in a few hundred ms and
+    /// searches, ranked around the user but not limited to their area. Apple answers in a few hundred ms and
     /// the backend can take seconds, so each shows as soon as it lands.
     private func runSearch(_ text: String) {
         searchTask?.cancel()
@@ -815,8 +815,10 @@ struct ListSearchAddSheet: View {
             var apple: [UnifiedHit] = []
             await withTaskGroup(of: (Bool, [UnifiedHit]?).self) { group in
                 group.addTask {
-                    let r = await SearchService.shared.unifiedSearch(query: text, center: center,
-                                                                     radiusMeters: 4000, limit: 30)
+                    // No radius: for names and venues the backend treats it
+                    // as a hard cutoff, and a list is not "near me". The
+                    // center alone only ranks nearer matches first.
+                    let r = await SearchService.shared.unifiedSearch(query: text, center: center, limit: 30)
                     return (true, r?.hits)
                 }
                 group.addTask {
