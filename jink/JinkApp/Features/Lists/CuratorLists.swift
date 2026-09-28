@@ -78,7 +78,8 @@ struct DescribeTarget: Identifiable {
     enum Kind { case venue, building, place }
     let kind: Kind
     let rowId: String
-    /// The id other lists know this entry by, for suggestions.
+    /// The id MAIN's list RPCs know this entry by: the venue id as is,
+    /// "bin:<bin>" for buildings, "place:<id>" for places.
     let key: String
     let name: String
     let descriptors: [String]
@@ -92,11 +93,11 @@ struct DescribeTarget: Identifiable {
         descriptors = v.descriptors; comment = v.comment
     }
     init(building b: DisplayBuilding) {
-        kind = .building; rowId = b.id; key = b.bin; name = b.name
+        kind = .building; rowId = b.id; key = "bin:\(b.bin)"; name = b.name
         descriptors = b.descriptors; comment = b.comment
     }
     init(lore l: DisplayLore) {
-        kind = .place; rowId = l.id; key = l.loreEventId; name = l.title
+        kind = .place; rowId = l.id; key = "place:\(l.loreEventId)"; name = l.title
         descriptors = l.descriptors; comment = l.comment
     }
 }
