@@ -267,7 +267,7 @@ struct ProfileDetailView: View {
                                             .font(.appSubheadlineBold)
                                         Text(pushStatus == .denied
                                              ? "Off in iOS Settings. Tap to open them."
-                                             : "Likes and comments on your posts.")
+                                             : "Likes, comments and follows.")
                                             .font(.appCaption)
                                             .foregroundStyle(.secondary)
                                             .fixedSize(horizontal: false, vertical: true)
@@ -288,6 +288,26 @@ struct ProfileDetailView: View {
                                 guard phase == .active else { return }
                                 Task { pushStatus = await PushNotificationService.shared.authorizationStatus() }
                             }
+                            Divider()
+
+                            NavigationLink(destination: BlockedUsersView()) {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("Blocked accounts")
+                                            .font(.appSubheadlineBold)
+                                        Text("People you've blocked, and a way to unblock them.")
+                                            .font(.appCaption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "hand.raised")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, AppMetrics.hPad)
+                                .padding(.vertical, AppMetrics.rowGap)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                             Divider()
 
                             HStack(alignment: .center, spacing: 12) {

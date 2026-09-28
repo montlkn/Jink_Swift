@@ -4141,6 +4141,11 @@ struct CommunityPostDetailSheet: View {
         return f.string(from: end).uppercased()
     }
     @Environment(AppState.self) private var appState
+    @Environment(LocationService.self) private var locationService: LocationService?
+    @State private var authorName: String? = nil
+    /// This is already a sheet, so a profile opened from it is presented
+    /// here rather than from RootView.
+    @State private var profileRoute: ProfileRoute? = nil
     @State private var showReportConfirm = false
     @State private var reported = false
     @State private var imageExpanded = false
@@ -4182,6 +4187,19 @@ struct CommunityPostDetailSheet: View {
                 .padding(.top, 20)
 
                 VStack(alignment: .leading, spacing: 14) {
+
+                    // ── Author ─────────────────────────────────────────
+                    if let authorName {
+                        Button {
+                            profileRoute = ProfileRoute(id: post.userId)
+                        } label: {
+                            Text("@" + authorName)
+                                .font(.appFootnoteBold)
+                                .foregroundStyle(AppColors.ink.primary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens their Passport")
+                    }
 
                     // ── Timestamp ──────────────────────────────────────
                     // An event leads with when it happens, not when it was
@@ -4331,6 +4349,9 @@ struct CommunityPostDetailSheet: View {
                                         try? await CommunityPostService.shared.deleteComment(id: comment.id)
                                         comments.removeAll { $0.id == comment.id }
                                     }
+                                },
+                                onOpenProfile: {
+                                    profileRoute = ProfileRoute(id: comment.userId)
                                 }
                             )
                         }
@@ -4375,8 +4396,20 @@ struct CommunityPostDetailSheet: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(item: $profileRoute) { route in
+            NavigationStack {
+                UserProfileView(profileId: route.id, isRoot: true)
+            }
+            .environment(appState)
+            .environment(BuildingCacheService.shared)
+            .environment(locationService)
+            .presentationDragIndicator(.visible)
+        }
         .task {
             likeCount = post.likeCount
+            if let names = try? await CommunityPostService.shared.fetchCommenterProfiles(userIds: [post.userId]) {
+                authorName = names[post.userId]
+            }
             if let userId = appState.currentUser?.id.uuidString {
                 async let liked = CommunityPostService.shared.hasUserLiked(postId: post.id, userId: userId)
                 async let count = CommunityPostService.shared.fetchLikeCount(postId: post.id)
@@ -4429,20 +4462,30 @@ struct CommunityCommentRow: View {
     let accent: Color
     let canDelete: Bool
     let onDelete: () -> Void
+    /// Opens the commenter's Passport. Nil leaves the name as plain text.
+    var onOpenProfile: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Text(String(username.prefix(1)).uppercased())
-                .font(.appMonospacedCaption(size: 11, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 24, height: 24)
-                .background(accent, in: Circle())
+            Button { onOpenProfile?() } label: {
+                Text(String(username.prefix(1)).uppercased())
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 24, height: 24)
+                    .background(accent, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(onOpenProfile == nil)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(username)
-                        .font(.appCaption2Bold)
-                        .foregroundStyle(AppColors.ink.primary)
+                    Button { onOpenProfile?() } label: {
+                        Text(username)
+                            .font(.appCaption2Bold)
+                            .foregroundStyle(AppColors.ink.primary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(onOpenProfile == nil)
                     if let date = comment.createdAt {
                         Text(date, style: .relative)
                             .font(.appMonospacedCaption(size: 10, weight: .medium))

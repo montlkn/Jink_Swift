@@ -84,7 +84,7 @@ final class WishlistService {
     /// to the kind glyph — a book icon where the building rows show a photo.
     /// Lore, plaques and wiki entries all live in `lore_events`, which does
     /// hold `image_url`, so one batched read repairs every one of them.
-    private func resolveImages(_ refs: inout [SavedRef]) async {
+    func resolveImages(_ refs: inout [SavedRef]) async {
         let loreKinds: Set<SavedRef.Kind> = [.lore, .plaque, .wiki]
         let ids = Array(Set(refs
             .filter { loreKinds.contains($0.kind) && $0.imageURL == nil }

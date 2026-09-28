@@ -112,6 +112,20 @@ struct RootView: View {
         .onChange(of: appState.isLoggedIn) { _, loggedIn in
             if loggedIn { appState.authPromptReason = nil }
         }
+        // Someone's Passport, opened from a post author, a commenter, an
+        // Activity row or a follow push.
+        .sheet(item: Binding(
+            get: { appState.presentedProfile },
+            set: { appState.presentedProfile = $0 }
+        )) { route in
+            NavigationStack {
+                UserProfileView(profileId: route.id, isRoot: true)
+            }
+            .environment(appState)
+            .environment(BuildingCacheService.shared)
+            .environment(locationService)
+            .presentationDragIndicator(.visible)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in
             showFeedback = true
         }
@@ -125,6 +139,23 @@ struct RootView: View {
                 selectedTab = .map
                 appState.focusPostId = postId
             }
+            if phase == .active, let profileId = PushNotificationService.shared.pendingProfileId {
+                PushNotificationService.shared.pendingProfileId = nil
+                appState.presentedProfile = ProfileRoute(id: profileId)
+            }
+        }
+        // A push tapped while the app is already open never changes
+        // scenePhase, so route it as soon as the delegate records it.
+        .onChange(of: PushNotificationService.shared.pendingFocusPostId) { _, postId in
+            guard scenePhase == .active, let postId else { return }
+            PushNotificationService.shared.pendingFocusPostId = nil
+            selectedTab = .map
+            appState.focusPostId = postId
+        }
+        .onChange(of: PushNotificationService.shared.pendingProfileId) { _, profileId in
+            guard scenePhase == .active, let profileId else { return }
+            PushNotificationService.shared.pendingProfileId = nil
+            appState.presentedProfile = ProfileRoute(id: profileId)
         }
         .onChange(of: appState.requestedTab) { _, tab in
             if let tab {

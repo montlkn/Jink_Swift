@@ -36,6 +36,7 @@ enum JinkLink {
     static func place(id: String) -> URL     { make(path(place: id)) }
     static func stamp(slug: String) -> URL   { make(path(stamp: slug)) }
     static func daily(day: String) -> URL    { make(path(daily: day)) }
+    static func profile(username: String) -> URL { make(path(profile: username)) }
 
     // Path components. The cards no longer print these — they exist so the
     // deep links are ready the moment `deepPagesLive` flips.
@@ -44,6 +45,7 @@ enum JinkLink {
     static func path(place id: String) -> String     { "/p/\(clean(id))" }
     static func path(stamp slug: String) -> String   { "/s/\(clean(slug))" }
     static func path(daily day: String) -> String    { "/d/\(day)" }
+    static func path(profile username: String) -> String { "/u/\(username)" }
 
     /// Routes a saved-reference kind to its URL. Lore, plaques and wiki entries
     /// all live under /l/ — they are one table upstream.

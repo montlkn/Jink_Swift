@@ -487,52 +487,58 @@ final class CommunityContributionService {
     @MainActor
     func loadMine(userId: String) async {
         do {
-            let rows: [CommunityContribution] = try await SupabaseService.shared.client
-                .from("community_contributions")
-                .select("id,entity_type,entity_id,field_key,value,user_id,author_name,created_at")
-                .eq("user_id", value: userId)
-                .is("hidden_at", value: nil)
-                .order("created_at", ascending: false)
-                .execute()
-                .value
-
-            var items = rows.map { MyContribution(contribution: $0) }
-
-            // Photos, one round-trip for every photo-typed contribution.
-            let photoIds = rows
-                .filter { $0.fieldKey == ContributableFields.photo.key }
-                .map(\.id)
-            if !photoIds.isEmpty {
-                // Not `try?` — swallowing this is why photo cards rendered empty
-                // with no way to tell an RLS block from a genuinely orphan row.
-                var photos: [CommunityContributionPhoto] = []
-                do {
-                    photos = try await SupabaseService.shared.client
-                        .from("community_contribution_photos")
-                        .select("id,contribution_id,image_url,position,user_id,created_at")
-                        .in("contribution_id", values: photoIds)
-                        .order("position", ascending: true)
-                        .execute()
-                        .value
-                } catch {
-                    print("[CommunityContributionService] loadMine photos failed for \(photoIds.count) contributions — \(error)")
-                }
-                if photos.isEmpty {
-                    print("[CommunityContributionService] loadMine: \(photoIds.count) photo contributions have 0 attached images")
-                }
-                let byParent = Dictionary(grouping: photos, by: { $0.contributionId })
-                for i in items.indices {
-                    items[i].photos = byParent[items[i].contribution.id] ?? []
-                }
-            }
-
-            await resolveSubjects(&items)
-            mine = items
+            mine = try await fetchContributions(userId: userId)
             mineLoaded = true
         } catch {
             print("[CommunityContributionService] loadMine failed — \(error)")
             mineLoaded = true
         }
+    }
+
+    /// Any user's visible contributions with photos and subject names, without
+    /// touching `mine`. RLS returns only non-hidden rows for someone else.
+    func fetchContributions(userId: String) async throws -> [MyContribution] {
+        let rows: [CommunityContribution] = try await SupabaseService.shared.client
+            .from("community_contributions")
+            .select("id,entity_type,entity_id,field_key,value,user_id,author_name,created_at")
+            .eq("user_id", value: userId)
+            .is("hidden_at", value: nil)
+            .order("created_at", ascending: false)
+            .execute()
+            .value
+
+        var items = rows.map { MyContribution(contribution: $0) }
+
+        // Photos, one round-trip for every photo-typed contribution.
+        let photoIds = rows
+            .filter { $0.fieldKey == ContributableFields.photo.key }
+            .map(\.id)
+        if !photoIds.isEmpty {
+            // Not `try?` — swallowing this is why photo cards rendered empty
+            // with no way to tell an RLS block from a genuinely orphan row.
+            var photos: [CommunityContributionPhoto] = []
+            do {
+                photos = try await SupabaseService.shared.client
+                    .from("community_contribution_photos")
+                    .select("id,contribution_id,image_url,position,user_id,created_at")
+                    .in("contribution_id", values: photoIds)
+                    .order("position", ascending: true)
+                    .execute()
+                    .value
+            } catch {
+                print("[CommunityContributionService] loadMine photos failed for \(photoIds.count) contributions — \(error)")
+            }
+            if photos.isEmpty {
+                print("[CommunityContributionService] loadMine: \(photoIds.count) photo contributions have 0 attached images")
+            }
+            let byParent = Dictionary(grouping: photos, by: { $0.contributionId })
+            for i in items.indices {
+                items[i].photos = byParent[items[i].contribution.id] ?? []
+            }
+        }
+
+        await resolveSubjects(&items)
+        return items
     }
 
     /// Fill in subject names/coords per entity kind, batched by kind.

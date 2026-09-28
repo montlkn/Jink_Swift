@@ -21,6 +21,7 @@ struct ExploreSearchBar: View {
         "dim lit moody bars",
         "tin ceilings in tribeca",
         "buildings with gargoyles",
+        "@ a friend's username",
         "a building you saw"
     ]
 

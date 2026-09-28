@@ -17,6 +17,10 @@ struct LikedView: View {
     /// Wishlist folder on the Lists page — one store, two doors.
     var title: String = "Liked"
 
+    /// Another user's liked items, already loaded. Nil shows your own, with
+    /// the unlike action.
+    var profileRefs: [SavedRef]? = nil
+
     private var wishlist: WishlistService { .shared }
 
     @State private var selectedKind: SavedRef.Kind? = nil
@@ -25,7 +29,7 @@ struct LikedView: View {
     @State private var loadingRefKey: String? = nil
     @State private var loading = false
 
-    private var saved: [SavedRef] { wishlist.wishlisted }
+    private var saved: [SavedRef] { profileRefs ?? wishlist.wishlisted }
 
     /// Kinds present in the user's own saves, in the canonical order.
     private var kinds: [SavedRef.Kind] {
@@ -60,7 +64,7 @@ struct LikedView: View {
                             .foregroundStyle(.secondary)
                         Text(loading ? "Loading…" : "Nothing liked yet")
                             .foregroundStyle(.secondary)
-                        if !loading {
+                        if !loading && profileRefs == nil {
                             Text("Tap the heart on a building, a story or a plaque and it lands here.")
                                 .font(.appCaption)
                                 .foregroundStyle(.tertiary)
@@ -112,10 +116,12 @@ struct LikedView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .contextMenu {
-                                    Button(role: .destructive) {
-                                        unlike(ref)
-                                    } label: {
-                                        Label("Remove from liked", systemImage: "heart.slash")
+                                    if profileRefs == nil {
+                                        Button(role: .destructive) {
+                                            unlike(ref)
+                                        } label: {
+                                            Label("Remove from liked", systemImage: "heart.slash")
+                                        }
                                     }
                                 }
                             }
@@ -130,7 +136,7 @@ struct LikedView: View {
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
         .task {
-            guard let uid = appState.currentUser?.id.uuidString else { return }
+            guard profileRefs == nil, let uid = appState.currentUser?.id.uuidString else { return }
             loading = true
             await wishlist.loadAll(userId: uid)
             loading = false

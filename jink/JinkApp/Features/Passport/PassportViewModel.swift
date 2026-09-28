@@ -23,6 +23,11 @@ final class PassportViewModel {
     /// into a building or lore record). Drives the Added stat, which opens
     /// MyContributionsView. Distinct from `posts` above.
     var fieldContributionCount: Int = 0
+    /// Follow graph counts, from `profile_summary` on your own id.
+    var followerCount: Int = 0
+    var followingCount: Int = 0
+    /// Pending requests to follow you. Only a private account gets them.
+    var followRequestCount: Int = 0
 
     /// What the Added stat shows: everything on the contributions ledger, which
     /// is field-level contributions PLUS lore submissions. Computed rather than
@@ -73,6 +78,7 @@ final class PassportViewModel {
             group.addTask { await self.fetchListCount() }
             group.addTask { await self.fetchLikedCount(userId: userId) }
             group.addTask { await self.fetchFieldContributionCount(userId: userId) }
+            group.addTask { await self.fetchSocialCounts(userId: userId) }
         }
 
         hasLoadedOnce = true
@@ -133,7 +139,7 @@ final class PassportViewModel {
         do {
             let rows: [Profile] = try await SupabaseService.shared.client
                 .from("profiles")
-                .select("id, username, total_xp, level, level_title, level_tier, daily_streak_count")
+                .select("id, username, total_xp, level, level_title, level_tier, daily_streak_count, is_private")
                 .eq("id", value: userId)
                 .execute()
                 .value
@@ -259,6 +265,37 @@ final class PassportViewModel {
         fieldContributionCount = CommunityContributionService.shared.mine.count
     }
 
+    func fetchSocialCounts(userId: String) async {
+        guard let summary = try? await SocialService.shared.summary(of: userId) else { return }
+        followerCount = summary.followerCount
+        followingCount = summary.followingCount
+        if summary.isPrivate {
+            followRequestCount = await SocialService.shared.followRequests().count
+        } else {
+            followRequestCount = 0
+        }
+    }
+
+    /// Flip your account between public and private. Returns an error to show
+    /// inline, nil on success. Going public accepts every pending request.
+    @discardableResult
+    func setPrivate(_ isPrivate: Bool) async -> String? {
+        guard let current = profile else { return "Couldn't save. Try again." }
+        do {
+            try await SocialService.shared.setPrivate(isPrivate)
+            profile = Profile(
+                id: current.id, username: current.username, totalXp: current.totalXp,
+                level: current.level, levelTitle: current.levelTitle,
+                levelTier: current.levelTier, dailyStreakCount: current.streakCount,
+                createdAt: current.createdAt, isPrivate: isPrivate
+            )
+            await fetchSocialCounts(userId: current.id)
+            return nil
+        } catch {
+            return (error as? SocialError ?? .failed).errorDescription
+        }
+    }
+
     private func fetchPosts(userId: String) async {
         do {
             posts = try await CommunityPostService.shared.fetchUserPosts(userId: userId)
@@ -335,7 +372,7 @@ final class PassportViewModel {
                     id: current.id, username: trimmed, totalXp: current.totalXp,
                     level: current.level, levelTitle: current.levelTitle,
                     levelTier: current.levelTier, dailyStreakCount: current.streakCount,
-                    createdAt: current.createdAt
+                    createdAt: current.createdAt, isPrivate: current.isPrivate
                 )
             }
             return nil

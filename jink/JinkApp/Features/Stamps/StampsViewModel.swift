@@ -95,39 +95,10 @@ final class StampsViewModel {
                 )
             }
 
-            // Fetch stamp definitions with full display data from DB
-            struct StampDefRow: Decodable {
-                let id: FlexId
-                let slug: String
-                let title: String?
-                let description: String?
-                let rarity: String?
-                let series: String?
-            }
-            let defsResponse = try await SupabaseService.shared.client
-                .from("stamps_def")
-                .select("id, slug, title, description, rarity, series")
-                .execute()
-            let stampDefs = try JSONDecoder().decode([StampDefRow].self, from: defsResponse.data)
-
-            // Build definition map keyed by stamp slug
-            let hardcodedMap = Dictionary(
-                uniqueKeysWithValues: PassportContent.stampCollection.map { ($0.slug, $0) }
-            )
-
-            stamps = stampDefs.map { defRow in
-                let hardcoded = hardcodedMap[defRow.slug]
-                let rarity: StampRarity = StampRarity(rawValue: defRow.rarity ?? "") ?? hardcoded?.rarity ?? .common
-                let def = StampDefinition(
-                    id: defRow.id.stringValue,
-                    slug: defRow.slug,
-                    title: defRow.title ?? hardcoded?.title ?? defRow.slug.replacingOccurrences(of: "_", with: " ").capitalized,
-                    description: defRow.description ?? hardcoded?.description ?? "",
-                    rarity: rarity,
-                    series: defRow.series ?? hardcoded?.series ?? "achievement"
-                )
-                let userStamp = userStamps.first { $0.stampId == defRow.id.stringValue }
-                return StampWithDefinition(id: defRow.id.stringValue, userStamp: userStamp, definition: def)
+            let defs = try await Self.fetchDefinitions()
+            stamps = defs.map { def in
+                let userStamp = userStamps.first { $0.stampId == def.id }
+                return StampWithDefinition(id: def.id, userStamp: userStamp, definition: def)
             }.sorted { a, b in
                 let aUnlocked = a.userStamp != nil
                 let bUnlocked = b.userStamp != nil
@@ -141,6 +112,40 @@ final class StampsViewModel {
         } catch {
             errorMessage = error.userMessage
             print("[StampsViewModel] Error: \(error)")
+        }
+    }
+
+    /// Every stamp definition: DB display data first, the hardcoded collection
+    /// as fallback. Shared by the own-Stamps page and other users' profiles.
+    static func fetchDefinitions() async throws -> [StampDefinition] {
+        struct StampDefRow: Decodable {
+            let id: FlexId
+            let slug: String
+            let title: String?
+            let description: String?
+            let rarity: String?
+            let series: String?
+        }
+        let defsResponse = try await SupabaseService.shared.client
+            .from("stamps_def")
+            .select("id, slug, title, description, rarity, series")
+            .execute()
+        let stampDefs = try JSONDecoder().decode([StampDefRow].self, from: defsResponse.data)
+
+        let hardcodedMap = Dictionary(
+            uniqueKeysWithValues: PassportContent.stampCollection.map { ($0.slug, $0) }
+        )
+        return stampDefs.map { defRow in
+            let hardcoded = hardcodedMap[defRow.slug]
+            let rarity: StampRarity = StampRarity(rawValue: defRow.rarity ?? "") ?? hardcoded?.rarity ?? .common
+            return StampDefinition(
+                id: defRow.id.stringValue,
+                slug: defRow.slug,
+                title: defRow.title ?? hardcoded?.title ?? defRow.slug.replacingOccurrences(of: "_", with: " ").capitalized,
+                description: defRow.description ?? hardcoded?.description ?? "",
+                rarity: rarity,
+                series: defRow.series ?? hardcoded?.series ?? "achievement"
+            )
         }
     }
 

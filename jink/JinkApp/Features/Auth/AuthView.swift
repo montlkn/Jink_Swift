@@ -242,7 +242,7 @@ struct AuthView: View {
 
 /// Text field skin matching the paper/ink system: an inset well with a
 /// hairline edge instead of the stock rounded-border chrome.
-private struct DossierFieldStyle: ViewModifier {
+struct DossierFieldStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .font(.appBody)
@@ -257,7 +257,7 @@ private struct DossierFieldStyle: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func dossierFieldStyle() -> some View { modifier(DossierFieldStyle()) }
 }
 

@@ -78,6 +78,9 @@ final class AppState {
     /// to that pin and open its detail sheet — same handoff shape as
     /// `pendingWalkRoute`. MapView clears it once consumed.
     var focusPostId: String? = nil
+    /// A profile to open over whatever is on screen. RootView presents it, so
+    /// a post author, commenter or Activity row can open one from anywhere.
+    var presentedProfile: ProfileRoute? = nil
     var passportVM = PassportViewModel()
     var stampsVM = StampsViewModel()
 

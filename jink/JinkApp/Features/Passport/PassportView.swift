@@ -281,6 +281,9 @@ struct PassportHeaderView: View {
     @State private var draftUsername = ""
     @State private var usernameError: String? = nil
     @State private var isSaving = false
+    @State private var confirmPrivacy = false
+    @State private var privacyError: String? = nil
+    @State private var isSavingPrivacy = false
     @FocusState private var usernameFocused: Bool
 
     var body: some View {
@@ -319,23 +322,34 @@ struct PassportHeaderView: View {
                             .foregroundStyle(.red)
                     }
                 } else {
-                    Button {
-                        draftUsername = profile.username ?? ""
-                        usernameError = nil
-                        isEditingUsername = true
-                        usernameFocused = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text("@" + (profile.username ?? "unnamed"))
-                                .font(.appMonospacedCaption(size: 11, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .kerning(1)
-                            Image(systemName: "pencil")
-                                .font(.appMicro)
-                                .foregroundStyle(.secondary.opacity(0.6))
+                    HStack(spacing: 10) {
+                        Button {
+                            draftUsername = profile.username ?? ""
+                            usernameError = nil
+                            isEditingUsername = true
+                            usernameFocused = true
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text("@" + (profile.username ?? "unnamed"))
+                                    .font(.appMonospacedCaption(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .kerning(1)
+                                Image(systemName: "pencil")
+                                    .font(.appMicro)
+                                    .foregroundStyle(.secondary.opacity(0.6))
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        PrivacyChip(isPrivate: profile.isPrivate, isSaving: isSavingPrivacy) {
+                            confirmPrivacy = true
                         }
                     }
-                    .buttonStyle(.plain)
+                    if let privacyError {
+                        Text(privacyError)
+                            .font(.appCaption2)
+                            .foregroundStyle(.red)
+                    }
                 }
             }
 
@@ -359,11 +373,64 @@ struct PassportHeaderView: View {
                 }
                 .font(.appMonospacedCaption(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
+
+                HStack(spacing: 16) {
+                    NavigationLink(destination: FollowListView(ownerId: profile.id, mode: .followers)) {
+                        followCount(vm.followerCount, vm.followerCount == 1 ? "follower" : "followers")
+                    }
+                    .buttonStyle(.plain)
+                    NavigationLink(destination: FollowListView(ownerId: profile.id, mode: .following)) {
+                        followCount(vm.followingCount, "following")
+                    }
+                    .buttonStyle(.plain)
+                    if vm.followRequestCount > 0 {
+                        NavigationLink(destination: FollowRequestsView()) {
+                            Text("\(vm.followRequestCount) \(vm.followRequestCount == 1 ? "request" : "requests")")
+                                .font(.appCaptionSemi)
+                                .foregroundStyle(AppColors.accent)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
         .padding(.top, 8)
+        .confirmationDialog(
+            vm.profile?.isPrivate == true ? "Make your Passport public?" : "Make your Passport private?",
+            isPresented: $confirmPrivacy,
+            titleVisibility: .visible
+        ) {
+            Button(vm.profile?.isPrivate == true ? "Make public" : "Make private") { togglePrivacy() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(vm.profile?.isPrivate == true
+                 ? "Anyone can see your Passport and posts and follow you. Pending requests are accepted."
+                 : "Only people you approve can see your Passport and posts. Your orb, username and level stay visible. People who already follow you stay.")
+        }
+    }
+
+    private func followCount(_ value: Int, _ label: String) -> some View {
+        HStack(spacing: 4) {
+            Text("\(value)")
+                .font(.appSubheadlineSemi)
+                .foregroundStyle(AppColors.ink.primary)
+            Text(label)
+                .font(.appSubheadline)
+                .foregroundStyle(AppColors.ink.secondary)
+        }
+    }
+
+    private func togglePrivacy() {
+        guard let current = vm.profile, !isSavingPrivacy else { return }
+        isSavingPrivacy = true
+        privacyError = nil
+        Task {
+            privacyError = await vm.setPrivate(!current.isPrivate)
+            isSavingPrivacy = false
+        }
     }
 
     private func saveUsername() {
@@ -381,6 +448,39 @@ struct PassportHeaderView: View {
             usernameError = error
             if error == nil { isEditingUsername = false }
         }
+    }
+}
+
+// MARK: - Privacy chip
+
+/// Public / Private, beside your @username. Always visible so you know which
+/// you are; tapping asks before changing anything.
+struct PrivacyChip: View {
+    let isPrivate: Bool
+    var isSaving: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if isSaving {
+                    ProgressView().scaleEffect(0.5).frame(width: 10, height: 10)
+                } else {
+                    Image(systemName: isPrivate ? "lock.fill" : "globe")
+                        .font(.appMicro)
+                }
+                Text(isPrivate ? "Private" : "Public")
+                    .font(.appCaption2Semi)
+            }
+            .foregroundStyle(isPrivate ? AppColors.ink.primary : AppColors.ink.secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(AppColors.paper.inset, in: Capsule())
+            .overlay(Capsule().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(isSaving)
+        .accessibilityLabel(isPrivate ? "Private account. Tap to change." : "Public account. Tap to change.")
     }
 }
 

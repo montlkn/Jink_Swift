@@ -190,6 +190,14 @@ final class BuildingCacheService {
         }
     }
 
+    /// Another user's scanned buildings, enriched, without touching the
+    /// signed-in user's `scannedBuildings`.
+    func fetchScannedBuildings(forUser userId: String) async -> [ScannedBuilding] {
+        guard let raw = try? await fetchRawScans(userId: userId), !raw.isEmpty else { return [] }
+        let infoMap = await enrichBuildings(bins: raw.map(\.bin))
+        return buildScannedList(from: raw, infoMap: infoMap, dropUnmatched: true)
+    }
+
     // MARK: - Private: scanned buildings helpers
 
     private func fetchRawScans(userId: String) async throws -> [(bin: String, photoUrl: String?, address: String?, date: Date?)] {

@@ -37,12 +37,18 @@ final class JinkAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         [.banner, .sound, .badge]
     }
 
-    // Tap routing: hand the post id to AppState.focusPostId the same way the
-    // Posts feed sheet does.
+    // Tap routing: a post id goes to AppState.focusPostId the same way the
+    // Posts feed sheet does; a follow event opens the follower's Passport.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        if let postId = response.notification.request.content.userInfo["post_id"] as? String {
+        let info = response.notification.request.content.userInfo
+        if let postId = info["post_id"] as? String {
             await MainActor.run {
                 PushNotificationService.shared.pendingFocusPostId = postId
+            }
+        } else if let type = info["type"] as? String, type.hasPrefix("follow"),
+                  let actorId = info["actor_id"] as? String {
+            await MainActor.run {
+                PushNotificationService.shared.pendingProfileId = actorId
             }
         }
     }

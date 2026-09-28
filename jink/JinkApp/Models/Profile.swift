@@ -9,19 +9,13 @@ struct Profile: Codable, Identifiable {
     let levelTier: String?
     let streakCount: Int
     let createdAt: Date?
-    // MARK: - Social (added for the follow/privacy design, 2026-09-28).
-    // Nil-safe on decode: these columns don't exist on MAIN yet. Once
-    // 20260928_social_graph_MAIN_DB.sql is applied every row has an
-    // `is_private` (default false), so `isPrivate` reads false, not nil,
-    // even before a user has visited a privacy setting.
-    // No avatarUrl: the app has no photo-upload avatar. ArchetypeOrb (from
-    // the user's AestheticProfile) is the only identity visual — see
-    // UserProfileView.headerSection.
-    let bio: String?
+    /// Private accounts show their content to accepted followers only. Changed
+    /// through `set_profile_private`, never by a direct column write. Decodes
+    /// false when a select leaves the column out.
     let isPrivate: Bool
 
     enum CodingKeys: String, CodingKey {
-        case id, username, level, bio
+        case id, username, level
         case totalXp = "total_xp"
         case levelTitle = "level_title"
         case levelTier = "level_tier"
@@ -40,13 +34,12 @@ struct Profile: Codable, Identifiable {
         levelTier = try c.decodeIfPresent(String.self, forKey: .levelTier)
         streakCount = try c.decodeIfPresent(Int.self, forKey: .streakCount) ?? 0
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
-        bio = try c.decodeIfPresent(String.self, forKey: .bio)
         isPrivate = try c.decodeIfPresent(Bool.self, forKey: .isPrivate) ?? false
     }
 
     init(id: String, username: String?, totalXp: Int, level: Int, levelTitle: String?,
          levelTier: String?, dailyStreakCount: Int, createdAt: Date? = nil,
-         bio: String? = nil, isPrivate: Bool = false) {
+         isPrivate: Bool = false) {
         self.id = id
         self.username = username
         self.totalXp = totalXp
@@ -55,7 +48,6 @@ struct Profile: Codable, Identifiable {
         self.levelTier = levelTier
         self.streakCount = dailyStreakCount
         self.createdAt = createdAt
-        self.bio = bio
         self.isPrivate = isPrivate
     }
 }
