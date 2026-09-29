@@ -113,6 +113,24 @@ struct ARScanOverlayView: View {
                         pickerEmphasized = true
                     }
 
+                if controller.idlePaused {
+                    Color.black.opacity(0.75)
+                        .ignoresSafeArea()
+                        .overlay {
+                            VStack(spacing: 8) {
+                                Text("SCAN PAUSED")
+                                    .font(.appHeadline)
+                                Text("Paused to save battery. Tap to resume.")
+                                    .font(.appCaption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .foregroundStyle(.white)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { controller.resumeFromIdle() }
+                        .transition(.opacity)
+                }
+
                 if showCoach {
                     SpotlightCoachOverlay(
                         surfaceKey: "scan",

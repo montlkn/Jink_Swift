@@ -89,6 +89,14 @@ final class ARBuildingOverlayController: NSObject {
     private var labelRoot: SCNNode?
     private var locationService: LocationService?
     private var running = false
+    /// True once the session was paused for sitting untouched and still. The
+    /// scan view shows a tap-to-resume layer while this is set.
+    private(set) var idlePaused = false
+    /// ARKit clock of the last tap or real camera movement. nil = restamp on
+    /// the next frame hop.
+    private var lastActivityAt: TimeInterval?
+    private var lastActivityHeading: Double?
+    private let idlePauseSeconds: TimeInterval = 180
 
     private var candidates: [OverlayCandidate] = []
     private var candidatesByBin: [String: OverlayCandidate] = [:]
@@ -332,7 +340,14 @@ final class ARBuildingOverlayController: NSObject {
         scnView = view
         view.session = session
         view.delegate = self
-        view.automaticallyUpdatesLighting = true
+        // Labels use constant-lit materials, so light estimation buys nothing.
+        // The rest are per-frame render costs with no effect on registration:
+        // tracking and label placement run off the ARKit pose, not the view.
+        view.automaticallyUpdatesLighting = false
+        view.preferredFramesPerSecond = 30
+        view.antialiasingMode = .none
+        view.rendersCameraGrain = false
+        view.rendersMotionBlur = false
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         view.addGestureRecognizer(tap)
     }
@@ -344,6 +359,9 @@ final class ARBuildingOverlayController: NSObject {
     func start() {
         guard !running else { return }
         running = true
+        idlePaused = false
+        lastActivityAt = nil
+        lastActivityHeading = nil
         session.delegate = self
         resetHeadingEstimation()
         // Geo (VPS) is the default and we retry it on every entry; a prior
@@ -356,8 +374,25 @@ final class ARBuildingOverlayController: NSObject {
         startGeoSession()
     }
 
+    /// Pause after a long stretch of no taps and no camera movement, so a phone
+    /// left pointed at a building stops burning camera, tracking and GPU.
+    /// Resuming goes through the normal `start()`, so registration is rebuilt
+    /// the same way as a fresh entry to the tab.
+    private func pauseForIdle() {
+        stop()
+        idlePaused = true
+    }
+
+    func resumeFromIdle() {
+        guard idlePaused else { return }
+        start()
+    }
+
+    func noteInteraction() { lastActivityAt = nil }
+
     func stop() {
         guard running else { return }
+        idlePaused = false
         session.pause()
         running = false
         clearAllNodes()
@@ -1049,6 +1084,7 @@ final class ARBuildingOverlayController: NSObject {
     // MARK: - Tap
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        noteInteraction()
         guard let view = scnView else { return }
         let point = gesture.location(in: view)
         let hits = view.hitTest(point, options: [.boundingBoxOnly: true])
@@ -1120,6 +1156,7 @@ final class ARBuildingOverlayController: NSObject {
             geoStatusText = "OFF"
             let cfg = ARWorldTrackingConfiguration()
             cfg.planeDetection = []
+            cfg.isLightEstimationEnabled = false
             cfg.worldAlignment = .gravityAndHeading
             session.run(cfg, options: [.removeExistingAnchors, .resetTracking])
         }
@@ -1132,7 +1169,9 @@ final class ARBuildingOverlayController: NSObject {
         }
         geoStatusText = "CHECKING COVERAGE"
         geoSessionStartedAt = nil   // stamped off the first frame in the delegate
-        session.run(ARGeoTrackingConfiguration(), options: [.removeExistingAnchors, .resetTracking])
+        let geoCfg = ARGeoTrackingConfiguration()
+        geoCfg.isLightEstimationEnabled = false
+        session.run(geoCfg, options: [.removeExistingAnchors, .resetTracking])
         // Informational only: even with no VPS coverage the geo config still
         // runs ordinary world tracking, and the bridge below shows pins from the
         // GPS/heading engine immediately. We only hard-switch configs when the
@@ -1170,6 +1209,7 @@ final class ARBuildingOverlayController: NSObject {
         resetHeadingEstimation()
         let cfg = ARWorldTrackingConfiguration()
         cfg.planeDetection = []
+        cfg.isLightEstimationEnabled = false
         cfg.worldAlignment = .gravityAndHeading
         session.run(cfg, options: [.removeExistingAnchors, .resetTracking])
     }
@@ -1267,6 +1307,18 @@ extension ARBuildingOverlayController: ARSessionDelegate {
         let timestamp = frame.timestamp
         Task { @MainActor [headingDeg, normal, timestamp] in
             self.arHeadingDegrees = headingDeg
+            // Idle auto-pause. Movement counts as activity, so only a phone
+            // held still and untouched for the full window pauses.
+            var moved = self.lastActivityAt == nil
+            if let h = self.lastActivityHeading, self.bearingDelta(h, headingDeg) > 8 { moved = true }
+            if moved {
+                self.lastActivityAt = timestamp
+                self.lastActivityHeading = headingDeg
+            } else if let last = self.lastActivityAt,
+                      timestamp - last > self.idlePauseSeconds {
+                self.pauseForIdle()
+                return
+            }
             // Geo localization safety net: the bridge (world placement while VPS
             // localizes) should paint pins within ~1s. If we're STILL not
             // localized AND still showing nothing after the timeout, geo's own

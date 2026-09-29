@@ -88,9 +88,10 @@ struct JinkApp: App {
                 // Performance traces are sampled; crashes never are.
                 options.tracesSampleRate = 0.2
                 options.swiftAsyncStacktraces = true
-                // The scan path is the one flow worth knowing is slow, and
-                // these two catch the launch and view costs around it.
-                options.enableAutoPerformanceTracing = true
+                // Auto performance tracing also runs the frames tracker, a
+                // CADisplayLink that fires every frame the app is open. Off
+                // for battery; crashes and manual traces are unaffected.
+                options.enableAutoPerformanceTracing = false
                 // Breadcrumbs from network calls would carry Supabase URLs with
                 // query parameters into Sentry. The building ids are harmless;
                 // an access token in a header is not, and the SDK cannot tell

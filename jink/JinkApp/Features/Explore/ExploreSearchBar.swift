@@ -39,6 +39,8 @@ struct ExploreSearchBar: View {
                     Text(typedPlaceholder)
                         .font(.appSubheadline)
                         .foregroundStyle(.secondary)
+                        .id(typedPlaceholder)
+                        .transition(.opacity)
                 }
                 TextField("", text: $localText)
                     .font(.appSubheadline)
@@ -91,38 +93,22 @@ struct ExploreSearchBar: View {
         .animation(.easeOut(duration: 0.2), value: localText.isEmpty)
     }
 
+    /// Slow crossfade, one state change every few seconds. The old typewriter
+    /// changed state every 35 ms, which kept SwiftUI re-rendering the bar
+    /// (and the map above it) around 28 times a second while idle.
     private func startPlaceholderRotation() {
         rotationTask?.cancel()
         rotationTask = Task { @MainActor in
             while !Task.isCancelled {
                 if isFocused || !localText.isEmpty {
-                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
                     continue
                 }
-
-                let full = placeholders[placeholderIndex % placeholders.count]
-
-                // Type it out.
-                for count in 1...full.count {
-                    guard !Task.isCancelled else { return }
-                    if isFocused || !localText.isEmpty { break }
-                    typedPlaceholder = String(full.prefix(count))
-                    try? await Task.sleep(nanoseconds: 35_000_000)
+                withAnimation(.easeInOut(duration: 0.6)) {
+                    typedPlaceholder = placeholders[placeholderIndex % placeholders.count]
                 }
-
-                try? await Task.sleep(nanoseconds: 1_400_000_000)
-
-                // Delete it.
-                while !typedPlaceholder.isEmpty {
-                    guard !Task.isCancelled else { return }
-                    if isFocused || !localText.isEmpty { break }
-                    typedPlaceholder.removeLast()
-                    try? await Task.sleep(nanoseconds: 20_000_000)
-                }
-
-                typedPlaceholder = ""
                 placeholderIndex += 1
-                try? await Task.sleep(nanoseconds: 250_000_000)
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
             }
         }
     }

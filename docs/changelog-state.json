@@ -1,10 +1,30 @@
 {
-  "lastSha": "276bc61f52eeafc9cba9cd05eb6d0bce8c816513",
+  "lastSha": "5a5f0d3fc22b65cdb0020439543aa8b8a7edf8d7",
   "commits": [
     {
       "sha": "276bc61f52eeafc9cba9cd05eb6d0bce8c816513",
       "date": "2026-09-29",
       "subject": "Fix: restore the plaque case line lost when the place case was added"
+    },
+    {
+      "sha": "42af4a590758721d8b7e1b05c99560e7a9842317",
+      "date": "2026-09-29",
+      "subject": "Cut idle battery drain: orbs, pins, search bar, Sentry, AR scan"
+    },
+    {
+      "sha": "508e2ac999af0f94e02963253f8961002c3ada4a",
+      "date": "2026-09-29",
+      "subject": "Cut walk and location drain: throttle Live Activity, route points, background GPS"
+    },
+    {
+      "sha": "1b5aaa5eccbc6d4b9c4e9bd9a6e1893bca649f1f",
+      "date": "2026-09-29",
+      "subject": "Add stop photos to route summary"
+    },
+    {
+      "sha": "5a5f0d3fc22b65cdb0020439543aa8b8a7edf8d7",
+      "date": "2026-09-29",
+      "subject": "Square route thumbs, venue photo or Look Around"
     }
   ]
 }

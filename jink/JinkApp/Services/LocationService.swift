@@ -171,6 +171,8 @@ final class LocationService: NSObject {
     private var isUpdating = false
     private var isHighPower = false
     private var isBackgrounded = false
+    /// Browse-mode GPS stopped because the app left the foreground.
+    private var pausedForBackground = false
     private var observers: [AnyCancellable] = []
 
     override init() {
@@ -192,8 +194,15 @@ final class LocationService: NSObject {
     private func handleBackgrounding(_ background: Bool) {
         isBackgrounded = background
         guard isUpdating else { return }
-        
+
         if background {
+            // Browse mode has nothing to feed while backgrounded (the wishlist
+            // proximity service runs its own manager), so stop GPS outright.
+            // A scan or active walk is high power and keeps running.
+            if !isHighPower {
+                locationManager.stopUpdatingLocation()
+                pausedForBackground = true
+            }
             // Pause high-drain sensors in background
             locationManager.stopUpdatingHeading()
             motionManager.stopAccelerometerUpdates()
@@ -204,6 +213,10 @@ final class LocationService: NSObject {
                 locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
             }
         } else {
+            if pausedForBackground {
+                pausedForBackground = false
+                locationManager.startUpdatingLocation()
+            }
             // Resume sensors at the appropriate power level
             if isHighPower {
                 locationManager.desiredAccuracy = kCLLocationAccuracyBest
@@ -279,6 +292,7 @@ final class LocationService: NSObject {
 
     func stopUpdating() {
         isUpdating = false
+        pausedForBackground = false
         locationManager.stopUpdatingLocation()
         locationManager.stopUpdatingHeading()
         motionManager.stopAccelerometerUpdates()
