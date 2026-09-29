@@ -351,7 +351,7 @@ struct RouteSummaryView: View {
     /// Photo for a stop, on the trailing edge so the number thread stays clean.
     /// Same source chain as the route preview card: buildings go through
     /// LookAroundThumb (the app-wide image chain), lore/wiki use their own URL.
-    /// Stops with neither (plain venues) get no box rather than an empty one.
+    /// Venues use their photo, else Look Around. Square corners.
     @ViewBuilder
     private func stopThumb(_ stop: RouteStop) -> some View {
         let size: CGFloat = 76
@@ -367,11 +367,25 @@ struct RouteSummaryView: View {
             )
             .id(stop.id)
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .clipped()
         } else if let imageURL = stop.imageURL {
             CachedAsyncImage(url: imageURL, contentMode: .fill)
                 .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipped()
+        } else if stop.source == .venue {
+            // No venue photo on file: Look Around at the venue's own
+            // coordinate. The stop id stands in for a BIN, which a venue
+            // does not have of its own (its `bin` is the host building's).
+            LookAroundThumb(
+                bin: stop.id,
+                name: stop.title,
+                lat: stop.latitude,
+                lng: stop.longitude,
+                snapshotSize: CGSize(width: 240, height: 240)
+            )
+            .id(stop.id)
+            .frame(width: size, height: size)
+            .clipped()
         }
     }
 
