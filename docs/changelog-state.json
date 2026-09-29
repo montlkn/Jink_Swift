@@ -1,4 +1,15 @@
 {
-  "lastSha": "385bbc295344c7a27be7b2261cac46a0e415e6dc",
-  "commits": []
+  "lastSha": "ac16fd0b1bc723a6527974ff8e8d80c94d2a1636",
+  "commits": [
+    {
+      "sha": "187f420bb376a74a8ba05afdb7ae40bf84c549d9",
+      "date": "2026-09-29",
+      "subject": "Search: nearby results first for browse queries; stop Apple and events from delaying results"
+    },
+    {
+      "sha": "263def0cb9b5f3a6dc09e5d4bd89b3396e23bb48",
+      "date": "2026-09-29",
+      "subject": "Search: prefetch the backend query rewrite while typing"
+    }
+  ]
 }
