@@ -163,6 +163,7 @@ final class WalkViewModel {
 
     private let locationService: LocationService
     private var locationObservation: Task<Void, Never>? = nil
+    private var lastPushedActivityKey: String? = nil
     private var walkStartTime: Date? = nil
     private var insightCache: [String: String] = [:]
 
@@ -896,19 +897,37 @@ final class WalkViewModel {
     // MARK: - Location tracking
 
     private func startTrackingLocation() {
+        lastPushedActivityKey = nil
         locationObservation = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self = self, self.isWalkActive else { break }
-                
+
                 if let loc = self.locationService.location {
                     await MainActor.run {
-                        self.routeCoordinates.append(loc.coordinate)
+                        // Standing still no longer grows the route: only keep a
+                        // point once the user has moved about 5m from the last.
+                        if let last = self.routeCoordinates.last {
+                            let moved = CLLocation(latitude: last.latitude, longitude: last.longitude)
+                                .distance(from: loc)
+                            if moved >= 5 { self.routeCoordinates.append(loc.coordinate) }
+                        } else {
+                            self.routeCoordinates.append(loc.coordinate)
+                        }
                         self.advanceRouteStepIfNeeded()
                     }
                 }
-                await WalkLiveActivityService.shared.update(state: self.currentActivityState)
-                
-                // Sleep for 2 seconds for responsive distance updates
+                // Push to the Live Activity only when something it shows has
+                // changed. Bearing and heading are bucketed to 10 degrees so
+                // compass jitter alone doesn't wake it every tick.
+                let state = self.currentActivityState
+                let key = "\(state.buildingName)|\(state.distanceString)|\(state.etaString)|"
+                    + "\(Int(state.bearingToBuilding / 10))|\(Int(state.userHeading / 10))|"
+                    + "\(state.verifiedCount)|\(state.walkXP)"
+                if key != self.lastPushedActivityKey {
+                    self.lastPushedActivityKey = key
+                    await WalkLiveActivityService.shared.update(state: state)
+                }
+
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }
