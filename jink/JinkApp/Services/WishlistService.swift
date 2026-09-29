@@ -84,7 +84,8 @@ final class WishlistService {
     /// to the kind glyph — a book icon where the building rows show a photo.
     /// Lore, plaques and wiki entries all live in `lore_events`, which does
     /// hold `image_url`, so one batched read repairs every one of them.
-    private func resolveImages(_ refs: inout [SavedRef]) async {
+    func resolveImages(_ refs: inout [SavedRef]) async {
+        await resolveEventImages(&refs)
         let loreKinds: Set<SavedRef.Kind> = [.lore, .plaque, .wiki]
         let ids = Array(Set(refs
             .filter { loreKinds.contains($0.kind) && $0.imageURL == nil }
@@ -106,7 +107,33 @@ final class WishlistService {
         }
         guard !urlById.isEmpty else { return }
 
-        for i in refs.indices where refs[i].imageURL == nil {
+        for i in refs.indices where refs[i].imageURL == nil && loreKinds.contains(refs[i].kind) {
+            if let u = urlById[refs[i].refId] { refs[i] = refs[i].withImageURL(u) }
+        }
+    }
+
+    /// Saved events (galleries, film, music, museums) take their image from
+    /// `cultural_events`, while the listing still exists.
+    private func resolveEventImages(_ refs: inout [SavedRef]) async {
+        let ids = Array(Set(refs
+            .filter { $0.kind == .culturalEvent && $0.imageURL == nil }
+            .map(\.refId)
+            .filter { !$0.isEmpty && $0.allSatisfy(\.isNumber) }))
+        guard !ids.isEmpty else { return }
+
+        struct ImageRow: Decodable { let id: Int; let image_url: String? }
+        let rows: [ImageRow] = (try? await SupabaseService.shared.client
+            .from("cultural_events")
+            .select("id,image_url")
+            .in("id", values: ids)
+            .execute()
+            .value) ?? []
+
+        var urlById: [String: String] = [:]
+        for r in rows {
+            if let u = r.image_url, !u.isEmpty { urlById[String(r.id)] = u }
+        }
+        for i in refs.indices where refs[i].imageURL == nil && refs[i].kind == .culturalEvent {
             if let u = urlById[refs[i].refId] { refs[i] = refs[i].withImageURL(u) }
         }
     }

@@ -68,6 +68,19 @@ final class ExploreViewModel {
     /// A Wikipedia search hit the user tapped; MapView presents it in the
     /// Wikipedia layer's own sheet and clears it.
     var pendingLoreItem: LoreItem? = nil
+    /// A park/cemetery/landmark search hit the user tapped; MapView presents
+    /// its place sheet and clears it.
+    var pendingPlace: Place? = nil
+
+    /// Opens a place hit on its full row (with its Wikipedia slug), falling
+    /// back to what the hit itself carries.
+    func openPlace(_ hit: UnifiedHit) {
+        guard let standIn = hit.standInPlace else { return }
+        Task {
+            let full = await PlacesService.shared.place(id: standIn.id)
+            pendingPlace = full ?? standIn
+        }
+    }
     var isLoading = false
     /// True between the instant S+D early paint and the interpreter-refined
     /// merge — drives the "refining…" shimmer so the list reads as alive, not

@@ -49,7 +49,7 @@ struct VenueDetailSheet: View {
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
         .sheet(isPresented: $showAddToList) {
-            VenueAddToListSheet(venue: venue).environment(appState)
+            SaveToListSheet(item: .venue(StoredVenue(venue: venue))).environment(appState)
         }
     }
 

@@ -51,6 +51,10 @@ final class ScanQueryService {
         }
     }
 
+    // `scans.user_id` is stored lowercase (trigger on BUILDINGS) and every
+    // per-user RPC compares against lower(p_user_id), so any spelling of the
+    // id works here.
+
     /// Distinct confirmed BINs for a user, already `.0`-stripped by the RPC.
     /// Optionally windowed by `created_at`.
     func scannedBins(userId: String, from: Date? = nil, to: Date? = nil) async -> Set<String> {

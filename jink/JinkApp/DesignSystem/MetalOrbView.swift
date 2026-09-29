@@ -33,6 +33,40 @@ final class SharedOrbMotion {
     }
 }
 
+// MARK: - Snapshot handle
+// ImageRenderer can't see Metal content, so a share card asks the live orb
+// for its next frame instead. The screen owns one of these and hands it to
+// the orb; the renderer copies the drawable on its next draw.
+@MainActor
+final class OrbSnapshotter {
+    fileprivate weak var renderer: OrbRenderer?
+
+    /// The orb's next frame, or nil if it isn't drawing (paused, off screen)
+    /// within the timeout.
+    func capture(timeout: TimeInterval = 1.0) async -> UIImage? {
+        guard let renderer else { return nil }
+        let wait = SnapshotWait()
+        return await withCheckedContinuation { (cont: CheckedContinuation<UIImage?, Never>) in
+            wait.cont = cont
+            renderer.requestSnapshot { image in wait.finish(image) }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(timeout))
+                wait.finish(nil)
+            }
+        }
+    }
+}
+
+/// Resumes once: whichever of frame or timeout lands first.
+@MainActor
+private final class SnapshotWait {
+    var cont: CheckedContinuation<UIImage?, Never>?
+    func finish(_ image: UIImage?) {
+        cont?.resume(returning: image)
+        cont = nil
+    }
+}
+
 // MARK: - Metal Orb View (SwiftUI wrapper)
 
 struct MetalOrbView: UIViewRepresentable {
@@ -46,6 +80,8 @@ struct MetalOrbView: UIViewRepresentable {
     /// This is the single biggest energy lever — an unseen orb must burn zero
     /// GPU, not 60fps of volumetric raymarching.
     var paused: Bool = false
+    /// Optional handle a screen uses to grab this orb's current frame.
+    var snapshotter: OrbSnapshotter? = nil
 
     func makeUIView(context: Context) -> MTKView {
         let view = MTKView()
@@ -68,6 +104,7 @@ struct MetalOrbView: UIViewRepresentable {
         view.delegate = context.coordinator
         view.isPaused = paused
         context.coordinator.setActive(!paused)
+        snapshotter?.renderer = context.coordinator
         return view
     }
 
@@ -76,6 +113,7 @@ struct MetalOrbView: UIViewRepresentable {
         context.coordinator.setRotation(rotation, dragging: isDragging)
         uiView.isPaused = paused
         context.coordinator.setActive(!paused)
+        snapshotter?.renderer = context.coordinator
     }
 
     static func dismantleUIView(_ uiView: MTKView, coordinator: OrbRenderer) {
@@ -132,6 +170,9 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     private var rotVel = SIMD2<Float>(0, 0)
     private var isDraggingOrb = false
     private var idleTime: Float = 0
+    /// Waiting for the next frame as an image. Only touched on the main
+    /// thread: MTKView draws on main, and completions hop back to it.
+    private var snapshotRequests: [(UIImage?) -> Void] = []
     let size: CGFloat
 
     init(size: CGFloat) {
@@ -671,8 +712,60 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         encoder.endEncoding()
 
+        if !snapshotRequests.isEmpty {
+            copyForSnapshot(drawable.texture, in: buffer)
+        }
+
         buffer.present(drawable)
         buffer.commit()
+    }
+
+    // MARK: Snapshot
+
+    func requestSnapshot(_ completion: @escaping (UIImage?) -> Void) {
+        snapshotRequests.append(completion)
+    }
+
+    /// Blits this frame into a CPU-readable texture and turns it into an
+    /// image once the GPU is done. The composite pass writes premultiplied
+    /// BGRA (blend source factor .one), which is what the bitmap expects.
+    private func copyForSnapshot(_ source: MTLTexture, in buffer: MTLCommandBuffer) {
+        let requests = snapshotRequests
+        snapshotRequests = []
+
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: source.pixelFormat, width: source.width, height: source.height, mipmapped: false)
+        desc.storageMode = .shared
+        desc.usage = [.shaderRead]
+        guard source.pixelFormat == .bgra8Unorm || source.pixelFormat == .bgra8Unorm_srgb,
+              let copy = device.makeTexture(descriptor: desc),
+              let blit = buffer.makeBlitCommandEncoder() else {
+            requests.forEach { $0(nil) }
+            return
+        }
+        blit.copy(from: source, to: copy)
+        blit.endEncoding()
+
+        buffer.addCompletedHandler { @Sendable _ in
+            let image = Self.image(from: copy)
+            DispatchQueue.main.async { requests.forEach { $0(image) } }
+        }
+    }
+
+    nonisolated private static func image(from texture: MTLTexture) -> UIImage? {
+        let width = texture.width, height = texture.height
+        let bytesPerRow = width * 4
+        var bytes = [UInt8](repeating: 0, count: bytesPerRow * height)
+        texture.getBytes(&bytes, bytesPerRow: bytesPerRow,
+                         from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+              let cg = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                               bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGBitmapInfo(rawValue: info), provider: provider,
+                               decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { return nil }
+        return UIImage(cgImage: cg)
     }
 }
 

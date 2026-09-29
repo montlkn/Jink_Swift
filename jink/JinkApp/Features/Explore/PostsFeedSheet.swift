@@ -138,22 +138,38 @@ private struct PostsPanel: View {
 }
 
 /// The feed itself. Owns its data so the panel's drag never re-renders it.
+///
+/// Following is the default: posts from you and the people you follow, newest
+/// first. Everyone is the discovery feed (every post you're allowed to see,
+/// ranked). Guests can't follow anyone, so they start on Everyone.
 private struct PostsFeedContent: View {
     let isExpanded: Bool
     let onSetExpanded: (Bool) -> Void
 
     @Environment(AppState.self) private var appState
 
-    @State private var tab: FeedTab = .posts
-    @State private var posts: [CommunityPost] = []
+    @State private var tab: FeedTab = .following
+    @State private var followingPosts: [CommunityPost] = []
+    @State private var everyonePosts: [CommunityPost] = []
     @State private var authorNames: [String: String] = [:]
     @State private var isLoading = false
     @State private var unreadCount = 0
     @State private var postToDelete: CommunityPost? = nil
+    /// Bumped to rebuild Activity, which loads itself on appear.
+    @State private var activityReload = 0
 
-    enum FeedTab { case posts, activity }
+    enum FeedTab { case following, everyone, activity }
 
     private var stripHeight: CGFloat { MapWithPostsView.stripHeight }
+
+    /// The post list for the selected tab. Activity has none.
+    private var posts: [CommunityPost] {
+        switch tab {
+        case .following: return followingPosts
+        case .everyone:  return everyonePosts
+        case .activity:  return []
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -163,16 +179,18 @@ private struct PostsFeedContent: View {
             ScrollView {
                 Group {
                     switch tab {
-                    case .posts: feedList
+                    case .following, .everyone: feedList
                     case .activity:
                         NotificationsList(
                             onOpenPost: { focus(postId: $0) },
                             onMarkedRead: { unreadCount = 0 }
                         )
+                        .id(activityReload)
                     }
                 }
                 .padding(.bottom, 24)
             }
+            .refreshable { await refresh() }
             // Toggling scrollDisabled dynamically (true while collapsed,
             // false once expanded) is a known SwiftUI hazard: it can leave
             // the underlying scroll view's interaction disabled even after
@@ -195,7 +213,8 @@ private struct PostsFeedContent: View {
                 if let p = postToDelete {
                     Task {
                         await appState.passportVM.deletePost(id: p.id)
-                        posts.removeAll { $0.id == p.id }
+                        followingPosts.removeAll { $0.id == p.id }
+                        everyonePosts.removeAll { $0.id == p.id }
                     }
                 }
                 postToDelete = nil
@@ -215,6 +234,7 @@ private struct PostsFeedContent: View {
                 .shadow(color: .black.opacity(isExpanded ? 0.14 : 0), radius: 14, y: -4)
         )
         .task {
+            if !appState.isLoggedIn { tab = .everyone }
             await loadFeed()
             await refreshUnread()
             while !Task.isCancelled {
@@ -231,6 +251,13 @@ private struct PostsFeedContent: View {
             await loadFeed()
             await refreshUnread()
         }
+        .onChange(of: tab) { _, _ in
+            Task { await loadFeed() }
+        }
+        .onChange(of: appState.isLoggedIn) { _, loggedIn in
+            followingPosts = []
+            tab = loggedIn ? .following : .everyone
+        }
     }
 
     private var header: some View {
@@ -241,19 +268,18 @@ private struct PostsFeedContent: View {
                 .padding(.top, 8)
             HStack(spacing: 8) {
                 Text("POSTS")
-                    .font(.appMonospacedCaption(size: 16, weight: .bold))
-                    .tracking(1.5)
+                    .font(.syne(size: 22, weight: .heavy))
+                    .tracking(1.2)
                     .foregroundStyle(AppColors.ink.primary)
                 if !posts.isEmpty {
                     Text("\(posts.count)")
-                        .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                        .font(.appFootnoteMedium)
                         .foregroundStyle(AppColors.ink.tertiary)
                 }
                 Spacer()
                 if unreadCount > 0 {
-                    Text("\(unreadCount > 9 ? "9+" : "\(unreadCount)") NEW")
-                        .font(.appMonospacedCaption(size: 10, weight: .bold))
-                        .tracking(1)
+                    Text(unreadCount > 9 ? "9+ new" : "\(unreadCount) new")
+                        .font(.appCaptionSemi)
                         .foregroundStyle(AppColors.accent)
                 }
             }
@@ -264,8 +290,9 @@ private struct PostsFeedContent: View {
 
     private var tabPicker: some View {
         HStack(spacing: 20) {
-            tabButton("RECENT", .posts)
-            tabButton(unreadCount > 0 ? "ACTIVITY ·" : "ACTIVITY", .activity)
+            tabButton("Following", .following)
+            tabButton("Everyone", .everyone)
+            tabButton(unreadCount > 0 ? "Activity ·" : "Activity", .activity)
             Spacer()
         }
         .padding(.horizontal, 20)
@@ -277,8 +304,7 @@ private struct PostsFeedContent: View {
             tab = value
         } label: {
             Text(title)
-                .font(.appMonospacedCaption(size: 11, weight: .bold))
-                .tracking(1)
+                .font(.appCalloutSemi)
                 .foregroundStyle(tab == value ? AppColors.accent : AppColors.ink.tertiary)
         }
         .buttonStyle(.plain)
@@ -289,12 +315,7 @@ private struct PostsFeedContent: View {
             if isLoading && posts.isEmpty {
                 ProgressView().padding(.vertical, 40)
             } else if posts.isEmpty {
-                Text("No posts yet. Add one from the map with +.")
-                    .font(.appCaption)
-                    .foregroundStyle(AppColors.ink.tertiary)
-                    .multilineTextAlignment(.center)
-                    .padding(.vertical, 40)
-                    .padding(.horizontal, 32)
+                emptyState
             } else {
                 ForEach(posts) { post in
                     CommunityPostPage(
@@ -311,9 +332,8 @@ private struct PostsFeedContent: View {
                     Button {
                         Task { await loadMore() }
                     } label: {
-                        Text(isLoading ? "LOADING" : "LOAD MORE")
-                            .font(.appMonospacedCaption(size: 11, weight: .bold))
-                            .tracking(1)
+                        Text(isLoading ? "Loading…" : "Load more")
+                            .font(.appCalloutSemi)
                             .foregroundStyle(AppColors.accent)
                     }
                     .buttonStyle(.plain)
@@ -322,6 +342,39 @@ private struct PostsFeedContent: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
+        VStack(spacing: 12) {
+            if tab == .following {
+                Text(appState.isLoggedIn
+                     ? "Posts from people you follow land here. Find someone on Everyone, or search their @username."
+                     : "Sign in to follow people and see their posts here.")
+                    .font(.appCaption)
+                    .foregroundStyle(AppColors.ink.tertiary)
+                    .multilineTextAlignment(.center)
+                Button {
+                    if appState.isLoggedIn {
+                        tab = .everyone
+                    } else {
+                        appState.requireAccount(toDo: "follow people")
+                    }
+                } label: {
+                    Text(appState.isLoggedIn ? "Browse everyone" : "Sign in")
+                        .font(.appCalloutSemi)
+                        .foregroundStyle(AppColors.accent)
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text("Nothing here yet. Be the first to drop a pin from the map with +.")
+                    .font(.appCaption)
+                    .foregroundStyle(AppColors.ink.tertiary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(.vertical, 40)
+        .padding(.horizontal, 32)
     }
 
     private func focus(postId: String) {
@@ -338,29 +391,58 @@ private struct PostsFeedContent: View {
         }
     }
 
+    /// Pull to refresh. Activity reloads itself when rebuilt.
+    private func refresh() async {
+        if tab == .activity {
+            activityReload += 1
+        } else {
+            await loadFeed()
+        }
+        await refreshUnread()
+    }
+
     private func loadFeed() async {
+        let loading = tab
+        guard loading != .activity else { return }
+        if loading == .following && !appState.isLoggedIn { return }
         // Spinner only on the first load; a refresh swaps rows in place.
         let first = posts.isEmpty
         if first { isLoading = true }
         defer { if first { isLoading = false } }
-        guard let fetched = try? await CommunityPostService.shared.fetchGlobalFeed() else { return }
-        let sorted = CommunityPost.feedSorted(fetched)
-        if sorted.map(\.id) != posts.map(\.id)
-            || sorted.map(\.likeCount) != posts.map(\.likeCount) {
-            posts = sorted
+
+        if loading == .following {
+            guard let fetched = try? await CommunityPostService.shared.fetchFollowingFeed() else { return }
+            if fetched.map(\.id) != followingPosts.map(\.id)
+                || fetched.map(\.likeCount) != followingPosts.map(\.likeCount) {
+                followingPosts = fetched
+            }
+            await loadAuthorNames(for: fetched)
+        } else {
+            guard let fetched = try? await CommunityPostService.shared.fetchGlobalFeed() else { return }
+            let sorted = CommunityPost.feedSorted(fetched)
+            if sorted.map(\.id) != everyonePosts.map(\.id)
+                || sorted.map(\.likeCount) != everyonePosts.map(\.likeCount) {
+                everyonePosts = sorted
+            }
+            await loadAuthorNames(for: fetched)
         }
-        await loadAuthorNames(for: fetched)
     }
 
     private func loadMore() async {
-        // Page by creation time: the feed's own order is not chronological,
-        // so the cursor is the oldest post fetched, not the last row shown.
+        // Page by creation time. Everyone's order is not chronological, so the
+        // cursor is the oldest post fetched, not the last row shown.
         guard let oldest = posts.compactMap(\.createdAt).min() else { return }
         isLoading = true
         defer { isLoading = false }
-        guard let more = try? await CommunityPostService.shared.fetchGlobalFeed(before: oldest) else { return }
-        posts = CommunityPost.feedSorted(posts + more)
-        await loadAuthorNames(for: more)
+        if tab == .following {
+            guard let more = try? await CommunityPostService.shared.fetchFollowingFeed(before: oldest) else { return }
+            followingPosts += more
+            await loadAuthorNames(for: more)
+        } else {
+            guard let more = try? await CommunityPostService.shared.fetchGlobalFeed(before: oldest) else { return }
+            everyonePosts = CommunityPost.feedSorted(everyonePosts + more)
+            await loadAuthorNames(for: more)
+        }
     }
 
     private func loadAuthorNames(for posts: [CommunityPost]) async {

@@ -1,9 +1,11 @@
 import SwiftUI
 import UserNotifications
+import Auth
 
-/// Likes and comments on the user's posts. Lives inside the Posts surface
-/// (the ACTIVITY tab of the expanded feed), not as a floating button on the
-/// map: it is part of the social layer, so it sits with it.
+/// Likes and comments on the user's posts, plus follows, follow requests and
+/// accepted requests. Lives inside the Posts surface (the Activity tab of the
+/// expanded feed), not as a floating button on the map: it is part of the
+/// social layer, so it sits with it.
 ///
 /// Card layout matches `CommunityPostFeed` on the Passport (Features/
 /// Passport/PostsView.swift): a vertical ScrollView of full-width cards
@@ -13,16 +15,18 @@ struct NotificationsList: View {
     /// Called once rows have been marked read, so the strip badge can clear.
     var onMarkedRead: () -> Void = {}
 
+    @Environment(AppState.self) private var appState
     @State private var notifications: [AppNotification] = []
     @State private var actorNames: [String: String] = [:]
     @State private var isLoading = false
+    @State private var responding: String? = nil
 
     var body: some View {
         LazyVStack(spacing: 12) {
             if isLoading && notifications.isEmpty {
                 ProgressView().padding(.vertical, 40)
             } else if notifications.isEmpty {
-                Text("No activity yet. Likes and comments on your posts show up here.")
+                Text("No activity yet. Likes, comments and new followers show up here.")
                     .font(.appSubheadline)
                     .foregroundStyle(AppColors.ink.tertiary)
                     .multilineTextAlignment(.center)
@@ -33,7 +37,14 @@ struct NotificationsList: View {
                     NotificationCard(
                         notification: notif,
                         actorName: notif.actorId.flatMap { actorNames[$0] } ?? "Someone",
-                        onTap: { if let postId = notif.postId { onOpenPost(postId) } }
+                        isResponding: responding == notif.id,
+                        onTap: { open(notif) },
+                        onOpenProfile: {
+                            if let actorId = notif.actorId {
+                                appState.presentedProfile = ProfileRoute(id: actorId)
+                            }
+                        },
+                        onRespond: { accept in Task { await respond(to: notif, accept: accept) } }
                     )
                     Divider().background(AppColors.ink.hairline.opacity(0.3))
                         .padding(.horizontal, 16)
@@ -42,6 +53,32 @@ struct NotificationsList: View {
         }
         .padding(.top, 4)
         .task { await load() }
+    }
+
+    /// Posts open on the map; follow events open the person's Passport.
+    private func open(_ notif: AppNotification) {
+        if let postId = notif.postId {
+            onOpenPost(postId)
+        } else if let actorId = notif.actorId {
+            appState.presentedProfile = ProfileRoute(id: actorId)
+        }
+    }
+
+    /// Accept or decline from the row. The server turns an accepted request
+    /// into a "follow" row and deletes a declined one; mirror that locally.
+    private func respond(to notif: AppNotification, accept: Bool) async {
+        guard let actorId = notif.actorId, responding == nil else { return }
+        responding = notif.id
+        defer { responding = nil }
+        guard (try? await SocialService.shared.respond(to: actorId, accept: accept)) != nil else { return }
+        if accept, let index = notifications.firstIndex(where: { $0.id == notif.id }) {
+            notifications[index].type = "follow"
+        } else {
+            notifications.removeAll { $0.id == notif.id }
+        }
+        if let uid = appState.currentUser?.id.uuidString {
+            await appState.passportVM.fetchSocialCounts(userId: uid)
+        }
     }
 
     private func load() async {
@@ -80,18 +117,60 @@ struct NotificationsList: View {
 private struct NotificationCard: View {
     let notification: AppNotification
     let actorName: String
+    let isResponding: Bool
     let onTap: () -> Void
+    let onOpenProfile: () -> Void
+    let onRespond: (Bool) -> Void
+
+    private var icon: String {
+        switch notification.type {
+        case "like":            return "heart.fill"
+        case "comment":         return "text.bubble.fill"
+        case "follow_request":  return "person.crop.circle.badge.questionmark"
+        case "follow_accepted": return "person.crop.circle.badge.checkmark"
+        default:                return "person.crop.circle.badge.plus"
+        }
+    }
+
+    /// What happened, without the name: the name is its own button above.
+    private var action: String {
+        switch notification.type {
+        case "like":            return "liked your post"
+        case "comment":         return "commented on your post"
+        case "follow_request":  return "wants to follow you"
+        case "follow_accepted": return "accepted your follow request"
+        default:                return "started following you"
+        }
+    }
 
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: notification.type == "like" ? "heart.fill" : "text.bubble.fill")
+                HStack(spacing: 8) {
+                    // Name and initial open the person; the rest of the row
+                    // opens the post (or the person, for follow events).
+                    Button(action: onOpenProfile) {
+                        HStack(spacing: 8) {
+                            Text(String(actorName.prefix(1)).uppercased())
+                                .font(.appCaptionBold)
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(AppColors.accent, in: Circle())
+                            Text("@" + actorName)
+                                .font(.appSubheadlineSemi)
+                                .foregroundStyle(AppColors.ink.primary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens their Passport")
+
+                    Image(systemName: icon)
                         .font(.appCaption2)
                         .foregroundStyle(AppColors.accent)
                     if let date = notification.createdAt {
                         Text(shortAge(date))
-                            .font(.appMonospacedCaption(size: 11, weight: .semibold))
+                            .font(.appCaption2Semi)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -100,12 +179,18 @@ private struct NotificationCard: View {
                     }
                 }
 
-                Text(notification.type == "like"
-                     ? "\(actorName) liked your post"
-                     : "\(actorName) commented on your post")
+                Text(action)
                     .font(.appBodySemibold)
                     .foregroundStyle(notification.readAt == nil ? AppColors.ink.primary : AppColors.ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+
+                if notification.type == "follow_request" {
+                    RequestButtons(
+                        isWorking: isResponding,
+                        onAccept: { onRespond(true) },
+                        onDecline: { onRespond(false) }
+                    )
+                }
 
                 Rectangle()
                     .fill(AppColors.accent.opacity(0.3))

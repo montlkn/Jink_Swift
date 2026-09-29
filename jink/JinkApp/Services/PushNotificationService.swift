@@ -11,6 +11,7 @@ import Supabase
 /// second is implicitly whenever `AppDelegate` sees a token registration
 /// succeed for a session that already has a signed-in user.
 @MainActor
+@Observable
 final class PushNotificationService: NSObject {
     static let shared = PushNotificationService()
     private override init() { super.init() }
@@ -18,6 +19,8 @@ final class PushNotificationService: NSObject {
     /// Post id from a tapped notification, consumed the same way
     /// `AppState.focusPostId` is — RootView/MapView pick it up.
     var pendingFocusPostId: String? = nil
+    /// Actor of a tapped follow push. RootView opens their Passport.
+    var pendingProfileId: String? = nil
 
     func requestAuthorizationIfNeeded() {
         UNUserNotificationCenter.current().getNotificationSettings { settings in

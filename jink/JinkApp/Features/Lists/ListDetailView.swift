@@ -30,7 +30,11 @@ struct ListDetailView: View {
     @State private var isEditing = false
     @State private var presentedDetail: SavedDetail? = nil
     @State private var loadingLoreId: String? = nil
-    @State private var describingVenue: StoredVenue? = nil
+    @State private var describing: DescribeTarget? = nil
+    /// Bumped after every change made from this screen. Rebuilding the List
+    /// on it is what makes the change show at once: without it a publish or
+    /// an add only appeared after leaving and reopening the list.
+    @State private var refreshTick = 0
     @State private var openedVenue: StoredVenue? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -78,7 +82,7 @@ struct ListDetailView: View {
                         ForEach(list.venues) { venue in
                             ListVenueCard(venue: venue,
                                           needsDescriptors: !venue.isDescribed,
-                                          onDescribe: { describingVenue = venue })
+                                          onDescribe: { describing = DescribeTarget(venue: venue) })
                                 .contentShape(Rectangle())
                                 .onTapGesture { openedVenue = venue }
                                 .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
@@ -87,13 +91,15 @@ struct ListDetailView: View {
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button(role: .destructive) {
                                         vm.removeVenue(rowId: venue.id, from: list.id)
+                                        refreshTick += 1
                                     } label: {
                                         Label("Remove", systemImage: "trash")
                                     }
                                 }
                         }
                         ForEach(list.lore) { lore in
-                            ListLoreCard(lore: lore, isLoading: loadingLoreId == lore.loreEventId)
+                            ListLoreCard(lore: lore, isLoading: loadingLoreId == lore.loreEventId,
+                                         onDescribe: describeAction(for: lore))
                                 .contentShape(Rectangle())
                                 .onTapGesture { openLore(lore) }
                                 .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
@@ -102,6 +108,7 @@ struct ListDetailView: View {
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button(role: .destructive) {
                                         vm.removeLore(loreId: lore.id, from: list.id)
+                                        refreshTick += 1
                                     } label: {
                                         Label("Remove", systemImage: "trash")
                                     }
@@ -114,7 +121,8 @@ struct ListDetailView: View {
                                 }
                                 .opacity(0)
                                 
-                                ListBuildingCard(building: building, index: index)
+                                ListBuildingCard(building: building, index: index,
+                                                 onDescribe: { describing = DescribeTarget(building: building) })
                             }
                             .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
                             .listRowSeparator(.hidden)
@@ -122,6 +130,7 @@ struct ListDetailView: View {
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button(role: .destructive) {
                                     vm.removeBuilding(buildingId: building.id, from: list.id)
+                                        refreshTick += 1
                                 } label: {
                                     Label("Remove", systemImage: "trash")
                                 }
@@ -135,20 +144,19 @@ struct ListDetailView: View {
                     }
                 }
             }
+            .id(refreshTick)
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.editMode, .constant(.inactive)) // Keep interactive links
             }
         }
         .terminalHeaderScreenChrome()
-        .fullScreenCover(isPresented: $showAddBuilding) {
-            AddBuildingSheet(list: list, vm: vm) { building in
-                vm.addBuilding(building, to: list.id)
-            }
+        .fullScreenCover(isPresented: $showAddBuilding, onDismiss: { vm.load(); refreshTick += 1 }) {
+            ListSearchAddSheet(list: list, vm: vm) { add($0, to: list) }
         }
-        .sheet(item: $describingVenue) { venue in
-            VenueNotesEditorSheet(venue: venue, listName: list.name, required: list.isPublic) { descs, comment in
-                vm.updateVenueNotes(rowId: venue.id, in: list.id, descriptors: descs, comment: comment)
+        .sheet(item: $describing, onDismiss: { refreshTick += 1 }) { target in
+            VenueNotesEditorSheet(target: target, listName: list.name, required: list.isPublic) { descs, comment in
+                vm.updateNotes(target, in: list.id, descriptors: descs, comment: comment)
             }
         }
         .sheet(item: $openedVenue) { venue in
@@ -222,7 +230,7 @@ struct ListDetailView: View {
                 Rectangle()
                     .fill(AppColors.ink.hairline.opacity(0.45))
                     .frame(height: 1)
-                ListPublishControl(list: list, vm: vm) { describingVenue = $0 }
+                ListPublishControl(list: list, vm: vm, onChanged: { refreshTick += 1 }) { describing = $0 }
             }
         }
         .padding(.vertical, 16)
@@ -234,12 +242,12 @@ struct ListDetailView: View {
                 .font(.appNumericMD)
                 .foregroundStyle(AppColors.ink.tertiary)
 
-            Text("NO BUILDINGS YET")
+            Text("NOTHING HERE YET")
                 .font(.appMonospacedCaption(size: 12, weight: .bold))
                 .tracking(1.5)
                 .foregroundStyle(AppColors.ink.secondary)
 
-            Text("Tap + to add buildings to this list")
+            Text("Tap + to add places, buildings, parks and more")
                 .font(.appSubheadline)
                 .foregroundStyle(AppColors.ink.tertiary)
 
@@ -247,7 +255,7 @@ struct ListDetailView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "plus")
                             .font(.appFootnoteBold)
-                        Text("ADD BUILDING")
+                        Text("ADD")
                             .font(.appFootnoteBold)
                             .tracking(1)
                     }
@@ -255,7 +263,6 @@ struct ListDetailView: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 12)
                     .background(AppColors.accent)
-                    .cornerRadius(8)
             }
             .padding(.top, 8)
         }
@@ -264,6 +271,38 @@ struct ListDetailView: View {
     }
 
     // MARK: - Actions
+
+    /// Only places take descriptors; lore, plaques and wiki entries get none.
+    private func describeAction(for lore: DisplayLore) -> (() -> Void)? {
+        guard lore.takesDescriptors else { return nil }
+        return { describing = DescribeTarget(lore: lore) }
+    }
+
+    /// Stores a pick from the add sheet. On a public list a describable entry
+    /// opens the descriptor editor right after, since it blocks search until
+    /// described.
+    private func add(_ addition: ListAddition, to list: DisplayList) {
+        var target: DescribeTarget? = nil
+        switch addition {
+        case .building(let b):
+            vm.addBuilding(b, to: list.id)
+            if let d = vm.lists.first(where: { $0.id == list.id })?.buildings.first(where: { $0.bin == b.bin }) {
+                target = DescribeTarget(building: d)
+            }
+        case .venue(let v):
+            vm.addVenue(v, to: list.id)
+            target = DescribeTarget(venue: v)
+        case .lore(let l):
+            vm.addLore(l, to: list.id)
+            if l.takesDescriptors,
+               let d = vm.lists.first(where: { $0.id == list.id })?.lore.first(where: { $0.loreEventId == l.loreEventId }) {
+                target = DescribeTarget(lore: d)
+            }
+        }
+        guard list.isPublic, let target else { return }
+        // Wait for the cover to finish dismissing before presenting the editor.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { describing = target }
+    }
 
     /// Route a saved list item back to its detail sheet by kind. Lore events
     /// refetch from `lore_events` for the full record; plaques and wiki/Atlas
@@ -374,6 +413,7 @@ struct ListDetailView: View {
 struct ListBuildingCard: View {
     let building: DisplayBuilding
     let index: Int
+    var onDescribe: (() -> Void)? = nil
 
     @Environment(AppState.self) private var appState
     @State private var userPhotoUrl: String? = nil
@@ -407,6 +447,7 @@ struct ListBuildingCard: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 12) {
             // Building thumbnail — user photo first when available, else
             // BuildingImageProvider (architect → Wikipedia → Look Around → R2).
@@ -458,6 +499,11 @@ struct ListBuildingCard: View {
             Image(systemName: "line.3.horizontal")
                 .foregroundStyle(AppColors.ink.tertiary)
         }
+        if let onDescribe {
+            ListDescriptorStrip(descriptors: building.descriptors, comment: building.comment,
+                                onDescribe: onDescribe)
+        }
+        }
         .padding(12)
         .dossierCard()
     }
@@ -468,6 +514,7 @@ struct ListBuildingCard: View {
 struct ListLoreCard: View {
     let lore: DisplayLore
     var isLoading: Bool = false
+    var onDescribe: (() -> Void)? = nil
 
     private var accentColor: Color {
         switch lore.category {
@@ -491,6 +538,8 @@ struct ListLoreCard: View {
     }
 
     var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+        ListEntryThumb(name: lore.title, photoURL: lore.imageURL, lat: lore.latitude, lng: lore.longitude)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Text(categoryIcon)
@@ -527,6 +576,12 @@ struct ListLoreCard: View {
                         .lineLimit(1)
                 }
             }
+
+            if let onDescribe {
+                ListDescriptorStrip(descriptors: lore.descriptors, comment: lore.comment,
+                                    onDescribe: onDescribe)
+            }
+        }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -534,196 +589,339 @@ struct ListLoreCard: View {
     }
 }
 
-// MARK: - Add Building Sheet (Predictive Search + Suggestions)
+// MARK: - Add to List Sheet (everything search finds + building suggestions)
 
-struct AddBuildingSheet: View {
+/// One thing picked in the add sheet, already shaped for storage.
+enum ListAddition {
+    case building(StoredBuilding)
+    case venue(StoredVenue)
+    case lore(StoredLore)
+
+    /// Maps a unified search hit onto what a list stores. Wikipedia and
+    /// contributions are left out.
+    init?(hit: UnifiedHit) {
+        switch hit.type {
+        case "building":
+            guard let bin = hit.cleanBin, !bin.isEmpty else { return nil }
+            self = .building(StoredBuilding(bin: bin, name: hit.name, address: hit.snippet ?? "",
+                                            latitude: hit.lat, longitude: hit.lng))
+        case "venue", UnifiedHit.appleType:
+            self = .venue(StoredVenue(venue: VenueHit(hit: hit)))
+        case "place":
+            guard let p = hit.standInPlace else { return nil }
+            self = .lore(StoredLore(loreEventId: p.id, title: p.name, summary: hit.snippet ?? "",
+                                    category: p.kind.rawValue, latitude: p.latitude, longitude: p.longitude,
+                                    imageURL: hit.photoUrl))
+        case "plaque":
+                                    category: "plaque", latitude: hit.lat, longitude: hit.lng,
+                                    imageURL: hit.photoUrl))
+        case "lore":
+            self = .lore(StoredLore(loreEventId: hit.id, title: hit.name, summary: hit.snippet ?? "",
+                                    category: hit.category ?? "history", latitude: hit.lat, longitude: hit.lng,
+                                    imageURL: hit.photoUrl))
+        default:
+            return nil
+        }
+    }
+
+    /// What the descriptor editor edits, or nil for lore, plaques and wiki.
+    var describeTarget: DescribeTarget? {
+        switch self {
+        case .building(let b): return DescribeTarget(building: b)
+        case .venue(let v):    return DescribeTarget(venue: v)
+        case .lore(let l):     return l.takesDescriptors ? DescribeTarget(storedLore: l) : nil
+        }
+    }
+
+    /// The same item carrying descriptors and a comment, cleaned the way
+    /// storage stores them.
+    func described(_ descriptors: [String], _ comment: String?) -> ListAddition {
+        let (d, c) = ListDescriptor.clean(descriptors, comment)
+        switch self {
+        case .building(var b): b.descriptors = d; b.comment = c; return .building(b)
+        case .venue(var v):    v.descriptors = d; v.comment = c; return .venue(v)
+        case .lore(var l):     l.descriptors = d; l.comment = c; return .lore(l)
+        }
+    }
+
+    var dedupeKey: String {
+        switch self {
+        case .building(let b): return "b:\(b.bin)"
+        case .venue(let v):    return "v:\(v.venueId)"
+        case .lore(let l):     return "l:\(l.loreEventId)"
+        }
+    }
+
+    func isOn(_ list: DisplayList) -> Bool {
+        switch self {
+        case .building(let b): return list.buildings.contains { $0.bin == b.bin }
+        case .venue(let v):    return list.venues.contains { $0.venueId == v.venueId }
+        case .lore(let l):     return list.lore.contains { $0.loreEventId == l.loreEventId }
+        }
+    }
+}
+
+struct ListSearchAddSheet: View {
     let list: DisplayList
     let vm: ListsViewModel
-    let onAdd: (StoredBuilding) -> Void
+    let onAdd: (ListAddition) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>? = nil
+    @State private var isSearching = false
     @FocusState private var isSearchFocused: Bool
 
-    // Local state — decoupled from VM to prevent mid-keystroke re-renders
-    @State private var searchResults: [StoredBuilding] = []
+    // Local state, decoupled from the VM to prevent mid-keystroke re-renders.
+    @State private var results: [Row] = []
     @State private var suggestions: [StoredBuilding] = []
 
+    struct Row: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String?
+        let kindLabel: String
+        let addition: ListAddition
+    }
+
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                // Search field
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(AppColors.ink.tertiary)
-                    TextField("Search by name or address…", text: $query)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .focused($isSearchFocused)
-                        .onChange(of: query) { _, newValue in
-                            searchTask?.cancel()
-                            if newValue.count < 2 { searchResults = []; return }
-                            searchTask = Task {
-                                // Debounce — wait 300ms for user to pause typing
-                                try? await Task.sleep(nanoseconds: 150_000_000)
-                                guard !Task.isCancelled else { return }
-                                let results = await vm.searchBuildings(query: newValue)
-                                guard !Task.isCancelled else { return }
-                                searchResults = results
-                            }
-                        }
-                    if !query.isEmpty {
-                        Button { query = ""; searchResults = [] } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(AppColors.ink.tertiary)
-                        }
-                    }
-                }
-                .padding(10)
-                .background(AppColors.paper.inset, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1)
-                )
-                .padding(.horizontal)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
+        VStack(spacing: 0) {
+            header
+            searchField
+            Rectangle()
+                .fill(AppColors.ink.hairline.opacity(0.45))
+                .frame(height: 1)
 
-                Rectangle()
-                    .fill(AppColors.ink.hairline.opacity(0.45))
-                    .frame(height: 1)
-
-                if query.count >= 2 && searchResults.isEmpty {
-                    Spacer()
-                    VStack(spacing: 8) {
-                        Image(systemName: "building.2")
-                            .font(.appLargeTitle)
-                            .foregroundStyle(AppColors.ink.tertiary)
-                        Text("No results for \"\(query)\"")
+            if query.count >= 2 && results.isEmpty {
+                Spacer()
+                VStack(spacing: 8) {
+                    if isSearching {
+                        ProgressView()
+                    } else {
+                        Text("NO RESULTS FOR \"\(query.uppercased())\"")
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            .tracking(1)
                             .foregroundStyle(AppColors.ink.secondary)
                     }
-                    Spacer()
-                } else if !searchResults.isEmpty {
-                    buildingList(searchResults)
-                } else {
-                    // Empty state — show suggestions or hint
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            if !suggestions.isEmpty {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    DossierSectionLabel(text: "SUGGESTED FOR THIS LIST")
-                                        .padding(.horizontal)
-                                        .padding(.top, 16)
-
-                                    ForEach(suggestions, id: \.id) { building in
-                                        Button {
-                                            onAdd(building)
-                                            dismiss()
-                                        } label: {
-                                            HStack(spacing: 12) {
-                                                VStack(alignment: .leading, spacing: 3) {
-                                                    Text(building.name)
-                                                        .font(.appSubheadlineBold)
-                                                        .foregroundStyle(AppColors.ink.primary)
-                                                        .lineLimit(1)
-                                                    if !building.address.isEmpty {
-                                                        Text(building.address)
-                                                            .font(.appCaption)
-                                                            .foregroundStyle(AppColors.ink.secondary)
-                                                            .lineLimit(1)
-                                                    }
-                                                }
-                                                Spacer()
-                                                Image(systemName: "plus.circle")
-                                                    .foregroundStyle(AppColors.accent)
-                                            }
-                                            .padding(12)
-                                            .dossierCard()
-                                        }
-                                        .buttonStyle(.plain)
-                                        .padding(.horizontal)
-                                    }
-                                }
-                            } else {
-                                Spacer(minLength: 40)
-                                HStack {
-                                    Spacer()
-                                    Text("Type to search buildings")
-                                        .foregroundStyle(AppColors.ink.tertiary)
-                                    Spacer()
-                                }
+                }
+                Spacer()
+            } else if !results.isEmpty {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(results) { rowView($0) }
+                    }
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !suggestions.isEmpty {
+                            DossierSectionLabel(text: "SUGGESTED FOR THIS LIST")
+                                .padding(.top, 16)
+                            ForEach(suggestions, id: \.id) { b in
+                                rowView(Row(id: b.id, title: b.name,
+                                            subtitle: b.address.isEmpty ? nil : b.address,
+                                            kindLabel: "BUILDING", addition: .building(b)))
                             }
+                        } else {
+                            Text("Search buildings, bars, restaurants, parks, shops, lore and more.")
+                                .font(.appCaption)
+                                .foregroundStyle(AppColors.ink.tertiary)
+                                .frame(maxWidth: .infinity)
+                                .multilineTextAlignment(.center)
+                                .padding(.top, 40)
                         }
                     }
+                    .padding(.horizontal)
                 }
             }
-            .background(AppColors.paper.background.ignoresSafeArea())
-            .navigationTitle("Add Building")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(action: { dismiss() }) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
-                            .background(Color.primary.opacity(0.06), in: Circle())
+        }
+        .background(AppColors.paper.background.ignoresSafeArea())
+        .onAppear {
+            // Delay focus until the cover's presentation animation completes.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { isSearchFocused = true }
+            Task {
+                suggestions = await vm.fetchSuggestions(for: list, userId: appState.currentUser?.id.uuidString)
+            }
+        }
+        .onDisappear { searchTask?.cancel() }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Button(action: { dismiss() }) {
+                Image(systemName: "xmark")
+                    .font(.appHeadline.bold())
+                    .foregroundStyle(AppColors.accent)
+                    .frame(width: 32, height: 32, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close")
+            Text("ADD_TO \(list.name.uppercased())")
+                .font(.appMonospacedCaption(size: 14, weight: .bold))
+                .foregroundStyle(AppColors.ink.primary)
+                .lineLimit(1)
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(AppColors.ink.tertiary)
+            TextField("Search anything…", text: $query)
+                .font(.appMonospacedCaption(size: 14))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .focused($isSearchFocused)
+                .onChange(of: query) { _, newValue in runSearch(newValue) }
+            if !query.isEmpty {
+                Button { query = ""; results = [] } label: {
+                    Image(systemName: "xmark")
+                        .font(.appCaptionBold)
+                        .foregroundStyle(AppColors.ink.tertiary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .overlay(Rectangle().stroke(AppColors.ink.primary.opacity(0.85), lineWidth: 1))
+        .padding(.horizontal)
+        .padding(.top, 12)
+        .padding(.bottom, 12)
+    }
+
+    private func rowView(_ row: Row) -> some View {
+        let onList = row.addition.isOn(list)
+        return Button {
+            guard !onList else { return }
+            onAdd(row.addition)
+            dismiss()
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(row.kindLabel)
+                        .font(.appMonospacedCaption(size: 9, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(AppColors.accent)
+                    Text(row.title)
+                        .font(.appSubheadlineBold)
+                        .foregroundStyle(onList ? AppColors.ink.tertiary : AppColors.ink.primary)
+                        .lineLimit(1)
+                    if let sub = row.subtitle, !sub.isEmpty {
+                        Text(sub)
+                            .font(.appCaption)
+                            .foregroundStyle(AppColors.ink.secondary)
+                            .lineLimit(1)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Close")
+                }
+                Spacer()
+                Image(systemName: onList ? "checkmark" : "plus")
+                    .font(.appCaptionBold)
+                    .foregroundStyle(onList ? AppColors.ink.tertiary : AppColors.accent)
+            }
+            .padding(12)
+            .dossierCard()
+        }
+        .buttonStyle(.plain)
+        .disabled(onList)
+    }
+
+    /// Our unified backend and Apple Maps, the same two corpora Explore
+    /// searches, with no location or radius. Apple answers in a few hundred ms and
+    /// the backend can take seconds, so each shows as soon as it lands.
+    private func runSearch(_ text: String) {
+        searchTask?.cancel()
+        guard text.count >= 2 else { results = []; isSearching = false; return }
+        isSearching = true
+        searchTask = Task {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            guard !Task.isCancelled else { return }
+            var unified: [UnifiedHit]? = nil
+            var apple: [UnifiedHit] = []
+            var holdOver = false
+            var appleDone = false
+            // 0 = backend, 1 = Apple, 2 = hold timer. Apple rows wait for the
+            // backend (up to the hold) so a place both know is added under
+            // our venue id, the one its page and search use. Added early
+            // under Apple's id, the list entry never matched the venue page.
+            await withTaskGroup(of: (Int, [UnifiedHit]?).self) { group in
+                group.addTask {
+                    // No location at all: a list isn't "near me", so a name
+                    // should find the place wherever it is.
+                    let r = await SearchService.shared.unifiedSearch(query: text, limit: 30)
+                    return (0, r?.hits)
+                }
+                group.addTask {
+                    (1, await AppleSearchService.shared.search(query: text, center: nil, limit: 10))
+                }
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    return (2, nil)
+                }
+                for await (source, hits) in group {
+                    guard !Task.isCancelled else { return }
+                    switch source {
+                    case 0: unified = hits ?? []
+                    case 1: apple = hits ?? []; appleDone = true
+                    default: holdOver = true
+                    }
+                    if unified != nil || holdOver {
+                        results = merge(unified ?? [], apple, [])
+                    }
+                    // Both answered: stop the hold timer.
+                    if unified != nil, appleDone { group.cancelAll() }
                 }
             }
-            .onAppear {
-                // Delay focus until fullScreenCover presentation animation completes
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    isSearchFocused = true
-                }
-                Task {
-                    let results = await vm.fetchSuggestions(for: list, userId: appState.currentUser?.id.uuidString)
-                    suggestions = results
-                }
+            guard !Task.isCancelled else { return }
+            // Direct DB text search only when the backend returned nothing.
+            if unified?.isEmpty ?? true {
+                let fallback = await vm.searchBuildings(query: text)
+                guard !Task.isCancelled else { return }
+                results = merge(unified ?? [], apple, fallback)
             }
-            .onDisappear {
-                searchTask?.cancel()
-            }
+            isSearching = false
         }
     }
 
-    @ViewBuilder
-    private func buildingList(_ buildings: [StoredBuilding]) -> some View {
-        ScrollView {
-            LazyVStack(spacing: 8) {
-                ForEach(buildings, id: \.id) { building in
-                    Button {
-                        onAdd(building)
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(building.name)
-                                    .font(.appSubheadlineBold)
-                                    .foregroundStyle(AppColors.ink.primary)
-                                    .lineLimit(1)
-                                if !building.address.isEmpty {
-                                    Text(building.address)
-                                        .font(.appCaption)
-                                        .foregroundStyle(AppColors.ink.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer()
-                            Image(systemName: "plus.circle")
-                                .foregroundStyle(AppColors.accent)
-                        }
-                        .padding(12)
-                        .dossierCard()
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal)
-            .padding(.top, 8)
+    /// Backend hits first, then Apple places the backend didn't have, then
+    /// fallback buildings, one row per stored item.
+    private func merge(_ unified: [UnifiedHit], _ apple: [UnifiedHit], _ fallback: [StoredBuilding]) -> [Row] {
+        var candidates: [Row] = []
+        let names = Set(unified.map { $0.name.lowercased() })
+        for hit in unified {
+            guard let add = ListAddition(hit: hit) else { continue }
+            candidates.append(Row(id: hit.id, title: hit.name, subtitle: hit.snippet ?? hit.why,
+                                  kindLabel: Self.kindLabel(hit), addition: add))
+        }
+        for hit in apple where !names.contains(hit.name.lowercased()) {
+            guard let add = ListAddition(hit: hit) else { continue }
+            candidates.append(Row(id: hit.id, title: hit.name, subtitle: hit.snippet,
+                                  kindLabel: Self.kindLabel(hit), addition: add))
+        }
+        for bldg in fallback {
+            candidates.append(Row(id: bldg.id, title: bldg.name,
+                                  subtitle: bldg.address.isEmpty ? nil : bldg.address,
+                                  kindLabel: "BUILDING", addition: .building(bldg)))
+        }
+        var seen = Set<String>()
+        return candidates.filter { seen.insert($0.addition.dedupeKey).inserted }
+    }
+
+    private static func kindLabel(_ hit: UnifiedHit) -> String {
+        switch hit.type {
+        case "venue", UnifiedHit.appleType:
+            return (hit.category ?? "Place").uppercased()
+        case "place":
+            return (hit.category ?? "place").uppercased()
+        default:
+            return hit.type.uppercased()
         }
     }
 }

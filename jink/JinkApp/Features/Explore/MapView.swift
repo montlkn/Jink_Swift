@@ -427,6 +427,8 @@ struct MapView: View {
             if let b = hit.cleanBin.flatMap({ vm.buildingsByBin[$0] }) { vm.selectedBuilding = b }
         case "wiki":
             vm.pendingLoreItem = hit.wikiLoreItem
+        case "place":
+            vm.openPlace(hit)
         case "venue", "apple":
             vm.selectedVenue = VenueHit(hit: hit)
         case "plaque":
@@ -3454,7 +3456,7 @@ struct BuildingCallout: View {
     /// `Building.mapLabel` already shortens names, and `labelMinScale` earns
     /// back a few characters, so a tighter budget drops fewer names than it
     /// looks like it should.
-    private static let maxLabelWidth: CGFloat = 88
+    private static let maxLabelWidth: CGFloat = 106
 
     /// How far the label may shrink to fit its pill. This is what earns back the
     /// long names, in place of a hand-maintained abbreviation table: scaling to
@@ -3474,7 +3476,7 @@ struct BuildingCallout: View {
 
     /// Caption width under the block-zoom dot form. Narrower than the pill, so
     /// a name can fit the pill and still be dropped from the caption.
-    private static let maxCaptionWidth: CGFloat = 72
+    private static let maxCaptionWidth: CGFloat = 88
 
     /// The caption's own measured width, capped at the budget. Captions hang
     /// under a 44pt dot box; without an explicit width (and `fixedSize` on the
@@ -3509,7 +3511,7 @@ struct BuildingCallout: View {
     /// How much the pill form is visually shrunk. `scaleEffect` does NOT change
     /// the measured height, so the anchor math has to know this number too —
     /// hence one definition read by both `pickCallout` and `mapCenterOffsetY`.
-    private var pillScale: CGFloat { 0.7 + 0.3 * ((registerStrength - 0.4) / 0.6) }
+    private var pillScale: CGFloat { 1.0 }
 
     /// True when `tierBody` will render the labelled pill (nub-at-the-bottom)
     /// rather than one of the dot forms.
@@ -3548,7 +3550,7 @@ struct BuildingCallout: View {
             markHalf = 10          // memoryPin — 20pt quote glyph
         } else {
             switch role {
-            case .pick:        markHalf = 8   // pickDotWithCaption — 16pt dot
+            case .pick:        markHalf = 13  // pickDotWithCaption — 26pt glyph
             case .wantToVisit: markHalf = 7   // wishlistStar — 14pt star
             default:           return 0       // plain dots are centred in a 44pt box
             }
@@ -3696,8 +3698,8 @@ struct BuildingCallout: View {
                 // Always labelled, so the pill widens rather than truncating
                 // a name that will not fit the usual budget.
                 .frame(width: sonarLabelWidth)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
                 .background(AppColors.paper.card)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(
@@ -3731,8 +3733,8 @@ struct BuildingCallout: View {
                 // `labelFits` (or a search result, which always carries its
                 // name) widens the pill a little instead of truncating.
                 .frame(width: sonarLabelWidth)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
                 .background(
                     ZStack {
                         AppColors.paper.card
@@ -3775,7 +3777,7 @@ struct BuildingCallout: View {
         // still reads as belonging to its dot rather than floating away.
         let staggerY = CGFloat((abs(building.bin.hashValue) % 3)) * 4.0
         return VStack(spacing: 1) {
-            BuildingGlyphView(size: 21, color: color)
+            BuildingGlyphView(size: 26, color: color)
                 .overlay(alignment: .topTrailing) {
                     if hasMemory {
                         DogEar(tint: dogEarTint, onTap: onMemoryTap)
@@ -3783,7 +3785,7 @@ struct BuildingCallout: View {
                     }
                 }
                 .scaleEffect(isSelected ? 1.15 : 1.0)
-                .background(anomalyGlow(diameter: 21))
+                .background(anomalyGlow(diameter: 26))
                 .animation(.easeOut(duration: 0.15), value: isSelected)
             if labelAllowed, labelFits(Self.maxCaptionWidth) {
                 Text(label)
@@ -3809,14 +3811,14 @@ struct BuildingCallout: View {
     // it reads as part of the same family as the headliner pill) and gets a
     // bold white ring so the user can tell it apart from ghosts and defaults.
     private var demotedPickDot: some View {
-        BuildingGlyphView(size: 19, color: color)
+        BuildingGlyphView(size: 24, color: color)
             .overlay(alignment: .topTrailing) {
                 if hasMemory {
                     DogEar(tint: dogEarTint, onTap: onMemoryTap)
                         .offset(x: 8, y: -10)
                 }
             }
-            .background(anomalyGlow(diameter: 19))
+            .background(anomalyGlow(diameter: 24))
             .frame(width: 44, height: 44)
             .contentShape(Circle())
     }
@@ -3829,7 +3831,7 @@ struct BuildingCallout: View {
     private var ghostDot: some View {
         Circle()
             .fill(Color.black.opacity(0.55))
-            .frame(width: 13, height: 13)
+            .frame(width: 17, height: 17)
             .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 1))
             .overlay(alignment: .topTrailing) {
                 if hasMemory {
@@ -3849,7 +3851,7 @@ struct BuildingCallout: View {
     private var defaultDot: some View {
         Circle()
             .fill(color.opacity(0.85))
-            .frame(width: 10, height: 10)
+            .frame(width: 14, height: 14)
             .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 0.75))
             .overlay(alignment: .topTrailing) {
                 if hasMemory {
@@ -4141,6 +4143,13 @@ struct CommunityPostDetailSheet: View {
         return f.string(from: end).uppercased()
     }
     @Environment(AppState.self) private var appState
+    @Environment(LocationService.self) private var locationService: LocationService?
+    @State private var authorName: String? = nil
+    /// This is already a sheet, so a profile opened from it is presented
+    /// here rather than from RootView.
+    @State private var profileRoute: ProfileRoute? = nil
+    @State private var pendingLikerId: String? = nil
+    @State private var showLikers = false
     @State private var showReportConfirm = false
     @State private var reported = false
     @State private var imageExpanded = false
@@ -4182,6 +4191,19 @@ struct CommunityPostDetailSheet: View {
                 .padding(.top, 20)
 
                 VStack(alignment: .leading, spacing: 14) {
+
+                    // ── Author ─────────────────────────────────────────
+                    if let authorName {
+                        Button {
+                            profileRoute = ProfileRoute(id: post.userId)
+                        } label: {
+                            Text("@" + authorName)
+                                .font(.appFootnoteBold)
+                                .foregroundStyle(AppColors.ink.primary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens their Passport")
+                    }
 
                     // ── Timestamp ──────────────────────────────────────
                     // An event leads with when it happens, not when it was
@@ -4263,12 +4285,29 @@ struct CommunityPostDetailSheet: View {
                             HStack(spacing: 6) {
                                 Image(systemName: isLiked ? "heart.fill" : "heart")
                                     .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
-                                Text(likeCount > 0 ? "\(likeCount)" : "Like")
-                                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
-                                    .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                                if likeCount == 0 {
+                                    Text("Like")
+                                        .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                        .foregroundStyle(AppColors.ink.secondary)
+                                }
                             }
                         }
                         .disabled(isTogglingLike)
+
+                        // The count opens who liked it.
+                        if likeCount > 0 {
+                            Button { showLikers = true } label: {
+                                Text("\(likeCount) \(likeCount == 1 ? "like" : "likes")")
+                                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                    .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                                    .underline()
+                                    .padding(.vertical, 8)
+                                    .padding(.horizontal, 4)
+                                    .contentShape(Rectangle())
+                            }
+                            .padding(.leading, -12)
+                            .accessibilityLabel("\(likeCount) likes. Show who liked this.")
+                        }
 
                         HStack(spacing: 6) {
                             Image(systemName: "text.bubble")
@@ -4331,6 +4370,9 @@ struct CommunityPostDetailSheet: View {
                                         try? await CommunityPostService.shared.deleteComment(id: comment.id)
                                         comments.removeAll { $0.id == comment.id }
                                     }
+                                },
+                                onOpenProfile: {
+                                    profileRoute = ProfileRoute(id: comment.userId)
                                 }
                             )
                         }
@@ -4375,8 +4417,34 @@ struct CommunityPostDetailSheet: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showLikers, onDismiss: {
+            // Open the liker's page once the sheet is fully gone.
+            if let id = pendingLikerId {
+                pendingLikerId = nil
+                profileRoute = ProfileRoute(id: id)
+            }
+        }) {
+            LikersView(postId: post.id, onOpenProfile: { id in
+                pendingLikerId = id
+                showLikers = false
+            })
+                .environment(appState)
+                .environment(locationService)
+                .presentationDetents([.medium, .large])
+        }
+        .fullScreenCover(item: $profileRoute) { route in
+            NavigationStack {
+                UserProfileView(profileId: route.id)
+            }
+            .environment(appState)
+            .environment(BuildingCacheService.shared)
+            .environment(locationService)
+        }
         .task {
             likeCount = post.likeCount
+            if let names = try? await CommunityPostService.shared.fetchCommenterProfiles(userIds: [post.userId]) {
+                authorName = names[post.userId]
+            }
             if let userId = appState.currentUser?.id.uuidString {
                 async let liked = CommunityPostService.shared.hasUserLiked(postId: post.id, userId: userId)
                 async let count = CommunityPostService.shared.fetchLikeCount(postId: post.id)
@@ -4429,20 +4497,30 @@ struct CommunityCommentRow: View {
     let accent: Color
     let canDelete: Bool
     let onDelete: () -> Void
+    /// Opens the commenter's Passport. Nil leaves the name as plain text.
+    var onOpenProfile: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Text(String(username.prefix(1)).uppercased())
-                .font(.appMonospacedCaption(size: 11, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 24, height: 24)
-                .background(accent, in: Circle())
+            Button { onOpenProfile?() } label: {
+                Text(String(username.prefix(1)).uppercased())
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 24, height: 24)
+                    .background(accent, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(onOpenProfile == nil)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(username)
-                        .font(.appCaption2Bold)
-                        .foregroundStyle(AppColors.ink.primary)
+                    Button { onOpenProfile?() } label: {
+                        Text(username)
+                            .font(.appCaption2Bold)
+                            .foregroundStyle(AppColors.ink.primary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(onOpenProfile == nil)
                     if let date = comment.createdAt {
                         Text(date, style: .relative)
                             .font(.appMonospacedCaption(size: 10, weight: .medium))
@@ -4620,6 +4698,11 @@ private struct ExploreSheetsModifier: ViewModifier {
                 guard id != nil, let group = vm.pendingEventGroup else { return }
                 selectedEventGroup = group
                 vm.pendingEventGroup = nil
+            }
+            .onChange(of: vm.pendingPlace?.id) { _, id in
+                guard id != nil, let place = vm.pendingPlace else { return }
+                selectedPlace = place
+                vm.pendingPlace = nil
             }
             .onChange(of: vm.pendingLoreItem?.id) { _, id in
                 guard id != nil, let item = vm.pendingLoreItem else { return }

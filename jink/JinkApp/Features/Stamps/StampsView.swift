@@ -7,18 +7,24 @@ struct StampsView: View {
     @Environment(\.dismiss) private var dismiss
     private var vm: StampsViewModel { appState.stampsVM }
 
+    /// Another user's unlocked stamps, already loaded. Nil shows your own.
+    var profileStamps: [StampWithDefinition]? = nil
+
+    private var stamps: [StampWithDefinition] { profileStamps ?? vm.stamps }
+    private var isLoading: Bool { profileStamps == nil && vm.isLoading }
+
     let columns = [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())]
 
     var body: some View {
         ZStack {
             AppColors.paper.background.ignoresSafeArea()
             Group {
-            if vm.isLoading && vm.stamps.isEmpty {
+            if isLoading && stamps.isEmpty {
                 ProgressView("Collecting stamps…")
                     .tint(AppColors.accent)
                     .foregroundStyle(AppColors.ink.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if vm.stamps.isEmpty {
+            } else if stamps.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "mappin.circle")
                         .font(.appLargeTitle)
@@ -37,14 +43,14 @@ struct StampsView: View {
                     // Custom Terminal Header
                     TerminalHeader(
                         title: "STAMP_COLLECTION",
-                        count: vm.stamps.count,
-                        status: vm.isLoading ? "SYNCING" : "SYNCED",
+                        count: stamps.count,
+                        status: isLoading ? "SYNCING" : "SYNCED",
                         backAction: { dismiss() }
                     )
 
                     ScrollView {
                         // Subtle refresh indicator — only visible while refreshing existing stamps
-                        if vm.isLoading {
+                        if isLoading {
                             ProgressView()
                                 .progressViewStyle(.linear)
                                 .tint(AppColors.accent)
@@ -54,8 +60,8 @@ struct StampsView: View {
                         }
 
                         // Legendary stamps get a full-width featured row; others use 3-col grid
-                        let legendary = vm.stamps.filter { $0.rarity == .legendary && $0.isUnlocked }
-                        let rest = vm.stamps.filter { $0.rarity != .legendary || !$0.isUnlocked }
+                        let legendary = stamps.filter { $0.rarity == .legendary && $0.isUnlocked }
+                        let rest = stamps.filter { $0.rarity != .legendary || !$0.isUnlocked }
 
                     LazyVStack(spacing: 16) {
                         if !legendary.isEmpty {
@@ -111,14 +117,12 @@ struct StampsView: View {
         }
         .terminalHeaderScreenChrome()
         .task {
-            if let userId = appState.currentUser?.id.uuidString {
-                await vm.load(userId: userId)
-            }
+            guard profileStamps == nil, let userId = appState.currentUser?.id.uuidString else { return }
+            await vm.load(userId: userId)
         }
         .refreshable {
-            if let userId = appState.currentUser?.id.uuidString {
-                await vm.load(userId: userId, force: true)
-            }
+            guard profileStamps == nil, let userId = appState.currentUser?.id.uuidString else { return }
+            await vm.load(userId: userId, force: true)
         }
     }
 }

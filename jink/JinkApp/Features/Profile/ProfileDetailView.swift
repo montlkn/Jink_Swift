@@ -267,7 +267,7 @@ struct ProfileDetailView: View {
                                             .font(.appSubheadlineBold)
                                         Text(pushStatus == .denied
                                              ? "Off in iOS Settings. Tap to open them."
-                                             : "Likes and comments on your posts.")
+                                             : "Likes, comments and follows.")
                                             .font(.appCaption)
                                             .foregroundStyle(.secondary)
                                             .fixedSize(horizontal: false, vertical: true)
@@ -288,6 +288,26 @@ struct ProfileDetailView: View {
                                 guard phase == .active else { return }
                                 Task { pushStatus = await PushNotificationService.shared.authorizationStatus() }
                             }
+                            Divider()
+
+                            NavigationLink(destination: BlockedUsersView()) {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("Blocked accounts")
+                                            .font(.appSubheadlineBold)
+                                        Text("People you've blocked, and a way to unblock them.")
+                                            .font(.appCaption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "hand.raised")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, AppMetrics.hPad)
+                                .padding(.vertical, AppMetrics.rowGap)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
                             Divider()
 
                             HStack(alignment: .center, spacing: 12) {
@@ -423,6 +443,22 @@ struct ProfileDetailView: View {
                             } message: {
                                 Text(deleteAccountError ?? "")
                             }
+
+                            Divider()
+
+                            // What lists share. The curator-lists design
+                            // promised this is stated in settings.
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Lists")
+                                    .font(.appLabelSM)
+                                    .foregroundStyle(.tertiary)
+                                Text("Private lists stay private. The only thing they share is an anonymous \u{201C}saved by\u{201D} count on a place, and only once 5 or more people have saved it, so no one person's list can be worked out. Public lists, with their names, descriptors and comments, can be seen by anyone and help search.")
+                                    .font(.appCaption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.horizontal, AppMetrics.hPad)
+                            .padding(.vertical, AppMetrics.rowGap)
 
                             Divider()
 

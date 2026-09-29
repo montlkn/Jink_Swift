@@ -84,6 +84,19 @@ struct UnifiedHit: Decodable, Identifiable {
         return CLLocationCoordinate2D(latitude: lat, longitude: lng)
     }
 
+    /// A park, cemetery or landmark hit (type "place") as the map's Place.
+    /// The backend id is "place:<id>"; the places table uses the bare id.
+    /// Carries no Wikipedia slug, so a tap fetches the full row first
+    /// (PlacesService.place(id:)) and uses this only if that fails.
+    var standInPlace: Place? {
+        guard type == "place", let lat, let lng else { return nil }
+        let bare = id.hasPrefix("place:") ? String(id.dropFirst("place:".count)) : id
+        return Place(id: bare, name: name,
+                     kind: Place.Kind(rawValue: (category ?? "").lowercased()) ?? .landmark,
+                     borough: nil, acres: nil, latitude: lat, longitude: lng,
+                     wikipedia: nil, distanceMeters: distM)
+    }
+
     /// Clean BIN (no ".0" suffix) for building hydration lookups.
     var cleanBin: String? {
         bin?.replacingOccurrences(of: ".0", with: "")
@@ -269,6 +282,26 @@ struct VenueHit: Identifiable {
         tel = nil
         about = hit.summary
         listCount = hit.listCount
+    }
+
+    /// A venue reopened from Liked. Only what the like stored is known.
+    init(saved ref: SavedRef) {
+        fsqId = ref.refId
+        name = ref.title
+        category = nil
+        snippet = nil
+        score = nil
+        lat = ref.lat
+        lng = ref.lng
+        bin = nil
+        bbl = nil
+        buildingYear = nil
+        photoUrl = ref.imageURL
+        instagram = nil
+        website = nil
+        tel = nil
+        about = nil
+        listCount = nil
     }
 
     /// A venue reopened from a list. Only what the list stored is known, so

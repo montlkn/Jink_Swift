@@ -7,10 +7,10 @@ import UIKit
 // hands the image to `SharePresenter` alongside a `JinkLink` URL.
 //
 // The register is BuildingInfoView's, not a separate "share" look: paper
-// ground, hard 1pt rules, tracked mono eyebrows, the archetype accent square,
-// and the ledger's dotted-leader rows (`LedgerRow`). A building share is meant
-// to read as the info sheet cut off mid-scroll — hence the 3-line lore teaser
-// and the literal READ MORE… line where the sheet would continue.
+// ground, hard 1pt rules, tracked mono eyebrows, the archetype accent square.
+// A building share leads with the photo and the story, not the fact ledger:
+// what gets sent to a friend should read as "look at this", not a data sheet.
+// Hence the 3-line lore teaser and the literal READ MORE… line.
 //
 // Cards are always light: they are printed objects, and the ground is paper.
 // `ShareCardRenderer` pins the color scheme so a device in dark mode doesn't
@@ -191,25 +191,6 @@ struct BuildingShareCard: View {
         return label.isEmpty ? "Building" : label
     }
 
-    /// Same fields, same order, same cleaning rules as the info sheet's ledger
-    /// (BuildingInfoView.ledgerFacts) — trimmed to what fits a card.
-    private var facts: [(String, String)] {
-        [
-            ("ARCHITECT", building.architect),
-            ("STYLE", building.style),
-            ("MATERIALS", building.materials),
-            ("USE", building.use),
-            ("BUILT", building.yearBuilt?.replacingOccurrences(of: ".0", with: "")),
-        ].compactMap { label, val -> (String, String)? in
-            guard let v = val?.trimmingCharacters(in: .whitespaces), !v.isEmpty else { return nil }
-            let lower = v.lowercased()
-            if ["unknown", "nd", "not determined", "n/a", "0"].contains(lower) { return nil }
-            return (label, v.titleCasedFact())
-        }
-        .prefix(4)
-        .map { $0 }
-    }
-
     var body: some View {
         ShareCardChrome {
             ShareCardHeader(kindLabel: kindLabel, accent: accent)
@@ -233,15 +214,6 @@ struct BuildingShareCard: View {
                             .tracking(1)
                             .foregroundStyle(AppColors.ink.secondary)
                             .lineLimit(1)
-                    }
-                }
-
-                if !facts.isEmpty {
-                    ShareRule()
-                    VStack(alignment: .leading, spacing: 7) {
-                        ForEach(facts, id: \.0) { label, value in
-                            LedgerRow(label: label, value: value)
-                        }
                     }
                 }
 
@@ -369,6 +341,89 @@ struct StampShareCard: View {
     }
 }
 
+// MARK: - Orb card (profile share)
+//
+// A still of someone's orb. The live orb is Metal, which ImageRenderer can't
+// capture, so this paints the same top three archetype colours, weighted the
+// same way, as layered gradients: a swirl, a tinted edge, a highlight, a rim.
+
+struct OrbShareCard: View {
+    let aesthetic: AestheticProfile
+    /// A frame captured from the live Metal orb. When present the card shows
+    /// the real orb; the painted gradient below is only the fallback.
+    var orbImage: UIImage? = nil
+
+    private let side: CGFloat = 360
+    private let orb: CGFloat = 240
+
+    /// Top three archetypes, as the live orb picks them.
+    private var ranked: [(color: Color, weight: Double)] {
+        let top = aesthetic.all.sorted { $0.score > $1.score }.prefix(3)
+        let total = top.reduce(0) { $0 + $1.score }
+        guard total > 0 else { return [(AppColors.accent, 1)] }
+        return top.map { (color: $0.color, weight: $0.score / total) }
+    }
+
+    /// Angular stops sized by weight, closing back on the first colour.
+    private var stops: [Gradient.Stop] {
+        var out: [Gradient.Stop] = []
+        var position = 0.0
+        for entry in ranked {
+            out.append(.init(color: entry.color, location: position))
+            position += entry.weight
+        }
+        out.append(.init(color: ranked[0].color, location: 1))
+        return out
+    }
+
+    var body: some View {
+        let dominant = ranked[0].color
+        ZStack {
+            AppColors.paper.background
+
+            Circle()
+                .fill(dominant.opacity(0.18))
+                .frame(width: orb + 70, height: orb + 70)
+                .blur(radius: 30)
+
+            if let orbImage {
+                Image(uiImage: orbImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+                    .frame(width: orb, height: orb)
+                    .clipShape(Circle())
+            } else {
+                paintedOrb(dominant: dominant)
+            }
+        }
+        .frame(width: side, height: side)
+    }
+
+    private func paintedOrb(dominant: Color) -> some View {
+        ZStack {
+            Circle()
+                .fill(AngularGradient(gradient: Gradient(stops: stops), center: .center))
+                .blur(radius: 26)
+            Circle()
+                .fill(RadialGradient(colors: [.clear, dominant.opacity(0.55)],
+                                     center: .center, startRadius: orb * 0.15, endRadius: orb * 0.55))
+            Circle()
+                .fill(RadialGradient(colors: [.white.opacity(0.85), .white.opacity(0)],
+                                     center: UnitPoint(x: 0.32, y: 0.28),
+                                     startRadius: 0, endRadius: orb * 0.22))
+        }
+        .frame(width: orb, height: orb)
+        .clipShape(Circle())
+        .overlay(
+            Circle().strokeBorder(
+                LinearGradient(colors: [.white.opacity(0.8), .white.opacity(0.05)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                lineWidth: 3)
+        )
+    }
+}
+
 // MARK: - Rendering
 
 enum ShareCardRenderer {
@@ -387,5 +442,24 @@ enum ShareCardRenderer {
             print("[SHARE] card FAILED to render — sharing link only")
         }
         return image
+    }
+}
+
+// MARK: - Profile share
+
+/// Shares a Passport: the orb as an image, plus "Find @name on jink".
+/// Goes through UIActivityViewController, not ShareLink: a ShareLink carrying
+/// a SwiftUI Image only offered AirDrop.
+enum ProfileSharer {
+    @MainActor
+    static func share(username: String?, aesthetic: AestheticProfile, snapshotter: OrbSnapshotter?) async {
+        let frame = await snapshotter?.capture()
+        let card = ShareCardRenderer.image(OrbShareCard(aesthetic: aesthetic, orbImage: frame))
+        let name = username?.trimmingCharacters(in: .whitespaces) ?? ""
+        let text = name.isEmpty ? "Find me on jink" : "Find @\(name) on jink"
+        var items: [Any] = []
+        if let card { items.append(card) }
+        items.append(text)
+        SharePresenter.present(items)
     }
 }

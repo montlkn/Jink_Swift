@@ -6,10 +6,13 @@ import Auth
 // plaques, wiki / Atlas Obscura). Mirrors BuildingInfoView's inked utility
 // register so every detail sheet speaks the same vocabulary.
 //
-//   Row 1 :  DIRECTIONS │ SAVE │ SOURCE
+//   Row 1 :  LIKE │ DIRECTIONS │ SAVE │ SOURCE
 //   Row 2 :  CONTRIBUTE │ WANT │ SHARE
 //
-// SAVE  → opens the list picker (LoreAddToListSheet) exactly like a building's
+// LIKE  → LikesService (`user_likes`), shown on the owner's Passport
+//         "Liked" and their profile. No taste event, so it never moves the
+//         algorithm. WANT stays the wishlist.
+// SAVE  → opens the list picker (SaveToListSheet) exactly like a building's
 //         SAVE. Lists are containers for lore as well as buildings.
 // WANT  → unified WishlistService toggle — the exact same store + proximity
 //         push notifications buildings use, via SavedRef.
@@ -66,6 +69,7 @@ struct DossierActionStrip: View {
 
     var body: some View {
         let isWanted = WishlistService.shared.contains(savedRef)
+        let isLiked = LikesService.shared.contains(savedRef)
 
         VStack(alignment: .leading, spacing: 16) {
         // Community layer sits above the action register. Add entry point is the
@@ -81,8 +85,20 @@ struct DossierActionStrip: View {
         .environment(appState)
 
         VStack(spacing: 0) {
-            // ── Row 1 : DIRECTIONS · SAVE · SOURCE ───────────────────
+            // ── Row 1 : LIKE · DIRECTIONS · SAVE · SOURCE ────────────
             HStack(spacing: 0) {
+                if LikesService.likeableKinds.contains(kind) {
+                    cell(glyph: AnyView(Image(systemName: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            .font(.appSubheadline)),
+                         label: "LIKE", active: isLiked) {
+                        guard appState.requireAccount(toDo: "like places"),
+                              let userId = appState.currentUser?.id.uuidString else { return }
+                        Task { await LikesService.shared.toggle(savedRef, userId: userId) }
+                    }
+
+                    divider
+                }
+
                 cell(glyph: AnyView(Image(systemName: "arrow.triangle.turn.up.right.circle")
                         .font(.appSubheadline)),
                      label: "DIRECTIONS", active: false) {
@@ -158,7 +174,7 @@ struct DossierActionStrip: View {
         .background(Color(uiColor: .systemBackground))
         .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
         .sheet(isPresented: $showAddToList) {
-            LoreAddToListSheet(lore: lore)
+            SaveToListSheet(item: .lore(lore))
                 .environment(appState)
         }
         // Always modal, in a stack of its own. The push branch this replaces

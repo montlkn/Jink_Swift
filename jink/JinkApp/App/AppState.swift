@@ -78,6 +78,9 @@ final class AppState {
     /// to that pin and open its detail sheet — same handoff shape as
     /// `pendingWalkRoute`. MapView clears it once consumed.
     var focusPostId: String? = nil
+    /// A profile to open over whatever is on screen. RootView presents it, so
+    /// a post author, commenter or Activity row can open one from anywhere.
+    var presentedProfile: ProfileRoute? = nil
     var passportVM = PassportViewModel()
     var stampsVM = StampsViewModel()
 
@@ -246,6 +249,7 @@ final class AppState {
     func signOut() async throws {
         WishlistProximityService.shared.stop()
         WishlistService.shared.clear()
+        LikesService.shared.clear()
         RouteRatingService.shared.resetForSignOut()
         ListStorageService.shared.signOutReset()
         SavedRouteService.shared.signOutReset()
@@ -274,6 +278,7 @@ final class AppState {
         // sign-out would, so nothing keeps querying with a dead uid.
         WishlistProximityService.shared.stop()
         WishlistService.shared.clear()
+        LikesService.shared.clear()
         RouteRatingService.shared.resetForSignOut()
         ListStorageService.shared.signOutReset()
         SavedRouteService.shared.signOutReset()
@@ -282,7 +287,10 @@ final class AppState {
     }
 
     func refreshWishlistProximity(userId: String) async {
+        // Likes load alongside so LIKE on every sheet opens in the right state.
+        async let likes = LikesService.shared.loadAll(userId: userId)
         await WishlistService.shared.loadAll(userId: userId)
+        _ = await likes
         // Build lore coordinate list from saved lore events
         let loreItems = await fetchSavedLoreCoordinates(userId: userId)
         WishlistProximityService.shared.updateLoreCoordinates(loreItems)

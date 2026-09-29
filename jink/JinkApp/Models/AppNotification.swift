@@ -1,13 +1,16 @@
 import Foundation
 import Supabase
 
-/// A like or comment notification, read from MAIN's `notifications` table.
-/// Rows are written server-side only (the `notify_engagement` trigger); the
-/// client can select and mark its own rows read, nothing else.
+/// A row of MAIN's `notifications` table. Written server-side only (the
+/// `notify_engagement` and `notify_follow` triggers); the client can select
+/// and mark its own rows read, nothing else.
 struct AppNotification: Identifiable, Decodable {
     let id: String
     let actorId: String?
-    let type: String // "like" | "comment"
+    /// "like" | "comment" | "follow" | "follow_request" | "follow_accepted".
+    /// Var so an accepted request can become "follow" locally, as it does
+    /// on the server.
+    var type: String
     let postId: String?
     var readAt: Date?
     let createdAt: Date?

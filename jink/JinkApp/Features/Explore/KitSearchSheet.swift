@@ -66,7 +66,13 @@ struct KitAskBar: View {
     /// Pan the map to a coordinate.
     let onRecenter: (CLLocationCoordinate2D) -> Void
 
+    @Environment(AppState.self) private var appState
     @State private var editing = false
+    /// What's in the field right now. `searchText` only updates on submit.
+    @State private var liveText = ""
+
+    /// A leading @ searches people instead of places.
+    private var isPeopleQuery: Bool { liveText.hasPrefix("@") }
 
     /// Dropdown shows while the user is editing and either the text is empty
     /// (recents-only lane) or long enough to have live suggestions.
@@ -85,10 +91,18 @@ struct KitAskBar: View {
                 ExploreSearchBar(
                     searchText: $searchText,
                     onSearch: {
+                        // An @ query is answered by the People lane, not Kit.
+                        guard !isPeopleQuery else { return }
                         editing = false
                         onSearch()
                     },
-                    onTextChange: onTextChange,
+                    onTextChange: { text in
+                        // Only track live text around an @ query, so ordinary
+                        // typing doesn't redraw this bar on every key.
+                        if text.hasPrefix("@") || liveText.hasPrefix("@") { liveText = text }
+                        guard !text.hasPrefix("@") else { return }
+                        onTextChange(text)
+                    },
                     onFocus: {
                         editing = true
                         onFocus()
@@ -110,6 +124,15 @@ struct KitAskBar: View {
                     .padding(.horizontal, 14)
                     .padding(.bottom, 10)
                     .transition(.opacity)
+            } else if editing && isPeopleQuery {
+                Divider().background(Color.primary.opacity(0.12))
+                PeopleSuggestionsLane(query: liveText) { person in
+                    editing = false
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    appState.presentedProfile = ProfileRoute(id: person.id)
+                }
+                .padding(.bottom, 6)
+                .transition(.opacity)
             } else if showSuggestions {
                 Divider().background(Color.primary.opacity(0.12))
                 SearchSuggestionsView(

@@ -1,10 +1,11 @@
 import SwiftUI
 import Supabase
 
-// Curator lists: bars and restaurants on lists, with a public toggle.
+// Curator lists: anything you can search for, on lists, with a public toggle.
 // Design: nyc_scan/backend/docs/VIBE_SEARCH.md, "Curator lists".
 //
-// A public list is a curator. Each place on it carries 1-5 short descriptors
+// A public list is a curator. Each venue, building and place (park, cemetery,
+// landmark) on it carries 1-5 short descriptors
 // (and an optional comment), which the search backend reads as local
 // knowledge. Private lists never leave the phone's owner; they only feed an
 // anonymous "saved by" count once five different people save a place.
@@ -70,6 +71,46 @@ enum CuratorListService {
     }
 }
 
+// MARK: - What can be described
+
+/// One list entry that takes descriptors. Lore, plaques and wiki entries don't.
+struct DescribeTarget: Identifiable {
+    enum Kind { case venue, building, place }
+    let kind: Kind
+    let rowId: String
+    /// The id MAIN's list RPCs know this entry by: the venue id as is,
+    /// "bin:<bin>" for buildings, "place:<id>" for places.
+    let key: String
+    let name: String
+    let descriptors: [String]
+    let comment: String?
+
+    var id: String { rowId }
+    var isDescribed: Bool { !descriptors.isEmpty }
+
+    init(venue v: StoredVenue) {
+        kind = .venue; rowId = v.id; key = v.venueId; name = v.name
+        descriptors = v.descriptors; comment = v.comment
+    }
+    init(building b: DisplayBuilding) {
+        kind = .building; rowId = b.id; key = "bin:\(b.bin)"; name = b.name
+        descriptors = b.descriptors; comment = b.comment
+    }
+    /// Before it is on a list: the row id is the one it will be stored under.
+    init(building b: StoredBuilding) {
+        kind = .building; rowId = b.id; key = "bin:\(b.bin)"; name = b.name
+        descriptors = b.descriptors; comment = b.comment
+    }
+    init(storedLore l: StoredLore) {
+        kind = .place; rowId = l.id; key = "place:\(l.loreEventId)"; name = l.title
+        descriptors = l.descriptors; comment = l.comment
+    }
+    init(lore l: DisplayLore) {
+        kind = .place; rowId = l.id; key = "place:\(l.loreEventId)"; name = l.title
+        descriptors = l.descriptors; comment = l.comment
+    }
+}
+
 // MARK: - Shared chip
 
 struct DescriptorChip: View {
@@ -104,7 +145,7 @@ struct DescriptorChip: View {
 /// The publish gate for one place. `required` (the list is public) means at
 /// least one descriptor before it can be saved.
 struct VenueNotesEditorSheet: View {
-    let venue: StoredVenue
+    let target: DescribeTarget
     let listName: String
     let required: Bool
     let onSave: (_ descriptors: [String], _ comment: String?) -> Void
@@ -140,7 +181,7 @@ struct VenueNotesEditorSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(venue.name)
+                        Text(target.name)
                             .font(.appMonospacedCaption(size: 22, weight: .bold))
                             .foregroundStyle(AppColors.ink.primary)
                         Text("ON \(listName.uppercased())")
@@ -220,10 +261,10 @@ struct VenueNotesEditorSheet: View {
         .background(AppColors.paper.background.ignoresSafeArea())
         .terminalHeaderScreenChrome()
         .onAppear {
-            picked = venue.descriptors
-            comment = venue.comment ?? ""
+            picked = target.descriptors
+            comment = target.comment ?? ""
         }
-        .task { suggestions = await CuratorListService.suggestions(venueId: venue.venueId) }
+        .task { suggestions = await CuratorListService.suggestions(venueId: target.key) }
     }
 
     private func suggestionBlock(_ title: String, _ items: [CuratorListService.Suggestion]) -> some View {
@@ -270,31 +311,44 @@ struct VenueNotesEditorSheet: View {
     }
 }
 
-// MARK: - Add a venue to a list
+// MARK: - Save one thing to a list (venue, building, place or lore pages)
 
-struct VenueAddToListSheet: View {
-    let venue: VenueHit
+/// The one "add to list" sheet every detail page opens. On a public list a
+/// venue, building or place gets its descriptors first, since an undescribed
+/// entry stays out of search.
+struct SaveToListSheet: View {
+    let item: ListAddition
+    /// Runs after the item lands on a list (the building page records it as a
+    /// taste signal).
+    var onAdded: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var vm = ListsViewModel()
     @State private var isCreatingNew = false
     @State private var newListName = ""
     /// A public list needs descriptors first, so the editor opens before the add.
-    @State private var describing: (list: DisplayList, venue: StoredVenue)? = nil
+    @State private var describing: (list: DisplayList, target: DescribeTarget)? = nil
     @FocusState private var newListFieldFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(
-                title: "ADD_TO_LIST",
-                status: "SYNCED",
-                backAction: { dismiss() },
-                context: .sheet,
-                rightView: {
-                    AnyView(Button(action: { dismiss() }) {
-                        Text("DONE").font(.appCaptionBold).tracking(1).foregroundStyle(AppColors.accent)
-                    })
+            HStack(spacing: 12) {
+                Button(action: { dismiss() }) {
+                    Image(systemName: "xmark")
+                        .font(.appHeadline.bold())
+                        .foregroundStyle(AppColors.accent)
+                        .frame(width: 32, height: 32, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
-            )
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+                Text("ADD_TO_LIST")
+                    .font(.appMonospacedCaption(size: 14, weight: .bold))
+                    .foregroundStyle(AppColors.ink.primary)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 20)
+            .padding(.bottom, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     newListRow
@@ -306,15 +360,11 @@ struct VenueAddToListSheet: View {
             }
         }
         .background(AppColors.paper.background.ignoresSafeArea())
-        .terminalHeaderScreenChrome()
         .onAppear { vm.load() }
         .sheet(isPresented: Binding(get: { describing != nil }, set: { if !$0 { describing = nil } })) {
             if let d = describing {
-                VenueNotesEditorSheet(venue: d.venue, listName: d.list.name, required: true) { descs, comment in
-                    var v = d.venue
-                    v.descriptors = descs
-                    v.comment = comment
-                    vm.addVenue(v, to: d.list.id)
+                VenueNotesEditorSheet(target: d.target, listName: d.list.name, required: true) { descs, comment in
+                    store(item.described(descs, comment), in: d.list.id)
                 }
             }
         }
@@ -360,7 +410,7 @@ struct VenueAddToListSheet: View {
     }
 
     private func listRow(_ list: DisplayList) -> some View {
-        let inList = list.venues.contains { $0.venueId == venue.fsqId }
+        let inList = item.isOn(list)
         return Button { add(to: list) } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -384,21 +434,62 @@ struct VenueAddToListSheet: View {
         .disabled(inList)
     }
 
+    /// A new list is private, so no descriptors are asked for yet.
     private func createAndAdd() {
         let trimmed = newListName.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
         let list = ListStorageService.shared.createList(name: trimmed)
-        ListStorageService.shared.addVenue(StoredVenue(venue: venue), to: list.id)
+        store(item, in: list.id)
         dismiss()
     }
 
     private func add(to list: DisplayList) {
-        guard !list.venues.contains(where: { $0.venueId == venue.fsqId }) else { return }
-        let stored = StoredVenue(venue: venue)
-        if list.isPublic {
-            describing = (list, stored)
+        guard !item.isOn(list) else { return }
+        if list.isPublic, let target = item.describeTarget {
+            describing = (list, target)
         } else {
-            vm.addVenue(stored, to: list.id)
+            store(item, in: list.id)
+        }
+    }
+
+    private func store(_ addition: ListAddition, in listId: String) {
+        switch addition {
+        case .building(let b): vm.addBuilding(b, to: listId)
+        case .venue(let v):    vm.addVenue(v, to: listId)
+        case .lore(let l):     vm.addLore(l, to: listId)
+        }
+        onAdded?()
+    }
+}
+
+// MARK: - Thumbnail for non-building list entries
+
+/// The same 56pt square the building cards use: the entry's own photo first,
+/// else a Look Around still of where it is, else a plain tile.
+struct ListEntryThumb: View {
+    let name: String
+    let photoURL: String?
+    let lat: Double?
+    let lng: Double?
+
+    var body: some View {
+        Group {
+            if let url = photoURL.flatMap(URL.init(string:)) {
+                CachedFirstAvailableImage(urls: [url], contentMode: .fill) { lookAround }
+            } else {
+                lookAround
+            }
+        }
+        .frame(width: 56, height: 56)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder private var lookAround: some View {
+        if lat != nil, lng != nil {
+            // No BIN: the provider keys these by coordinates.
+            LookAroundThumb(bin: "", name: name, lat: lat, lng: lng)
+        } else {
+            AppColors.paper.inset
         }
     }
 }
@@ -412,6 +503,8 @@ struct ListVenueCard: View {
     let onDescribe: () -> Void
 
     var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+        ListEntryThumb(name: venue.name, photoURL: venue.photoURL, lat: venue.latitude, lng: venue.longitude)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Rectangle().fill(VenueCategory.color(for: venue.category)).frame(width: 8, height: 8)
@@ -454,9 +547,54 @@ struct ListVenueCard: View {
                     .lineLimit(3)
             }
         }
+        }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .dossierCard()
+    }
+}
+
+// MARK: - Descriptors on building and place cards
+
+/// Descriptor chips and an EDIT/DESCRIBE button, under a building or place
+/// card. Borderless style so the tap doesn't fall through to the row's link.
+struct ListDescriptorStrip: View {
+    let descriptors: [String]
+    let comment: String?
+    let onDescribe: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                if descriptors.isEmpty {
+                    Text("NO DESCRIPTORS")
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(AppColors.ink.tertiary)
+                } else {
+                    FlowLayout(spacing: 6) {
+                        ForEach(descriptors, id: \.self) { DescriptorChip(text: $0) }
+                    }
+                }
+                Spacer(minLength: 0)
+                Button(action: onDescribe) {
+                    Text(descriptors.isEmpty ? "DESCRIBE" : "EDIT")
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(AppColors.accent)
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .overlay(Rectangle().stroke(AppColors.accent, lineWidth: 1))
+                }
+                .buttonStyle(.borderless)
+            }
+            if let comment, !comment.isEmpty {
+                Text("\u{201C}\(comment)\u{201D}")
+                    .font(.appCaption)
+                    .italic()
+                    .foregroundStyle(AppColors.ink.secondary)
+                    .lineLimit(3)
+            }
+        }
     }
 }
 
@@ -465,8 +603,10 @@ struct ListVenueCard: View {
 struct ListPublishControl: View {
     let list: DisplayList
     let vm: ListsViewModel
+    /// Called after the list's visibility changed, so the host can redraw.
+    var onChanged: () -> Void = {}
     /// Opens the editor on the first place still missing descriptors.
-    let onDescribeNext: (StoredVenue) -> Void
+    let onDescribeNext: (DescribeTarget) -> Void
 
     @Environment(AppState.self) private var appState
     @State private var isWorking = false
@@ -494,8 +634,8 @@ struct ListPublishControl: View {
                 .buttonStyle(.plain)
                 .disabled(isWorking)
             }
-            Text(list.venues.isEmpty
-                 ? "Only bars and restaurants appear publicly and help search. Add one from its page with LIST."
+            Text(list.describables.isEmpty
+                 ? "Places, buildings, parks and venues on a public list help search find them. Add some with +."
                  : list.isPublic
                  ? "Anyone can see this list. Its places and descriptors help search find them."
                  : "Only you can see this list. If five or more people save a place, it counts toward an anonymous \u{201C}saved by\u{201D} number; nothing else leaves it.")
@@ -515,8 +655,8 @@ struct ListPublishControl: View {
         let goingPublic = !list.isPublic
         if goingPublic {
             guard appState.requireAccount(toDo: "publish lists") else { return }
-            if let next = list.undescribedVenues.first {
-                let n = list.undescribedVenues.count
+            if let next = list.undescribed.first {
+                let n = list.undescribed.count
                 error = "\(n) place\(n == 1 ? "" : "s") need\(n == 1 ? "s" : "") a descriptor first."
                 onDescribeNext(next)
                 return
@@ -526,6 +666,7 @@ struct ListPublishControl: View {
         Task {
             do {
                 try await vm.setPublic(goingPublic, listId: list.id)
+                onChanged()
                 if goingPublic { PostHogService.shared.capture("list_published", properties: ["venues": list.venues.count]) }
             } catch {
                 self.error = error.localizedDescription
@@ -535,7 +676,9 @@ struct ListPublishControl: View {
     }
 }
 
-// MARK: - "On these lists" (venue page)
+// MARK: - "On these lists" (venue, building and place pages)
+
+/// `venueId` is the list key: a venue id, "bin:<bin>" or "place:<id>".
 
 struct VenueOnListsSection: View {
     let venueId: String
@@ -543,8 +686,12 @@ struct VenueOnListsSection: View {
     @State private var entries: [CuratorListService.PublicListEntry] = []
     @State private var flagged: Set<String> = []
 
+    // A VStack, not a Group: a Group with nothing in it is no view at all, so
+    // its .task never ran and the section could never load itself.
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 0) {
+            // Zero-height anchor so the stack always has a child to appear.
+            Color.clear.frame(height: 0)
             if !entries.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("ON \(entries.count) LIST\(entries.count == 1 ? "" : "S")")

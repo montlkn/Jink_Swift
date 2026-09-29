@@ -13,25 +13,36 @@ struct LikedView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
 
-    /// Header title. The same page is the Passport "Liked" stat and the fixed
-    /// Wishlist folder on the Lists page — one store, two doors.
+    /// Which store this page shows. Liked is buildings you gave a thumbs up
+    /// (LikesService); Wishlist is everything you tapped Want on
+    /// (WishlistService), the fixed folder on the Lists page.
+    enum Source { case liked, wishlist }
+
     var title: String = "Liked"
+    var source: Source = .liked
+
+    /// Another user's liked items, already loaded. Nil shows your own, with
+    /// the unlike action.
+    var profileRefs: [SavedRef]? = nil
 
     private var wishlist: WishlistService { .shared }
+    private var likes: LikesService { .shared }
 
     @State private var selectedKind: SavedRef.Kind? = nil
-    @State private var selectedBuilding: SavedRef? = nil
-    @State private var presentedDetail: SavedDetail? = nil
+    @State private var presentedPage: SavedRefPage? = nil
     @State private var loadingRefKey: String? = nil
     @State private var loading = false
 
-    private var saved: [SavedRef] { wishlist.wishlisted }
+    private var saved: [SavedRef] {
+        if let profileRefs { return profileRefs }
+        return source == .liked ? likes.liked : wishlist.wishlisted
+    }
 
     /// Kinds present in the user's own saves, in the canonical order.
     private var kinds: [SavedRef.Kind] {
         let present = Set(saved.map(\.kind))
         var seenLabels = Set<String>()
-        return [.building, .lore, .plaque, .wiki, .place, .venue, .raEvent]
+        return [.building, .lore, .plaque, .wiki, .place, .venue, .raEvent, .culturalEvent]
             .filter { present.contains($0) }
             .filter { seenLabels.insert(SavedRefStyle.label($0)).inserted }
     }
@@ -55,13 +66,15 @@ struct LikedView: View {
 
                 if saved.isEmpty {
                     VStack(spacing: 12) {
-                        Image(systemName: "heart")
+                        Image(systemName: source == .liked ? "hand.thumbsup" : "star")
                             .font(.appLargeTitle)
                             .foregroundStyle(.secondary)
-                        Text(loading ? "Loading…" : "Nothing liked yet")
+                        Text(loading ? "Loading…" : (source == .liked ? "Nothing liked yet" : "Nothing wanted yet"))
                             .foregroundStyle(.secondary)
-                        if !loading {
-                            Text("Tap the heart on a building, a story or a plaque and it lands here.")
+                        if !loading && profileRefs == nil {
+                            Text(source == .liked
+                                 ? "Tap Like on a building, a story, a plaque or a park and it lands here."
+                                 : "Tap Want on a building, a story or an event and it lands here.")
                                 .font(.appCaption)
                                 .foregroundStyle(.tertiary)
                                 .multilineTextAlignment(.center)
@@ -112,10 +125,13 @@ struct LikedView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .contextMenu {
-                                    Button(role: .destructive) {
-                                        unlike(ref)
-                                    } label: {
-                                        Label("Remove from liked", systemImage: "heart.slash")
+                                    if profileRefs == nil {
+                                        Button(role: .destructive) {
+                                            unlike(ref)
+                                        } label: {
+                                            Label(source == .liked ? "Remove from liked" : "Remove from wishlist",
+                                                  systemImage: source == .liked ? "minus.circle" : "star.slash")
+                                        }
                                     }
                                 }
                             }
@@ -130,85 +146,39 @@ struct LikedView: View {
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
         .task {
-            guard let uid = appState.currentUser?.id.uuidString else { return }
+            guard profileRefs == nil, let uid = appState.currentUser?.id.uuidString else { return }
             loading = true
-            await wishlist.loadAll(userId: uid)
+            switch source {
+            case .liked:    await likes.loadAll(userId: uid)
+            case .wishlist: await wishlist.loadAll(userId: uid)
+            }
             loading = false
         }
-        .sheet(item: $selectedBuilding) { ref in
-            BuildingInfoView(
-                bin: ref.refId,
-                name: ref.title,
-                address: ref.address ?? "",
-                latitude: ref.lat,
-                longitude: ref.lng,
-                preloadedBuilding: BuildingCacheService.shared.cachedBuilding(for: ref.refId)
-            )
-            .presentationDetents([.large])
-        }
-        .sheet(item: $presentedDetail) { detail in
-            switch detail {
-            case .lore(let event):   LoreEventSheet(event: event).environment(appState)
-            case .plaque(let plaque): PlaqueSheet(plaque: plaque).environment(appState)
-            case .wiki(let item):    LoreDetailSheet(item: item).environment(appState)
-            case .place(let place):  PlaceDetailSheet(place: place).environment(appState)
-            }
-        }
+        .savedRefSheet($presentedPage)
     }
 
     // MARK: - Actions
 
-    /// Route a saved entry back to its detail sheet. Buildings and lore have a
-    /// real record to reopen; plaques and places rebuild from the saved fields.
-    /// Wiki entries can't be reconstructed — the wishlist row doesn't carry the
-    /// page URL a LoreItem needs — so those open on the map coordinate instead.
+    /// Every kind opens its in-app sheet first. Kinds that need a fetch show
+    /// a spinner on the card until the page is ready.
     private func open(_ ref: SavedRef) {
         guard loadingRefKey == nil else { return }
-        switch ref.kind {
-        case .building:
-            selectedBuilding = ref
-        case .plaque:
-            presentedDetail = .plaque(PlaqueMark(
-                id: ref.refId, title: ref.title, inscription: nil,
-                lat: ref.lat ?? 0, lng: ref.lng ?? 0, address: ref.address,
-                subject: nil, year: nil, series: nil, sourceUrl: nil, imageUrl: ref.imageURL
-            ))
-        case .place:
-            presentedDetail = .place(Place(
-                id: ref.refId, name: ref.title, kind: .landmark, borough: ref.address,
-                acres: nil, latitude: ref.lat ?? 0, longitude: ref.lng ?? 0,
-                wikipedia: nil, distanceMeters: nil
-            ))
-        case .lore, .wiki:
-            // Both live in `lore_events` when they were saved from the map.
-            loadingRefKey = ref.key
-            Task {
-                let events: [LoreEvent]? = try? await SupabaseService.shared.client
-                    .from("lore_events")
-                    .select("id,title,summary,category,lat,lng,address,year,source_url,image_url,status,media,contributed_by")
-                    .eq("id", value: ref.refId)
-                    .limit(1)
-                    .execute()
-                    .value
-                await MainActor.run {
-                    loadingRefKey = nil
-                    if let event = events?.first { presentedDetail = .lore(event) }
-                }
-            }
-        case .venue, .raEvent:
-            // Neither carries enough in a SavedRef to rebuild the live card
-            // (no fresh FSQ/RA fetch here), so the tap does the next best
-            // thing: open turn-by-turn directions on the saved coordinate,
-            // same target `open(_:)` already lands the DIRECTIONS button on.
-            guard let lat = ref.lat, let lng = ref.lng,
-                  let url = URL(string: "maps://?daddr=\(lat),\(lng)&dirflg=w") else { return }
-            UIApplication.shared.open(url)
+        loadingRefKey = ref.key
+        Task {
+            let page = await SavedRefResolver.page(for: ref)
+            loadingRefKey = nil
+            presentedPage = page
         }
     }
 
     private func unlike(_ ref: SavedRef) {
         guard let uid = appState.currentUser?.id.uuidString else { return }
-        Task { await wishlist.remove(ref, userId: uid) }
+        Task {
+            switch source {
+            case .liked:    await likes.remove(ref, userId: uid)
+            case .wishlist: await wishlist.remove(ref, userId: uid)
+            }
+        }
     }
 }
 
@@ -224,7 +194,8 @@ enum SavedRefStyle {
         case .plaque:   return "Plaques"
         case .wiki:     return "Atlas"
         case .place:    return "Places"
-        case .venue, .raEvent: return "Venues & Events"
+        case .venue:    return "Venues"
+        case .raEvent, .culturalEvent: return "Events"
         }
     }
 
@@ -235,7 +206,8 @@ enum SavedRefStyle {
         case .plaque:   return "square.text.square"
         case .wiki:     return "globe"
         case .place:    return "leaf"
-        case .venue, .raEvent: return "music.note.house"
+        case .venue:    return "music.note.house"
+        case .raEvent, .culturalEvent: return "ticket"
         }
     }
 
@@ -246,7 +218,8 @@ enum SavedRefStyle {
         case .plaque:   return AppColors.archetypeColor(for: "Classicist")
         case .wiki:     return AppColors.archetypeColor(for: "Stylist")
         case .place:    return AppColors.archetypeColor(for: "Vernacularist")
-        case .venue, .raEvent: return AppColors.archetypeColor(for: "Industrialist")
+        case .venue:    return AppColors.archetypeColor(for: "Industrialist")
+        case .raEvent, .culturalEvent: return AppColors.archetypeColor(for: "Pop Culturalist")
         }
     }
 }

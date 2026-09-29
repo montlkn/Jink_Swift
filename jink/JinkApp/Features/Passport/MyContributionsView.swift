@@ -26,7 +26,14 @@ struct MyContributionsView: View {
 
     private var vm: PassportViewModel { appState.passportVM }
 
-    private var items: [CommunityContributionService.MyContribution] { service.mine }
+    /// Another user's contributions, already loaded. Nil shows your own, with
+    /// edit and delete. Both arrays are set together.
+    var profileFields: [CommunityContributionService.MyContribution]? = nil
+    var profileLore: [LoreContributionService.MyContribution]? = nil
+
+    private var isProfile: Bool { profileFields != nil }
+
+    private var items: [CommunityContributionService.MyContribution] { profileFields ?? service.mine }
 
     /// Field-level contributions and lore submissions in one ledger, newest
     /// first. Filing a piece of lore is the same act as correcting a field —
@@ -34,7 +41,7 @@ struct MyContributionsView: View {
     /// the same page rather than split across Posts.
     private var entries: [LedgerEntry] {
         let fields = items.map { LedgerEntry.field($0) }
-        let lore = vm.loreContributions.map { LedgerEntry.lore($0) }
+        let lore = (profileLore ?? vm.loreContributions).map { LedgerEntry.lore($0) }
         return (fields + lore).sorted {
             ($0.date ?? .distantPast) > ($1.date ?? .distantPast)
         }
@@ -72,7 +79,7 @@ struct MyContributionsView: View {
                             .foregroundStyle(.secondary)
                         Text(loading ? "Loading…" : "No contributions yet")
                             .foregroundStyle(.secondary)
-                        if !loading {
+                        if !loading && !isProfile {
                             Text("Add a fact, a date, a photo or a piece of lore and it lands here — and earns XP.")
                                 .font(.appCaption)
                                 .foregroundStyle(.tertiary)
@@ -124,13 +131,15 @@ struct MyContributionsView: View {
                                         onDelete: { toDelete = item },
                                         onDeletePhoto: { photo in
                                             Task { await service.deleteMyPhoto(photo, parent: item.contribution) }
-                                        }
+                                        },
+                                        readOnly: isProfile
                                     )
                                 case .lore(let item):
                                     LoreLedgerCard(
                                         item: item,
                                         onEdit: { editingLore = item },
-                                        onDelete: { loreToDelete = item }
+                                        onDelete: { loreToDelete = item },
+                                        readOnly: isProfile
                                     )
                                 }
                             }
@@ -149,7 +158,7 @@ struct MyContributionsView: View {
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
         .task {
-            guard let uid = appState.currentUser?.id.uuidString else { return }
+            guard !isProfile, let uid = appState.currentUser?.id.uuidString else { return }
             loading = true
             await service.loadMine(userId: uid)
             // Lore submissions live on the view model (the Passport already
@@ -253,7 +262,7 @@ struct MyContributionsView: View {
                     if let place = places?.first { presentedDetail = .place(place) }
                 }
             }
-        case .venue, .raEvent:
+        case .venue, .raEvent, .culturalEvent:
             break
         }
     }
@@ -301,6 +310,8 @@ struct ContributionLedgerCard: View {
     let onEdit: () -> Void
     let onDelete: () -> Void
     let onDeletePhoto: (CommunityContributionPhoto) -> Void
+    /// Someone else's contribution: no edit, delete or photo delete.
+    var readOnly: Bool = false
 
     /// Per-image confirmation. Deleting one photo out of a set is a different
     /// act from deleting the contribution, so it gets its own prompt.
@@ -329,22 +340,24 @@ struct ContributionLedgerCard: View {
             HStack(spacing: 6) {
                 ArchetypeSwatchLabel(name: item.fieldLabel, color: fieldAccent, isSelected: true)
                 Spacer(minLength: 8)
-                Button(action: onEdit) {
-                    Image(systemName: "pencil")
-                        .font(.appCaption)
-                        .foregroundStyle(AppColors.ink.secondary)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
+                if !readOnly {
+                    Button(action: onEdit) {
+                        Image(systemName: "pencil")
+                            .font(.appCaption)
+                            .foregroundStyle(AppColors.ink.secondary)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Button(action: onDelete) {
+                        Image(systemName: "trash")
+                            .font(.appCaption)
+                            .foregroundStyle(AppColors.error)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-                Button(action: onDelete) {
-                    Image(systemName: "trash")
-                        .font(.appCaption)
-                        .foregroundStyle(AppColors.error)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
             }
 
             // The information itself.
@@ -357,16 +370,18 @@ struct ContributionLedgerCard: View {
                                     CachedAsyncImage(url: URL(string: photo.imageUrl), contentMode: .fill)
                                         .frame(width: 96, height: 96)
                                         .clipped()
-                                    Button {
-                                        photoToDelete = photo
-                                    } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .font(.appCaption)
-                                            .symbolRenderingMode(.palette)
-                                            .foregroundStyle(.white, .black.opacity(0.55))
-                                            .padding(4)
+                                    if !readOnly {
+                                        Button {
+                                            photoToDelete = photo
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.appCaption)
+                                                .symbolRenderingMode(.palette)
+                                                .foregroundStyle(.white, .black.opacity(0.55))
+                                                .padding(4)
+                                        }
+                                        .buttonStyle(.plain)
                                     }
-                                    .buttonStyle(.plain)
                                 }
                             }
                         }
@@ -374,7 +389,9 @@ struct ContributionLedgerCard: View {
                 } else {
                     // The entry exists but its images don't — an upload that
                     // half-landed. Saying so beats a card that looks blank.
-                    Text("The images on this contribution didn't upload. Delete it and add them again.")
+                    Text(readOnly
+                         ? "The images on this contribution didn't upload."
+                         : "The images on this contribution didn't upload. Delete it and add them again.")
                         .font(.appCaption)
                         .foregroundStyle(AppColors.ink.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -568,6 +585,7 @@ private struct LoreLedgerCard: View {
     let item: LoreContributionService.MyContribution
     let onEdit: () -> Void
     let onDelete: () -> Void
+    var readOnly: Bool = false
 
     private var accent: Color {
         AppColors.fieldColor(for: ContributableFields.loreSubmission.key)
@@ -591,22 +609,24 @@ private struct LoreLedgerCard: View {
                     .tracking(1)
                     .foregroundStyle(item.isPublished ? AppColors.accent : AppColors.ink.tertiary)
                 Spacer(minLength: 8)
-                Button(action: onEdit) {
-                    Image(systemName: "pencil")
-                        .font(.appCaption)
-                        .foregroundStyle(AppColors.ink.secondary)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
+                if !readOnly {
+                    Button(action: onEdit) {
+                        Image(systemName: "pencil")
+                            .font(.appCaption)
+                            .foregroundStyle(AppColors.ink.secondary)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Button(action: onDelete) {
+                        Image(systemName: "trash")
+                            .font(.appCaption)
+                            .foregroundStyle(AppColors.error)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-                Button(action: onDelete) {
-                    Image(systemName: "trash")
-                        .font(.appCaption)
-                        .foregroundStyle(AppColors.error)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
             }
 
             Text(item.formattedNarrative)

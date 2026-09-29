@@ -9,6 +9,10 @@ struct Profile: Codable, Identifiable {
     let levelTier: String?
     let streakCount: Int
     let createdAt: Date?
+    /// Private accounts show their content to accepted followers only. Changed
+    /// through `set_profile_private`, never by a direct column write. Decodes
+    /// false when a select leaves the column out.
+    let isPrivate: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, username, level
@@ -17,6 +21,7 @@ struct Profile: Codable, Identifiable {
         case levelTier = "level_tier"
         case streakCount = "daily_streak_count"
         case createdAt = "created_at"
+        case isPrivate = "is_private"
     }
 
     init(from decoder: Decoder) throws {
@@ -29,10 +34,12 @@ struct Profile: Codable, Identifiable {
         levelTier = try c.decodeIfPresent(String.self, forKey: .levelTier)
         streakCount = try c.decodeIfPresent(Int.self, forKey: .streakCount) ?? 0
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
+        isPrivate = try c.decodeIfPresent(Bool.self, forKey: .isPrivate) ?? false
     }
 
     init(id: String, username: String?, totalXp: Int, level: Int, levelTitle: String?,
-         levelTier: String?, dailyStreakCount: Int, createdAt: Date? = nil) {
+         levelTier: String?, dailyStreakCount: Int, createdAt: Date? = nil,
+         isPrivate: Bool = false) {
         self.id = id
         self.username = username
         self.totalXp = totalXp
@@ -41,6 +48,7 @@ struct Profile: Codable, Identifiable {
         self.levelTier = levelTier
         self.streakCount = dailyStreakCount
         self.createdAt = createdAt
+        self.isPrivate = isPrivate
     }
 }
 

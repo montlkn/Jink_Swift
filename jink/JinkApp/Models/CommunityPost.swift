@@ -181,16 +181,31 @@ class CommunityPostService {
         return posts.filter { !$0.isPastEvent }
     }
 
-    func fetchUserPosts(userId: String) async throws -> [CommunityPost] {
+    func fetchUserPosts(userId: String, limit: Int = 20) async throws -> [CommunityPost] {
         let posts: [CommunityPost] = try await SupabaseService.shared.client
             .from("community_posts")
             .select(Self.postColumns)
             .eq("user_id", value: userId)
             .order("created_at", ascending: false)
-            .limit(20)
+            .limit(limit)
             .execute()
             .value
         return posts
+    }
+
+    /// Posts from the caller and everyone they follow (accepted only), newest
+    /// first. `following_feed` is SECURITY INVOKER, so community_posts RLS still
+    /// filters every row: private, blocked and flagged posts never come back.
+    func fetchFollowingFeed(before: Date? = nil, limit: Int = 30) async throws -> [CommunityPost] {
+        let params: [String: AnyJSON] = [
+            "p_before": before.map { .string(Self.timestampFormatter.string(from: $0)) } ?? .null,
+            "p_limit": .integer(limit)
+        ]
+        let posts: [CommunityPost] = try await SupabaseService.shared.client
+            .rpc("following_feed", params: params)
+            .execute()
+            .value
+        return posts.filter { !$0.isPastEvent }
     }
 
     func deletePost(id: String) async throws {

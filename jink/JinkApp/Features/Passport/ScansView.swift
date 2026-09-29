@@ -48,7 +48,10 @@ struct ScansView: View {
     @State private var selectedBuilding: ScannedBuilding? = nil
     @State private var selectedArchetype: String? = nil
 
-    private var buildings: [ScannedBuilding] { buildingCache.scannedBuildings }
+    /// Another user's scans, already loaded. Nil shows your own.
+    var profileBuildings: [ScannedBuilding]? = nil
+
+    private var buildings: [ScannedBuilding] { profileBuildings ?? buildingCache.scannedBuildings }
 
     /// Archetype names come from the canonical profile, never a hand-kept list.
     private var archetypeNames: [String] { AestheticProfile.default.all.map(\.name) }

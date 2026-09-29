@@ -285,12 +285,17 @@ struct CommunityPostPage: View {
     @State private var editLinkUrl = ""
     @State private var isSaving = false
 
-    @State private var showComments = false
+    /// Open by default: a post's conversation is part of the post.
+    @State private var showComments = true
     @State private var comments: [CommunityPostComment] = []
     @State private var commenterNames: [String: String] = [:]
     @State private var commentsLoaded = false
     @State private var draftComment = ""
     @State private var isPostingComment = false
+    @State private var confirmReport = false
+    @State private var reported = false
+    @State private var showLikers = false
+    @State private var pendingLikerId: String? = nil
     @FocusState private var composerFocused: Bool
 
     private let accent = AppColors.accent
@@ -361,9 +366,15 @@ struct CommunityPostPage: View {
                     // ── Author / timestamp ────────────────────────────
                     HStack(spacing: 6) {
                         if let authorName {
-                            Text("@" + authorName)
-                                .font(.appFootnoteBold)
-                                .foregroundStyle(AppColors.ink.primary)
+                            Button {
+                                appState.presentedProfile = ProfileRoute(id: post.userId)
+                            } label: {
+                                Text("@" + authorName)
+                                    .font(.appFootnoteBold)
+                                    .foregroundStyle(AppColors.ink.primary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Opens their Passport")
                             Text("·")
                                 .foregroundStyle(.secondary)
                         }
@@ -386,6 +397,27 @@ struct CommunityPostPage: View {
                                 Button(role: .destructive, action: onDeleteRequest) {
                                     Label("Delete", systemImage: "trash")
                                 }
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.appCaptionBold)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Menu {
+                                Button {
+                                    appState.presentedProfile = ProfileRoute(id: post.userId)
+                                } label: {
+                                    Label("View profile", systemImage: "person.crop.circle")
+                                }
+                                Button(role: .destructive) {
+                                    confirmReport = true
+                                } label: {
+                                    Label(reported ? "Reported" : "Report post", systemImage: "flag")
+                                }
+                                .disabled(reported)
                             } label: {
                                 Image(systemName: "ellipsis")
                                     .font(.appCaptionBold)
@@ -442,17 +474,34 @@ struct CommunityPostPage: View {
 
                     // ── Like / Comment row ────────────────────────────
                     HStack(spacing: 18) {
-                        Button(action: toggleLike) {
-                            HStack(spacing: 6) {
-                                Image(systemName: isLiked ? "heart.fill" : "heart")
-                                    .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
-                                Text(likeCount > 0 ? "\(likeCount)" : "Like")
-                                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
-                                    .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                        // Heart likes; the count opens who liked it.
+                        HStack(spacing: 6) {
+                            Button(action: toggleLike) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: isLiked ? "heart.fill" : "heart")
+                                        .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                                    if likeCount == 0 {
+                                        Text("Like")
+                                            .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                            .foregroundStyle(AppColors.ink.secondary)
+                                    }
+                                }
+                                .contentShape(Rectangle())
                             }
-                            .contentShape(Rectangle())
+                            .disabled(isTogglingLike)
+                            if likeCount > 0 {
+                                Button { showLikers = true } label: {
+                                    Text("\(likeCount) \(likeCount == 1 ? "like" : "likes")")
+                                        .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                        .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
+                                        .underline()
+                                        .padding(.vertical, 8)
+                                        .padding(.horizontal, 4)
+                                        .contentShape(Rectangle())
+                                }
+                                .accessibilityLabel("\(likeCount) likes. Show who liked this.")
+                            }
                         }
-                        .disabled(isTogglingLike)
 
                         Button(action: toggleComments) {
                             HStack(spacing: 6) {
@@ -493,6 +542,9 @@ struct CommunityPostPage: View {
                                             try? await CommunityPostService.shared.deleteComment(id: comment.id)
                                             comments.removeAll { $0.id == comment.id }
                                         }
+                                    },
+                                    onOpenProfile: {
+                                        appState.presentedProfile = ProfileRoute(id: comment.userId)
                                     }
                                 )
                             }
@@ -526,8 +578,33 @@ struct CommunityPostPage: View {
                 .padding(.horizontal, 16)
             }
         }
+        .sheet(isPresented: $showLikers, onDismiss: {
+            // Open the liker's page once the sheet is fully gone.
+            if let id = pendingLikerId {
+                pendingLikerId = nil
+                appState.presentedProfile = ProfileRoute(id: id)
+            }
+        }) {
+            LikersView(postId: post.id, onOpenProfile: { id in
+                pendingLikerId = id
+                showLikers = false
+            })
+                .environment(appState)
+                .presentationDetents([.medium, .large])
+        }
+        .confirmationDialog("Report this post?", isPresented: $confirmReport, titleVisibility: .visible) {
+            Button("Report as inappropriate", role: .destructive) {
+                guard appState.requireAccount(toDo: "report posts") else { return }
+                Task {
+                    try? await CommunityPostService.shared.flagPost(id: post.id)
+                    reported = true
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
         .task {
             likeCount = post.likeCount
+            if !commentsLoaded { await loadComments() }
             guard let userId = appState.currentUser?.id.uuidString else { return }
             async let liked = CommunityPostService.shared.hasUserLiked(postId: post.id, userId: userId)
             async let count = CommunityPostService.shared.fetchLikeCount(postId: post.id)

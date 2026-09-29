@@ -98,7 +98,7 @@ enum ContributableFields {
         case .building:            return building
         case .place:               return place
         case .lore, .plaque, .wiki: return loreFamily
-        case .venue, .raEvent:     return []
+        case .venue, .raEvent, .culturalEvent: return []
         }
     }
 

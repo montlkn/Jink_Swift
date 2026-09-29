@@ -38,6 +38,7 @@ struct SearchHitPin: View {
         case "plaque":       return "seal"
         case "contribution": return "person.crop.circle.badge.plus"
         case "wiki":         return "text.book.closed"
+        case "place":        return "leaf"
         case "apple":        return VenueCategory.glyph(for: hit.category)
         case "venue":        return VenueCategory.glyph(for: hit.category)
         default:             return "book.closed"
@@ -50,6 +51,7 @@ struct SearchHitPin: View {
         case "contribution": return AppColors.accent
         // Same grey as the Wikipedia map layer's own pins (LorePin).
         case "wiki":         return Color(hex: "#C8C8C8")
+        case "place":        return hit.standInPlace?.kind.pinColor ?? AppColors.accent
         case "apple", "venue": return VenueCategory.color(for: hit.category)
         default:             return AppColors.accent
         }
