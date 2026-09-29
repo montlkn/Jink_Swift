@@ -613,6 +613,7 @@ enum ListAddition {
                                     category: p.kind.rawValue, latitude: p.latitude, longitude: p.longitude,
                                     imageURL: hit.photoUrl))
         case "plaque":
+            self = .lore(StoredLore(loreEventId: hit.id, title: hit.name, summary: hit.snippet ?? "",
                                     category: "plaque", latitude: hit.lat, longitude: hit.lng,
                                     imageURL: hit.photoUrl))
         case "lore":
