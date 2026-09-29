@@ -1,5 +1,5 @@
 {
-  "lastSha": "42af4a590758721d8b7e1b05c99560e7a9842317",
+  "lastSha": "508e2ac999af0f94e02963253f8961002c3ada4a",
   "commits": [
     {
       "sha": "276bc61f52eeafc9cba9cd05eb6d0bce8c816513",
@@ -10,6 +10,11 @@
       "sha": "42af4a590758721d8b7e1b05c99560e7a9842317",
       "date": "2026-09-29",
       "subject": "Cut idle battery drain: orbs, pins, search bar, Sentry, AR scan"
+    },
+    {
+      "sha": "508e2ac999af0f94e02963253f8961002c3ada4a",
+      "date": "2026-09-29",
+      "subject": "Cut walk and location drain: throttle Live Activity, route points, background GPS"
     }
   ]
 }
