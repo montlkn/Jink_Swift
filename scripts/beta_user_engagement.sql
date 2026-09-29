@@ -9,9 +9,9 @@ with ev as (
     count(distinct (occurred_at at time zone 'America/New_York')::date)
       filter (where event = 'app_opened')                                       as active_days,
     count(distinct session_id)                                                  as sessions,
-    count(*) filter (where event = 'building_viewed')                           as buildings,
+    count(distinct props->>'bin') filter (where event = 'building_viewed')       as buildings,
     count(*) filter (where event = 'map_pin_tapped')                            as pin_taps,
-    count(*) filter (where event in ('search_performed','grok_search_count'))   as searches,
+    count(*) filter (where event = 'search_performed')                          as searches,
     count(*) filter (where event in ('narrative_tier','lore_viewed','lore_pick_tapped')) as lore,
     count(*) filter (where event = 'scan_confirmed')                            as scans,
     count(*) filter (where event in ('walk_started','discovery_route_walk_started','wheel_route_built')) as routes,
@@ -30,7 +30,7 @@ select
   coalesce(to_jsonb(p)->>'username', to_jsonb(p)->>'display_name', '(no username)') as username,
   u.email                                               as email,
   (p.id is not null)                                       as has_account,
-  (ev.active_days * 10 + ev.sessions + ev.buildings + ev.searches + ev.lore
+  (ev.active_days * 10 + ev.sessions + least(ev.buildings, 20) + ev.searches + ev.lore
     + ev.scans * 8 + ev.routes * 6 + ev.likes * 2 + ev.contribs * 3
     + coalesce(posts.n, 0) * 10)                        as score,
   ev.active_days, ev.sessions, ev.buildings, ev.pin_taps, ev.searches, ev.lore,
