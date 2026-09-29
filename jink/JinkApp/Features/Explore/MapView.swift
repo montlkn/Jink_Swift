@@ -3864,15 +3864,14 @@ struct BuildingCallout: View {
     }
 }
 
-/// Pulsing radial bloom for anomalous buildings on the SwiftUI-hosted pin
-/// tiers. Sits behind the mark via `.background`, `.allowsHitTesting(false)`
-/// so it never steals the tap. Starts its own infinite animation on appear —
-/// independent of `isSelected` — so selecting or tapping the pin never stops
-/// the glow.
+/// Radial bloom for anomalous buildings on the SwiftUI-hosted pin tiers.
+/// Sits behind the mark via `.background`, `.allowsHitTesting(false)` so it
+/// never steals the tap. Static on purpose: a `repeatForever` here kept the
+/// render loop running for every visible anomaly pin. The bloom is a permanent
+/// property of a building, so a fixed glow reads the same without the cost.
 private struct AnomalyGlowView: View {
     let tint: Color
     let diameter: CGFloat
-    @State private var pulse = false
 
     var body: some View {
         Circle()
@@ -3885,14 +3884,9 @@ private struct AnomalyGlowView: View {
                 )
             )
             .frame(width: diameter * 3.6, height: diameter * 3.6)
-            .scaleEffect(pulse ? 1.4 : 0.75)
-            .opacity(pulse ? 0.0 : 0.9)
+            .scaleEffect(1.0)
+            .opacity(0.45)
             .allowsHitTesting(false)
-            .onAppear {
-                withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) {
-                    pulse = true
-                }
-            }
     }
 }
 

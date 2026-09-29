@@ -10,8 +10,10 @@ struct ArchetypeOrb: View {
     /// When false, the multi-layer pulsing blur glow collapses to a single
     /// static soft halo (no `repeatForever` animation, no stacked blurs). Used
     /// by the docked map orb, which is always on screen and otherwise burns GPU
-    /// competing with map compositing. Passport keeps the full animated glow.
-    var animatedGlow: Bool = true
+    /// competing with map compositing. Now the default everywhere: the pulsing
+    /// version ran two blurred `repeatForever` layers, each a full offscreen
+    /// pass per frame, for as long as Passport or Profile stayed open.
+    var animatedGlow: Bool = false
     /// Lets the screen grab the live orb's frame for a share card.
     var snapshotter: OrbSnapshotter? = nil
     @Environment(\.scenePhase) private var scenePhase
@@ -30,7 +32,7 @@ struct ArchetypeOrb: View {
         doubleTapAction: (() -> Void)? = nil,
         namespace: Namespace.ID? = nil,
         matchedGeometryId: String? = nil,
-        animatedGlow: Bool = true,
+        animatedGlow: Bool = false,
         snapshotter: OrbSnapshotter? = nil
     ) {
         self.aesthetic = aesthetic

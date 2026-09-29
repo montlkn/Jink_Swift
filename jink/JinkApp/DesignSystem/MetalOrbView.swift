@@ -11,25 +11,32 @@ import CoreMotion
 final class SharedOrbMotion {
     static let shared = SharedOrbMotion()
     private let manager = CMMotionManager()
-    private var refCount = 0
+    /// Live orbs per requested rate. The feed runs at the highest rate any
+    /// live orb asked for, so a lone small orb no longer pays for 60Hz.
+    private var rates: [Int: Int] = [:]
     /// Latest gravity unit-vector. Read directly by each renderer's draw loop.
     private(set) var gravity = SIMD3<Float>(0, 0, 0)
 
     private init() {}
 
-    func start() {
-        refCount += 1
+    func start(hz: Int = 60) {
+        rates[hz, default: 0] += 1
+        applyRate()
         guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
-        manager.deviceMotionUpdateInterval = 1.0 / 60.0
         manager.startDeviceMotionUpdates(to: .main) { [weak self] m, _ in
             guard let m = m else { return }
             self?.gravity = SIMD3<Float>(Float(m.gravity.x), Float(m.gravity.y), Float(m.gravity.z))
         }
     }
 
-    func stop() {
-        refCount = max(0, refCount - 1)
-        if refCount == 0 { manager.stopDeviceMotionUpdates() }
+    func stop(hz: Int = 60) {
+        if let n = rates[hz] { rates[hz] = n > 1 ? n - 1 : nil }
+        if rates.isEmpty { manager.stopDeviceMotionUpdates() } else { applyRate() }
+    }
+
+    private func applyRate() {
+        let hz = rates.keys.max() ?? 60
+        manager.deviceMotionUpdateInterval = 1.0 / Double(hz)
     }
 }
 
@@ -89,9 +96,14 @@ struct MetalOrbView: UIViewRepresentable {
         view.backgroundColor = .clear
         view.isOpaque = false
         view.framebufferOnly = false
+        // Draw at 2x, not the phone's native 3x. The glass pass is full-res
+        // and was ~9ms of GPU per frame on the 200pt orb; 2x cuts that by
+        // about 45% for slightly softer edges. Every orb (map, Passport,
+        // profiles, sheets) goes through this view, so this covers them all.
+        view.autoResizeDrawable = false
         // The smoke is slow and organic — 30fps is indistinguishable from 60
         // and halves the draw cost. Tiny corner/sheet badges get even less.
-        view.preferredFramesPerSecond = size <= 120 ? 24 : 30
+        view.preferredFramesPerSecond = size <= 80 ? 10 : (size <= 120 ? 24 : 30)
         view.enableSetNeedsDisplay = false
         view.layer.isOpaque = false
         view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
@@ -174,6 +186,9 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     /// thread: MTKView draws on main, and completions hop back to it.
     private var snapshotRequests: [(UIImage?) -> Void] = []
     let size: CGFloat
+    /// Badge-sized orbs draw at a few fps, so a 60Hz motion feed is wasted.
+    private var isSmall: Bool { size <= 80 }
+    private var motionHz: Int { isSmall ? 20 : 60 }
 
     init(size: CGFloat) {
         self.size = size
@@ -187,8 +202,8 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     func setActive(_ active: Bool) {
         guard active != motionActive else { return }
         motionActive = active
-        if active { SharedOrbMotion.shared.start() }
-        else { SharedOrbMotion.shared.stop() }
+        if active { SharedOrbMotion.shared.start(hz: motionHz) }
+        else { SharedOrbMotion.shared.stop(hz: motionHz) }
     }
 
     func setup(device: MTLDevice, view: MTKView, colors: [Color], weights: [Float]) {
@@ -594,7 +609,17 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
         return volumeTexture
     }
 
+    /// Cap on drawable pixels per point. See `makeUIView`.
+    private static let maxDrawScale: CGFloat = 2
+
     func draw(in view: MTKView) {
+        let scale = min(OrbRenderer.maxDrawScale, view.window?.screen.scale ?? OrbRenderer.maxDrawScale)
+        let wanted = CGSize(width: (view.bounds.width * scale).rounded(),
+                            height: (view.bounds.height * scale).rounded())
+        if wanted.width > 0, wanted.height > 0, view.drawableSize != wanted {
+            view.drawableSize = wanted
+            drawableSize = wanted
+        }
         // Real dt so the integration is frame-rate independent
         let now = Date().timeIntervalSince(OrbRenderer.sharedStartTime)
         let dt = Float(lastDrawTime > 0 ? min(now - lastDrawTime, 0.05) : 1.0 / 60.0)
@@ -661,8 +686,16 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
         // Tilt and drag now move the highlight, the refraction and the smoke
         // itself, so they get a smooth rate while they happen. The smoke alone
         // drifts slowly and keeps the cheaper rates.
-        let activeFPS = moving ? (size <= 120 ? 30 : 60) : (size <= 120 ? 24 : 30)
-        view.preferredFramesPerSecond = idleFrames > 45 ? (size <= 120 ? 14 : 20) : activeFPS
+        // Badge-sized orbs (map, sheets) are a few dozen points wide: 10fps
+        // reads the same and idle drops to 5.
+        if isSmall {
+            view.preferredFramesPerSecond = moving ? 15 : (idleFrames > 30 ? 5 : 10)
+        } else {
+            let activeFPS = moving ? (size <= 120 ? 30 : 60) : (size <= 120 ? 24 : 30)
+            // The 200pt hero orb costs ~9ms of fragment time per frame, so a
+            // settled one drops to 12fps after a few seconds instead of 20.
+            view.preferredFramesPerSecond = idleFrames > 45 ? (size <= 120 ? 14 : 12) : activeFPS
+        }
 
         if drawableSize == .zero { drawableSize = view.drawableSize }
 
