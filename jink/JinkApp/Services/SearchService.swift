@@ -541,6 +541,23 @@ final class SearchService {
         _ = try? await URLSession.shared.data(for: request)
     }
 
+    private var prefetched = Set<String>()
+
+    /// Starts the backend's query rewrite while the user is still typing, so
+    /// the submitted search skips the model wait. Once per distinct query.
+    func prefetch(query: String) async {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard q.count >= 4, prefetched.insert(q).inserted else { return }
+        if prefetched.count > 100 { prefetched.removeAll() }
+        let base = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var comps = URLComponents(string: "\(base)/api/search/prefetch")
+        comps?.queryItems = [URLQueryItem(name: "q", value: q)]
+        guard let url = comps?.url else { return }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 5
+        _ = try? await URLSession.shared.data(for: request)
+    }
+
     /// Hydrate full `Building` rows from Supabase by BIN, preserving the order
     /// of the input BINs (backend relevance rank). Matches both raw and
     /// ".0"-suffixed BINs in one round-trip (DB stores both forms).

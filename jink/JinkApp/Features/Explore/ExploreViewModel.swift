@@ -959,6 +959,8 @@ final class ExploreViewModel {
 
     // MARK: - Quick Search (instant client-side filter over hint index)
 
+    private var prefetchTask: Task<Void, Never>?
+
     func quickSearch(query: String) {
         currentSuggestionTask?.cancel()
         guard query.count >= 2 else {
@@ -969,6 +971,15 @@ final class ExploreViewModel {
 
         let q = query.lowercased().folding(options: .diacriticInsensitive, locale: nil)
         suggestedCompletions = filterCompletions(matching: q)
+
+        // Once typing pauses, ask the backend to start its query rewrite so
+        // it is cached by the time the search is submitted.
+        prefetchTask?.cancel()
+        prefetchTask = Task {
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            await SearchService.shared.prefetch(query: query)
+        }
 
         currentSuggestionTask = Task {
             // 150ms debounce — avoid a network/scan hit on every single keystroke.
@@ -1267,6 +1278,29 @@ final class ExploreViewModel {
             .map(\.element)
     }
 
+    /// Neighbourhood first for browse-style queries ("irish bars", "spooky
+    /// spots"). The backend treats radius as a soft signal, so a query with
+    /// good matches farther out (Astoria, Midtown) can outrank the ones on
+    /// your own block. Hits within `nearMeters` of the user move ahead of the
+    /// rest, backend order kept inside each group. If nothing is near, the
+    /// list is untouched, which is the wider-radius fallback. A direct search
+    /// (a name or an address) skips this: the user asked for that place
+    /// wherever it is.
+    static let nearMeters: Double = 1_500
+
+    static func nearbyFirst(_ hits: [UnifiedHit], center: CLLocationCoordinate2D, intent: String?) -> [UnifiedHit] {
+        if intent == "name" || intent == "address" { return hits }
+        let here = CLLocation(latitude: center.latitude, longitude: center.longitude)
+        func isNear(_ hit: UnifiedHit) -> Bool {
+            guard let c = hit.coordinate else { return false }
+            return here.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude)) <= nearMeters
+        }
+        let near = hits.filter(isNear)
+        guard !near.isEmpty, near.count < hits.count else { return hits }
+        let far = hits.filter { !isNear($0) }
+        return near + far
+    }
+
     static func rerankByHouseNumber(_ hits: [UnifiedHit], query: String) -> [UnifiedHit] {
         guard let qn = leadingNumber(in: query) else { return hits }
         func tier(_ hit: UnifiedHit) -> Int {
@@ -1384,10 +1418,10 @@ final class ExploreViewModel {
         // Apple Maps runs CONCURRENTLY with the backend, not after it. MapKit
         // answers in a few hundred ms against unifiedSearch's 8s ceiling, so
         // joined below it costs effectively nothing.
-        async let appleHitsTask: [UnifiedHit] = AppleSearchService.shared.search(
+        let appleHitsTask = Task { await AppleSearchService.shared.search(
             query: cleanQuery,
             center: searchCenter
-        )
+        ) }
 
         let response = await SearchService.shared.unifiedSearch(
             query: cleanQuery,
@@ -1409,7 +1443,18 @@ final class ExploreViewModel {
         // this area", to the backend's own radius for anything else, and to
         // city scale for an address, which is the one thing Apple is best at.
         let here = CLLocation(latitude: searchCenter.latitude, longitude: searchCenter.longitude)
-        let rawAppleHits = await appleHitsTask
+        // Apple is a garnish, so it never holds the backend's answer for more
+        // than a second once the backend is back.
+        let rawAppleHits: [UnifiedHit] = await withTaskGroup(of: [UnifiedHit].self) { group in
+            group.addTask { await appleHitsTask.value }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                return []
+            }
+            let first = await group.next() ?? []
+            group.cancelAll()
+            return first
+        }
         func appleNearby(intent: String?) -> [UnifiedHit] {
             let radius = areaRadiusMeters ?? (intent == "address" ? 40_000 : 4_000)
             return rawAppleHits.filter { hit in
@@ -1429,7 +1474,11 @@ final class ExploreViewModel {
             // 469-475 Broome at rank 21. When the query carries a street number
             // we float the buildings whose address range contains it to the top,
             // preserving backend order otherwise. No-op for non-numeric queries.
-            let rankedHits = Self.rerankByHouseNumber(Self.ourRowsFirst(response.hits), query: cleanQuery)
+            let ranked = Self.rerankByHouseNumber(Self.ourRowsFirst(response.hits), query: cleanQuery)
+            // "Search this area" is already bounded to the viewport.
+            let rankedHits = isAreaSearch
+                ? ranked
+                : Self.nearbyFirst(ranked, center: searchCenter, intent: response.intent)
             appleHits = appleNearby(intent: response.intent)
             unifiedHits = Self.mergeAppleHits(
                 Self.relevantAppleHits(appleHits, query: cleanQuery, intent: response.intent),
@@ -1526,6 +1575,9 @@ final class ExploreViewModel {
                 default: break
                 }
             }
+            // Results are on screen. Plain queries stop showing the refining
+            // state now instead of waiting on layer and event fetches.
+            if eventsAsk == nil, response.intent != "event" { isRefining = false }
             await ensureLayerRowsLoaded(lore: lore, plaque: plaque, center: searchCenter, token: token)
             guard currentToken == token else { return }
             matchedLoreIds = lore
