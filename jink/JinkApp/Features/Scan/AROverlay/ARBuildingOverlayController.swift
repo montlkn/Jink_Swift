@@ -352,6 +352,7 @@ final class ARBuildingOverlayController: NSObject {
         geoModeEnabled = true
         geoLocalized = false
         geoSessionStartedAt = nil
+        geoCoverageConfirmed = false
         startGeoSession()
     }
 
@@ -1081,6 +1082,11 @@ final class ARBuildingOverlayController: NSObject {
     private(set) var geoModeEnabled = true
     private(set) var geoStatusText = "OFF"
     private(set) var geoLocalized = false
+    /// Apple confirmed VPS coverage here. While true, a slow localization is
+    /// never abandoned: the world-tracking fallback was killing geo at 15s in
+    /// steel-heavy blocks (Chrysler) where the compass bridge is suppressed and
+    /// VPS would have localized a few seconds later, leaving no pins at all.
+    private var geoCoverageConfirmed = false
     private var geoAnchorBins: [UUID: String] = [:]
     private var geoNodes: [String: SCNNode] = [:]
     private var geoAnchorsByBin: [String: ARGeoAnchor] = [:]
@@ -1134,7 +1140,11 @@ final class ARBuildingOverlayController: NSObject {
         ARGeoTrackingConfiguration.checkAvailability { [weak self] available, _ in
             Task { @MainActor in
                 guard let self, self.geoModeEnabled else { return }
-                if !available { self.geoStatusText = "NO VPS COVERAGE" }
+                if available {
+                    self.geoCoverageConfirmed = true
+                } else {
+                    self.geoStatusText = "NO VPS COVERAGE"
+                }
             }
         }
     }
@@ -1266,6 +1276,7 @@ extension ARBuildingOverlayController: ARSessionDelegate {
             if self.geoModeEnabled {
                 if self.geoSessionStartedAt == nil { self.geoSessionStartedAt = timestamp }
                 if !self.geoLocalized, !self.trust.showsLabels,
+                   !self.geoCoverageConfirmed,
                    let s = self.geoSessionStartedAt,
                    timestamp - s > self.geoLocalizeTimeoutSeconds {
                     self.fallbackToWorldTracking(status: "GEO TIMEOUT")

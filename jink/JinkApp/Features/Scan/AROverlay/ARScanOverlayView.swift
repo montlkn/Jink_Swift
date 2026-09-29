@@ -51,6 +51,10 @@ struct ARScanOverlayView: View {
     /// labels recover, instead of flashing on/off as trust flaps near bad
     /// compass sources.
     @State private var pickerEmphasized = false
+    /// Frame grabbed the moment PICK FROM MAP is tapped, while the phone is
+    /// still aimed at the building. Attached to the scan if a building is
+    /// picked, so map-picked scans get a photo too.
+    @State private var pickerPhoto: UIImage? = nil
 
     /// Below this, leaving the scan tab is a bounce, not an attempt. Set
     /// just above the AR engine's own warm-up: the world-tracking bridge
@@ -189,6 +193,7 @@ struct ARScanOverlayView: View {
             scanStartedAt = Date()
             didConfirmScan = false
             pickerEmphasized = false
+            pickerPhoto = nil
             locationService.startUpdating()
             controller.configure(locationService: locationService)
             controller.onSelect = { candidate in handleTap(candidate) }
@@ -355,11 +360,13 @@ struct ARScanOverlayView: View {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
         capturedPhoto = nil
-        // Only a direct label tap has a meaningful frame — the camera was
-        // framing the building. A map-picker pick happens while the phone is
-        // tilted down at the sheet; attaching that frame produced
-        // floor-photo contribution offers.
-        if method == "ar_label", let buffer = controller.captureFrame() {
+        // A label tap has a meaningful frame: the camera is framing the
+        // building. A map-picker pick happens while the phone is tilted down
+        // at the sheet, so a frame taken then shows the floor. Use the one
+        // grabbed when PICK FROM MAP was tapped instead.
+        if method == "map_picker" {
+            capturedPhoto = pickerPhoto
+        } else if method == "ar_label", let buffer = controller.captureFrame() {
             let tappedBin = candidate.bin
             Task {
                 let image = await controller.renderPhoto(from: buffer)
@@ -590,6 +597,16 @@ struct ARScanOverlayView: View {
         switch controller.trust {
         case .confident:
             EmptyView()
+        case .calibrating where controller.geoModeEnabled:
+            // VPS is finding its position from the buildings in view. The
+            // compass is not the problem, so don't ask for a figure-8.
+            Text("// LOCKING ON — SLOWLY SWEEP ACROSS THE BUILDINGS")
+                .font(.appCaption)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(10)
+                .background(.black.opacity(0.7), in: Capsule())
+                .padding(.bottom, 16)
         case .calibrating(let reason):
             // Labels are withheld while heading settles — tell the user
             // what's happening. The map escape hatch is the fixed action
@@ -624,6 +641,10 @@ struct ARScanOverlayView: View {
     /// With nothing local to pick from, hand them the full map instead.
     private func pickFromMap() {
         if !vm.pickerCandidates.isEmpty {
+            pickerPhoto = nil
+            if let buffer = controller.captureFrame() {
+                Task { pickerPhoto = await controller.renderPhoto(from: buffer) }
+            }
             showPicker = true
         } else if showDismissButton {
             dismiss()
