@@ -1,5 +1,5 @@
 {
-  "lastSha": "5a5f0d3fc22b65cdb0020439543aa8b8a7edf8d7",
+  "lastSha": "c8ebd47bc53bd8d852d2b91041b33c4cb3bdb4ea",
   "commits": [
     {
       "sha": "276bc61f52eeafc9cba9cd05eb6d0bce8c816513",
@@ -25,6 +25,11 @@
       "sha": "5a5f0d3fc22b65cdb0020439543aa8b8a7edf8d7",
       "date": "2026-09-29",
       "subject": "Square route thumbs, venue photo or Look Around"
+    },
+    {
+      "sha": "4fa4345143416cf6ed0bc9e7cb9ba775b7cf2c4f",
+      "date": "2026-09-29",
+      "subject": "fix(scan): keep VPS pins alive on steel blocks; map-picked scans keep their photo"
     }
   ]
 }
