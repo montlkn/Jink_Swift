@@ -343,6 +343,35 @@ struct RouteSummaryView: View {
             .padding(.bottom, 18)
 
             Spacer(minLength: 0)
+
+            stopThumb(stop)
+        }
+    }
+
+    /// Photo for a stop, on the trailing edge so the number thread stays clean.
+    /// Same source chain as the route preview card: buildings go through
+    /// LookAroundThumb (the app-wide image chain), lore/wiki use their own URL.
+    /// Stops with neither (plain venues) get no box rather than an empty one.
+    @ViewBuilder
+    private func stopThumb(_ stop: RouteStop) -> some View {
+        let size: CGFloat = 76
+        if stop.source == .building, let bin = stop.bin {
+            LookAroundThumb(
+                bin: bin,
+                name: stop.title,
+                address: stop.address,
+                lat: stop.latitude,
+                lng: stop.longitude,
+                architect: stop.architect,
+                snapshotSize: CGSize(width: 240, height: 240)
+            )
+            .id(stop.id)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+        } else if let imageURL = stop.imageURL {
+            CachedAsyncImage(url: imageURL, contentMode: .fill)
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
         }
     }
 
