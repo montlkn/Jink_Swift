@@ -959,6 +959,8 @@ final class ExploreViewModel {
 
     // MARK: - Quick Search (instant client-side filter over hint index)
 
+    private var prefetchTask: Task<Void, Never>?
+
     func quickSearch(query: String) {
         currentSuggestionTask?.cancel()
         guard query.count >= 2 else {
@@ -969,6 +971,15 @@ final class ExploreViewModel {
 
         let q = query.lowercased().folding(options: .diacriticInsensitive, locale: nil)
         suggestedCompletions = filterCompletions(matching: q)
+
+        // Once typing pauses, ask the backend to start its query rewrite so
+        // it is cached by the time the search is submitted.
+        prefetchTask?.cancel()
+        prefetchTask = Task {
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            await SearchService.shared.prefetch(query: query)
+        }
 
         currentSuggestionTask = Task {
             // 150ms debounce — avoid a network/scan hit on every single keystroke.
