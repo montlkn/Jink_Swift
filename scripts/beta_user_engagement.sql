@@ -29,7 +29,7 @@ posts as (
 select
   coalesce(to_jsonb(p)->>'username', to_jsonb(p)->>'display_name', '(no username)') as username,
   u.email                                               as email,
-  (p is not null)                                       as has_account,
+  (p.id is not null)                                       as has_account,
   (ev.active_days * 10 + ev.sessions + ev.buildings + ev.searches + ev.lore
     + ev.scans * 8 + ev.routes * 6 + ev.likes * 2 + ev.contribs * 3
     + coalesce(posts.n, 0) * 10)                        as score,
