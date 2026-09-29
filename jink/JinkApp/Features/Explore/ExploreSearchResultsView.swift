@@ -63,6 +63,8 @@ func handleUnifiedHitTap(
         vm.selectedVenue = VenueHit(hit: hit)
     case "wiki":
         vm.pendingLoreItem = hit.wikiLoreItem
+    case "place":
+        vm.openPlace(hit)
     default:
         break
     }
@@ -429,6 +431,7 @@ struct LoreHitRow: View {
         case "plaque": return "seal"
         case "contribution": return "person.crop.circle.badge.plus"
         case "wiki": return "text.book.closed"
+        case "place": return "leaf"
         default: return "book.closed"
         }
     }

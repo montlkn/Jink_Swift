@@ -51,6 +51,23 @@ actor PlacesService {
 
     /// Fetch parks + cemeteries near a coordinate, nearest first.
     /// Radius defaults wide (6km) so a city-zoom viewport is covered in one call.
+    /// One place by id, for a search result tapped. nil when it can't be read.
+    func place(id: String) async -> Place? {
+        do {
+            let rows: [Place] = try await SupabaseService.shared.buildingsClient
+                .from("places")
+                .select("id, name, kind, borough, acres, lat, lng, wikipedia")
+                .eq("id", value: id)
+                .limit(1)
+                .execute()
+                .value
+            return rows.first
+        } catch {
+            print("[PlacesService] place(id:) failed: \(error)")
+            return nil
+        }
+    }
+
     func fetchPlaces(
         near coord: (lat: Double, lng: Double),
         radiusMeters: Int = 6000
