@@ -1,4 +1,10 @@
 {
-  "lastSha": "ac16fd0b1bc723a6527974ff8e8d80c94d2a1636",
-  "commits": []
+  "lastSha": "276bc61f52eeafc9cba9cd05eb6d0bce8c816513",
+  "commits": [
+    {
+      "sha": "276bc61f52eeafc9cba9cd05eb6d0bce8c816513",
+      "date": "2026-09-29",
+      "subject": "Fix: restore the plaque case line lost when the place case was added"
+    }
+  ]
 }
