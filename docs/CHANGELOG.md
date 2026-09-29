@@ -21,6 +21,11 @@ out of commit-speak into what it means for someone using the app.
 3. Commits whose subject contains `[skip changelog]` (the workflow's own
    bookkeeping commits) are never included.
 
+## Sep 29, 2026
+
+- **Fix:** Search shows nearby results first. Browsing search now leads with results near you, and Apple Maps or events no longer hold up the rest of the results.
+- **Fix:** Search feels faster. Search now starts preparing your query in the background while you're still typing.
+
 ## Sep 28, 2026
 
 - **Internal:** Where search re-indexing lives, documented. Internal documentation change; nothing visible in the app.
