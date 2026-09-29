@@ -27,7 +27,8 @@ posts as (
   select user_id::text as pid, count(*) as n from community_posts group by 1
 )
 select
-  coalesce(to_jsonb(p)->>'username', to_jsonb(p)->>'display_name', ev.pid) as who,
+  coalesce(to_jsonb(p)->>'username', to_jsonb(p)->>'display_name', '(no username)') as username,
+  u.email                                               as email,
   (p is not null)                                       as has_account,
   (ev.active_days * 10 + ev.sessions + ev.buildings + ev.searches + ev.lore
     + ev.scans * 8 + ev.routes * 6 + ev.likes * 2 + ev.contribs * 3
@@ -41,5 +42,6 @@ select
     - (ev.last_seen at time zone 'America/New_York')::date as days_since_seen
 from ev
 left join profiles p on p.id::text = ev.pid
+left join auth.users u on u.id::text = ev.pid
 left join posts on posts.pid = ev.pid
 order by score desc, ev.last_seen desc;
