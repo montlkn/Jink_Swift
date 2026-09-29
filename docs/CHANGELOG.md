@@ -21,6 +21,43 @@ out of commit-speak into what it means for someone using the app.
 3. Commits whose subject contains `[skip changelog]` (the workflow's own
    bookkeeping commits) are never included.
 
+## Sep 28, 2026
+
+- **Internal:** Where search re-indexing lives, documented. Internal documentation change; nothing visible in the app.
+- **New:** Places from search can be saved. Parks, cemeteries, and landmarks found through search can now be opened, pinned, and saved like any other place.
+- **Fix:** Steadier, clearer map pins. Map pins now stay a consistent size with bigger, clearer text and icons.
+- **New:** One add-to-list sheet everywhere. Adding something to a list now uses one consistent sheet on every page, with a note about who can see your lists.
+- **Fix:** Empty "on lists" section loads. Fixed the "on lists" section failing to load when a place wasn't on any list yet.
+- **Fix:** Lists refresh immediately. Lists now update right after you publish, add, describe, or remove something, with a clearer remove button.
+- **New:** Thumbnails on list cards. List cards now show a thumbnail image for venues, places, and lore entries.
+- **Fix:** List details refresh after adding. The list detail screen now updates right away after you add something from search.
+- **Fix:** List search works without location. Searching to add something to a list no longer requires your location or a search radius.
+- **Fix:** Far-away places show up in list search. Removed a distance limit that was hiding far-away places from list search results.
+- **Fix:** List search centers on you. List search now centers on your location, shows Apple Maps results sooner, and drops Wikipedia as a source.
+- **Internal:** List search screen renamed. Internal rename to avoid a naming conflict between two similar screens; nothing visible changes.
+- **Fix:** Likes crash fixed. Internal fix to prevent a crash in the app's Likes feature.
+- **New:** Public lists show on their places. Building and place pages now show any public lists that include them.
+- **Internal:** Lists read buildings and places directly. Internal change to how lists reference buildings and places; no visible change.
+- **Internal:** Publish rules recorded. Internal database record-keeping; nothing visible in the app.
+- **New:** Add anything to a list, with descriptors. You can now add anything searchable to a list, and buildings and places show short descriptors.
+- **New:** Like anything in the app. You can now like anything in the app, shown in a compact strip of your likes.
+- **Fix:** Like scaled back, then expanded. Like was briefly limited to buildings and lore only, then extended again below.
+- **New:** Like covers plaques, wiki entries, and places. Like now works on plaques, wiki entries, and places too, and your Liked tab shows everything you've liked.
+- **New:** Liked and Wishlist split cleanly. Your Liked tab now includes liked buildings, while things you want stay in your Wishlist.
+- **Internal:** Database naming cleanup. Internal cleanup now that a database naming inconsistency is fixed; nothing visible changes.
+- **New:** Events get their own look in Wishlist. Events in your Wishlist now get their own icon and color instead of sharing one with other types.
+- **New:** Real sharing for your orb and Passport. Sharing your orb now shares a real image, your Passport has a share button, and liked items open inside the app instead of a browser.
+- **Fix:** Sharing and comments fixed. Fixed the shared orb image, made liked items easier to tap, kept venues opening in-app, and fixed comments not opening.
+- **Internal:** Database migration prepared. Prepared a database change that hasn't been turned on yet; no visible effect until it is.
+- **Fix:** Profile page fixed. Fixed profile tabs not loading, incorrect scan counts, and who liked what; profiles now open as a full page.
+- **Fix:** Cleaner building share cards. Removed a leftover block of facts that was showing up by mistake on shared building cards.
+- **Fix:** Notifications crash fixed. Fixed a bug that could crash the notifications screen.
+- **Fix:** Event posts keep loading. Fixed a data format bug that could stop post feeds from loading.
+- **New:** See other people's Passports. You can now view other people's Passports, see a feed of who you follow, and get follow activity.
+- **New:** Follow, block, and go private. Added following, blocking, and private accounts, plus a push notification when someone follows you.
+- **Fix:** Orb is your one identity image. Simplified profiles to use just the orb as your identity image, and fixed a text-casing bug.
+- **New:** Groundwork for follows and privacy. Laid the groundwork for follows and privacy, and gave sign-in, posts, and share cards a less generic feel.
+
 ## Sep 27, 2026
 
 - **New:** Animated first-time tours. Your first tour of the app now plays out on the real map and your building card, instead of screens of text.
