@@ -23,6 +23,12 @@ out of commit-speak into what it means for someone using the app.
 
 ## Sep 29, 2026
 
+- **Fix:** Scan pins survive steel-frame buildings. Fixed scan pins disappearing near steel-frame buildings, and scans you finish by picking from the map now keep their photo.
+- **New:** Square, filled-in route photos. Route summary photos are now square, using the venue's photo or a Look Around image when one isn't available.
+- **New:** Stop photos on your route summary. Your walk's route summary now shows a photo for each stop along the way.
+- **Fix:** Walks use less battery. Tracking a walk now updates the Live Activity, route, and your location less aggressively, so it drains less battery.
+- **Fix:** Less battery drain when idle. The app now uses less battery while sitting idle, from the orb animation, map pins, search bar, error reporting, and AR scanning.
+- **Fix:** Plaque details restored. Fixed plaque details disappearing, a side effect of a recent update that added place details.
 - **Fix:** Search shows nearby results first. Browsing search now leads with results near you, and Apple Maps or events no longer hold up the rest of the results.
 - **Fix:** Search feels faster. Search now starts preparing your query in the background while you're still typing.
 
