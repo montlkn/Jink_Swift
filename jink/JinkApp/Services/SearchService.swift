@@ -517,6 +517,7 @@ final class SearchService {
                 return nil
             }
             let decoded = try JSONDecoder().decode(UnifiedSearchResponse.self, from: data)
+            print("[SearchService] unified \"\(trimmed)\" -> \(decoded.hits.count) hits, intent=\(decoded.intent), url=\(url.absoluteString)")
             if resultCache.count >= resultCacheMax {
                 // Evict the oldest entry — the cache is small, a linear scan is fine.
                 if let oldest = resultCache.min(by: { $0.value.timestamp < $1.value.timestamp })?.key {

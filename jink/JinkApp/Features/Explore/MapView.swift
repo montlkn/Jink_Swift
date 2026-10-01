@@ -2596,6 +2596,7 @@ struct MapView: View {
             vm.clearSearchState()
             return
         }
+        print("[ExploreViewModel] runSearch \"\(query)\"")
         vm.recordRecentSearch(query)
         searchTask?.cancel()
         // Anchor drift detection to where this search ran, so panning or
