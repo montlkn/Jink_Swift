@@ -1464,7 +1464,11 @@ final class ExploreViewModel {
         }
         var appleHits = appleNearby(intent: nil)
 
-        guard currentToken == token else { return }
+        guard currentToken == token else {
+            print("[ExploreViewModel] search \"\(cleanQuery)\" superseded before results landed")
+            return
+        }
+        print("[ExploreViewModel] search \"\(cleanQuery)\" backend=\(response?.hits.count ?? -1) apple=\(appleHits.count)")
 
         if let response {
             // (c) Unified hits landed — replace provisional with the real thing.
