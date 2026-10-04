@@ -125,7 +125,8 @@ final class PostHogService {
         durationMs: Int?,
         hasPhoto: Bool,
         trust: String? = nil,
-        chosenRank: Int? = nil
+        chosenRank: Int? = nil,
+        extra: [String: Any] = [:]
     ) {
         var properties: [String: Any] = [
             "bin": bin.replacingOccurrences(of: ".0", with: ""),
@@ -139,6 +140,7 @@ final class PostHogService {
             properties["chosen_rank"] = chosenRank
             properties["top_match_agreed"] = chosenRank == 0
         }
+        properties.merge(extra) { current, _ in current }
         capture("scan_confirmed", properties: properties)
     }
 
@@ -195,9 +197,11 @@ extension PostHogService {
         stage: String,
         numCandidates: Int? = nil,
         trust: String? = nil,
-        durationMs: Int? = nil
+        durationMs: Int? = nil,
+        extra: [String: Any] = [:]
     ) {
         var props: [String: Any] = ["stage": stage]
+        props.merge(extra) { current, _ in current }
         if let numCandidates { props["num_candidates"] = numCandidates }
         // Pairs with the same properties on `scan_confirmed`, so abandon and
         // confirm are directly comparable — "they gave up after 40s with 12
