@@ -167,7 +167,7 @@ struct PassportView: View {
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 24)
                                     .padding(.vertical, 12)
-                                    .background(AppColors.accent, in: Capsule())
+                                    .background(AppColors.accent, in: Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -357,6 +357,22 @@ struct PassportHeaderView: View {
                                 await ProfileSharer.share(username: username, aesthetic: aesthetic, snapshotter: snapshotter)
                             }
                         }
+                        // Settings moved here from the archetype page.
+                        NavigationLink(destination: ProfileDetailView(
+                            profile: profile,
+                            aestheticProfile: aesthetic,
+                            settingsOnly: true
+                        )) {
+                            Image(systemName: "gearshape")
+                                .font(.appMicro)
+                                .foregroundStyle(AppColors.ink.secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(AppColors.paper.inset, in: Rectangle())
+                                .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Settings")
                     }
                     if let privacyError {
                         Text(privacyError)
@@ -486,8 +502,8 @@ struct PrivacyChip: View {
             .foregroundStyle(isPrivate ? AppColors.ink.primary : AppColors.ink.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(AppColors.paper.inset, in: Capsule())
-            .overlay(Capsule().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
+            .background(AppColors.paper.inset, in: Rectangle())
+            .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
         }
         .buttonStyle(.plain)
         .disabled(isSaving)
@@ -506,9 +522,9 @@ struct ShareChip: View {
                 .foregroundStyle(AppColors.ink.secondary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(AppColors.paper.inset, in: Capsule())
-                .overlay(Capsule().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
-                .contentShape(Capsule())
+                .background(AppColors.paper.inset, in: Rectangle())
+                .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Share your Passport")
@@ -1072,7 +1088,7 @@ struct PostCard: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
-                    .background(.black.opacity(0.45), in: Capsule())
+                    .background(.black.opacity(0.45), in: Rectangle())
                     .padding(6)
                 }
             }

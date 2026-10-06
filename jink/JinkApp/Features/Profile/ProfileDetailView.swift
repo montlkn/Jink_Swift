@@ -10,6 +10,9 @@ import Auth
 struct ProfileDetailView: View {
     let profile: Profile
     let aestheticProfile: AestheticProfile
+    /// Opened from the Passport header's SETTINGS chip: settings only, open.
+    /// The archetype page (settingsOnly false) no longer carries settings.
+    var settingsOnly: Bool = false
     @Environment(\.dismiss) var dismiss
     @Environment(AppState.self) private var appState
     @State private var selectedArchetype: ArchetypeInfo? = nil
@@ -75,7 +78,7 @@ struct ProfileDetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
-                title: "Your lens",
+                title: settingsOnly ? "Settings" : "Your lens",
                 backAction: { dismiss() },
                 context: .screen
             )
@@ -84,6 +87,7 @@ struct ProfileDetailView: View {
             ScrollView {
                 VStack(spacing: 0) {
 
+                    if !settingsOnly {
                     // ── ORB ──────────────────────────────────────
                     ArchetypeOrb(aesthetic: aestheticProfile)
                         .padding(.vertical, 28)
@@ -240,8 +244,10 @@ struct ProfileDetailView: View {
                     }
                     Divider()
 
+                    } // !settingsOnly
+                    if settingsOnly {
                     // ── SETTINGS (collapsed by default) ───────────
-                    CollapsibleSection(label: "SETTINGS", alwaysPadContent: false) {
+                    CollapsibleSection(label: "SETTINGS", initiallyExpanded: true, alwaysPadContent: false) {
                         VStack(spacing: 0) {
                             Divider()
 
@@ -504,6 +510,7 @@ struct ProfileDetailView: View {
                             }
                         }
                     }
+                    } // settingsOnly
 
                     Spacer().frame(height: AppMetrics.scrollBottomInset)
                 }

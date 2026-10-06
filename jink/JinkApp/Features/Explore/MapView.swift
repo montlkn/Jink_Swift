@@ -1646,8 +1646,8 @@ struct MapView: View {
                 // v1.1 (testers): turn what's around you into a walk. Reuses
                 // Kit's offered route if there is one, else the route wheel.
                 if FeatureFlags.shared.walkThese {
-                    mapChip("Walk these →", on: false) {
-                        MapFunnel.log("walk_these_tapped")
+                    mapChip("Jink these →", on: false) {
+                        MapFunnel.log("jink_these_tapped")
                         if appState.discoveryRoute != nil { enterRoutePreview() }
                         else { showWheel = true }
                     }
@@ -1661,10 +1661,11 @@ struct MapView: View {
         Button(action: action) {
             Text(label)
                 .font(.appSubheadlineSemi)
-                .foregroundStyle(on ? AppColors.paper.card : AppColors.ink.primary)
+                .foregroundStyle(on ? .white : AppColors.ink.primary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(on ? AppColors.ink.primary : AppColors.paper.card, in: Rectangle())
+                // Selected = brand orange (one orange does all the pointing).
+                .background(on ? AppColors.accent : AppColors.paper.card, in: Rectangle())
                 .overlay(Rectangle().stroke(on ? Color.clear : AppColors.ink.hairline, lineWidth: 1))
                 .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 1)
         }
