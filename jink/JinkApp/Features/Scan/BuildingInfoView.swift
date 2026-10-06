@@ -80,6 +80,8 @@ struct BuildingInfoView: View {
     /// the photo the user is looking at — instantly, and without re-running the
     /// provider (a Look Around snapshot takes seconds).
     @State private var carouselHero: UIImage? = nil
+    /// v1 redesign: a collected building leads with its die-cut sticker.
+    @State private var heroSticker: UIImage? = nil
     @State private var showSimilar = false
     @State private var showFilter: BuildingFilter? = nil
     @State private var showPriorConversation = false
@@ -535,10 +537,51 @@ struct BuildingInfoView: View {
         .indexViewStyle(.page(backgroundDisplayMode: .always))
         .frame(height: 340)
         .clipped()
+        .task(id: vm.building?.bin) { await loadHeroSticker() }
+        .onChange(of: carouselHero) { _, _ in Task { await loadHeroSticker() } }
+    }
+
+    private var isCollectedBuilding: Bool {
+        let b = (vm.building?.bin ?? bin).replacingOccurrences(of: ".0", with: "")
+        return BuildingCacheService.shared.scannedBuildings.contains {
+            $0.bin.replacingOccurrences(of: ".0", with: "") == b
+        }
+    }
+
+    /// Cached cutout first; otherwise lift one from the photo already on
+    /// screen (scan photo or the carousel's resolved hero).
+    private func loadHeroSticker() async {
+        guard heroSticker == nil, isCollectedBuilding || fromScan else { return }
+        let key = vm.building?.bin ?? bin
+        if let cached = await CutoutService.shared.cached(bin: key) {
+            heroSticker = cached
+            return
+        }
+        guard let source = scanPhoto ?? carouselHero else { return }
+        heroSticker = await CutoutService.shared.cutout(bin: key, from: source)
     }
 
     private var carouselCards: [AnyView] {
         var cards: [AnyView] = []
+
+        // Card 0: the collected sticker on paper (v1 redesign).
+        if let sticker = heroSticker {
+            cards.append(AnyView(
+                AppColors.paper.inset
+                    .overlay(
+                        Image(uiImage: sticker)
+                            .resizable()
+                            .scaledToFit()
+                            .padding(28)
+                            .shadow(color: .white, radius: 1.2)
+                            .shadow(color: .white, radius: 1.2)
+                            .shadow(color: .white, radius: 1.2)
+                            .shadow(color: .black.opacity(0.25), radius: 6, x: 0, y: 3)
+                    )
+                    .frame(height: 340)
+                    .clipped()
+            ))
+        }
 
         // Card 1a: scan photo in-memory (fromScan=true)
         if let photo = scanPhoto {
