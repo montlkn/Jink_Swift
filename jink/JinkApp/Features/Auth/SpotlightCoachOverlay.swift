@@ -125,7 +125,10 @@ struct SpotlightCoachOverlay: View {
 /// One beat of the map tour. The caller moves the camera so the beat's
 /// subject sits at the exact center of the map; the overlay draws there.
 struct MapTourBeat {
-    enum Kind { case pick, pulse, press }
+    /// The first run's four beats: a story to tap, scanning to collect, a
+    /// route of stories, and the orb. `pick`/`pulse`/`press` are older beats
+    /// kept for reuse.
+    enum Kind { case story, scan, route, orb, pick, pulse, press }
     let kind: Kind
     let label: String
     var tint: Color = AppColors.accent
@@ -180,10 +183,7 @@ struct MapTourOverlay: View {
     private func dim(size: CGSize, center c: CGPoint) -> some View {
         Canvas { ctx, sz in
             var path = Path(CGRect(origin: .zero, size: sz))
-            path.addRoundedRect(
-                in: CGRect(x: c.x - 110, y: c.y - 58, width: 220, height: 96),
-                cornerSize: CGSize(width: 22, height: 22)
-            )
+            path.addRect(CGRect(x: c.x - 110, y: c.y - 58, width: 220, height: 96))
             ctx.fill(path, with: .color(.black.opacity(0.55)), style: FillStyle(eoFill: true))
         }
         .frame(width: size.width, height: size.height)
@@ -193,6 +193,14 @@ struct MapTourOverlay: View {
     @ViewBuilder
     private func beatArt(_ beat: MapTourBeat, t: Double) -> some View {
         switch beat.kind {
+        case .story:
+            storyArt(t: t)
+        case .scan:
+            scanArt(t: t)
+        case .route:
+            routeArt(t: t)
+        case .orb:
+            orbArt(t: t, tint: beat.tint)
         case .pick:
             // Two rings drawing the eye to the pill.
             ZStack {
@@ -217,6 +225,114 @@ struct MapTourOverlay: View {
             }
         case .press:
             pressArt(t: t)
+        }
+    }
+
+    /// Square rings pulse out from the real story pin, and a fingertip taps it.
+    private func storyArt(t: Double) -> some View {
+        let loop = t.truncatingRemainder(dividingBy: 1.6)
+        let tapping = loop > 1.0 && loop < 1.25
+        return ZStack {
+            ForEach(0..<2, id: \.self) { i in
+                let p = ((t + Double(i) * 0.8).truncatingRemainder(dividingBy: 1.6)) / 1.6
+                Rectangle()
+                    .stroke(AppColors.accent, lineWidth: 2)
+                    .frame(width: 36 + 70 * p, height: 36 + 70 * p)
+                    .opacity(1 - p)
+            }
+            Circle()
+                .fill(.white.opacity(0.9))
+                .overlay(Circle().stroke(AppColors.ink.primary.opacity(0.25), lineWidth: 1))
+                .frame(width: 26, height: 26)
+                .scaleEffect(tapping ? 0.8 : 1)
+                .offset(x: 22, y: 26)
+        }
+        .animation(.easeOut(duration: 0.12), value: tapping)
+    }
+
+    /// A phone frame rises over the building, a flash, and a sticker pops out
+    /// of it: scanning in person is what collects.
+    private func scanArt(t: Double) -> some View {
+        let loop = t.truncatingRemainder(dividingBy: 2.4)
+        let rise = min(max(loop / 0.5, 0), 1)
+        let flash = loop > 0.8 && loop < 0.95
+        let pop = min(max((loop - 1.0) / 0.35, 0), 1)
+        return ZStack {
+            // Phone
+            Rectangle()
+                .stroke(.white, lineWidth: 2.5)
+                .frame(width: 46, height: 76)
+                .overlay(
+                    Rectangle()
+                        .stroke(AppColors.accent, lineWidth: 1.5)
+                        .frame(width: 26, height: 26)
+                )
+                .offset(y: 30 * (1 - rise))
+                .opacity(rise)
+            Rectangle()
+                .fill(.white.opacity(flash ? 0.85 : 0))
+                .frame(width: 46, height: 76)
+            // Sticker
+            Image(systemName: "building.columns.fill")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(AppColors.ink.primary)
+                .padding(7)
+                .background(AppColors.paper.card, in: Rectangle())
+                .overlay(Rectangle().stroke(AppColors.accent, lineWidth: 2))
+                .rotationEffect(.degrees(-8 * pop))
+                .scaleEffect(0.4 + 0.7 * pop)
+                .offset(x: 46 * pop, y: -34 * pop)
+                .opacity(pop)
+        }
+        .animation(.easeOut(duration: 0.1), value: flash)
+    }
+
+    /// Three story stops, a path drawing between them: a short walk of
+    /// stories, built for you.
+    private func routeArt(t: Double) -> some View {
+        let loop = t.truncatingRemainder(dividingBy: 2.4)
+        let draw = min(max(loop / 1.4, 0), 1)
+        let stops = [CGPoint(x: -64, y: 18), CGPoint(x: -6, y: -16), CGPoint(x: 60, y: 12)]
+        return ZStack {
+            Path { p in
+                p.move(to: stops[0])
+                p.addLine(to: stops[1])
+                p.addLine(to: stops[2])
+            }
+            .trim(from: 0, to: draw)
+            .stroke(AppColors.accent, style: StrokeStyle(lineWidth: 2.5, dash: [5, 4]))
+            .offset(x: 0, y: 0)
+            .frame(width: 0, height: 0)
+            ForEach(0..<3, id: \.self) { i in
+                let reached = draw >= Double(i) / 2.0
+                Text("\(i + 1)")
+                    .font(.appMonospacedCaption(size: 10, weight: .bold))
+                    .foregroundStyle(reached ? .white : AppColors.ink.primary)
+                    .frame(width: 20, height: 20)
+                    .background(reached ? AppColors.accent : AppColors.paper.card, in: Rectangle())
+                    .overlay(Rectangle().stroke(AppColors.ink.primary, lineWidth: 1.25))
+                    .offset(x: stops[i].x, y: stops[i].y)
+            }
+        }
+    }
+
+    /// The orb breathes: it is you, and tapping it opens your Passport.
+    private func orbArt(t: Double, tint: Color) -> some View {
+        let breath = 0.92 + 0.08 * sin(t * 2.4)
+        return ZStack {
+            Circle()
+                .fill(RadialGradient(
+                    colors: [tint, tint.opacity(0.55), AppColors.accent.opacity(0.35)],
+                    center: .center, startRadius: 2, endRadius: 34
+                ))
+                .frame(width: 60, height: 60)
+                .blur(radius: 1.5)
+                .scaleEffect(breath)
+            Circle()
+                .fill(.white.opacity(0.35))
+                .frame(width: 18, height: 18)
+                .offset(x: -10, y: -12)
+                .blur(radius: 3)
         }
     }
 
@@ -256,7 +372,7 @@ struct MapTourOverlay: View {
             .foregroundStyle(AppColors.ink.primary)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(AppColors.paper.card, in: Capsule())
+            .background(AppColors.paper.card, in: Rectangle())
             .id(text)
             .transition(.opacity.combined(with: .offset(y: 6)))
     }

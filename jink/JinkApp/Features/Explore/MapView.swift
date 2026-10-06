@@ -231,9 +231,6 @@ struct MapView: View {
     @State private var searchTask: Task<Void, Never>? = nil
     /// True once a search has produced results — drives the Maps-style results
     /// sheet. The orb panel handles browse + mood; this sheet handles results.
-    /// One-time "lens reveal" — the first launch on the lens-by-default build
-    /// gets Kit explaining the edit, instead of the standard greeting.
-    @AppStorage("map_lens_reveal_shown") private var lensRevealShown = false
 
     // Kit canon state — picks (top jink_score) and ghosts (tourist-fame).
     // BINs are the lookup key. The three-tier visual treatment in
@@ -321,7 +318,6 @@ struct MapView: View {
     /// bubble is tappable and opens that building's info sheet.
     @State private var kitBubbleBin: String? = nil
     @State private var kitBubbleClearTask: Task<Void, Never>? = nil
-    @State private var kitHasGreeted = false
 
     // Discovery-route preview (takeover mode) state. The route itself lives on
     // AppState so it survives tab switches; these drive the map's mode.
@@ -650,17 +646,6 @@ struct MapView: View {
                 }
 
                 await loadAreaBrief()
-                // First-launch greeting from Kit. Locked copy. On the very
-                // first launch of the lens-by-default build, Kit explains the
-                // edit once so the sparse map reads as curation, not data loss.
-                if !kitHasGreeted {
-                    kitHasGreeted = true
-                    try? await Task.sleep(nanoseconds: 700_000_000)  // let map settle
-                    if !lensRevealShown {
-                        lensRevealShown = true
-                        showKitBubble("I cleared the map. What's left is what I'd point at. Tap Stories or Buildings up top for more.", duration: 8.0)
-                    }
-                }
                 // After the map has settled and everything's loaded: Kit's
                 // discovery-route offer (overrides the generic greeting when
                 // it fires — the route IS the greeting).
@@ -2369,42 +2354,41 @@ struct MapView: View {
         }
     }
 
-    /// Build the tour from what is on this person's map right now: the best
-    /// nearby pick, a standout pin if there is one, and a spot to hold.
+    /// The first run, shown once: four animated beats on this person's own
+    /// map, two to four words each. A story to tap, scanning to collect, a
+    /// route of stories, and the orb. Nothing to read. `first_run_v2` so
+    /// people who saw the old tour see this one too.
     private func startMapTourIfNeeded() {
-        guard SpotlightCoachOverlay.shouldShow("map_tour"), mapTourBeats.isEmpty,
+        guard SpotlightCoachOverlay.shouldShow("first_run_v2"), mapTourBeats.isEmpty,
               vm.selectedBuilding == nil, !routePreviewActive else { return }
         let origin = locationService.location
             ?? CLLocation(latitude: region.center.latitude, longitude: region.center.longitude)
+        func dist(_ c: CLLocationCoordinate2D) -> CLLocationDistance {
+            origin.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
+        }
         func coord(_ b: Building) -> CLLocationCoordinate2D? {
             guard let lat = b.latitude, let lng = b.longitude else { return nil }
             return CLLocationCoordinate2D(latitude: lat, longitude: lng)
         }
-        func nearest(_ list: [Building]) -> Building? {
-            list.compactMap { b -> (Building, CLLocationDistance)? in
-                guard let c = coord(b) else { return nil }
-                return (b, origin.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude)))
-            }.min { $0.1 < $1.1 }?.0
-        }
         // Only pins actually drawn right now: a pick folded into a cluster or
         // deduped away would leave the spotlight on empty street.
         let singles: [Building] = mapItems.compactMap { if case .single(let b) = $0 { return b } else { return nil } }
-        let drawnPicks = singles.filter { kitPicks.contains($0.bin.replacingOccurrences(of: ".0", with: "")) }
-        guard let pick = nearest(drawnPicks.isEmpty ? singles : drawnPicks), let pickCoord = coord(pick) else { return }
-        var beats: [(beat: MapTourBeat, target: CLLocationCoordinate2D?)] = [
-            (MapTourBeat(kind: .pick, label: "KIT'S PICK FOR YOU",
-                         tint: archetypeColor(for: pick.primaryAesthetic ?? pick.style)), pickCoord)
+        let nearestBuilding = singles.compactMap { b in coord(b).map { (b, $0) } }
+            .min { dist($0.1) < dist($1.1) }
+        // Beat 1 points at a real story when one is on the map, else the
+        // nearest building (its page opens on the story).
+        let storyCoord = vm.loreEvents.map(\.coordinate).min { dist($0) < dist($1) }
+            ?? nearestBuilding?.1
+        guard let storyTarget = storyCoord else { return }
+        let orbTint = appState.aestheticProfile?.dominant?.color ?? AppColors.accent
+        let beats: [(beat: MapTourBeat, target: CLLocationCoordinate2D?)] = [
+            (MapTourBeat(kind: .story, label: "TAP A STORY"), storyTarget),
+            (MapTourBeat(kind: .scan, label: "SCAN IT TO COLLECT"), nearestBuilding?.1 ?? storyTarget),
+            (MapTourBeat(kind: .route, label: "JINK ROUTE · A WALK OF STORIES"), nil),
+            (MapTourBeat(kind: .orb, label: "THE ORB IS YOU", tint: orbTint), nil),
         ]
-        let standouts = singles.filter { AnomalyBandService.shared.band(for: $0.bin.replacingOccurrences(of: ".0", with: "")) == "high" }
-        if let odd = nearest(standouts), let oddCoord = coord(odd) {
-            beats.append((MapTourBeat(kind: .pulse, label: "A GLOW = ODD FOR ITS BLOCK",
-                                      tint: archetypeColor(for: odd.primaryAesthetic ?? odd.style)), oddCoord))
-        }
-        // Hold on the street just below the pick, not on the pin itself.
-        let holdSpot = CLLocationCoordinate2D(latitude: pickCoord.latitude - region.span.latitudeDelta * 0.2,
-                                              longitude: pickCoord.longitude)
-        beats.append((MapTourBeat(kind: .press, label: "HOLD ANYWHERE TO ASK KIT"), holdSpot))
-        SpotlightCoachOverlay.markSeen("map_tour")
+        SpotlightCoachOverlay.markSeen("first_run_v2")
+        MapFunnel.log("first_run_started")
         mapTourReturnRegion = region
         mapTourBeats = beats
     }
@@ -4257,7 +4241,7 @@ private struct ExploreSheetsModifier: ViewModifier {
                     nearbyLore: nearbyLore(for: b),
                     isAnomalous: AnomalyBandService.shared.band(for: b.bin) == "high",
                     anomalyReason: AnomalyBandService.shared.reason(for: b.bin),
-                    introLine: b.bin == firstRunBin ? "KIT'S PICK NEAR YOU" : nil
+                    introLine: b.bin == firstRunBin ? "A STORY NEAR YOU" : nil
                 )
                     .environment(appState)
                     .presentationDetents([.medium, .large])

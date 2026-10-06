@@ -34,7 +34,6 @@ struct WalkNavView: View {
     // Camera states
     @State private var showAdHocScan = false
     @State private var showVerifyScan = false
-    @State private var showWalkCoach = false
     @State private var showQuitConfirm = false
     /// Wheel routes only: the stop just checked in, awaiting a 1-5 rating.
     @State private var ratingPromptStop: WheelRatingSession.Stop? = nil
@@ -117,19 +116,6 @@ struct WalkNavView: View {
                 .zIndex(10)
             }
 
-            // Walk coach overlay — fires once ever on first Jink
-            if showWalkCoach {
-                SpotlightCoachOverlay(
-                    surfaceKey: "walk",
-                    steps: [
-                        CoachStep(icon: "location.fill", title: "Follow the compass", body: "The compass points to your next stop. Kit's built the route — you pick the pace."),
-                        CoachStep(icon: "checkmark.seal.fill", title: "Verify each stop", body: "Tap VERIFY when you're close — it launches AR to confirm you're there and collects the building."),
-                        CoachStep(icon: "bolt.fill", title: "Scan off-route anytime", body: "Tap SCAN to log any building even if it's not on your Jink. Everything counts."),
-                    ],
-                    isPresented: $showWalkCoach
-                )
-                .zIndex(20)
-            }
         }
         .navigationBarHidden(true)
         .toolbar(vm.isWalkActive ? .hidden : .visible, for: .tabBar)
@@ -224,11 +210,6 @@ struct WalkNavView: View {
         })
         .onAppear {
             locationService.startUpdating()
-            if SpotlightCoachOverlay.shouldShow("walk") {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                    showWalkCoach = true
-                }
-            }
         }
         .onDisappear {
             locationService.startLowPowerUpdating()

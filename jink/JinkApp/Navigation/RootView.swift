@@ -6,15 +6,9 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var locationService = LocationService()
     @State private var selectedTab: Tab = .map
-    @State private var showManifesto = false
-    @State private var manifestoIsFirstRun = false
     @State private var showFeedback = false
     @State private var showQuiz = false
-    @State private var reveal = RevealStore.shared
 
-    // DEBUG: set true to force the returning-user manifesto without signing out.
-    // .none = respect stored version.
-    private let debugForceOnboarding: OnboardingVersion.Presentation? = nil
 
     /// Scan · Map · Spots. Passport is the orb on the map (a full-screen
     /// page), not a tab.
@@ -48,33 +42,6 @@ struct RootView: View {
             .tint(AppColors.accent)
             .environment(locationService)
 
-            // Kit narrating a stage the user just earned. Queued rather than
-            // fired inline, so a stage reached inside a dossier sheet still gets
-            // its line once the user is back on the map.
-            if let pending = reveal.pendingNarration {
-                KitRevealCard(
-                    stage: pending,
-                    onAccept: {
-                        reveal.narrationShown()
-                        // The quiz is playable without an account. Asking for
-                        // one here put the price before the payoff: a stranger
-                        // was shown a sign-up wall for a thing they had not yet
-                        // seen. The order is now offer -> play -> sign up to
-                        // keep the result -> Passport, so the account is asked
-                        // for at the moment it visibly buys something.
-                        showQuiz = true
-                    },
-                    onDismiss: { reveal.narrationShown() }
-                )
-                .transition(.opacity)
-            }
-
-            // Returning-user manifesto — shown once when the app has changed
-            // under a user who already onboarded on an older version.
-            if showManifesto {
-                KitManifestoView(isPresented: $showManifesto, isFirstRun: manifestoIsFirstRun)
-                    .transition(.opacity)
-            }
         }
         // Your Passport, raised by the map orb. Guests get the sign-in gate.
         .fullScreenCover(isPresented: Binding(
@@ -195,36 +162,9 @@ struct RootView: View {
         // actually needed: location when the map or scanner first wants to
         // place you, notifications when something exists that would notify.
         .task {
-            if let forced = debugForceOnboarding {
-                present(forced)
-                return
-            }
-            await checkOnboarding()
             // A quiz left half-done (app closed or killed mid-deck) picks up
             // where it stopped, instead of waiting to be found again.
             if QuizViewModel.hasSavedProgress { showQuiz = true }
-        }
-    }
-
-    /// Decide what (if anything) to present on launch.
-    ///
-    /// `OnboardingVersion` is kept only for the thing it is actually good at —
-    /// "the app changed under a returning user" — which is the manifesto. It was
-    /// the wrong tool for first run: a new user is now shown nothing at all and
-    /// gets the app in stages via `RevealStore` instead.
-    private func checkOnboarding() async {
-        present(OnboardingVersion.presentation)
-    }
-
-    private func present(_ presentation: OnboardingVersion.Presentation) {
-        switch presentation {
-        case .none: break
-        case .fullOnboarding:
-            manifestoIsFirstRun = true
-            showManifesto = true
-        case .manifesto:
-            manifestoIsFirstRun = false
-            showManifesto = true
         }
     }
 

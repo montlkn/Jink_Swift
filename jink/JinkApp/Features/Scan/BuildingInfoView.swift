@@ -358,12 +358,6 @@ struct BuildingInfoView: View {
             if locationService.location == nil {
                 locationService.startLowPowerUpdating()
             }
-            // The card tour plays on the second building, never the first: the
-            // first is a building, not a lesson. Read before `.task` records this open.
-            if introLine == nil, RevealStore.shared.hasOpenedBuilding,
-               SpotlightCoachOverlay.shouldShow("dossier_tour") {
-                tourArmed = true
-            }
             if fromScan, let match = scanMatch,
                let userId = appState.currentUser?.id.uuidString {
                 processScanTask = Task {

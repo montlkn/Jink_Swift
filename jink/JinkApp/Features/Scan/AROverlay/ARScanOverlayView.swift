@@ -38,7 +38,6 @@ struct ARScanOverlayView: View {
     @State private var communityPhotoBin: String? = nil
     @State private var communityPhotoAddress: String? = nil
     @State private var showCommunityPost = false
-    @State private var showCoach = false
     /// Scan-funnel instrumentation. The core loop had no success event at all —
     /// it was measured only on its failure paths — so `scan_confirmed` here is
     /// the denominator for every retention number that matters.
@@ -141,23 +140,8 @@ struct ARScanOverlayView: View {
                         .transition(.opacity)
                 }
 
-                if showCoach {
-                    SpotlightCoachOverlay(
-                        surfaceKey: "scan",
-                        steps: [
-                            CoachStep(icon: "viewfinder", title: "Point and read",
-                                      body: "Aim at a building. Jink labels what it sees in real time — no shutter needed. Tap a label to confirm and log it to your passport."),
-                            CoachStep(icon: "hand.tap.fill", title: "Not sure? Tap to pick",
-                                      body: "If the label's on the wrong building, use the picker to choose the right one from what's nearby.")
-                        ],
-                        isPresented: $showCoach
-                    )
-                }
             }
             .onAppear {
-                if showDismissButton == false, SpotlightCoachOverlay.shouldShow("scan") {
-                    showCoach = true
-                }
             }
             .sheet(isPresented: $showPicker) {
                 LocalBuildingPickerView(

@@ -20,7 +20,6 @@ struct PassportView: View {
     @State private var postFeedStartIndex: Int? = nil
     @State private var selectedWalk: WalkSummary? = nil
     @State private var lastSeenTrigger = -1
-    @State private var showCoach = false
     @State private var showQuiz = false
 
     var body: some View {
@@ -39,15 +38,6 @@ struct PassportView: View {
                         }
                         .buttonStyle(.plain)
                         .padding(16)
-                    }
-                }
-                .overlay {
-                    if showCoach {
-                        SpotlightCoachOverlay(
-                            surfaceKey: "passport",
-                            steps: passportCoachSteps,
-                            isPresented: $showCoach
-                        )
                     }
                 }
                 .navigationDestination(isPresented: $showProfileDetail) {
@@ -89,38 +79,8 @@ struct PassportView: View {
                 let isForce = trigger > 0 && trigger != lastSeenTrigger
                 lastSeenTrigger = trigger
                 await vm.load(userId: userId, force: isForce)
-                // First-run coach once the profile (and thus counts) exist.
-                if SpotlightCoachOverlay.shouldShow("passport") && vm.profile != nil {
-                    showCoach = true
-                }
             }
         }
-    }
-
-    /// Passport coach steps. Section names are derived from the same live counts
-    /// PassportHeaderView's stat row renders, so the copy never drifts from the UI.
-    private var passportCoachSteps: [CoachStep] {
-        let sections: [String] = [
-            "Collected", "Lists", "Saved", "Added"
-        ]
-        let sectionList = sections.joined(separator: ", ")
-        return [
-            CoachStep(
-                icon: "circle.hexagongrid.fill",
-                title: "This orb is you",
-                body: "It's your aesthetic read — the nine archetypes weighted by what you scan and keep. Tap it to see your dominant style and how it's shifting."
-            ),
-            CoachStep(
-                icon: "number",
-                title: "Your tallies",
-                body: "\(sectionList). Tap any to open it. Collected is every building you've scanned, Lists are your collections, Saved holds your likes and Kit passages, Added is every fact and photo you've contributed."
-            ),
-            CoachStep(
-                icon: "star.square.fill",
-                title: "Today & your jinks",
-                body: "Today's puzzle is a quick daily read on the city. Below it sit your spots and the history of your past jinks."
-            )
-        ]
     }
 
     @ViewBuilder
