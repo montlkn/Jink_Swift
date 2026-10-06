@@ -967,6 +967,51 @@ struct BuildingInfoView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            // v1 redesign order: the story first, then what you can do
+            // with the building, then the community and the archive, with
+            // architecture as the nerd layer at the bottom.
+            // ── Lore ─────────────────────────────────────────────────
+            sectionRule
+            loreSection(building)
+                .dossierTourMark(.lore, active: tourStop)
+
+            // ── Actions ──────────────────────────────────────────────
+            sectionRule
+            utilityStrip(building)
+                .dossierTourMark(.actions, active: tourStop)
+
+            // ── Your passage (prior conversation memory) ─────────────
+            if let convo = vm.priorConversation {
+                sectionRule
+                PriorFragmentCard(
+                    conversation: convo,
+                    accent: accentColor,
+                    onTap: { showPriorConversation = true }
+                )
+            }
+
+            // ── On public lists ──────────────────────────────────────
+            VenueOnListsSection(venueId: "bin:\(building.bin.replacingOccurrences(of: ".0", with: ""))")
+                .environment(appState)
+                .padding(.top, 16)
+
+            // ── From the community (field-level contributions) ───────
+            sectionRule
+            CommunityContributionSection(
+                kind: .building,
+                entityId: building.bin,
+                entityTitle: building.displayName,
+                entitySubtitle: building.address,
+                accent: accentColor
+            )
+            .environment(appState)
+
+            // ── Archival Photos ──────────────────────────────────────
+            if building.name != nil || (building.bbl != nil && !building.bbl!.isEmpty) {
+                sectionRule
+                ArchivalPhotoSection(building: building)
+            }
+
             // ── Metadata ledger ──────────────────────────────────────
             let facts = ledgerFacts(building)
             if !facts.isEmpty {
@@ -984,51 +1029,9 @@ struct BuildingInfoView: View {
                 .dossierTourMark(.facts, active: tourStop)
             }
 
-            // ── From the community (field-level contributions) ───────
-            sectionRule
-            CommunityContributionSection(
-                kind: .building,
-                entityId: building.bin,
-                entityTitle: building.displayName,
-                entitySubtitle: building.address,
-                accent: accentColor
-            )
-            .environment(appState)
-
-            // ── On public lists ──────────────────────────────────────
-            VenueOnListsSection(venueId: "bin:\(building.bin.replacingOccurrences(of: ".0", with: ""))")
-                .environment(appState)
-                .padding(.top, 16)
-
-            // ── Your passage (prior conversation memory) ─────────────
-            if let convo = vm.priorConversation {
-                sectionRule
-                PriorFragmentCard(
-                    conversation: convo,
-                    accent: accentColor,
-                    onTap: { showPriorConversation = true }
-                )
-            }
-
-            // ── Lore ─────────────────────────────────────────────────
-            sectionRule
-            loreSection(building)
-                .dossierTourMark(.lore, active: tourStop)
-
             // ── Reading (aesthetic arc) ──────────────────────────────
             sectionRule
             readingSection(building)
-
-            // ── Archival Photos ──────────────────────────────────────
-            if building.name != nil || (building.bbl != nil && !building.bbl!.isEmpty) {
-                sectionRule
-                ArchivalPhotoSection(building: building)
-            }
-
-            // ── Actions ──────────────────────────────────────────────
-            sectionRule
-            utilityStrip(building)
-                .dossierTourMark(.actions, active: tourStop)
 
             // Ask Kit — inked block (shared AskMoreButton)
             AskMoreButton(context: .fullBuilding(building: building, perception: scanPerception))
