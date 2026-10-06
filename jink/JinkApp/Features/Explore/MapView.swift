@@ -2966,7 +2966,9 @@ struct MapView: View {
         // Even an exceptional find shouldn't interrupt too often — floor of
         // two minutes between area-brief callouts so panning across several
         // good blocks in a row doesn't read as chatter.
-        guard Date().timeIntervalSince(lastBubbleTime) > 120 else { return }
+        // Raised from 2 to 5 minutes in the v1 redesign: one good callout
+        // beats a stream of them.
+        guard Date().timeIntervalSince(lastBubbleTime) > 300 else { return }
         // The hook takes the bubble slot — it outranks idle flavor lines.
         showKitBubble(brief.hook, duration: 10.0, isBrief: true)
     }
@@ -2988,6 +2990,10 @@ struct MapView: View {
     /// last bubble + with a low probability per call site. Keeps Kit's
     /// commentary ephemeral and surprising rather than constant.
     private func maybeShowIdleBubble() {
+        // v1 redesign: idle commentary is off. Beta users found Kit's
+        // unprompted chatter cute but noisy; Kit now speaks when asked, on an
+        // area brief, or when something on your list is near.
+        return
         // Throttle: never more than one bubble per 3 minutes.
         //
         // Was 30s at a 40% chance, which fired on every camera settle — and
