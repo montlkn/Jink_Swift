@@ -489,18 +489,21 @@ struct BuildingInfoView: View {
         return label.isEmpty ? "Building" : label
     }
 
+    /// Field Dossier hairline: 1px warm ink/300, with the 24pt section gap
+    /// split around it (the stack's own 16pt spacing plus 4pt each side).
     private var sectionRule: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.85))
+            .fill(AppColors.ink.hairline)
             .frame(height: 1)
-            .padding(.vertical, 2)
+            .padding(.vertical, 4)
     }
 
+    /// Mono caps section label, one register across the page.
     private func eyebrow(_ text: String) -> some View {
         Text(text.uppercased())
             .font(.appMonospacedCaption(size: 10, weight: .bold))
-            .tracking(2)
-            .foregroundStyle(.secondary)
+            .tracking(1.5)
+            .foregroundStyle(AppColors.ink.tertiary)
     }
 
     /// Saving a building to a list is a taste signal: record it and refresh
@@ -898,7 +901,7 @@ struct BuildingInfoView: View {
     }
 
     private func buildingContent(_ building: Building) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
 
             // Why this card opened by itself on first launch. One line, no tour.
             if let introLine {
@@ -1117,7 +1120,7 @@ struct BuildingInfoView: View {
 
             Spacer(minLength: 40)
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, 16)
         .padding(.top, 16)
     }
 
