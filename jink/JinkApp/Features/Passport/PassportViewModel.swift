@@ -10,7 +10,6 @@ final class PassportViewModel {
     var achievementCount: Int = 0
     var scanCount: Int = 0
     var walkSummaries: [WalkSummary] = []
-    var featuredBuilding: Building? = nil
     /// The user's community POSTS — a photo + caption pinned on the map.
     /// A different object from `fieldContributionCount` below; see PostsView.
     var posts: [CommunityPost] = []
@@ -38,8 +37,6 @@ final class PassportViewModel {
     private(set) var hasLoadedOnce = false
 
     private var userId: String? = nil
-    private var cachedFeaturedBuilding: Building? = nil
-    private var cachedFeaturedBuildingDate: Date? = nil
 
     var passportNumber: String {
         guard let userId = userId else { return "AR-0000-0000" }
@@ -67,11 +64,8 @@ final class PassportViewModel {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await self.fetchProfile(userId: userId) }
             group.addTask { await self.fetchAestheticProfile(userId: userId) }
-            group.addTask { await self.fetchStampCount(userId: userId) }
-            group.addTask { await self.fetchAchievementCount(userId: userId) }
             group.addTask { await self.fetchWalkSummaries(userId: userId) }
             group.addTask { await self.fetchScannedBuildings(userId: userId, force: force) }
-            group.addTask { await self.fetchFeaturedBuilding() }
             group.addTask { await self.fetchPosts(userId: userId) }
             group.addTask { await self.fetchLoreContributions(userId: userId) }
             group.addTask { await self.fetchConversationCount(userId: userId) }
@@ -83,15 +77,6 @@ final class PassportViewModel {
 
         hasLoadedOnce = true
         saveToCache(userId: userId)
-
-        // Retroactively check and award achievements, only re-fetch counts if new ones were awarded
-        Task.detached { [weak self] in
-            let newCount = await ProgressService.shared.checkAndAwardAchievementsPublic(userId: userId)
-            if newCount > 0 {
-                await self?.fetchAchievementCount(userId: userId)
-                await self?.fetchStampCount(userId: userId)
-            }
-        }
 
         // Events pay out after their date has passed, so the payout has to be
         // reconciled rather than fired at submission. The Passport is where a
@@ -386,107 +371,8 @@ final class PassportViewModel {
         }
     }
 
-    private static func persistFeaturedBuilding(_ building: Building) {
-        let d = UserDefaults.standard
-        if let data = try? JSONEncoder().encode(building) {
-            d.set(data, forKey: "featuredBuilding_data")
-            d.set(Date(), forKey: "featuredBuilding_date")
-        }
-    }
 
-    private func fetchFeaturedBuilding() async {
-        // Use in-memory cache if it's from today
-        if let cached = cachedFeaturedBuilding,
-           let cachedDate = cachedFeaturedBuildingDate,
-           Calendar.current.isDateInToday(cachedDate) {
-            featuredBuilding = cached
-            Self.prefetchNarrative(for: cached)
-            return
-        }
 
-        // Try UserDefaults persistence across cold launches
-        let d = UserDefaults.standard
-        if let storedDate = d.object(forKey: "featuredBuilding_date") as? Date,
-           Calendar.current.isDateInToday(storedDate),
-           let storedData = d.data(forKey: "featuredBuilding_data"),
-           let storedBuilding = try? JSONDecoder().decode(Building.self, from: storedData) {
-            featuredBuilding = storedBuilding
-            cachedFeaturedBuilding = storedBuilding
-            cachedFeaturedBuildingDate = storedDate
-            print("[PassportViewModel] Featured building loaded from UserDefaults: \(storedBuilding.displayName)")
-            Self.prefetchNarrative(for: storedBuilding)
-            return
-        }
-
-        let fields = "bin, bbl, building_name, address, architect, year_built, style, storytelling, landmark, mat_prim, building_type, geocoded_lat, geocoded_lng, primary_aesthetic, secondary_aesthetic, normalized_profile, borough"
-
-        // Use a task with timeout to avoid cold-TCP hangs on buildingsClient
-        let queryTask = Task<[Building], Error> {
-                try await SupabaseService.shared.buildingsClient
-                    .rpc("buildings_landmarks", params: ["p_limit": AnyJSON.integer(30)])
-                    .execute()
-                    .value
-            }
-            let timeoutTask = Task<[Building], Error> {
-                try await Task.sleep(nanoseconds: 8_000_000_000)
-                queryTask.cancel()
-                throw URLError(.timedOut)
-            }
-            let rows: [Building]
-            do {
-                rows = try await queryTask.value
-                timeoutTask.cancel()
-                print("[PassportViewModel] Featured building query returned \(rows.count) landmarks")
-            } catch {
-                timeoutTask.cancel()
-                print("[PassportViewModel] Featured building query failed/timed out: \(error)")
-                rows = []
-            }
-
-            if rows.isEmpty {
-                // Fallback: try multiple well-known BINs
-                let fallbackBins = ["1015383", "1001830", "1001028", "1000484"]
-                for fallbackBin in fallbackBins {
-                    if let fallback = try? await SupabaseService.shared.buildingsClient
-                        .rpc("buildings_by_bins", params: ["p_bins": AnyJSON.array([.string(fallbackBin.replacingOccurrences(of: ".0", with: ""))])])
-                        .execute()
-                        .value as [Building],
-                       let building = fallback.first {
-                        featuredBuilding = building
-                        cachedFeaturedBuilding = building
-                        cachedFeaturedBuildingDate = Date()
-                        Self.persistFeaturedBuilding(building)
-                        print("[PassportViewModel] Featured building fallback success: \(building.displayName)")
-                        Self.prefetchNarrative(for: building)
-                        return
-                    }
-                }
-                print("[PassportViewModel] All featured building fallbacks failed")
-                return
-            }
-
-            let dayOfYear = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 0
-            let result = rows[dayOfYear % rows.count]
-
-            featuredBuilding = result
-            cachedFeaturedBuilding = result
-            cachedFeaturedBuildingDate = Date()
-            Self.persistFeaturedBuilding(result)
-            print("[PassportViewModel] Featured building: \(result.displayName)")
-            Self.prefetchNarrative(for: result)
-    }
-
-    /// Warm the `grok_narratives` cache for the featured building the moment
-    /// it's resolved, so the near-certain subsequent tap into its detail view
-    /// is a cache hit instead of paying the (up to 90s) cold Grok call live.
-    /// Fire-and-forget: narrative fetch/caching failures are handled the same
-    /// way the on-tap path already handles them (RETRY affordance), this is
-    /// purely a best-effort warm-up.
-    private static func prefetchNarrative(for building: Building) {
-        Task.detached(priority: .utility) {
-            _ = await BuildingNarrativeService.fetch(for: building)
-        }
-    }
 
     func walkSummaryText(for walk: WalkSummary, userId: String) async -> String? {
         guard let start = walk.startedAt, let end = walk.endedAt else { return nil }

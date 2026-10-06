@@ -18,7 +18,6 @@ struct PassportView: View {
     /// Index the vertical post feed opens at. Declared here, alongside the other
     /// destinations, rather than inside PostsSection's scrolling body.
     @State private var postFeedStartIndex: Int? = nil
-    @State private var selectedFeaturedBuilding: Building? = nil
     @State private var selectedWalk: WalkSummary? = nil
     @State private var lastSeenTrigger = -1
     @State private var showCoach = false
@@ -68,10 +67,6 @@ struct PassportView: View {
                 }
                 .navigationDestination(item: $postFeedStartIndex) { start in
                     CommunityPostFeed(posts: vm.posts, startIndex: start)
-                }
-                .fullScreenCover(item: $selectedFeaturedBuilding) { building in
-                    FeaturedLandmarkView(building: building)
-                        .environment(appState)
                 }
                 .fullScreenCover(isPresented: $showQuiz) {
                     OnboardingQuizView(isPresented: $showQuiz)
@@ -740,112 +735,8 @@ struct ShimmerView: View {
     }
 }
 
-// MARK: - Daily Featured Card
 
-private let halftoneImage: UIImage = {
-    // Seamlessly-tiling hex dot grid.
-    // Row height = spacing * sqrt(3)/2 so columns interlock perfectly.
-    // Tile width  = spacing * N (integer multiple), height = rowHeight * M.
-    // Dots that fall outside [0, tileSize) are also drawn at (x - tileSize.width)
-    // and (y - tileSize.height) so the tile edges wrap without seams.
-    let spacing: CGFloat = 10
-    let dotRadius: CGFloat = 1.8
-    let rowHeight = spacing * 0.866  // sqrt(3)/2
-    // Pick tile dimensions that are exact multiples of the grid period
-    let cols = 16
-    let rows = 12
-    let tileW = spacing * CGFloat(cols)
-    let tileH = rowHeight * CGFloat(rows)
-    let tileSize = CGSize(width: tileW, height: tileH)
 
-    UIGraphicsBeginImageContextWithOptions(tileSize, false, 0)
-    guard let ctx = UIGraphicsGetCurrentContext() else { return UIImage() }
-    ctx.setFillColor(UIColor.black.withAlphaComponent(0.55).cgColor)
-
-    for row in 0..<rows {
-        let y = rowHeight * (CGFloat(row) + 0.5)
-        // Odd rows shift right by half a spacing
-        let xStart: CGFloat = row % 2 == 0 ? spacing * 0.5 : spacing
-        var col = 0
-        var x = xStart
-        while x < tileW + spacing {
-            // Draw at canonical position + wrapping copies for seamless tile edges
-            let drawX = x < tileW ? x : x - tileW
-            let drawY = y
-            ctx.fillEllipse(in: CGRect(x: drawX - dotRadius, y: drawY - dotRadius,
-                                       width: dotRadius * 2, height: dotRadius * 2))
-            col += 1
-            x = xStart + CGFloat(col) * spacing
-        }
-    }
-
-    let img = UIGraphicsGetImageFromCurrentImageContext() ?? UIImage()
-    UIGraphicsEndImageContext()
-    return img
-}()
-
-private struct HalftoneOverlay: View {
-    var body: some View {
-        Image(uiImage: halftoneImage)
-            .resizable(resizingMode: .tile)
-            .allowsHitTesting(false)
-    }
-}
-
-struct DailyFeaturedCard: View {
-    let building: Building
-    let action: () -> Void
-
-    private let cardHeight: CGFloat = 170
-
-    var body: some View {
-        Button(action: action) {
-            ZStack(alignment: .bottom) {
-                GyroParallaxHeroView(building: building)
-                    .frame(height: cardHeight)
-
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.80)],
-                    startPoint: .center,
-                    endPoint: .bottom
-                )
-                .frame(height: cardHeight)
-
-                HalftoneOverlay()
-                    .frame(height: cardHeight)
-                    .blendMode(.multiply)
-
-                HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let style = building.style {
-                            Text(style.uppercased())
-                                .font(.appMonospacedCaption(size: 9, weight: .bold))
-                                .foregroundStyle(.white)
-                                .kerning(0.8)
-                        }
-                        Rectangle()
-                            .fill(.white.opacity(0.35))
-                            .frame(width: 24, height: 1)
-                        Text(building.name ?? building.address ?? "Featured Landmark")
-                            .font(.appTitle4)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.4), radius: 4, x: 0, y: 1)
-                            .lineLimit(2)
-                    }
-                    Spacer()
-                }
-                .padding(16)
-            }
-            .frame(height: cardHeight)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.08), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .contentShape(RoundedRectangle(cornerRadius: 16))
-        .padding(.horizontal)
-    }
-}
 
 // MARK: - Passport Stat Row
 /// Four doors, down from six. Stamps became the collection (Collected);

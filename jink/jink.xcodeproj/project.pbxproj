@@ -200,7 +200,6 @@
 		FE8F26A58EEED185D4C5E86C /* WalkNavFooter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8D14EF492588D16492CFC69 /* WalkNavFooter.swift */; };
 		FF6622CD26EC4D6BB13806C1 /* XPLevels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 481827E6343741BF9106F345 /* XPLevels.swift */; };
 		FL001001AA001001AA001001 /* FlyerParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = FL001001BB001001BB001001 /* FlyerParser.swift */; };
-		FL001001FL001001FL001001 /* FeaturedLandmarkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FL001002FL001002FL001002 /* FeaturedLandmarkView.swift */; };
 		IH02A0B1C2D3E4F506172839 /* IntegrationHealth.swift in Sources */ = {isa = PBXBuildFile; fileRef = IH01A0B1C2D3E4F506172839 /* IntegrationHealth.swift */; };
 		K1T0RB01AA01K1T0RB01AA01 /* KitOrbBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = K1T0RB01BB01K1T0RB01BB01 /* KitOrbBadge.swift */; };
 		K1TBRF01AA01K1TBRF01AA01 /* KitAreaBriefService.swift in Sources */ = {isa = PBXBuildFile; fileRef = K1TBRF01BB01K1TBRF01BB01 /* KitAreaBriefService.swift */; };
@@ -473,7 +472,6 @@
 		FD5D692E2B6342D7AE6C6F0B /* NotificationsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NotificationsView.swift; sourceTree = "<group>"; };
 		FE2C0991A51845EA9F9A432F /* GlowRevealDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlowRevealDemo.swift; sourceTree = "<group>"; };
 		FL001001BB001001BB001001 /* FlyerParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlyerParser.swift; sourceTree = "<group>"; };
-		FL001002FL001002FL001002 /* FeaturedLandmarkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeaturedLandmarkView.swift; sourceTree = "<group>"; };
 		IH01A0B1C2D3E4F506172839 /* IntegrationHealth.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IntegrationHealth.swift; sourceTree = "<group>"; };
 		K1T0RB01BB01K1T0RB01BB01 /* KitOrbBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitOrbBadge.swift; sourceTree = "<group>"; };
 		K1TBRF01BB01K1TBRF01BB01 /* KitAreaBriefService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KitAreaBriefService.swift; sourceTree = "<group>"; };
@@ -662,7 +660,6 @@
 				5592A8102F4D4ADF006AD44E /* PassportView.swift */,
 				1426ABABD6C564FE4C183D3C /* SavedView.swift */,
 				5592A8112F4D4ADF006AD44E /* PassportViewModel.swift */,
-				FL001002FL001002FL001002 /* FeaturedLandmarkView.swift */,
 				AE3F80A51BC641499F180A66 /* PassagesView.swift */,
 				BB11AA22CC33DD44EE550002 /* ScansView.swift */,
 				BB11AA22CC33DD44EE55A104 /* MyContributionsView.swift */,
@@ -1159,7 +1156,6 @@
 				PH001001PH001001PH001001 /* PostHogService.swift in Sources */,
 				5592A82E2F4D4ADF006AD44E /* PassportView.swift in Sources */,
 				6E51E60E1ADC9179F4F4F9F8 /* SavedView.swift in Sources */,
-				FL001001FL001001FL001001 /* FeaturedLandmarkView.swift in Sources */,
 				5592A82F2F4D4ADF006AD44E /* AppState.swift in Sources */,
 				EH001001EH001001EH001001 /* ErrorHelpers.swift in Sources */,
 				FE001001FE001001FE001001 /* ShakeDetector.swift in Sources */,
