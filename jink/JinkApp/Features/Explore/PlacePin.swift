@@ -29,13 +29,12 @@ extension Place.Kind {
 struct PlacePin: View {
     let place: Place
 
-    private var color: Color { place.kind.pinColor }
-
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                Text(place.kind.glyph)
-                    .font(.system(size: 11))
+                Rectangle()
+                    .fill(AppColors.accent)
+                    .frame(width: 7, height: 7)
                 // Same treatment as the building pills, with a little more room:
                 // a place pin also carries a glyph, and a place has no dot form
                 // to fall back to, so the label has to fit here.
@@ -46,12 +45,12 @@ struct PlacePin: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 3.5)
             .background(AppColors.paper.card)
-            .clipShape(RoundedRectangle(cornerRadius: 7))
+            // One story material: paper, ink edge, hard corners.
             .overlay(
-                RoundedRectangle(cornerRadius: 7)
-                    .stroke(color, lineWidth: 1.75)
+                Rectangle()
+                    .stroke(AppColors.ink.primary, lineWidth: 1.5)
             )
-            Triangle().fill(AppColors.paper.card).frame(width: 8, height: 6)
+            Triangle().fill(AppColors.ink.primary).frame(width: 8, height: 6)
         }
         .shadow(color: .black.opacity(0.25), radius: 1.5, x: 0, y: 1)
     }

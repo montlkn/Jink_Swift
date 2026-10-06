@@ -837,7 +837,7 @@ struct MapView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(AppColors.accent, in: Capsule())
+                    .background(AppColors.accent, in: Rectangle())
                     .shadow(color: AppColors.accent.opacity(0.4), radius: 6, y: 2)
                 }
                 .buttonStyle(.plain)
@@ -1464,8 +1464,8 @@ struct MapView: View {
                 }
                 .foregroundStyle(showSearchHere ? .white : .primary)
                 .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(searchAreaBg, in: Capsule())
-                .overlay(Capsule().stroke(showSearchHere ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
+                .background(searchAreaBg, in: Rectangle())
+                .overlay(Rectangle().stroke(showSearchHere ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
                 .shadow(color: .black.opacity(0.15), radius: 6, x: 0, y: 2)
             }
             .padding(.top, 12)
@@ -1480,8 +1480,8 @@ struct MapView: View {
             }
             .foregroundStyle(.secondary)
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(.regularMaterial, in: Capsule())
-            .overlay(Capsule().stroke(Color.primary.opacity(0.12), lineWidth: 1))
+            .background(.regularMaterial, in: Rectangle())
+            .overlay(Rectangle().stroke(Color.primary.opacity(0.12), lineWidth: 1))
             .padding(.top, 8)
         }
     }
@@ -3221,7 +3221,7 @@ struct BuildingCallout: View {
                     .frame(width: captionWidth)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                    .background(.regularMaterial, in: Rectangle())
                     .fixedSize()
             }
         }
@@ -3256,7 +3256,7 @@ struct BuildingCallout: View {
                     .frame(width: captionWidth)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                    .background(.regularMaterial, in: Rectangle())
                     .fixedSize()
             }
         }
@@ -3297,9 +3297,9 @@ struct BuildingCallout: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(AppColors.paper.card)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(Rectangle())
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6)
+                    Rectangle()
                         .stroke(AppColors.accent, lineWidth: isSelected ? 3 : 2.25)
                 )
                 .background(SonarPulse(tint: AppColors.accent))
@@ -3337,15 +3337,15 @@ struct BuildingCallout: View {
                         if isScanned {
                             DiagonalHatchPattern()
                                 .stroke(color.opacity(0.35), lineWidth: 1)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .clipShape(Rectangle())
                         }
                     }
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(Rectangle())
                 // Archetype rides the EDGE, not the fill. One material across
                 // the map; hue is an accent for whoever reads the legend.
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6)
+                    Rectangle()
                         .stroke(color, lineWidth: isSelected ? 2.5 : 1.75)
                 )
                 .overlay(alignment: .topTrailing) {
@@ -3392,8 +3392,8 @@ struct BuildingCallout: View {
                     .frame(width: captionWidth)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
-                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+                    .background(.regularMaterial, in: Rectangle())
+                    .overlay(Rectangle().stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
                     .fixedSize()
                     .offset(y: staggerY)
             }
@@ -3416,7 +3416,7 @@ struct BuildingCallout: View {
             }
             .background(anomalyGlow(diameter: 24))
             .frame(width: 44, height: 44)
-            .contentShape(Circle())
+            .contentShape(Rectangle())
     }
 
     // Ghosts: dark neutral, no archetype color, slightly smaller than the
@@ -3425,10 +3425,10 @@ struct BuildingCallout: View {
     // to the default archetype tint in light mode — bumped to a darker grey
     // so the ghost / default distinction is legible.
     private var ghostDot: some View {
-        Circle()
+        Rectangle()
             .fill(Color.black.opacity(0.55))
             .frame(width: 17, height: 17)
-            .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 1))
+            .overlay(Rectangle().stroke(.white.opacity(0.85), lineWidth: 1))
             .overlay(alignment: .topTrailing) {
                 if hasMemory {
                     DogEar(tint: dogEarTint, onTap: onMemoryTap)
@@ -3436,7 +3436,7 @@ struct BuildingCallout: View {
                 }
             }
             .frame(width: 44, height: 44)
-            .contentShape(Circle())
+            .contentShape(Rectangle())
     }
 
     // Default landmark: archetype-tinted dot. Background texture vs. demoted
@@ -3445,10 +3445,10 @@ struct BuildingCallout: View {
     // transparent hit area wraps it so the visual size stays modest while the
     // tap target meets the iOS guideline.
     private var defaultDot: some View {
-        Circle()
+        Rectangle()
             .fill(color.opacity(0.85))
             .frame(width: 14, height: 14)
-            .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 0.75))
+            .overlay(Rectangle().stroke(.white.opacity(0.7), lineWidth: 0.75))
             .overlay(alignment: .topTrailing) {
                 if hasMemory {
                     DogEar(tint: dogEarTint, onTap: onMemoryTap)
@@ -3456,7 +3456,7 @@ struct BuildingCallout: View {
                 }
             }
             .frame(width: 44, height: 44)
-            .contentShape(Circle())
+            .contentShape(Rectangle())
     }
 }
 
@@ -3508,7 +3508,7 @@ private struct SonarPulse: View {
     }
 
     private func ring(delay: Double) -> some View {
-        Circle()
+        Rectangle()
             .stroke(tint.opacity(0.7), lineWidth: 2)
             .frame(width: 34, height: 34)
             .scaleEffect(animating ? 2.2 : 0.5)
@@ -3693,8 +3693,8 @@ struct CommunityPostPin: View {
                     .frame(width: 28, height: 28)
                     // Out-of-reach public spots (v1.1) show as a blur.
                     .blur(radius: SpotReveal.shared.lockedIds.contains(post.id) ? 8 : 0)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(accent, lineWidth: 2))
+                    .clipShape(Rectangle())
+                    .overlay(Rectangle().stroke(accent, lineWidth: 2))
                     .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
                 if post.likeCount > 0 {
                     Text("\(post.likeCount)")
@@ -3702,7 +3702,7 @@ struct CommunityPostPin: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 4)
                         .frame(minWidth: 16, minHeight: 16)
-                        .background(Color.red, in: Capsule())
+                        .background(Color.red, in: Rectangle())
                         .offset(x: 6, y: -6)
                 }
             }
@@ -4162,16 +4162,16 @@ struct DroppedPinView: View {
     @State private var pulse = false
     var body: some View {
         ZStack {
-            Circle()
+            Rectangle()
                 .fill(AppColors.accent.opacity(0.2))
                 .frame(width: 44, height: 44)
                 .scaleEffect(pulse ? 1.4 : 1.0)
                 .opacity(pulse ? 0 : 1)
                 .animation(.easeOut(duration: 1.0).repeatForever(autoreverses: false), value: pulse)
-            Circle()
+            Rectangle()
                 .fill(AppColors.accent)
                 .frame(width: 20, height: 20)
-                .overlay(Circle().stroke(.white, lineWidth: 2))
+                .overlay(Rectangle().stroke(.white, lineWidth: 2))
                 .shadow(color: AppColors.accent.opacity(0.5), radius: 4, x: 0, y: 2)
             Image(systemName: "sparkles")
                 .font(.system(size: 9, weight: .bold))

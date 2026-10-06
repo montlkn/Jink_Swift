@@ -66,18 +66,18 @@ struct SearchHitPin: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                Circle()
+                Rectangle()
                     .fill(.white)
                     .frame(width: diameter, height: diameter)
                     .overlay(
-                        Circle().stroke(tint, lineWidth: isSelected ? 2.5 : 1.5)
+                        Rectangle().stroke(tint, lineWidth: isSelected ? 2.5 : 1.5)
                     )
                     .shadow(color: .black.opacity(0.35), radius: isSelected ? 6 : 4, x: 0, y: 2)
 
                 if let photo = hit.photoUrl, let url = URL(string: photo) {
                     CachedAsyncImage(url: url, contentMode: .fill)
                         .frame(width: diameter - 4, height: diameter - 4)
-                        .clipShape(Circle())
+                        .clipShape(Rectangle())
                         .transition(.opacity)
                 } else {
                     Image(systemName: glyph)

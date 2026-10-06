@@ -329,7 +329,7 @@ struct MapClusterMark: View {
         let total = max(1, segments.reduce(0) { $0 + $1.count })
         let w = Self.width(for: count)
         ZStack(alignment: .bottom) {
-            RoundedRectangle(cornerRadius: 6)
+            Rectangle()
                 .fill(AppColors.paper.card)
             Text(Self.label(for: count))
                 .font(.appMonospacedCaption(size: Self.fontSize, weight: .bold))
@@ -352,7 +352,7 @@ struct MapClusterMark: View {
         }
         .frame(width: w, height: Self.height)
         .overlay(
-            RoundedRectangle(cornerRadius: 6)
+            Rectangle()
                 .stroke(AppColors.ink.primary, lineWidth: 1.5)
         )
         .shadow(color: AppColors.ink.primary.opacity(0.22), radius: 2, x: 0, y: 1)
@@ -412,7 +412,7 @@ final class MapStackBadge: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = UIColor(AppColors.paper.card)
-        layer.cornerRadius = 4
+        layer.cornerRadius = 0
         layer.borderWidth = 1.25
         layer.borderColor = UIColor(AppColors.ink.primary).withAlphaComponent(0.85).cgColor
         layer.shadowColor = UIColor(AppColors.ink.primary).cgColor

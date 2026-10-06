@@ -46,8 +46,8 @@ struct RAEventPin: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppColors.ink.primary.opacity(0.85), lineWidth: 1.75))
+            .background(AppColors.paper.card, in: Rectangle())
+            .overlay(Rectangle().stroke(AppColors.ink.primary.opacity(0.85), lineWidth: 1.75))
             .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
 
             Triangle()
