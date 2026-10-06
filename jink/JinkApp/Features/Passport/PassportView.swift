@@ -88,7 +88,7 @@ struct PassportView: View {
     /// PassportHeaderView's stat row renders, so the copy never drifts from the UI.
     private var passportCoachSteps: [CoachStep] {
         let sections: [String] = [
-            "Collected", "Saved", "Spots", "Added"
+            "Collected", "Lists", "Saved", "Added"
         ]
         let sectionList = sections.joined(separator: ", ")
         return [
@@ -100,43 +100,14 @@ struct PassportView: View {
             CoachStep(
                 icon: "number",
                 title: "Your tallies",
-                body: "\(sectionList). Tap any to open it. Collected is every building you've scanned, Saved holds your likes, lists, want-to-see and passages, Spots are places you pinned, Added is every fact and photo you've contributed."
+                body: "\(sectionList). Tap any to open it. Collected is every building you've scanned, Lists are your collections, Saved holds your likes, want-to-see and passages, Added is every fact and photo you've contributed."
             ),
             CoachStep(
                 icon: "star.square.fill",
                 title: "Today & your jinks",
-                body: "The featured card is Kit's pick for today — scan it for a bonus. Below it sits the history of your past jinks through the city."
+                body: "Today's puzzle is a quick daily read on the city. Below it sit your spots and the history of your past jinks."
             )
         ]
-    }
-
-    private func sectionLabel(_ text: String) -> some View {
-        Text(text.uppercased())
-            .font(.appMonospacedCaption(size: 10, weight: .black))
-            .foregroundStyle(.tertiary)
-            .tracking(1.5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal)
-    }
-
-    private func archetypeReadout(_ aesthetic: AestheticProfile) -> some View {
-        let total = aesthetic.all.reduce(0) { $0 + $1.score }
-        let top = aesthetic.all.sorted { $0.score > $1.score }.prefix(3)
-        return Button { showProfileDetail = true } label: {
-            VStack(spacing: 4) {
-                if let lead = top.first {
-                    Text("The \(lead.name)")
-                        .font(.appTitle3)
-                        .foregroundStyle(AppColors.ink.primary)
-                }
-                Text(top.map { "\($0.name.uppercased()) \(total > 0 ? Int(($0.score / total * 100).rounded()) : 0)" }
-                        .joined(separator: " · ") + "  ›")
-                    .font(.appMonospacedCaption(size: 10, weight: .medium))
-                    .tracking(0.6)
-                    .foregroundStyle(AppColors.ink.secondary)
-            }
-        }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -179,14 +150,6 @@ struct PassportView: View {
                     .padding(.top, 8)
                     .padding(.bottom, appState.hasTakenQuiz == false ? 18 : 0)
 
-                    // The orb is what people love; name it and show its top
-                    // three so the colours mean something. Tap goes to the
-                    // same detail as tapping the orb.
-                    if appState.hasTakenQuiz != false {
-                        archetypeReadout(orbAesthetic)
-                            .padding(.top, 4)
-                    }
-
                     if vm.scanCount == 0 && vm.walkSummaries.isEmpty {
                         VStack(spacing: 16) {
                             Text("Nothing in your passport yet.")
@@ -219,35 +182,20 @@ struct PassportView: View {
                     // 1. Stats — quiet row, near the top under the orb
                     PassportStatRow(
                         scanCount: vm.scanCount,
-                        savedCount: SavedView.total(listCount: vm.listCount, conversationCount: vm.conversationCount),
-                        spotsCount: vm.posts.count,
-                        contributionCount: vm.contributionCount,
                         listCount: vm.listCount,
+                        savedCount: SavedView.total(conversationCount: vm.conversationCount),
+                        contributionCount: vm.contributionCount,
                         conversationCount: vm.conversationCount,
                         onScanTap: { showScannedBuildings = true },
-                        onSpotsTap: { if !vm.posts.isEmpty { postFeedStartIndex = 0 } },
                         onContributionsTap: { showMyContributions = true }
                     )
                     .padding(.top, 16)
 
-                    // 2. Today — the puzzle first, then the featured building.
-                    // The featured building is something to read; the puzzle is
-                    // something to do, and it is the only surface here that
-                    // supports a daily open with no walk, no time and no NYC.
-                    sectionLabel("Today")
-                        .padding(.top, 24)
-
+                    // 2. Today's puzzle. The featured building was cut in the
+                    // v1 redesign: the puzzle is the daily reason to open.
                     DailyPuzzleCard(onPlay: { showDailyPuzzle = true })
                         .padding(.horizontal)
-                        .padding(.top, 10)
-
-                    if let featured = vm.featuredBuilding {
-                        DailyFeaturedCard(
-                            building: featured,
-                            action: { selectedFeaturedBuilding = featured }
-                        )
-                        .padding(.top, 12)
-                    }
+                        .padding(.top, 24)
 
                     // 2b. Posts — the user's own map posts (community_posts),
                     // always open, with an always-present add button. Distinct
@@ -843,17 +791,16 @@ struct DailyFeaturedCard: View {
 }
 
 // MARK: - Passport Stat Row
-/// Four doors, down from six. Stamps became the collection (Collected), and
-/// Liked, Lists and Passages moved behind one Saved page.
+/// Four doors, down from six. Stamps became the collection (Collected);
+/// Liked, Want to see and Passages moved behind one Saved page. Lists keep
+/// their own door. Spots live in the grid below, not as a stat.
 struct PassportStatRow: View {
     let scanCount: Int
-    let savedCount: Int
-    let spotsCount: Int
-    let contributionCount: Int
     let listCount: Int
+    let savedCount: Int
+    let contributionCount: Int
     let conversationCount: Int
     let onScanTap: () -> Void
-    let onSpotsTap: () -> Void
     let onContributionsTap: () -> Void
 
     var body: some View {
@@ -861,14 +808,16 @@ struct PassportStatRow: View {
             Button(action: onScanTap) { statItem(value: "\(scanCount)", label: "Collected") }
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity)
-            NavigationLink(destination: SavedView(listCount: listCount, conversationCount: conversationCount)) {
+            NavigationLink(destination: ListsView()) {
+                statItem(value: "\(listCount)", label: "Lists")
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            NavigationLink(destination: SavedView(conversationCount: conversationCount)) {
                 statItem(value: "\(savedCount)", label: "Saved")
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
-            Button(action: onSpotsTap) { statItem(value: "\(spotsCount)", label: "Spots") }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity)
             Button(action: onContributionsTap) {
                 statItem(value: "\(contributionCount)", label: "Added")
             }

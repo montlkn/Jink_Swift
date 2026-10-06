@@ -1,10 +1,8 @@
 import SwiftUI
 
-/// One home for everything the user kept. Before the v1 redesign these were
-/// four separate Passport stats (Liked, Lists, Passages, plus Want inside
-/// Lists); each still opens its own page, this just gathers the doors.
+/// One home for what the user kept that isn't a list: liked buildings, want
+/// to see, Kit passages and saved routes. Lists keep their own Passport door.
 struct SavedView: View {
-    let listCount: Int
     let conversationCount: Int
 
     @Environment(\.dismiss) private var dismiss
@@ -13,10 +11,9 @@ struct SavedView: View {
     private var likedCount: Int { LikesService.shared.liked.count }
     private var wantCount: Int { WishlistService.shared.wishlisted.count }
 
-    static func total(listCount: Int, conversationCount: Int) -> Int {
+    static func total(conversationCount: Int) -> Int {
         LikesService.shared.liked.count
             + WishlistService.shared.wishlisted.count
-            + listCount
             + conversationCount
             + SavedRouteService.shared.routes.count
     }
@@ -28,7 +25,7 @@ struct SavedView: View {
             VStack(spacing: 0) {
                 TerminalHeader(
                     title: "SAVED",
-                    count: Self.total(listCount: listCount, conversationCount: conversationCount),
+                    count: Self.total(conversationCount: conversationCount),
                     backAction: { dismiss() }
                 )
 
@@ -39,9 +36,6 @@ struct SavedView: View {
                         }
                         NavigationLink(destination: LikedView(title: "Want to see", source: .wishlist)) {
                             row(kind: "PLACES", title: "Want to see", count: wantCount)
-                        }
-                        NavigationLink(destination: ListsView()) {
-                            row(kind: "COLLECTIONS", title: "Lists", count: listCount)
                         }
                         NavigationLink(destination: PassagesView()) {
                             row(kind: "KIT", title: "Passages", count: conversationCount)
