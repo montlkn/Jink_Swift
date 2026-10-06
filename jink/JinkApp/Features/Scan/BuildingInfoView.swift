@@ -82,6 +82,8 @@ struct BuildingInfoView: View {
     @State private var carouselHero: UIImage? = nil
     /// v1 redesign: a collected building leads with its die-cut sticker.
     @State private var heroSticker: UIImage? = nil
+    /// Spec: "On here tonight" — upcoming listings at this building (v1.1).
+    @State private var onHereEvents: [CulturalEvent] = []
     @State private var showSimilar = false
     @State private var showFilter: BuildingFilter? = nil
     @State private var showPriorConversation = false
@@ -540,8 +542,32 @@ struct BuildingInfoView: View {
         .indexViewStyle(.page(backgroundDisplayMode: .always))
         .frame(height: 340)
         .clipped()
-        .task(id: vm.building?.bin) { await loadHeroSticker() }
+        .task(id: vm.building?.bin) {
+            await loadHeroSticker()
+            await loadOnHere()
+        }
         .onChange(of: carouselHero) { _, _ in Task { await loadHeroSticker() } }
+    }
+
+    /// Next listings at this BIN from the cached citywide feed. Testers only
+    /// while Tonight is v1.1.
+    private func loadOnHere() async {
+        guard FeatureFlags.shared.tonight else { onHereEvents = []; return }
+        let key = (vm.building?.bin ?? bin).replacingOccurrences(of: ".0", with: "")
+        guard !key.isEmpty else { return }
+        let all = await CulturalEventService.shared.fetchUpcoming()
+        onHereEvents = Array(all.filter {
+            ($0.bin ?? "").replacingOccurrences(of: ".0", with: "") == key
+        }.prefix(3))
+        if !onHereEvents.isEmpty {
+            PostHogService.shared.capture("on_here_shown", properties: ["bin": key, "count": onHereEvents.count])
+        }
+    }
+
+    static func onHereDate(_ event: CulturalEvent) -> String {
+        let f = DateFormatter()
+        f.dateFormat = event.startsAtHasTime ? "EEE d MMM · h:mm a" : "EEE d MMM"
+        return f.string(from: event.startsAt).uppercased()
     }
 
     private var isCollectedBuilding: Bool {
@@ -1053,6 +1079,26 @@ struct BuildingInfoView: View {
             sectionRule
             utilityStrip(building)
                 .dossierTourMark(.actions, active: tourStop)
+
+            // ── On here (v1.1, testers) ─────────────────────────────
+            if !onHereEvents.isEmpty {
+                sectionRule
+                eyebrow("On here")
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(onHereEvents, id: \.id) { event in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Self.onHereDate(event))
+                                .font(.appMonospacedCaption(size: 10, weight: .bold))
+                                .tracking(1)
+                                .foregroundStyle(AppColors.accent)
+                            Text(event.title)
+                                .font(.appSubheadlineSemi)
+                                .foregroundStyle(AppColors.ink.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
 
             // ── Your passage (prior conversation memory) ─────────────
             if let convo = vm.priorConversation {
