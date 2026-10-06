@@ -192,6 +192,8 @@ struct ScansView: View {
 struct StickerTile: View {
     let building: ScannedBuilding
 
+    private var rarity: StampRarity { StickerRarity.of(yearBuilt: building.yearBuilt) }
+
     @State private var cutout: UIImage? = nil
     @State private var photo: UIImage? = nil
     @State private var loaded = false
@@ -226,7 +228,19 @@ struct StickerTile: View {
                 }
             }
             .aspectRatio(0.8, contentMode: .fit)
-            .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
+            .overlay(StickerFrame(rarity: rarity))
+            .overlay(alignment: .topLeading) {
+                if rarity != .common {
+                    Text(rarity.displayName.uppercased())
+                        .font(.appMonospacedCaption(size: 8, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(rarity == .legendary ? .white : AppColors.paper.card)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                        .background(rarity == .legendary ? AppColors.accent : AppColors.ink.primary, in: Rectangle())
+                        .padding(5)
+                }
+            }
 
             Text(building.displayName)
                 .font(.appMonospacedCaption(size: 10, weight: .medium))
@@ -302,6 +316,55 @@ struct CollectedStrip: View {
                 }
             }
             .padding(.horizontal)
+        }
+    }
+}
+
+
+// MARK: - Sticker rarity
+
+/// Rarity for a collected building, from its age. Old buildings are the ones
+/// the city has lost most of, so they are the hard ones to find.
+enum StickerRarity {
+    static func of(yearBuilt: String?) -> StampRarity {
+        guard let year = year(from: yearBuilt) else { return .common }
+        switch year {
+        case ..<1850: return .legendary
+        case ..<1900: return .epic
+        case ..<1940: return .rare
+        default:      return .common
+        }
+    }
+
+    /// First plausible 4-digit year in the field ("1887", "c. 1887", "1887.0").
+    static func year(from raw: String?) -> Int? {
+        guard let raw,
+              let r = raw.range(of: "1[5-9][0-9]{2}|20[0-9]{2}", options: .regularExpression),
+              let y = Int(raw[r]), y > 1600 else { return nil }
+        return y
+    }
+}
+
+/// Hard-cornered sticker border. Heavier with rarity; legendary is orange.
+struct StickerFrame: View {
+    let rarity: StampRarity
+
+    var body: some View {
+        switch rarity {
+        case .common:
+            Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1)
+        case .rare:
+            Rectangle().stroke(AppColors.ink.primary, lineWidth: 1.5)
+        case .epic:
+            ZStack {
+                Rectangle().stroke(AppColors.ink.primary, lineWidth: 1.5)
+                Rectangle().stroke(AppColors.ink.primary, lineWidth: 1).padding(3)
+            }
+        case .legendary:
+            ZStack {
+                Rectangle().stroke(AppColors.accent, lineWidth: 2)
+                Rectangle().stroke(AppColors.accent, lineWidth: 1).padding(3)
+            }
         }
     }
 }
