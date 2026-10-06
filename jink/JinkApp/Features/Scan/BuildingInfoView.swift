@@ -1373,10 +1373,17 @@ struct BuildingInfoView: View {
         // The card reads as this sheet cut off mid-scroll: hero, title block,
         // ledger, then three lines of lore and READ MORE…. The link that goes
         // with it is the same one printed in the card's footer.
+        // A collected building shares as its sticker (cached cutout only,
+        // so this stays instant).
+        let isCollected = BuildingCacheService.shared.scannedBuildings.contains {
+            $0.bin.replacingOccurrences(of: ".0", with: "") == building.bin.replacingOccurrences(of: ".0", with: "")
+        }
+        let sticker: UIImage? = isCollected ? await CutoutService.shared.cached(bin: building.bin) : nil
         let card = BuildingShareCard(
             building: building,
             heroImage: heroImage,
-            narrative: vm.kitNarrative
+            narrative: vm.kitNarrative,
+            sticker: sticker
         )
         SharePresenter.present(
             image: ShareCardRenderer.image(card),

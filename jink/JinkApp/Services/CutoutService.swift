@@ -28,6 +28,19 @@ actor CutoutService {
         cacheDir?.appendingPathComponent("\(bin.replacingOccurrences(of: ".0", with: "")).png")
     }
 
+    /// Only what's already been made (memory or disk). Never runs Vision, so
+    /// it is safe on paths that must respond instantly, like sharing.
+    func cached(bin: String) -> UIImage? {
+        if let hit = memory[bin] { return hit }
+        if let url = fileURL(for: bin),
+           let data = try? Data(contentsOf: url),
+           let image = UIImage(data: data) {
+            memory[bin] = image
+            return image
+        }
+        return nil
+    }
+
     func cutout(bin: String, from image: UIImage) async -> UIImage? {
         if let hit = memory[bin] { return hit }
         if misses.contains(bin) { return nil }

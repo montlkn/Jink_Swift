@@ -97,10 +97,25 @@ struct ShareCardHero: View {
     let image: UIImage?
     var glyph: String = "building.2"
     var height: CGFloat = 260
+    /// A collected building's cutout: shown whole on paper with a die-cut
+    /// edge instead of cropped edge to edge.
+    var isSticker: Bool = false
 
     var body: some View {
         Group {
-            if let image {
+            if let image, isSticker {
+                AppColors.paper.inset
+                    .overlay(
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .padding(24)
+                            .shadow(color: .white, radius: 1.2)
+                            .shadow(color: .white, radius: 1.2)
+                            .shadow(color: .white, radius: 1.2)
+                            .shadow(color: .black.opacity(0.25), radius: 6, x: 0, y: 3)
+                    )
+            } else if let image {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -180,6 +195,8 @@ struct BuildingShareCard: View {
     let building: Building
     let heroImage: UIImage?
     let narrative: String?
+    /// Set when the building is in the sharer's collection.
+    var sticker: UIImage? = nil
 
     private var accent: Color {
         AppColors.archetypeColor(for: building.primaryAesthetic ?? building.style ?? "")
@@ -195,7 +212,11 @@ struct BuildingShareCard: View {
         ShareCardChrome {
             ShareCardHeader(kindLabel: kindLabel, accent: accent)
 
-            ShareCardHero(image: heroImage)
+            if let sticker {
+                ShareCardHero(image: sticker, isSticker: true)
+            } else {
+                ShareCardHero(image: heroImage)
+            }
 
             VStack(alignment: .leading, spacing: 14) {
                 // Title block — BuildingInfoView's, verbatim register.
