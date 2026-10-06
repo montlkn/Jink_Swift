@@ -722,7 +722,7 @@ struct MapView: View {
                     try? await Task.sleep(nanoseconds: 700_000_000)  // let map settle
                     if !lensRevealShown {
                         lensRevealShown = true
-                        showKitBubble("I cleared the map. What's left is what I'd point at. The rest is in LAYERS.", duration: 8.0)
+                        showKitBubble("I cleared the map. What's left is what I'd point at. Tap Stories or Buildings up top for more.", duration: 8.0)
                     }
                 }
                 // After the map has settled and everything's loaded: Kit's
@@ -1463,6 +1463,11 @@ struct MapView: View {
         // Search moved into KitSearchSheet (bottom). topBarView now carries only
         // the map's transient chrome: "search this area" and the GPS banner.
 
+        // v1 redesign: what the map shows is four always-visible chips under
+        // the search bar, not a LAYERS panel behind a button.
+        mapFilterChips
+            .padding(.top, 8)
+
         // Search Here button
         // Lens mode keeps the chrome quiet — canon refetches on pan by itself,
         // so "search this area" only earns its place once the archive is open.
@@ -1597,6 +1602,43 @@ struct MapView: View {
     private var contentLayerOn: Bool {
         vm.showWikipedia || vm.showLoreEvents || vm.showGhosts || vm.showPlaques
             || vm.showResidentAdvisor || vm.showPlaces || vm.showCommunityPosts
+    }
+
+    private var mapFilterChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                mapChip("Stories", on: storiesLayerOn) { setStoriesLayer(!storiesLayerOn) }
+                mapChip("Spots", on: vm.showCommunityPosts) { vm.showCommunityPosts.toggle() }
+                if FeatureFlags.shared.tonight {
+                    mapChip("Tonight", on: vm.showResidentAdvisor) {
+                        vm.showResidentAdvisor.toggle()
+                        if vm.showResidentAdvisor { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
+                        else { vm.raEvents = []; vm.culturalEvents = [] }
+                    }
+                }
+                mapChip("Buildings", on: showArchive) {
+                    showArchive.toggle()
+                    if showArchive { MapFunnel.log("archive_layer_on") }
+                    loadDensityGrid()
+                    recomputeMapItems()
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func mapChip(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.appSubheadlineSemi)
+                .foregroundStyle(on ? AppColors.paper.card : AppColors.ink.primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(on ? AppColors.ink.primary : AppColors.paper.card, in: Capsule())
+                .overlay(Capsule().stroke(on ? Color.clear : AppColors.ink.hairline, lineWidth: 1))
+                .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 1)
+        }
+        .buttonStyle(.plain)
     }
 
     /// The Stories chip: every layer that is a story about a place.
@@ -1893,41 +1935,8 @@ struct MapView: View {
         // are all 44pt tall now, but centering here keeps them locked
         // together even if any one control's height changes later.
         HStack(alignment: .center, spacing: compact ? 6 : 8) {
-            // Layers toggle — monospaced `LAYERS · n` chip, not a generic
-            // 3D-stack glyph. Active count reads inline.
-            Button {
-                withAnimation(.easeOut(duration: 0.18)) {
-                    showLayersPanel.toggle()
-                }
-                // Opening starts the idle countdown; closing cancels it.
-                if showLayersPanel { bumpLayerPanelIdleTimer() }
-                else { layerPanelIdleTask?.cancel() }
-            } label: {
-                HStack(spacing: 5) {
-                    // Compact rows (Display Zoom, narrow phones) trade the
-                    // word for the glyph: the word is the widest thing in
-                    // the row, and a wrapped "LAYER / S" reads worse than
-                    // either.
-                    if compact {
-                        Image(systemName: "square.3.layers.3d")
-                            .font(.appSubheadlineSemi)
-                    } else {
-                        Text("LAYERS")
-                            .font(.appMonospacedCaption(size: 12, weight: .bold))
-                    }
-                    // Bare count, no "·" separator. The dot cost ~8pt of a
-                    // row that has to clear the Kit orb, and a number
-                    // sitting next to the word it counts needs no
-                    // punctuation to be read as its count.
-                    if activeLayerCount > 0 {
-                        Text("\(activeLayerCount)").font(.appMonoCaption)
-                    }
-                }
-                .fixedSize()
-                .foregroundStyle(showLayersPanel ? .white : .primary)
-                .padding(.horizontal, compact ? 9 : 11)
-                .mapControlChrome(active: showLayersPanel)
-            }
+            // LAYERS button removed in the v1 redesign; the chips under the
+            // search bar replace it.
 
             // Contribute — ALWAYS present, never gated on a layer, a mode
             // or a selection. Adding something you know is the fastest
@@ -3170,7 +3179,7 @@ struct MapView: View {
         if pickBuildings.isEmpty && !showArchive && vm.searchResults.isEmpty,
            Date().timeIntervalSince(lastBubbleTime) > 30 {
             MapFunnel.log("empty_lens_shown")
-            showKitBubble("Thin out here — nothing I'd vouch for yet. The archive's in LAYERS, or add something you know.", duration: 7.0)
+            showKitBubble("Thin out here — nothing I'd vouch for yet. Tap Buildings up top, or add something you know.", duration: 7.0)
             return
         }
 
