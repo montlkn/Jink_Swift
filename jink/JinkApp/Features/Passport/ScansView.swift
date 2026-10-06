@@ -1,4 +1,5 @@
 import SwiftUI
+import MapKit
 
 /// The archetype to show for a scanned building.
 ///
@@ -67,7 +68,7 @@ struct ScansView: View {
 
             VStack(spacing: 0) {
                 TerminalHeader(
-                    title: "Buildings",
+                    title: "Collected",
                     count: buildings.count,
                     backAction: { dismiss() }
                 )
@@ -114,12 +115,17 @@ struct ScansView: View {
                             .padding(.vertical, 10)
                         }
 
-                        LazyVStack(spacing: 10) {
+                        // v1 redesign: the collection is a sticker book of
+                        // cutouts, not a list of cards.
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                                            GridItem(.flexible(), spacing: 12),
+                                            GridItem(.flexible(), spacing: 12)],
+                                  spacing: 14) {
                             ForEach(filtered) { building in
                                 Button {
                                     selectedBuilding = building
                                 } label: {
-                                    ScannedBuildingCard(building: building)
+                                    StickerTile(building: building)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -144,5 +150,85 @@ struct ScansView: View {
             )
             .presentationDetents([.large])
         }
+    }
+}
+
+
+// MARK: - Sticker tile
+
+/// One collected building as a sticker: the building lifted out of its photo
+/// with a white die-cut edge. Falls back to the plain photo when subject
+/// lifting finds no clean building, and to a glyph when there is no photo.
+struct StickerTile: View {
+    let building: ScannedBuilding
+
+    @State private var cutout: UIImage? = nil
+    @State private var photo: UIImage? = nil
+    @State private var loaded = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(AppColors.paper.card)
+                if let cutout {
+                    Image(uiImage: cutout)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(8)
+                        // Stacked white shadows read as a die-cut sticker edge.
+                        .shadow(color: .white, radius: 0.8)
+                        .shadow(color: .white, radius: 0.8)
+                        .shadow(color: .white, radius: 0.8)
+                        .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 2)
+                } else if let photo {
+                    Image(uiImage: photo)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .padding(6)
+                } else {
+                    Image(systemName: "building.2")
+                        .font(.appTitle3)
+                        .foregroundStyle(AppColors.ink.tertiary)
+                        .opacity(loaded ? 1 : 0.4)
+                }
+            }
+            .aspectRatio(0.8, contentMode: .fit)
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
+
+            Text(building.displayName)
+                .font(.appMonospacedCaption(size: 10, weight: .medium))
+                .foregroundStyle(AppColors.ink.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .task(id: building.bin) { await load() }
+    }
+
+    private func load() async {
+        let result = await BuildingImageProvider.shared.image(
+            for: building.bin,
+            name: building.name,
+            address: building.address,
+            lat: building.latitude,
+            lng: building.longitude,
+            architect: building.architect,
+            heroURL: building.heroImageUrl
+        )
+        var source: UIImage? = nil
+        switch result {
+        case .bytes(let image):
+            source = image
+        case .lookAround(let scene):
+            source = try? await MKLookAroundSnapshotter(scene: scene, options: .init()).snapshot.image
+        case .unavailable:
+            source = nil
+        }
+        guard let source else { loaded = true; return }
+        photo = source
+        cutout = await CutoutService.shared.cutout(bin: building.bin, from: source)
+        loaded = true
     }
 }
