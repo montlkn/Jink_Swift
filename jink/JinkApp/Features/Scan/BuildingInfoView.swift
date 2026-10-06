@@ -998,6 +998,30 @@ struct BuildingInfoView: View {
                 .buttonStyle(.plain)
             }
 
+            // ── Kit's read (deterministic, map-origin only) ──────────
+            // No LLM — composed from the building's own facts via
+            // ScoreComponents.kitReadLine. Hidden when there isn't enough
+            // grounding to say anything non-hollow.
+            if fromMap, let line = kitScore?.kitReadLine(for: building, nearbyLore: nearbyLore) {
+                Text(line)
+                    .font(.appSubheadline)
+                    .foregroundStyle(AppColors.ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .dossierTourMark(.read, active: tourStop)
+            }
+
+            // v1 redesign order: the story first, then what you can do
+            // with the building, then the community and the archive, with
+            // architecture as the nerd layer at the bottom.
+            // ── The story (Figma: a card, orange label) ──────────────
+            loreSection(building)
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
+                .shadow(color: AppColors.ink.primary.opacity(0.05), radius: 12, x: 0, y: 4)
+                .dossierTourMark(.lore, active: tourStop)
+
             // ── Quiz redemption ───────────────────────────────────────
             // Only after the proximity ping has fired for this building.
             // settledAt is set exactly when that ping is delivered, so an
@@ -1020,34 +1044,6 @@ struct BuildingInfoView: View {
                 .background(AppColors.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
             }
 
-            // ── Kit's read (deterministic, map-origin only) ──────────
-            // No LLM — composed from the building's own facts via
-            // ScoreComponents.kitReadLine. Hidden when there isn't enough
-            // grounding to say anything non-hollow.
-            if fromMap, let line = kitScore?.kitReadLine(for: building, nearbyLore: nearbyLore) {
-                Text("Kit's read: \(line)")
-                    .font(.appMonospacedCaption(size: 12, weight: .regular))
-                    .foregroundStyle(.primary.opacity(0.78))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .dossierTourMark(.read, active: tourStop)
-            }
-
-            // ── Pulse caption (why this building is glowing/lit on the map) ──
-            if let pulseCaption {
-                Text(pulseCaption.uppercased())
-                    .font(.appMonospacedCaption(size: 10, weight: .semibold))
-                    .tracking(1)
-                    .foregroundStyle(accentColor.opacity(0.85))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            // v1 redesign order: the story first, then what you can do
-            // with the building, then the community and the archive, with
-            // architecture as the nerd layer at the bottom.
-            // ── Lore ─────────────────────────────────────────────────
-            sectionRule
-            loreSection(building)
-                .dossierTourMark(.lore, active: tourStop)
 
             // ── Actions ──────────────────────────────────────────────
             sectionRule
@@ -1363,7 +1359,7 @@ struct BuildingInfoView: View {
                 withAnimation(.easeInOut(duration: 0.18)) { loreExpanded.toggle() }
             } label: {
                 HStack(spacing: 8) {
-                    eyebrow("Lore")
+                    storyLabel
                     Text(loreExpanded ? "[ − ]" : "[ + ]")
                         .font(.appMonospacedCaption(size: 10, weight: .semibold))
                         .tracking(1)
@@ -1373,8 +1369,15 @@ struct BuildingInfoView: View {
             }
             .buttonStyle(.plain)
         } else {
-            eyebrow("Lore")
+            storyLabel
         }
+    }
+
+    private var storyLabel: some View {
+        Text("THE STORY")
+            .font(.appMonospacedCaption(size: 10, weight: .bold))
+            .tracking(1.5)
+            .foregroundStyle(AppColors.accent)
     }
 
     private var fallbackContent: some View {
