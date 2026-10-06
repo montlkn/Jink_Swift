@@ -170,6 +170,9 @@ struct CommunityPostSheet: View {
     /// OCR runs once per image, on the first switch to EVENT — never on the
     /// post path, which has nothing to read.
     @State private var didReadFlyer = false
+    /// Spots v1.1 (testers only, see FeatureFlags): optional tag and who sees it.
+    @State private var spotTag: SpotTag? = nil
+    @State private var spotVisibility: SpotVisibility = .everyone
     @State private var isSubmitting = false
     @State private var errorMessage: String? = nil
     @State private var imageExpanded = false
@@ -307,6 +310,11 @@ struct CommunityPostSheet: View {
                     }
                     .padding(.horizontal)
 
+                    if FeatureFlags.shared.spotsV11 {
+                        spotFields
+                            .padding(.horizontal)
+                    }
+
                     if mode == .event {
                         eventFields
                             .padding(.horizontal)
@@ -417,6 +425,48 @@ struct CommunityPostSheet: View {
     /// Two states, so a segmented control would be a default iOS component
     /// doing less than these two buttons do. POST is the default and behaves
     /// exactly as it did before EVENT existed.
+    // MARK: - Spot fields (v1.1)
+
+    private var spotFields: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Tag")
+                    .font(.appHeadline)
+                FlowLayout(spacing: 8) {
+                    ForEach(SpotTag.allCases) { tag in
+                        spotChip(tag.label, selected: spotTag == tag) {
+                            spotTag = (spotTag == tag) ? nil : tag
+                        }
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Who sees it")
+                    .font(.appHeadline)
+                HStack(spacing: 8) {
+                    ForEach(SpotVisibility.allCases) { option in
+                        spotChip(option.label, selected: spotVisibility == option) {
+                            spotVisibility = option
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func spotChip(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.appSubheadlineSemi)
+                .foregroundStyle(selected ? AppColors.paper.card : AppColors.ink.primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(selected ? AppColors.ink.primary : AppColors.paper.card, in: Capsule())
+                .overlay(Capsule().stroke(selected ? Color.clear : AppColors.ink.hairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
     private var modeSwitch: some View {
         HStack(spacing: 0) {
             ForEach(ComposeMode.allCases, id: \.self) { candidate in
@@ -766,6 +816,7 @@ struct CommunityPostSheet: View {
         isSubmitting = true
         let source = image
         let isEvent = mode == .event
+        let spotsOn = FeatureFlags.shared.spotsV11
         Task {
             do {
                 // Resize + JPEG encode off the main actor. On the main thread a
@@ -804,7 +855,9 @@ struct CommunityPostSheet: View {
                     startsAt: startsAt,
                     startsAtHasTime: isEvent && includeTime,
                     endsAt: isEvent ? resolvedEndsAt : nil,
-                    lineup: isEvent && !artists.isEmpty ? artists : nil
+                    lineup: isEvent && !artists.isEmpty ? artists : nil,
+                    tag: spotsOn ? spotTag?.rawValue : nil,
+                    visibility: spotsOn ? spotVisibility.rawValue : nil
                 )
                 // No XP here, deliberately. An event earns once its date has
                 // passed unflagged — see ProgressService.reconcileEventXP.

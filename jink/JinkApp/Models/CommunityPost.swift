@@ -30,6 +30,10 @@ struct CommunityPost: Identifiable, Decodable {
     /// One artist per entry. Stored as a Postgres text[] so it can be linked,
     /// searched and filtered later — a comma-joined string could not be.
     let lineup: [String]?
+    /// Spots v1.1: a fixed tag (see `SpotTag`) and who can see the post.
+    /// Both nil on rows written before the migration, which read as public.
+    let tag: String?
+    let visibility: String?
 
     var isEvent: Bool { startsAt != nil }
 
@@ -99,6 +103,7 @@ struct CommunityPost: Identifiable, Decodable {
         case startsAtHasTime = "starts_at_has_time"
         case endsAt = "ends_at"
         case lineup
+        case tag, visibility
     }
 
     init(from decoder: Decoder) throws {
@@ -120,6 +125,41 @@ struct CommunityPost: Identifiable, Decodable {
         startsAtHasTime = try c.decodeIfPresent(Bool.self, forKey: .startsAtHasTime) ?? false
         endsAt = try c.decodeIfPresent(Date.self, forKey: .endsAt)
         lineup = try c.decodeIfPresent([String].self, forKey: .lineup)
+        tag = try c.decodeIfPresent(String.self, forKey: .tag)
+        visibility = try c.decodeIfPresent(String.self, forKey: .visibility)
+    }
+}
+
+/// Spots v1.1 tags. Raw values match the `community_posts_tag_check`
+/// constraint in supabase/migrations/20261006_spots_v11.sql.
+enum SpotTag: String, CaseIterable, Identifiable {
+    case smokeSpot = "smoke_spot", rooftop, view, quiet, sunset, date, haunted, event
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .smokeSpot: return "Smoke spot"
+        case .rooftop: return "Rooftop"
+        case .view: return "View"
+        case .quiet: return "Quiet"
+        case .sunset: return "Sunset"
+        case .date: return "Date"
+        case .haunted: return "Haunted"
+        case .event: return "Event"
+        }
+    }
+}
+
+/// Who sees a spot. Enforced by the `community_posts_read` RLS policy, not
+/// by the client.
+enum SpotVisibility: String, CaseIterable, Identifiable {
+    case onlyMe = "private", friends, everyone = "public"
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .onlyMe: return "Only me"
+        case .friends: return "Friends"
+        case .everyone: return "Everyone"
+        }
     }
 }
 
@@ -252,7 +292,9 @@ class CommunityPostService {
         startsAt: Date? = nil,
         startsAtHasTime: Bool = false,
         endsAt: Date? = nil,
-        lineup: [String]? = nil
+        lineup: [String]? = nil,
+        tag: String? = nil,
+        visibility: String? = nil
     ) async throws -> String {
         let fileName = "\(UUID().uuidString).jpg"
         let storagePath = "community-posts/\(fileName)"
@@ -282,10 +324,15 @@ class CommunityPostService {
             "p_ends_at": (endsAt != nil && startsAt != nil) ? .string(Self.timestampFormatter.string(from: endsAt!)) : .null,
             "p_lineup": (lineup?.isEmpty == false) ? .array(lineup!.map { .string($0) }) : .null
         ]
+        // Sent only when set (testers on v1.1), so a server without the
+        // spots_v11 migration still accepts every other build's posts.
+        var allParams = params
+        if let tag { allParams["p_tag"] = .string(tag) }
+        if let visibility { allParams["p_visibility"] = .string(visibility) }
 
         do {
             let id: String = try await SupabaseService.shared.client
-                .rpc("submit_post", params: params)
+                .rpc("submit_post", params: allParams)
                 .execute()
                 .value
             return id
