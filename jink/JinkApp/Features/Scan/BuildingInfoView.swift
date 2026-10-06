@@ -759,7 +759,7 @@ struct BuildingInfoView: View {
                 ) { Task { await shareBuilding() } }
             }
 
-            Rectangle().fill(Color.primary.opacity(0.85)).frame(height: 1)
+            Rectangle().fill(AppColors.ink.hairline.opacity(0.6)).frame(height: 1)
 
             HStack(spacing: 0) {
                 if fromScan {
@@ -838,16 +838,20 @@ struct BuildingInfoView: View {
                 utilityButton(
                     glyph: AnyView(DossierGlyphs.Postmark(stamped: false)
                         .frame(width: 16, height: 16)),
-                    label: "SAVE",
+                    label: "LIST",
                     active: false
                 ) { showAddToList = true }
             }
         }
-        .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+        // Field Dossier card: paper, radius md, 1px hairline, soft shadow.
+        .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 14))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.ink.hairline.opacity(0.6), lineWidth: 1))
+        .shadow(color: AppColors.ink.primary.opacity(0.05), radius: 12, x: 0, y: 4)
     }
 
     private var utilityDivider: some View {
-        Rectangle().fill(Color.primary.opacity(0.85)).frame(width: 1)
+        Rectangle().fill(AppColors.ink.hairline.opacity(0.6)).frame(width: 1)
     }
 
     @ViewBuilder
