@@ -134,6 +134,16 @@ struct ProfileDetailView: View {
                         .padding(.top, AppMetrics.sectionVPad)
                         .padding(.bottom, 4)
 
+                        // What the orb's colour means (the beta's one written
+                        // request): it is these three inks, mixed by score.
+                        Text("Your orb mixes the colours of these three, weighted by how much of each you are. It shifts as you scan, like and save.")
+                            .font(.appCaption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, AppMetrics.hPad)
+                            .padding(.bottom, 8)
+
                         ForEach(sortedArchetypes.prefix(3).indices, id: \.self) { idx in
                             let arch = sortedArchetypes[idx]
                             let info = ArchetypeInfo.all[arch.name]
