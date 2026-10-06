@@ -7,6 +7,8 @@
 -- reads auth.uid() itself, so it takes no caller-supplied user id and needs
 -- no assert_self.
 
+begin;
+
 -- 1. Columns. Existing rows become public, which is what they are today.
 alter table public.community_posts
   add column if not exists tag text,
@@ -103,3 +105,8 @@ $function$;
 -- PUBLIC and anon (either alone still grants).
 revoke execute on function public.submit_post(text, text, double precision, double precision, text, text, text, timestamp with time zone, boolean, timestamp with time zone, text[], text, text) from public, anon;
 grant execute on function public.submit_post(text, text, double precision, double precision, text, text, text, timestamp with time zone, boolean, timestamp with time zone, text[], text, text) to authenticated;
+
+commit;
+
+-- Tell PostgREST about the new submit_post signature right away.
+notify pgrst, 'reload schema';
