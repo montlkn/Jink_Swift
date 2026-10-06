@@ -411,9 +411,8 @@ struct BuildingInfoView: View {
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                         if !rewards.isEmpty {
                             scanRewards = rewards
-                            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-                                showRewardToast = true
-                            }
+                            // XP + stamp toast retired in the v1 redesign;
+                            // the COLLECTED label above is the confirmation.
                         } else {
                             scanRewards = rewards
                         }
@@ -890,7 +889,7 @@ struct BuildingInfoView: View {
                     // Driven by the actual award — the old static "+50 XP"
                     // lied on repeat scans.
                     if let rewards = scanRewards {
-                        Text(rewards.xpAwarded > 0 ? "+\(rewards.xpAwarded) XP" : "ALREADY LOGGED")
+                        Text(rewards.xpAwarded > 0 ? "COLLECTED" : "ALREADY COLLECTED")
                             .font(.appMonospacedCaption(size: 11, weight: .semibold))
                             .tracking(1)
                             .foregroundStyle(rewards.xpAwarded > 0 ? AppColors.accent : .secondary)

@@ -224,7 +224,7 @@ struct ContributeLoreSheet: View {
         case .published:
             icon = "mappin.circle.fill"
             headline = "Live on the map"
-            body = "Your contribution is on the map now. +\(ProgressService.contributionXP) XP."
+            body = "Your contribution is on the map now."
         case .pending:
             icon = "clock.fill"
             headline = "Submitted for review"

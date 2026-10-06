@@ -450,6 +450,8 @@ struct RouteSummaryView: View {
     private var rerollLabel: String {
         let kept = lockedIds.count
         let free = economy.freeRemaining(.routeReroll)
+        // No price shown: XP spending is off in the v1 redesign.
+        if !XPEconomy.spendingEnabled { return kept > 0 ? "SWAP THE REST" : "NOT THESE" }
         let price = free > 0 ? "\(free) FREE" : "\(XPEconomy.Sink.routeReroll.cost) XP"
         return kept > 0 ? "SWAP THE REST · \(price)" : "NOT THESE · \(price)"
     }

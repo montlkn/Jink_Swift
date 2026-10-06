@@ -100,7 +100,7 @@ struct WalkSummaryView: View {
                                     Spacer()
 
                                     if visited {
-                                        Text("+25 XP")
+                                        Text("VISITED")
                                             .font(.appCaptionBold)
                                             .foregroundStyle(AppColors.accent)
                                     }

@@ -286,7 +286,7 @@ private struct SwipeDeckContainer: View {
 
                 Spacer()
 
-                if showsXP {
+                if showsXP && XPEconomy.spendingEnabled {
                     HStack(spacing: 5) {
                         Image(systemName: "star.fill").font(.appCaption2Bold)
                         Text("+\(vm.earnedXP) XP")

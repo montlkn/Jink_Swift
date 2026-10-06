@@ -94,9 +94,7 @@ struct DailyPuzzleCard: View {
                         .font(.appSubheadline)
                         .foregroundStyle(.secondary)
 
-                    Text(result.xpEarned > 0
-                         ? "+\(result.xpEarned) XP · back tomorrow."
-                         : "Back tomorrow for six more.")
+                    Text("Back tomorrow for six more.")
                         .font(.appCaption)
                         .foregroundStyle(.secondary)
                 }

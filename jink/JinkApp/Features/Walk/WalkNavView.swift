@@ -340,12 +340,7 @@ struct WalkNavView: View {
                             Text("Reveal Map")
                                 .font(.appFootnoteBold)
                             Spacer()
-                            HStack(spacing: 3) {
-                                Image(systemName: "bolt.fill")
-                                    .font(.appCaption2)
-                                Text("25 XP")
-                                    .font(.appCaptionBold)
-                            }
+                            // XP price removed in the v1 redesign.
                         }
                         .foregroundStyle(AppColors.accent)
                         .padding(.horizontal, 16)

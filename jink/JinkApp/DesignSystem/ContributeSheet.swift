@@ -206,7 +206,7 @@ struct ContributeSheet: View {
                     .font(.appMonospacedCaption(size: 12, weight: .bold))
                     .tracking(2)
                     .foregroundStyle(AppColors.ink.tertiary)
-                Text("+\(xp) XP")
+                Text("THANK YOU")
                     .font(.appMonospacedCaption(size: 34, weight: .bold))
                     .foregroundStyle(accent)
                 Text(selectedFields.map(\.label).joined(separator: ", "))

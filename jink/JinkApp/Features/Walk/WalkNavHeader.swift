@@ -40,7 +40,7 @@ struct WalkNavHeader: View {
             Spacer()
 
             HStack(spacing: 8) {
-                if vm.walkXP > 0 {
+                if XPEconomy.spendingEnabled, vm.walkXP > 0 {
                     Text("+\(vm.walkXP) XP")
                         .font(.appCaptionBold)
                         .foregroundStyle(.white)

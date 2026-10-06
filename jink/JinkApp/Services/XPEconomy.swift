@@ -141,7 +141,11 @@ final class XPEconomy {
     }
 
     /// True when the next use costs nothing.
-    func isFree(_ sink: Sink) -> Bool { freeRemaining(sink) > 0 }
+    /// v1 redesign: XP is no longer shown or spent. Every sink is free;
+    /// earned XP still accrues server-side for scoring.
+    static let spendingEnabled = false
+
+    func isFree(_ sink: Sink) -> Bool { !Self.spendingEnabled || freeRemaining(sink) > 0 }
 
     /// What the next use of this sink will cost — 0 when free. The single
     /// value a price label should read.
@@ -156,7 +160,7 @@ final class XPEconomy {
     /// chain, so a rerolled route gets a fresh freebie only if its stops
     /// actually changed.
     func freeLockAvailable(routeId: String) -> Bool {
-        !defaults.bool(forKey: freeLockPrefix + routeId)
+        !Self.spendingEnabled || !defaults.bool(forKey: freeLockPrefix + routeId)
     }
 
     private func consumeFreeLock(routeId: String) {

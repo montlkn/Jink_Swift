@@ -282,7 +282,7 @@ private struct XPFlashView: View {
     var body: some View {
         ZStack {
             Color.white.opacity(flashOpacity).ignoresSafeArea()
-            Text("+100 XP")
+            Text("Done")
                 .font(.appDisplayXL)
                 .foregroundStyle(AppColors.accent)
                 .scaleEffect(textScale)

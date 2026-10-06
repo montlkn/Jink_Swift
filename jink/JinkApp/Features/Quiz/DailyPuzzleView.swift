@@ -230,7 +230,7 @@ struct DailyPuzzleView: View {
                         }
                         Text(hintedIndices.contains(q.qIndex)
                              ? "HINT USED"
-                             : "HINT · \(XPEconomy.Sink.quizHint.cost) XP")
+                             : "HINT")
                             .font(.appMonospacedCaption(size: 12, weight: .bold))
                     }
                     .foregroundStyle(.secondary)
