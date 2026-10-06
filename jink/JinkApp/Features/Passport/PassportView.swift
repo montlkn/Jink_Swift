@@ -100,7 +100,7 @@ struct PassportView: View {
             CoachStep(
                 icon: "number",
                 title: "Your tallies",
-                body: "\(sectionList). Tap any to open it. Collected is every building you've scanned, Lists are your collections, Saved holds your likes, want-to-see and passages, Added is every fact and photo you've contributed."
+                body: "\(sectionList). Tap any to open it. Collected is every building you've scanned, Lists are your collections, Saved holds your likes and Kit passages, Added is every fact and photo you've contributed."
             ),
             CoachStep(
                 icon: "star.square.fill",
@@ -816,7 +816,7 @@ struct DailyFeaturedCard: View {
 
 // MARK: - Passport Stat Row
 /// Four doors, down from six. Stamps became the collection (Collected);
-/// Liked, Want to see and Passages moved behind one Saved page. Lists keep
+/// Liked and Passages moved behind one Saved page. Lists keep
 /// their own door. Spots live in the grid below, not as a stat.
 struct PassportStatRow: View {
     let scanCount: Int

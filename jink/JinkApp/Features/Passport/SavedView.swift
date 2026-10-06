@@ -1,21 +1,16 @@
 import SwiftUI
 
-/// One home for what the user kept that isn't a list: liked buildings, want
-/// to see, Kit passages and saved routes. Lists keep their own Passport door.
+/// One home for what the user kept that isn't a list: liked buildings and Kit
+/// passages. Want to see and saved routes live on the Lists page.
 struct SavedView: View {
     let conversationCount: Int
 
     @Environment(\.dismiss) private var dismiss
-    @State private var routes = SavedRouteService.shared
 
     private var likedCount: Int { LikesService.shared.liked.count }
-    private var wantCount: Int { WishlistService.shared.wishlisted.count }
 
     static func total(conversationCount: Int) -> Int {
-        LikesService.shared.liked.count
-            + WishlistService.shared.wishlisted.count
-            + conversationCount
-            + SavedRouteService.shared.routes.count
+        LikesService.shared.liked.count + conversationCount
     }
 
     var body: some View {
@@ -34,14 +29,8 @@ struct SavedView: View {
                         NavigationLink(destination: LikedView()) {
                             row(kind: "BUILDINGS", title: "Liked", count: likedCount)
                         }
-                        NavigationLink(destination: LikedView(title: "Want to see", source: .wishlist)) {
-                            row(kind: "PLACES", title: "Want to see", count: wantCount)
-                        }
                         NavigationLink(destination: PassagesView()) {
                             row(kind: "KIT", title: "Passages", count: conversationCount)
-                        }
-                        NavigationLink(destination: SavedRoutesView()) {
-                            row(kind: "WALKS", title: "Saved routes", count: routes.routes.count)
                         }
                     }
                     .buttonStyle(.plain)
