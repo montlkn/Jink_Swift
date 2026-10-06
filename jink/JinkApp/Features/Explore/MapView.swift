@@ -1599,8 +1599,34 @@ struct MapView: View {
             || vm.showResidentAdvisor || vm.showPlaces || vm.showCommunityPosts
     }
 
+    /// The Stories chip: every layer that is a story about a place.
+    private var storiesLayerOn: Bool {
+        vm.showLoreEvents || vm.showWikipedia || vm.showGhosts || vm.showPlaques || vm.showPlaces
+    }
+
+    /// Turns the five story layers on or off together, with the same load and
+    /// clear each one did as its own toggle.
+    private func setStoriesLayer(_ on: Bool) {
+        vm.showLoreEvents = on
+        vm.showWikipedia = on
+        vm.showGhosts = on
+        vm.showPlaques = on
+        vm.showPlaces = on
+        if on {
+            Task { await vm.loadLoreItems(near: region.center, span: region.span) }
+            Task { await loadPlaces(near: region.center) }
+        } else {
+            vm.loreEvents = []
+            vm.loreItems = []
+            vm.ghostLoreEvents = []
+            vm.plaques = []
+            places = []
+        }
+        recomputeLoreMapItems()
+    }
+
     private var activeLayerCount: Int {
-        [showArchive, vm.showWikipedia, vm.showLoreEvents, vm.showGhosts, vm.showPlaques, vm.showResidentAdvisor, vm.showPlaces, vm.showCommunityPosts, showPicks, showWishlist]
+        [storiesLayerOn, vm.showCommunityPosts, vm.showResidentAdvisor, showArchive]
             .filter { $0 }.count
     }
 
@@ -1746,66 +1772,29 @@ struct MapView: View {
                     Divider().background(Color.primary.opacity(0.18))
                         .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 2)
 
-                    LayerRow(icon: "building.2.fill", label: "archive", on: showArchive) {
-                        showArchive.toggle()
-                        if showArchive { MapFunnel.log("archive_layer_on") }
-                        loadDensityGrid()
-                        recomputeMapItems()
+                    // v1 redesign: ten toggles became four. Stories groups
+                    // lore, wikipedia, ghosts, plaques and parks; Kit picks
+                    // and wishlist stay on by default with no toggle.
+                    LayerRow(icon: "flame.fill", label: "stories", on: storiesLayerOn) {
+                        setStoriesLayer(!storiesLayerOn)
                         bumpLayerPanelIdleTimer()
                     }
-                    LayerRow(icon: "globe", label: "wikipedia", on: vm.showWikipedia) {
-                        vm.showWikipedia.toggle()
-                        if vm.showWikipedia { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
-                        else { vm.loreItems = [] }
-                        bumpLayerPanelIdleTimer()
-                    }
-                    LayerRow(icon: "flame.fill", label: "lore", on: vm.showLoreEvents) {
-                        vm.showLoreEvents.toggle()
-                        if vm.showLoreEvents { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
-                        else { vm.loreEvents = [] }
-                        recomputeLoreMapItems()
-                        bumpLayerPanelIdleTimer()
-                    }
-                    LayerRow(icon: "moon.fill", label: "ghosts", on: vm.showGhosts) {
-                        vm.showGhosts.toggle()
-                        if vm.showGhosts { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
-                        else { vm.ghostLoreEvents = [] }
-                        recomputeLoreMapItems()
-                        bumpLayerPanelIdleTimer()
-                    }
-                    LayerRow(icon: "signpost.right.fill", label: "plaques", on: vm.showPlaques) {
-                        vm.showPlaques.toggle()
-                        if vm.showPlaques { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
-                        else { vm.plaques = [] }
-                        bumpLayerPanelIdleTimer()
-                    }
-                    // Events & Music: Resident Advisor + ingested listings
-                    // (openings, museum shows, screenings, park concerts).
-                    // Ticket glyph: it covers a gig, a show and a film alike.
-                    LayerRow(icon: "ticket.fill", label: "events & music", on: vm.showResidentAdvisor) {
-                        vm.showResidentAdvisor.toggle()
-                        if vm.showResidentAdvisor { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
-                        else { vm.raEvents = []; vm.culturalEvents = [] }
-                        bumpLayerPanelIdleTimer()
-                    }
-                    LayerRow(icon: "tree.fill", label: "parks & graves", on: vm.showPlaces) {
-                        vm.showPlaces.toggle()
-                        if vm.showPlaces { Task { await loadPlaces(near: region.center) } }
-                        else { places = [] }
-                        bumpLayerPanelIdleTimer()
-                    }
-                    LayerRow(icon: "text.bubble.fill", label: "posts", on: vm.showCommunityPosts) {
+                    LayerRow(icon: "text.bubble.fill", label: "spots", on: vm.showCommunityPosts) {
                         vm.showCommunityPosts.toggle()
                         bumpLayerPanelIdleTimer()
                     }
-                    LayerRow(icon: "sparkles", label: "kit picks", on: showPicks) {
-                        showPicks.toggle()
-                        if showPicks { MapFunnel.log("picks_layer_on") }
-                        recomputeMapItems()
-                        bumpLayerPanelIdleTimer()
+                    if FeatureFlags.shared.tonight {
+                        LayerRow(icon: "ticket.fill", label: "tonight", on: vm.showResidentAdvisor) {
+                            vm.showResidentAdvisor.toggle()
+                            if vm.showResidentAdvisor { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
+                            else { vm.raEvents = []; vm.culturalEvents = [] }
+                            bumpLayerPanelIdleTimer()
+                        }
                     }
-                    LayerRow(icon: "star.fill", label: "wishlist", on: showWishlist) {
-                        showWishlist.toggle()
+                    LayerRow(icon: "building.2.fill", label: "buildings", on: showArchive) {
+                        showArchive.toggle()
+                        if showArchive { MapFunnel.log("archive_layer_on") }
+                        loadDensityGrid()
                         recomputeMapItems()
                         bumpLayerPanelIdleTimer()
                     }
