@@ -169,6 +169,10 @@ struct ScansView: View {
         }
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
+        // Block-anomaly bands feed sticker rarity. One batched call.
+        .task(id: buildings.count) {
+            await AnomalyBandService.shared.load(bins: buildings.map(\.bin))
+        }
         .sheet(item: $selectedBuilding) { building in
             BuildingInfoView(
                 bin: building.bin,
@@ -192,7 +196,12 @@ struct ScansView: View {
 struct StickerTile: View {
     let building: ScannedBuilding
 
-    private var rarity: StampRarity { StickerRarity.of(yearBuilt: building.yearBuilt) }
+    private var rarity: StampRarity {
+        StickerRarity.of(
+            yearBuilt: building.yearBuilt,
+            anomalyBand: AnomalyBandService.shared.rawBand(for: building.bin)
+        )
+    }
 
     @State private var cutout: UIImage? = nil
     @State private var photo: UIImage? = nil
@@ -316,6 +325,9 @@ struct CollectedStrip: View {
                 }
             }
             .padding(.horizontal)
+            .task(id: buildings.count) {
+                await AnomalyBandService.shared.load(bins: buildings.prefix(6).map(\.bin))
+            }
         }
     }
 }
@@ -323,16 +335,29 @@ struct CollectedStrip: View {
 
 // MARK: - Sticker rarity
 
-/// Rarity for a collected building, from its age. Old buildings are the ones
-/// the city has lost most of, so they are the hard ones to find.
+/// Rarity for a collected building: how unusual it is for its block plus
+/// how old it is. Either alone is not enough. Old is not better by itself (a
+/// row of 1890 brownstones is ordinary), and an odd building on a new block
+/// is a find. Block anomaly is the same band that makes map pins pulse.
+///
+/// Points: anomaly high 2 / mid 1; built before 1850 2 / before 1900 1.
+/// Total 4 legendary, 3 epic, 2 rare, else common.
 enum StickerRarity {
-    static func of(yearBuilt: String?) -> StampRarity {
-        guard let year = year(from: yearBuilt) else { return .common }
-        switch year {
-        case ..<1850: return .legendary
-        case ..<1900: return .epic
-        case ..<1940: return .rare
-        default:      return .common
+    static func of(yearBuilt: String?, anomalyBand: String?) -> StampRarity {
+        var points = 0
+        switch anomalyBand {
+        case "high": points += 2
+        case "mid":  points += 1
+        default: break
+        }
+        if let year = year(from: yearBuilt) {
+            if year < 1850 { points += 2 } else if year < 1900 { points += 1 }
+        }
+        switch points {
+        case 4...: return .legendary
+        case 3:    return .epic
+        case 2:    return .rare
+        default:   return .common
         }
     }
 

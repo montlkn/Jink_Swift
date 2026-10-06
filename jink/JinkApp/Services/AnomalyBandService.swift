@@ -89,6 +89,12 @@ final class AnomalyBandService {
         return v == "high" ? v : nil
     }
 
+    /// The stored band as-is ("high" | "mid" | "low"), nil until loaded. For
+    /// scoring (sticker rarity), not for the map, which only shows "high".
+    func rawBand(for bin: String) -> String? {
+        bands[bin.replacingOccurrences(of: ".0", with: "")]
+    }
+
     func reason(for bin: String) -> String? {
         reasons[bin.replacingOccurrences(of: ".0", with: "")]
     }
