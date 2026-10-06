@@ -949,6 +949,13 @@ struct MapView: View {
                 : "This one's on your list."
             showKitBubble(text, bin: hit.bin, duration: 8.0)
         }
+        // Spots v1.1: which public spots are still out of reach (testers).
+        .onChange(of: locationService.location) { _, loc in
+            SpotReveal.shared.recompute(posts: communityPosts, userId: appState.currentUser?.id.uuidString, location: loc)
+        }
+        .onChange(of: communityPosts.map(\.id)) { _, _ in
+            SpotReveal.shared.recompute(posts: communityPosts, userId: appState.currentUser?.id.uuidString, location: locationService.location)
+        }
         // Back from the walk cover. A QUIT (walk no longer active, route
         // still pending) re-offers the route — it's cached, not gone.
         .onChange(of: showDiscoveryWalk) { _, showing in
@@ -1210,7 +1217,13 @@ struct MapView: View {
             },
             onSelectPlaque: { selectedPlaque = $0 },
             onSelectPlace: { selectedPlace = $0 },
-            onSelectCommunityPost: { selectedPost = $0 },
+            onSelectCommunityPost: { post in
+                if SpotReveal.shared.lockedIds.contains(post.id) {
+                    showKitBubble("Someone left a spot here. Walk within 200 m to see it.", duration: 5.0)
+                } else {
+                    selectedPost = post
+                }
+            },
             onSelectRAEvent: { selectedRAEvent = $0 },
             onSelectEventGroup: { selectedEventGroup = $0 },
             onDroppedPinTap: { showPinAskMore = true },
@@ -4076,6 +4089,8 @@ struct CommunityPostPin: View {
             ZStack(alignment: .topTrailing) {
                 CachedAsyncImage(url: URL(string: post.imageUrl), contentMode: .fill)
                     .frame(width: 28, height: 28)
+                    // Out-of-reach public spots (v1.1) show as a blur.
+                    .blur(radius: SpotReveal.shared.lockedIds.contains(post.id) ? 8 : 0)
                     .clipShape(Circle())
                     .overlay(Circle().stroke(accent, lineWidth: 2))
                     .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
