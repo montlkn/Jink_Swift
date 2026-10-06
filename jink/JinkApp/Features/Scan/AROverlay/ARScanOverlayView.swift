@@ -43,6 +43,29 @@ struct ARScanOverlayView: View {
     /// the denominator for every retention number that matters.
     @State private var scanStartedAt: Date? = nil
     @State private var didConfirmScan = false
+    /// Label stability for this scan session. The beta's worst scan bug is
+    /// labels that show and then vanish; these say how often, and when.
+    @State private var labelStats = LabelStats()
+
+    struct LabelStats {
+        var firstLabelMs: Int? = nil
+        var peakVisible = 0
+        /// Times the visible label count fell from >0 to 0.
+        var drops = 0
+        /// Times trust flipped between showing and hiding labels.
+        var trustFlips = 0
+        var lastShowsLabels: Bool? = nil
+
+        var properties: [String: Any] {
+            var p: [String: Any] = [
+                "labels_peak": peakVisible,
+                "labels_drops": drops,
+                "trust_flips": trustFlips,
+            ]
+            if let firstLabelMs { p["first_label_ms"] = firstLabelMs }
+            return p
+        }
+    }
     /// Emphasize the map escape hatch once labels have stayed suppressed for
     /// a few seconds — not the instant `showsLabels` goes false, which would
     /// also fire on every normal cold-start calibration. Latches on and never
@@ -201,9 +224,19 @@ struct ARScanOverlayView: View {
                 }
             }
         }
+        .onChange(of: controller.visibleLabelCount) { old, new in
+            if new > 0, labelStats.firstLabelMs == nil { labelStats.firstLabelMs = elapsedScanMs }
+            labelStats.peakVisible = max(labelStats.peakVisible, new)
+            if old > 0, new == 0 { labelStats.drops += 1 }
+        }
+        .onChange(of: controller.trust.showsLabels) { _, shows in
+            if let last = labelStats.lastShowsLabels, last != shows { labelStats.trustFlips += 1 }
+            labelStats.lastShowsLabels = shows
+        }
         .onAppear {
             scanStartedAt = Date()
             didConfirmScan = false
+            labelStats = LabelStats()
             pickerEmphasized = false
             pickerPhoto = nil
             locationService.startUpdating()
@@ -254,6 +287,9 @@ struct ARScanOverlayView: View {
                     stage = "card_shown_not_confirmed"
                 } else if vm.candidates.isEmpty {
                     stage = vm.isLoading ? "loading_candidates" : "no_candidates"
+                } else if labelStats.peakVisible > 0, controller.visibleLabelCount == 0 {
+                    // Labels showed, then vanished: the pins-disappear bug.
+                    stage = "labels_lost"
                 } else if !controller.trust.showsLabels {
                     stage = "labels_suppressed"
                 } else {
@@ -264,7 +300,7 @@ struct ARScanOverlayView: View {
                     numCandidates: vm.candidates.count,
                     trust: trustSlug,
                     durationMs: elapsedScanMs,
-                    extra: controller.geoMetrics
+                    extra: controller.geoMetrics.merging(labelStats.properties) { a, _ in a }
                 )
             }
             controller.stop()
@@ -506,7 +542,7 @@ struct ARScanOverlayView: View {
             hasPhoto: capturedPhoto != nil,
             trust: trustSlug,
             chosenRank: chosenRank,
-            extra: controller.geoMetrics
+            extra: controller.geoMetrics.merging(labelStats.properties) { a, _ in a }
         )
 
         if let userId {
