@@ -1975,7 +1975,11 @@ struct MapView: View {
                 // told "Not signed in", with the draft dying inside a sheet
                 // that can't raise the auth prompt over itself.
                 guard appState.requireAccount(toDo: "post what you find") else { return }
-                withAnimation(.easeOut(duration: 0.15)) { showContributePills.toggle() }
+                // v1 redesign: "+" posts a spot, straight to the photo picker.
+                // Events are a spot with a date (set in the composer); facts
+                // and stories live under "Fix or add info" on the building.
+                contributeComposeIsEvent = false
+                showContributePicker = true
             } label: {
                 Image(systemName: showContributePills ? "xmark" : "plus")
                     .font(.appSubheadlineSemi)
@@ -1983,7 +1987,7 @@ struct MapView: View {
                     .frame(width: compact ? 36 : 40)
                     .mapControlChrome(active: showContributePills)
             }
-            .accessibilityLabel("Add a contribution")
+            .accessibilityLabel("Post a spot")
 
             // Location button — kept on the LEFT side so it doesn't
             // collide with the bottom-right Kit orb anchor. Sits next to
