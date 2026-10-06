@@ -33,27 +33,28 @@ struct PostsSection: View {
     private var core: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Text("Your spots (\(totalCount))")
-                    .font(.appTitle4)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(.black)
+                // Mono caps label like COLLECTED and PAST JINKS (Figma).
+                Text("YOUR SPOTS · \(totalCount)")
+                    .font(.appMonospacedCaption(size: 10, weight: .black))
+                    .tracking(1.5)
+                    .foregroundStyle(.tertiary)
                 Spacer()
                 // Same action as the map's "+": straight to the photo library,
-                // then the community-post composer.
+                // then the spot composer.
                 Button {
                     showPhotoPicker = true
                 } label: {
-                    Image(systemName: "plus")
-                        .font(.appHeadline.bold())
+                    Text("+ ADD")
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(1.2)
                         .foregroundStyle(AppColors.accent)
-                        .frame(width: 44, height: 44)
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Add to map")
+                .accessibilityLabel("Post a spot")
             }
-            .padding(.leading, 20)
-            .padding(.trailing, 8)
+            .padding(.horizontal)
 
             Group {
                 if totalCount == 0 {

@@ -212,7 +212,7 @@ struct PassportView: View {
                     // 3. Past jinks
                     if !vm.walkSummaries.isEmpty {
                         VStack(spacing: 10) {
-                            Text("Past jinks")
+                            Text("PAST JINKS")
                                 .font(.appMonospacedCaption(size: 10, weight: .black))
                                 .foregroundStyle(.tertiary)
                                 .tracking(1.5)
