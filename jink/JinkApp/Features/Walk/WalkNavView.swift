@@ -123,7 +123,7 @@ struct WalkNavView: View {
                     surfaceKey: "walk",
                     steps: [
                         CoachStep(icon: "location.fill", title: "Follow the compass", body: "The compass points to your next stop. Kit's built the route — you pick the pace."),
-                        CoachStep(icon: "checkmark.seal.fill", title: "Verify each stop", body: "Tap VERIFY when you're close — it launches AR to confirm you're there and logs XP."),
+                        CoachStep(icon: "checkmark.seal.fill", title: "Verify each stop", body: "Tap VERIFY when you're close — it launches AR to confirm you're there and collects the building."),
                         CoachStep(icon: "bolt.fill", title: "Scan off-route anytime", body: "Tap SCAN to log any building even if it's not on your Jink. Everything counts."),
                     ],
                     isPresented: $showWalkCoach

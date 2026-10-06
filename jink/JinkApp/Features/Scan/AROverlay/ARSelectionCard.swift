@@ -92,7 +92,7 @@ struct ARSelectionCard: View {
             .padding(.horizontal, 16)
             .padding(.top, 2)
 
-            Text("+50 XP ON FIRST LOG")
+            Text("LOG IT TO COLLECT IT")
                 .font(.appMonospacedCaption(size: 9, weight: .semibold))
                 .tracking(1.2)
                 .foregroundStyle(.secondary.opacity(0.8))

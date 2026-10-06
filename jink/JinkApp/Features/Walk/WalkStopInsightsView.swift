@@ -27,18 +27,6 @@ struct WalkStopInsightsView: View {
                     }
                     .padding(.top, 16)
                     
-                    // XP Awarded
-                    HStack {
-                        Image(systemName: "star.circle.fill")
-                            .font(.appTitle)
-                            .foregroundStyle(AppColors.accent)
-                        Text("+25 XP Earned")
-                            .font(.appHeadline)
-                        Spacer()
-                    }
-                    .padding()
-                    .background(AppColors.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 16))
-                    
                     // Building details
                     if let style = detail.style {
                         VStack(alignment: .leading, spacing: 8) {

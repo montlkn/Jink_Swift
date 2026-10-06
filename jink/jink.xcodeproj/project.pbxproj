@@ -114,7 +114,6 @@
 		AA001001AA001001AA001001 /* PassportContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001001BB001001BB001001 /* PassportContent.swift */; };
 		AA001003AA001003AA001003 /* ListStorageService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001003BB001003BB001003 /* ListStorageService.swift */; };
 		AA001011AA001011AA001011 /* StampsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001011BB001011BB001011 /* StampsViewModel.swift */; };
-		AA001012AA001012AA001012 /* StampsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001012BB001012BB001012 /* StampsView.swift */; };
 		AA001031AA001031AA001031 /* ListsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001031BB001031BB001031 /* ListsViewModel.swift */; };
 		AA001032AA001032AA001032 /* ListsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001032BB001032BB001032 /* ListsView.swift */; };
 		AA001033AA001033AA001033 /* ListDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001033BB001033BB001033 /* ListDetailView.swift */; };
@@ -156,7 +155,6 @@
 		C7B8A9D0E1F2334455667788 /* GuestActivityStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7B8A9D0E1F2334455667789 /* GuestActivityStore.swift */; };
 		C8C211AEB1176EC4B1D905DA /* DailyQuizService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 801BC75CFBE971B3B07FC31D /* DailyQuizService.swift */; };
 		CAFE000300000000000000A1 /* ARSelectionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAFE000400000000000000A1 /* ARSelectionCard.swift */; };
-		CAFE000500000000000000A1 /* RewardToast.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAFE000600000000000000A1 /* RewardToast.swift */; };
 		CC001001AA001001AA001001 /* ExploreSearchBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC001001CC001001CC001001 /* ExploreSearchBar.swift */; };
 		CCMD0001CCMD0001CCMD0001 /* CommunityContribution.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCMD0002CCMD0002CCMD0002 /* CommunityContribution.swift */; };
 		CCPH0001CCPH0001CCPH0001 /* CommunityContributionPhoto.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCPH0002CCPH0002CCPH0002 /* CommunityContributionPhoto.swift */; };
@@ -383,7 +381,6 @@
 		AA001001BB001001BB001001 /* PassportContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassportContent.swift; sourceTree = "<group>"; };
 		AA001003BB001003BB001003 /* ListStorageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListStorageService.swift; sourceTree = "<group>"; };
 		AA001011BB001011BB001011 /* StampsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StampsViewModel.swift; sourceTree = "<group>"; };
-		AA001012BB001012BB001012 /* StampsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StampsView.swift; sourceTree = "<group>"; };
 		AA001031BB001031BB001031 /* ListsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListsViewModel.swift; sourceTree = "<group>"; };
 		AA001032BB001032BB001032 /* ListsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListsView.swift; sourceTree = "<group>"; };
 		AA001033BB001033BB001033 /* ListDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListDetailView.swift; sourceTree = "<group>"; };
@@ -430,7 +427,6 @@
 		C8789CDD3514A64B1F3DE86C /* SavedRefSheets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SavedRefSheets.swift; sourceTree = "<group>"; };
 		C8D14EF492588D16492CFC69 /* WalkNavFooter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkNavFooter.swift; sourceTree = "<group>"; };
 		CAFE000400000000000000A1 /* ARSelectionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARSelectionCard.swift; sourceTree = "<group>"; };
-		CAFE000600000000000000A1 /* RewardToast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RewardToast.swift; sourceTree = "<group>"; };
 		CC001001CC001001CC001001 /* ExploreSearchBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExploreSearchBar.swift; sourceTree = "<group>"; };
 		CC001001DD001001DD001001 /* ShakeDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShakeDetector.swift; sourceTree = "<group>"; };
 		CC001002DD001002DD001002 /* FeedbackService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackService.swift; sourceTree = "<group>"; };
@@ -618,7 +614,6 @@
 				E7A1C001E7A1C001E7A1C001E7 /* CachedAsyncImage.swift */,
 				5592A80A2F4D4ADF006AD44E /* AppColors.swift */,
 				2A85AC39E9824D7AA6FDF993 /* PerforatedStampShape.swift */,
-				CAFE000600000000000000A1 /* RewardToast.swift */,
 				D520B2B31EE242C6A7F8D16B /* VintageStampCard.swift */,
 				D35939A30DA94527A2A1234C /* ArchetypeOrb.swift */,
 				FE2C0991A51845EA9F9A432F /* GlowRevealDemo.swift */,
@@ -921,7 +916,6 @@
 			isa = PBXGroup;
 			children = (
 				AA001011BB001011BB001011 /* StampsViewModel.swift */,
-				AA001012BB001012BB001012 /* StampsView.swift */,
 			);
 			path = Stamps;
 			sourceTree = "<group>";
@@ -1199,7 +1193,6 @@
 				5592A8412F4D4ADF006AD44E /* WalkNavView.swift in Sources */,
 				212DDF2E8F734F05AF0E026F /* PerforatedStampShape.swift in Sources */,
 				CAFE000300000000000000A1 /* ARSelectionCard.swift in Sources */,
-				CAFE000500000000000000A1 /* RewardToast.swift in Sources */,
 				96FAC4A22B88415EA1D5154A /* VintageStampCard.swift in Sources */,
 				F8D079DCF29E4B1181E89E4C /* ArchetypeOrb.swift in Sources */,
 				1348412E6EFA48F1979F6A12 /* GlowRevealDemo.swift in Sources */,
@@ -1214,7 +1207,6 @@
 				AA001003AA001003AA001003 /* ListStorageService.swift in Sources */,
 				SHRL0001SHRL0001SHRL0001 /* ShareLinks.swift in Sources */,
 				AA001011AA001011AA001011 /* StampsViewModel.swift in Sources */,
-				AA001012AA001012AA001012 /* StampsView.swift in Sources */,
 				AA001031AA001031AA001031 /* ListsViewModel.swift in Sources */,
 				6E79F2237A1BB8A29A63B656 /* CuratorLists.swift in Sources */,
 				SVRT0001SVRT0001SVRT0001 /* SavedRoute.swift in Sources */,

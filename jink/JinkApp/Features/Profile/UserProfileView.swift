@@ -206,8 +206,8 @@ struct UserProfileView: View {
                             icon: "lock",
                             title: summary.relationship == .requested ? "Request sent" : "This Passport is private",
                             body: summary.relationship == .requested
-                                ? "You'll see their scans, stamps, lists and posts once they accept."
-                                : "Follow \(handle) to see their scans, stamps, lists and posts."
+                                ? "You'll see their collection, lists and spots once they accept."
+                                : "Follow \(handle) to see their collection, lists and spots."
                         )
                         .padding(.top, 16)
                     } else {
@@ -215,7 +215,6 @@ struct UserProfileView: View {
                             scans: vm.scanCount,
                             liked: summary.likedCount,
                             added: summary.contributionCount,
-                            stamps: summary.stampCount,
                             lists: summary.listCount,
                             onTap: { destination = $0 }
                         )
@@ -234,7 +233,6 @@ struct UserProfileView: View {
     }
 
     private func header(_ summary: ProfileSummary) -> some View {
-        let progress = getProgressToNextLevel(summary.totalXp)
         return VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -259,10 +257,7 @@ struct UserProfileView: View {
                                 .foregroundStyle(.orange.opacity(0.8))
                             Text("\(summary.streak) day streak")
                         }
-                        Text("|")
-                            .foregroundStyle(.secondary.opacity(0.5))
                     }
-                    Text("\(progress.xpInLevel)/\(progress.xpNeeded) XP (LVL \(progress.currentLevel))")
                 }
                 .font(.appMonospacedCaption(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -432,7 +427,7 @@ struct UserProfileView: View {
     private func destinationView(_ dest: ProfileDestination) -> some View {
         switch dest {
         case .scans:
-            ProfileLoadingGate(title: "Buildings", vm: vm, isReady: { $0.scans != nil }, load: vm.loadScans) {
+            ProfileLoadingGate(title: "Collected", vm: vm, isReady: { $0.scans != nil }, load: vm.loadScans) {
                 ScansView(profileBuildings: $0.scans ?? [])
             }
         case .liked:
@@ -442,10 +437,6 @@ struct UserProfileView: View {
         case .added:
             ProfileLoadingGate(title: "Contributions", vm: vm, isReady: { $0.fields != nil }, load: vm.loadAdded) {
                 MyContributionsView(profileFields: $0.fields ?? [], profileLore: $0.lore ?? [])
-            }
-        case .stamps:
-            ProfileLoadingGate(title: "Stamps", vm: vm, isReady: { $0.stamps != nil }, load: vm.loadStamps) {
-                StampsView(profileStamps: $0.stamps ?? [])
             }
         case .lists:
             PublicListsView(ownerId: profileId, ownerHandle: handle)
@@ -531,7 +522,7 @@ struct UserProfileView: View {
 // MARK: - Destinations
 
 enum ProfileDestination: Hashable {
-    case scans, liked, added, stamps, lists, followers, following
+    case scans, liked, added, lists, followers, following
     case posts(Int)
 }
 
@@ -663,17 +654,16 @@ struct ProfileStatRow: View {
     let scans: Int?
     let liked: Int?
     let added: Int?
-    let stamps: Int?
     let lists: Int?
     let onTap: (ProfileDestination) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            item(scans, "Scans", .scans)
+            // Same names as your own Passport. Stamps became the collection.
+            item(scans, "Collected", .scans)
+            item(lists, "Lists", .lists)
             item(liked, "Liked", .liked)
             item(added, "Added", .added)
-            item(stamps, "Stamps", .stamps)
-            item(lists, "Lists", .lists)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 8)

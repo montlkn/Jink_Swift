@@ -304,63 +304,6 @@ struct LoreShareCard: View {
 // The stamp, its info, the link. Nothing else — no hero, no teaser. The artwork
 // IS the content here.
 
-struct StampShareCard: View {
-    let title: String
-    let rarity: StampRarity
-    let iconName: String
-    let earnedAt: Date?
-    let accent: Color
-
-    private static let dateFormat: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "d MMM yyyy"
-        return f
-    }()
-
-    private var stampSize: CGSize { CGSize(width: 260, height: 325) }
-
-    var body: some View {
-        ShareCardChrome {
-            ShareCardHeader(kindLabel: rarity.displayName, accent: accent)
-
-            VStack(spacing: 20) {
-                VintageStampCard(
-                    title: title,
-                    rarity: rarity,
-                    iconName: iconName,
-                    size: stampSize
-                )
-                .frame(width: stampSize.width, height: stampSize.height)
-
-                VStack(spacing: 6) {
-                    Text(title)
-                        .font(.appTitle2)
-                        .tracking(-0.5)
-                        .foregroundStyle(AppColors.ink.primary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text(stampMeta)
-                        .font(.appMonospacedCaption(size: 11, weight: .semibold))
-                        .tracking(1.5)
-                        .foregroundStyle(AppColors.ink.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 22)
-            .padding(.top, 28)
-            .padding(.bottom, 26)
-
-        }
-    }
-
-    private var stampMeta: String {
-        let rarityLabel = rarity.displayName.uppercased()
-        guard let earnedAt else { return rarityLabel }
-        return "\(rarityLabel) · ISSUED \(Self.dateFormat.string(from: earnedAt).uppercased())"
-    }
-}
 
 // MARK: - Orb card (profile share)
 //

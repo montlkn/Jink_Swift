@@ -103,7 +103,6 @@ struct BuildingInfoView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var processScanTask: Task<Void, Never>? = nil
     @State private var scanRewards: ProgressService.ScanRewards? = nil
-    @State private var showRewardToast = false
     @State private var showVerifyScan = false
     @State private var showScanSaveFailedBanner = false
     @State private var tourArmed = false
@@ -199,27 +198,6 @@ struct BuildingInfoView: View {
                 }
             }
 
-            // Reward toast — slides up when the scan earned XP and/or stamps
-            if showRewardToast, let rewards = scanRewards, !rewards.isEmpty {
-                VStack {
-                    Spacer()
-                    RewardToast(
-                        xpAwarded: rewards.xpAwarded,
-                        stampSlugs: rewards.stampSlugs,
-                        onTap: {
-                            withAnimation { showRewardToast = false }
-                            appState.requestedTab = "passport"
-                        },
-                        onDismiss: {
-                            withAnimation { showRewardToast = false }
-                        }
-                    )
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showRewardToast)
-                // Sit above the photo banner when both are present
-                .zIndex(10)
-            }
             // Close button — opt-in only (see `showsCloseButton`). The sheet
             // presentations own a drag indicator, which already reads as
             // "pull down to dismiss".
@@ -416,13 +394,8 @@ struct BuildingInfoView: View {
                     await MainActor.run {
                         appState.passportRefreshTrigger += 1
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        if !rewards.isEmpty {
-                            scanRewards = rewards
-                            // XP + stamp toast retired in the v1 redesign;
-                            // the COLLECTED label above is the confirmation.
-                        } else {
-                            scanRewards = rewards
-                        }
+                        // The COLLECTED label is the confirmation; no XP toast.
+                        scanRewards = rewards
                     }
                     await appState.refreshAestheticProfile()
                 }

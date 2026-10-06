@@ -80,7 +80,7 @@ struct MyContributionsView: View {
                         Text(loading ? "Loading…" : "No contributions yet")
                             .foregroundStyle(.secondary)
                         if !loading && !isProfile {
-                            Text("Add a fact, a date, a photo or a piece of lore and it lands here — and earns XP.")
+                            Text("Add a fact, a date, a photo or a piece of lore and it lands here.")
                                 .font(.appCaption)
                                 .foregroundStyle(.tertiary)
                                 .multilineTextAlignment(.center)
@@ -194,7 +194,7 @@ struct MyContributionsView: View {
                 toDelete = nil
             }
         } message: {
-            Text("It disappears from the building for everyone, and the XP it earned is returned.")
+            Text("It disappears from the building for everyone.")
         }
         .sheet(item: $editingLore) { item in
             LoreContributionEditSheet(item: item)

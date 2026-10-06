@@ -187,21 +187,12 @@ struct MapView: View {
     /// Nearest building to the dropped pin, resolved from the in-memory set (or a
     /// one-shot RPC fallback). Anchors the pin chat + the "add to map" contribution.
     @State private var droppedPinBuilding: Building? = nil
-    @State private var showLayersPanel = false
     /// First-run tour of this screen. The map is the one surface where nothing
     /// is self-evident: a pill, a dot and a bloom are three different claims
     /// and none of them announces itself.
     @State private var mapTourBeats: [(beat: MapTourBeat, target: CLLocationCoordinate2D?)] = []
     @State private var mapTourReturnRegion: MKCoordinateRegion? = nil
-    /// Pill fan-out (POST/EVENT/STORY/FIX) shown above the layers row when
-    /// `+` is tapped. Each pill opens its own TOP-LEVEL sheet directly — not
-    /// wrapped in an intermediate ContributeFlow sheet. Nesting the photo
-    /// picker's sheet inside that wrapper raced ContributePickerWrapper's own
-    /// manual `picker.dismiss(animated:)` and silently dropped the whole flow
-    /// the moment a photo was picked. Flat sibling sheets don't have that race
-    /// — this is the same shape the pre-ContributeFlow code used, which worked.
-    @State private var showContributePills = false
-    /// Bumped by the Kit orb to put the cursor in ASK KIT (non-testers).
+    /// Bump to put the cursor in ASK KIT.
     @State private var searchFocusTrigger = 0
     @State private var contributePickedImage: UIImage? = nil
     @State private var contributeImageCoord: CLLocationCoordinate2D? = nil
@@ -240,10 +231,6 @@ struct MapView: View {
     @State private var searchTask: Task<Void, Never>? = nil
     /// True once a search has produced results — drives the Maps-style results
     /// sheet. The orb panel handles browse + mood; this sheet handles results.
-    // Auto-close timer for the expanded LAYERS panel. Reset on each toggle;
-    // fires after a short idle so multi-select stays possible but the panel
-    // never sticks open. Tapping the map closes it immediately (see below).
-    @State private var layerPanelIdleTask: Task<Void, Never>? = nil
     /// One-time "lens reveal" — the first launch on the lens-by-default build
     /// gets Kit explaining the edit, instead of the standard greeting.
     @AppStorage("map_lens_reveal_shown") private var lensRevealShown = false
@@ -1641,10 +1628,6 @@ struct MapView: View {
         recomputeLoreMapItems()
     }
 
-    private var activeLayerCount: Int {
-        [storiesLayerOn, vm.showCommunityPosts, vm.showResidentAdvisor, showArchive]
-            .filter { $0 }.count
-    }
 
 
     /// Trailing-edge fade for the horizontal chip strips. Lets chips run the
@@ -1664,167 +1647,6 @@ struct MapView: View {
     @ViewBuilder
     private var layerControlsToolbar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Expanded layers panel
-            if showLayersPanel {
-                // Lore category filter chips — topmost, shown when lore layer is active
-                if vm.showLoreEvents {
-                    // Single horizontal strip so category chips don't wrap into
-                    // a multi-row block that collides with the era strip when
-                    // both layers are active. Ghosts is its own top-level layer
-                    // now (see LayerRow), not a chip here.
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(LoreEvent.Category.allCases, id: \.self) { cat in
-                                let active = vm.activeLoreCategories.contains(cat)
-                                Button {
-                                    if active && vm.activeLoreCategories.count == 1 { return }
-                                    if active { vm.activeLoreCategories.remove(cat) }
-                                    else { vm.activeLoreCategories.insert(cat) }
-                                    bumpLayerPanelIdleTimer()
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Text(cat.icon).font(.system(size: 11))
-                                        Text(cat.label).font(.appMicroSemi)
-                                    }
-                                    .foregroundStyle(active ? .white : .secondary)
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
-                                    .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 2)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .mask(chipStripFade)
-                    .padding(.vertical, 2)
-                    .transition(.opacity.combined(with: .offset(y: 8)))
-                    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in bumpLayerPanelIdleTimer() })
-                }
-
-                // Event kind chips — shown when Events & Music is on. Same
-                // single-strip pattern as the lore categories; at least one
-                // kind always stays on.
-                if vm.showResidentAdvisor {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(CulturalEvent.Kind.allCases, id: \.self) { kind in
-                                let active = vm.activeEventKinds.contains(kind)
-                                Button {
-                                    if active && vm.activeEventKinds.count == 1 { return }
-                                    if active { vm.activeEventKinds.remove(kind) }
-                                    else { vm.activeEventKinds.insert(kind) }
-                                    bumpLayerPanelIdleTimer()
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: kind.icon).font(.system(size: 10))
-                                        Text(kind.label).font(.appMicroSemi)
-                                    }
-                                    .foregroundStyle(active ? .white : .secondary)
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
-                                    .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 2)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .mask(chipStripFade)
-                    .padding(.vertical, 2)
-                    .transition(.opacity.combined(with: .offset(y: 8)))
-                    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in bumpLayerPanelIdleTimer() })
-                }
-
-                // Era filter chips — shown when the buildings layer is active.
-                // Narrows the map to selected construction eras.
-                if showArchive {
-                    // Single horizontal strip, mirroring the lore category strip
-                    // so the two never stack into a tangled multi-row block when
-                    // both layers are on.
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(Era.allCases, id: \.self) { era in
-                                let active = vm.activeEras.contains(era)
-                                Button {
-                                    if active && vm.activeEras.count == 1 { return }
-                                    if active { vm.activeEras.remove(era) }
-                                    else { vm.activeEras.insert(era) }
-                                    bumpLayerPanelIdleTimer()
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: era.icon).font(.system(size: 10))
-                                        Text(era.label).font(.appMicroSemi)
-                                    }
-                                    .foregroundStyle(active ? .white : .secondary)
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(active ? AnyShapeStyle(AppColors.accent) : AnyShapeStyle(.regularMaterial), in: Capsule())
-                                    .overlay(Capsule().stroke(active ? Color.clear : Color.primary.opacity(0.12), lineWidth: 1))
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 2)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .mask(chipStripFade)
-                    .padding(.vertical, 2)
-                    .transition(.opacity.combined(with: .offset(y: 8)))
-                    .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in bumpLayerPanelIdleTimer() })
-                }
-
-                VStack(alignment: .leading, spacing: 0) {
-                    // Masthead — monospaced, like the Terminal Header.
-                    HStack {
-                        Text("LAYERS")
-                            .font(.appMonospacedCaption(size: 13, weight: .bold))
-                            .foregroundStyle(.primary)
-                        Text("\(activeLayerCount)")
-                            .font(.appMonoCaption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 10)
-                    Divider().background(Color.primary.opacity(0.18))
-                        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 2)
-
-                    // v1 redesign: ten toggles became four. Stories groups
-                    // lore, wikipedia, ghosts, plaques and parks; Kit picks
-                    // and wishlist stay on by default with no toggle.
-                    LayerRow(icon: "flame.fill", label: "stories", on: storiesLayerOn) {
-                        setStoriesLayer(!storiesLayerOn)
-                        bumpLayerPanelIdleTimer()
-                    }
-                    LayerRow(icon: "text.bubble.fill", label: "spots", on: vm.showCommunityPosts) {
-                        vm.showCommunityPosts.toggle()
-                        bumpLayerPanelIdleTimer()
-                    }
-                    if FeatureFlags.shared.tonight {
-                        LayerRow(icon: "ticket.fill", label: "tonight", on: vm.showResidentAdvisor) {
-                            vm.showResidentAdvisor.toggle()
-                            if vm.showResidentAdvisor { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
-                            else { vm.raEvents = []; vm.culturalEvents = [] }
-                            bumpLayerPanelIdleTimer()
-                        }
-                    }
-                    LayerRow(icon: "building.2.fill", label: "buildings", on: showArchive) {
-                        showArchive.toggle()
-                        if showArchive { MapFunnel.log("archive_layer_on") }
-                        loadDensityGrid()
-                        recomputeMapItems()
-                        bumpLayerPanelIdleTimer()
-                    }
-                }
-                .padding(.bottom, 8)
-                .frame(width: 220)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.12), lineWidth: 1))
-                .shadow(color: .black.opacity(0.1), radius: 8, x: 0, y: 3)
-                // Opacity + a small upward nudge from the pill. Avoid scaling a
-                // blurred material card — that re-renders the blur every frame
-                // and reads as glitchy. A light move is cheap and snappy.
-                .transition(.opacity.combined(with: .offset(y: 8)))
-            }
 
             // The row at full size needs ~270pt and an iPhone 15 leaves it 269
             // once the orb reserve is taken, so it used to compress there and
@@ -1858,48 +1680,7 @@ struct MapView: View {
     @ViewBuilder
     private func mapControlRow(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if showContributePills {
-                contributePillRow
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
             mapControlButtons(compact: compact)
-        }
-    }
-
-    private enum ContributeKind: String, CaseIterable {
-        case photo = "POST"
-        case event = "EVENT"
-        case story = "STORY"
-        case correction = "FIX"
-    }
-
-    /// POST/EVENT open the photo picker directly; STORY/FIX open
-    /// ContributeSheet directly. No intermediate chooser sheet, no nested
-    /// sheet-in-sheet — see the fields above for why that mattered.
-    private var contributePillRow: some View {
-        HStack(spacing: 8) {
-            ForEach(ContributeKind.allCases, id: \.self) { kind in
-                Button {
-                    withAnimation(.easeOut(duration: 0.15)) { showContributePills = false }
-                    PostHogService.shared.capture("contribute_kind_changed", properties: ["from": "none", "to": kind.rawValue])
-                    switch kind {
-                    case .photo, .event:
-                        contributeComposeIsEvent = (kind == .event)
-                        showContributePicker = true
-                    case .story, .correction:
-                        contributeCorrectionIsStory = (kind == .story)
-                        showContributeCorrection = true
-                    }
-                } label: {
-                    Text(kind.rawValue)
-                        .font(.appMonospacedCaption(size: 11, weight: .bold))
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .mapControlChrome()
-                }
-                .buttonStyle(.plain)
-            }
         }
     }
 
@@ -1928,11 +1709,11 @@ struct MapView: View {
                 contributeComposeIsEvent = false
                 showContributePicker = true
             } label: {
-                Image(systemName: showContributePills ? "xmark" : "plus")
+                Image(systemName: "plus")
                     .font(.appSubheadlineSemi)
-                    .foregroundStyle(showContributePills ? .white : .primary)
+                    .foregroundStyle(.primary)
                     .frame(width: compact ? 36 : 40)
-                    .mapControlChrome(active: showContributePills)
+                    .mapControlChrome()
             }
             .accessibilityLabel("Post a spot")
 
@@ -1955,22 +1736,6 @@ struct MapView: View {
         }
     }
 
-    /// Restart the LAYERS panel idle timer. Called after every layer toggle so
-    /// the user can pick several in a row; once they stop, the panel closes
-    /// itself after a short delay.
-    private func bumpLayerPanelIdleTimer() {
-        layerPanelIdleTask?.cancel()
-        guard showLayersPanel else { return }
-        layerPanelIdleTask = Task {
-            try? await Task.sleep(for: .seconds(2.5))
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                withAnimation(.easeOut(duration: 0.18)) {
-                    showLayersPanel = false
-                }
-            }
-        }
-    }
 
     private func openSavedConversation(forBin bin: String) {
         guard let userId = appState.currentUser?.id.uuidString else { return }
@@ -3175,44 +2940,6 @@ enum MapFunnel {
 // fill vs. a hairline outline, never a per-layer color. Icon + monospaced-cased
 // name keep each layer's identity.
 
-private struct LayerRow: View {
-    let icon: String
-    let label: String
-    let on: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.appFootnoteBold)
-                    .frame(width: 20)
-                Text(label)
-                    .font(.appMonospacedCaption(size: 13, weight: .semibold))
-                Spacer()
-            }
-            // Color carries on/off — keep weight constant so toggling never
-            // triggers a text-relayout/flicker. Snap instantly with a tight
-            // explicit animation so the feedback never inherits a slow ambient
-            // curve from the panel's open spring.
-            .foregroundStyle(on ? AppColors.accent : .secondary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(on ? AppColors.accent.opacity(0.10) : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 5)
-                    .stroke(on ? AppColors.accent.opacity(0.22) : Color.clear, lineWidth: 1)
-            )
-            .padding(.horizontal, 8)
-            .contentShape(Rectangle())
-            .animation(.easeOut(duration: 0.12), value: on)
-        }
-        .buttonStyle(.plain)
-    }
-}
 
 // MARK: - Map reactive modifier
 
