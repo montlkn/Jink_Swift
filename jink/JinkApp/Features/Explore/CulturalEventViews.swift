@@ -56,6 +56,9 @@ struct CulturalEventSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Zero-height so the open is tracked without touching layout.
+            Color.clear.frame(height: 0)
+                .onAppear { PostHogService.shared.eventOpened(id: group.id, source: "cultural") }
             TerminalHeader(
                 title: group.venueName.uppercased(),
                 count: group.events.count > 1 ? group.events.count : nil,

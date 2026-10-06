@@ -224,6 +224,28 @@ extension PostHogService {
         capture("wishlist_added", properties: ["kind": kind, "id": id])
     }
 
+    /// Lists were invisible to analytics: the beta had list rows in Postgres
+    /// and no event saying anyone made one.
+    func listCreated(listId: String) {
+        capture("list_created", properties: ["list_id": listId])
+    }
+
+    func venueSaved(venueId: String, source: String) {
+        capture("venue_saved", properties: ["venue_id": venueId, "source": source])
+    }
+
+    /// `isOwn` separates checking your own Passport from looking at someone
+    /// else's, which is the social signal.
+    func profileViewed(profileId: String, isOwn: Bool) {
+        capture("profile_viewed", properties: ["profile_id": profileId, "is_own": isOwn])
+    }
+
+    /// Tonight had a daily feed and no tap tracking, so whether anyone used
+    /// it was unknowable. `source` is the feed (ra, cultural, community).
+    func eventOpened(id: String, source: String) {
+        capture("event_opened", properties: ["id": id, "source": source])
+    }
+
     func loreViewed(id: String, category: String? = nil) {
         var props: [String: Any] = ["id": id]
         if let category { props["category"] = category }

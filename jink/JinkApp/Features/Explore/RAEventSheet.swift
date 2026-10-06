@@ -17,6 +17,9 @@ struct RAEventSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                // Zero-height so the open is tracked without touching layout.
+                Color.clear.frame(height: 0)
+                    .onAppear { PostHogService.shared.eventOpened(id: event.id, source: "ra") }
 
                 // ── Hero image ──────────────────────────────────────
                 if let imgURL = event.imageUrl.flatMap({ URL(string: $0) }) {

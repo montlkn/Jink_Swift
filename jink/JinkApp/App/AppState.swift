@@ -157,6 +157,8 @@ final class AppState {
                     if let signedInUser {
                         PostHogService.shared.identify(userId: signedInUser.id.uuidString)
                     }
+                    let flagUserId = signedInUser?.id.uuidString
+                    Task { await FeatureFlags.shared.refresh(userId: flagUserId) }
                 case .signedIn, .tokenRefreshed, .userUpdated:
                     // Minting a guest's anonymous session fires `.signedIn`.
                     // Letting it through would unlock every surface the staged
@@ -168,6 +170,8 @@ final class AppState {
                     self.isLoggedIn = true
                     ChoiceEventService.shared.currentUserId = signedInUser.id.uuidString
                     PostHogService.shared.identify(userId: signedInUser.id.uuidString)
+                    let flagUserId = signedInUser.id.uuidString
+                    Task { await FeatureFlags.shared.refresh(userId: flagUserId) }
                 case .signedOut:
                     self.currentUser = nil
                     self.isLoggedIn = false
@@ -177,6 +181,7 @@ final class AppState {
                     self.tasteAffinity = nil
                     ChoiceEventService.shared.currentUserId = nil
                     PostHogService.shared.reset()
+                    Task { await FeatureFlags.shared.refresh(userId: nil) }
                 default:
                     break
                 }

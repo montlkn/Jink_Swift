@@ -1976,37 +1976,8 @@ struct MapView: View {
                     .mapControlChrome()
             }
 
-            // SONAR — the ping. Lives with the permanent controls rather
-            // than inside a menu because a sink nobody can find is a sink
-            // nobody uses, and the first one every day is free.
-            //
-            // Glyph plus price, no word. Spelled out it was the widest
-            // control in the row and ran under the Kit orb; the radiating
-            // glyph carries the meaning on its own, and the price is the
-            // part that cannot be dropped — a spend whose cost you have to
-            // tap to discover is a spend people learn to stop tapping.
-            Button { runSonarPing() } label: {
-                HStack(spacing: 5) {
-                    if sonar.isPinging {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: "dot.radiowaves.left.and.right")
-                            .font(.appSubheadlineSemi)
-                    }
-                    Text(sonarBadge)
-                        .font(.appMonospacedCaption(size: 10, weight: .bold))
-                        .tracking(0.5)
-                }
-                .fixedSize()
-                // Accent, not primary: this is the only control in the row
-                // that spends something, and it should not read as another
-                // neutral map toggle.
-                .foregroundStyle(sonar.isActive ? .white : AppColors.accent)
-                .padding(.horizontal, compact ? 7 : 9)
-                .mapControlChrome(active: sonar.isActive)
-            }
-            .disabled(sonar.isPinging)
-            .accessibilityLabel("Sonar ping")
+            // Sonar ping removed in the v1 redesign (2 pings in the beta).
+            // SonarService stays until the map cleanup deletes it with its pins.
         }
     }
 

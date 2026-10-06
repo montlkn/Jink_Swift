@@ -47,7 +47,13 @@ struct UserProfileView: View {
         }
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
-        .task { await vm.load() }
+        .task {
+            PostHogService.shared.profileViewed(
+                profileId: profileId,
+                isOwn: appState.currentUser?.id.uuidString.lowercased() == profileId.lowercased()
+            )
+            await vm.load()
+        }
         .navigationDestination(item: $destination) { dest in
             destinationView(dest)
         }

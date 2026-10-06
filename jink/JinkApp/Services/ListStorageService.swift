@@ -317,6 +317,7 @@ final class ListStorageService {
         buildingsByListId[list.id] = []
         saveToDisk()
         pushList(list)
+        PostHogService.shared.listCreated(listId: list.id)
         return list
     }
 
@@ -395,6 +396,7 @@ final class ListStorageService {
         venuesByListId[listId] = venues
         saveToDisk()
         pushVenue(venue, to: listId, position: venues.count - 1)
+        PostHogService.shared.venueSaved(venueId: venue.venueId, source: "list")
     }
 
     func removeVenue(rowId: String, from listId: String) {

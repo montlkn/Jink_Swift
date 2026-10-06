@@ -33,7 +33,7 @@ struct PostsSection: View {
     private var core: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Text("Posts (\(totalCount))")
+                Text("Your spots (\(totalCount))")
                     .font(.appTitle4)
                     .fontWeight(.semibold)
                     .foregroundStyle(.black)
@@ -58,10 +58,10 @@ struct PostsSection: View {
             Group {
                 if totalCount == 0 {
                     VStack(spacing: 10) {
-                        Text("No posts yet.")
+                        Text("No spots yet.")
                             .font(.appSubheadline)
                             .foregroundStyle(.secondary)
-                        Text("Tap ＋ to share a photo of a place you've seen.")
+                        Text("Tap ＋ to pin a place you love: a view, a bench, a rooftop.")
                             .font(.appCaption)
                             .foregroundStyle(.tertiary)
                             .multilineTextAlignment(.center)
