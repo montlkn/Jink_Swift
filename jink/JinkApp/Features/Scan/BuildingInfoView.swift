@@ -113,7 +113,7 @@ struct BuildingInfoView: View {
                     // Top Image Section
                     carouselSection
                         .id("dossier_top")
-                    Rectangle().fill(Color.primary).frame(height: 2)  // hard plate rule
+                    Rectangle().fill(AppColors.ink.hairline).frame(height: 1)  // plate hairline
 
                     if vm.isLoading {
                         ProgressView()
@@ -180,8 +180,8 @@ struct BuildingInfoView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 14)
-                    .background(Color(uiColor: .systemBackground))
-                    .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+                    .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.ink.hairline, lineWidth: 1))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 32)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -694,8 +694,8 @@ struct BuildingInfoView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(Color(uiColor: .systemBackground))
-        .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+        .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.ink.hairline, lineWidth: 1))
         .padding(.horizontal, 16)
     }
 
@@ -1090,6 +1090,7 @@ struct BuildingInfoView: View {
             let facts = ledgerFacts(building)
             if !facts.isEmpty {
                 sectionRule
+                eyebrow("Architecture")
                 VStack(alignment: .leading, spacing: 7) {
                     ForEach(facts, id: \.0) { label, value in
                         Button {
