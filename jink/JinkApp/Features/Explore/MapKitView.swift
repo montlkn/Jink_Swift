@@ -898,11 +898,11 @@ struct MapKitView: UIViewRepresentable {
             case .place(let pl):
                 kind = .place; priority = 80; headliner = true
                 footprint = Self.tagFootprint(label: shortMapLabel(pl.name))
-                tint = UIColor(AppColors.ink.primary)
+                tint = UIColor(pl.kind.pinColor)
             case .lorePick(let e):
                 kind = .lore; priority = 84; headliner = true
                 footprint = Self.tagFootprint(label: shortMapLabel(e.title))
-                tint = UIColor(AppColors.ink.primary)
+                tint = UIColor(e.category.pinColor)
             case .plaque:
                 kind = .plaque; priority = 60
                 footprint = MarkFootprint(width: 28, height: 28)
@@ -911,11 +911,14 @@ struct MapKitView: UIViewRepresentable {
                 kind = .lore; priority = 55
                 footprint = MarkFootprint(width: 46, height: 46)
                 weight = events.count
-                tint = UIColor(AppColors.ink.primary)
+                let dominant = events.map(\.category)
+                    .reduce(into: [LoreEvent.Category: Int]()) { $0[$1, default: 0] += 1 }
+                    .max { $0.value != $1.value ? $0.value < $1.value : $0.key.rawValue < $1.key.rawValue }?.key
+                tint = UIColor((dominant ?? .history).pinColor)
             case .loreEvent(let e):
                 kind = .lore; priority = e.status.isGhost ? 48 : 50
                 footprint = MarkFootprint(width: 34, height: 40)
-                tint = UIColor(AppColors.ink.primary)
+                tint = UIColor(e.category.pinColor)
             case .raEvent(let ev):
                 // Headliner: an event keeps its own labelled pill and wins
                 // collisions against stories, so its name is never lost.

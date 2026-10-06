@@ -9,12 +9,29 @@ import SwiftUI
 // one. Kind lives in the sheet, not in the pin's colour.
 
 struct StoryMark: View {
+    /// Where the story comes from. Same pin, different mark inside, so the
+    /// source still reads at a glance without six pin systems.
+    enum Source {
+        /// Jink's own lore: the orange square.
+        case lore
+        case wikipedia
+        case atlasObscura
+        case plaque
+
+        var code: String? {
+            switch self {
+            case .wikipedia:    return "W"
+            case .atlasObscura: return "AO"
+            case .lore, .plaque: return nil
+            }
+        }
+    }
+
+    var source: Source = .lore
     var size: CGFloat = 30
     var thumbnailURL: URL? = nil
     /// Forgotten-city entries (demolished, renamed): dashed edge.
     var isGhost: Bool = false
-    /// Plaques: an ink square instead of the orange one.
-    var isPlaque: Bool = false
     var pointer: Bool = true
 
     var body: some View {
@@ -36,14 +53,12 @@ struct StoryMark: View {
                         .frame(width: size - 5, height: size - 5)
                         .clipShape(Rectangle())
                         .opacity(isGhost ? 0.7 : 1)
-                } else if isPlaque {
-                    Rectangle()
-                        .stroke(AppColors.ink.primary, lineWidth: 1.5)
-                        .frame(width: size * 0.32, height: size * 0.32)
+                        // Source rides the corner when a photo fills the pin.
+                        .overlay(alignment: .bottomTrailing) {
+                            sourceMark(scale: 0.42, onPhoto: true)
+                        }
                 } else {
-                    Rectangle()
-                        .fill(AppColors.accent.opacity(isGhost ? 0.55 : 1))
-                        .frame(width: size * 0.28, height: size * 0.28)
+                    sourceMark(scale: 1, onPhoto: false)
                 }
             }
             if pointer {
@@ -53,6 +68,26 @@ struct StoryMark: View {
             }
         }
     }
+
+    @ViewBuilder
+    private func sourceMark(scale: CGFloat, onPhoto: Bool) -> some View {
+        if let code = source.code {
+            Text(code)
+                .font(.appMonospacedCaption(size: onPhoto ? 7 : (code.count > 1 ? 9 : 11), weight: .black))
+                .foregroundStyle(AppColors.ink.primary)
+                .padding(.horizontal, onPhoto ? 2 : 0)
+                .background(onPhoto ? AppColors.paper.card : .clear, in: Rectangle())
+        } else if source == .plaque {
+            Rectangle()
+                .stroke(AppColors.ink.primary, lineWidth: 1.5)
+                .frame(width: size * 0.32 * (onPhoto ? 0.8 : 1), height: size * 0.32 * (onPhoto ? 0.8 : 1))
+                .background(onPhoto ? AppColors.paper.card : .clear)
+        } else {
+            Rectangle()
+                .fill(AppColors.accent.opacity(isGhost ? 0.55 : 1))
+                .frame(width: size * (onPhoto ? 0.2 : 0.28), height: size * (onPhoto ? 0.2 : 0.28))
+        }
+    }
 }
 
 // MARK: - LorePin
@@ -60,12 +95,20 @@ struct StoryMark: View {
 struct LorePin: View {
     let item: LoreItem
 
-    /// Kept for the map's cluster composition bar. Stories share one ink.
+    /// Source colour for the map's cluster composition bar, so a cluster
+    /// still says what it holds. The pin itself stays ink.
     static func borderColor(for source: LoreItem.Source) -> Color {
-        AppColors.ink.primary
+        switch source {
+        case .wikipedia:    return Color(hex: "#C8C8C8")
+        case .atlasobscura: return Color(hex: "#C49A3C")
+        }
     }
 
     var body: some View {
-        StoryMark(size: 34, thumbnailURL: item.thumbnailURL)
+        StoryMark(
+            source: item.source == .wikipedia ? .wikipedia : .atlasObscura,
+            size: 34,
+            thumbnailURL: item.thumbnailURL
+        )
     }
 }

@@ -3221,7 +3221,7 @@ struct BuildingCallout: View {
                     .frame(width: captionWidth)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
-                    .background(.regularMaterial, in: Rectangle())
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
                     .fixedSize()
             }
         }
@@ -3256,7 +3256,7 @@ struct BuildingCallout: View {
                     .frame(width: captionWidth)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 1)
-                    .background(.regularMaterial, in: Rectangle())
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
                     .fixedSize()
             }
         }
@@ -3297,9 +3297,9 @@ struct BuildingCallout: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(AppColors.paper.card)
-                .clipShape(Rectangle())
+                .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(
-                    Rectangle()
+                    RoundedRectangle(cornerRadius: 6)
                         .stroke(AppColors.accent, lineWidth: isSelected ? 3 : 2.25)
                 )
                 .background(SonarPulse(tint: AppColors.accent))
@@ -3337,15 +3337,15 @@ struct BuildingCallout: View {
                         if isScanned {
                             DiagonalHatchPattern()
                                 .stroke(color.opacity(0.35), lineWidth: 1)
-                                .clipShape(Rectangle())
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
                         }
                     }
                 )
-                .clipShape(Rectangle())
+                .clipShape(RoundedRectangle(cornerRadius: 6))
                 // Archetype rides the EDGE, not the fill. One material across
                 // the map; hue is an accent for whoever reads the legend.
                 .overlay(
-                    Rectangle()
+                    RoundedRectangle(cornerRadius: 6)
                         .stroke(color, lineWidth: isSelected ? 2.5 : 1.75)
                 )
                 .overlay(alignment: .topTrailing) {
@@ -3392,8 +3392,8 @@ struct BuildingCallout: View {
                     .frame(width: captionWidth)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)
-                    .background(.regularMaterial, in: Rectangle())
-                    .overlay(Rectangle().stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                    .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
                     .fixedSize()
                     .offset(y: staggerY)
             }
@@ -3416,7 +3416,7 @@ struct BuildingCallout: View {
             }
             .background(anomalyGlow(diameter: 24))
             .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
+            .contentShape(Circle())
     }
 
     // Ghosts: dark neutral, no archetype color, slightly smaller than the
@@ -3425,10 +3425,10 @@ struct BuildingCallout: View {
     // to the default archetype tint in light mode — bumped to a darker grey
     // so the ghost / default distinction is legible.
     private var ghostDot: some View {
-        Rectangle()
+        Circle()
             .fill(Color.black.opacity(0.55))
             .frame(width: 17, height: 17)
-            .overlay(Rectangle().stroke(.white.opacity(0.85), lineWidth: 1))
+            .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 1))
             .overlay(alignment: .topTrailing) {
                 if hasMemory {
                     DogEar(tint: dogEarTint, onTap: onMemoryTap)
@@ -3436,7 +3436,7 @@ struct BuildingCallout: View {
                 }
             }
             .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
+            .contentShape(Circle())
     }
 
     // Default landmark: archetype-tinted dot. Background texture vs. demoted
@@ -3445,10 +3445,10 @@ struct BuildingCallout: View {
     // transparent hit area wraps it so the visual size stays modest while the
     // tap target meets the iOS guideline.
     private var defaultDot: some View {
-        Rectangle()
+        Circle()
             .fill(color.opacity(0.85))
             .frame(width: 14, height: 14)
-            .overlay(Rectangle().stroke(.white.opacity(0.7), lineWidth: 0.75))
+            .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 0.75))
             .overlay(alignment: .topTrailing) {
                 if hasMemory {
                     DogEar(tint: dogEarTint, onTap: onMemoryTap)
@@ -3456,7 +3456,7 @@ struct BuildingCallout: View {
                 }
             }
             .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
+            .contentShape(Circle())
     }
 }
 

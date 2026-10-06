@@ -1,7 +1,7 @@
 import SwiftUI
 
-// Category colours. Pins no longer use them (every story pin is ink on
-// paper, see StoryMark); sheets and search still do.
+// Category colours. Pins are ink on paper (see StoryMark); these colour the
+// cluster composition bar, sheets and search.
 extension LoreEvent.Category {
     var pinColor: Color {
         switch self {
