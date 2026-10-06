@@ -84,6 +84,9 @@ struct BuildingInfoView: View {
     @State private var heroSticker: UIImage? = nil
     /// Spec: "On here tonight" — upcoming listings at this building (v1.1).
     @State private var onHereEvents: [CulturalEvent] = []
+    /// Spec: "Nearby spots" — posts within ~150 m of the building.
+    @State private var nearbySpots: [CommunityPost] = []
+    @State private var openedSpot: CommunityPost? = nil
     @State private var showSimilar = false
     @State private var showFilter: BuildingFilter? = nil
     @State private var showPriorConversation = false
@@ -545,6 +548,13 @@ struct BuildingInfoView: View {
         .task(id: vm.building?.bin) {
             await loadHeroSticker()
             await loadOnHere()
+            await loadNearbySpots()
+        }
+        .sheet(item: $openedSpot) { post in
+            CommunityPostDetailSheet(post: post)
+                .environment(appState)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .onChange(of: carouselHero) { _, _ in Task { await loadHeroSticker() } }
     }
@@ -562,6 +572,17 @@ struct BuildingInfoView: View {
         if !onHereEvents.isEmpty {
             PostHogService.shared.capture("on_here_shown", properties: ["bin": key, "count": onHereEvents.count])
         }
+    }
+
+    /// Posts in a ~150 m box around the building, newest first, max 8.
+    private func loadNearbySpots() async {
+        guard let lat = vm.building?.latitude ?? latitude,
+              let lng = vm.building?.longitude ?? longitude else { return }
+        let dLat = 0.0014, dLng = 0.0018
+        let posts = (try? await CommunityPostService.shared.fetchPosts(
+            minLat: lat - dLat, maxLat: lat + dLat, minLng: lng - dLng, maxLng: lng + dLng
+        )) ?? []
+        nearbySpots = Array(posts.filter { !$0.isPastEvent }.prefix(8))
     }
 
     static func onHereDate(_ event: CulturalEvent) -> String {
@@ -1095,6 +1116,29 @@ struct BuildingInfoView: View {
                                 .font(.appSubheadlineSemi)
                                 .foregroundStyle(AppColors.ink.primary)
                                 .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+
+            // ── Nearby spots ─────────────────────────────────────────
+            if !nearbySpots.isEmpty {
+                sectionRule
+                eyebrow("Nearby spots · \(nearbySpots.count)")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(nearbySpots) { post in
+                            let locked = SpotReveal.shared.lockedIds.contains(post.id)
+                            Button {
+                                if !locked { openedSpot = post }
+                            } label: {
+                                CachedAsyncImage(url: URL(string: post.imageUrl), contentMode: .fill)
+                                    .frame(width: 84, height: 84)
+                                    .blur(radius: locked ? 8 : 0)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppColors.ink.hairline, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
