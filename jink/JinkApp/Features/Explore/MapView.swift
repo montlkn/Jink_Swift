@@ -215,6 +215,8 @@ struct MapView: View {
     /// the moment a photo was picked. Flat sibling sheets don't have that race
     /// — this is the same shape the pre-ContributeFlow code used, which worked.
     @State private var showContributePills = false
+    /// Bumped by the Kit orb to put the cursor in ASK KIT (non-testers).
+    @State private var searchFocusTrigger = 0
     @State private var contributePickedImage: UIImage? = nil
     @State private var contributeImageCoord: CLLocationCoordinate2D? = nil
     @State private var showContributePicker = false
@@ -808,7 +810,8 @@ struct MapView: View {
                         },
                         onRecenter: { coord in
                             recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
-                        }
+                        },
+                        focusTrigger: searchFocusTrigger
                     )
                     .padding(.horizontal, 12)
                     .padding(.top, 4)
@@ -833,10 +836,10 @@ struct MapView: View {
                 aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
                 vm: vm,
                 // The wheel is a route builder; routes are v1.1 (testers).
-                // Everyone else gets Kit pointing at search instead.
+                // Everyone else: the orb puts the cursor in ASK KIT.
                 onOpenWheel: {
                     if FeatureFlags.shared.walkThese { showWheel = true }
-                    else { showKitBubble("Ask me anything up top: a building, a person, a story.", duration: 5.0, reply: true) }
+                    else { searchFocusTrigger += 1 }
                 },
                 onNeedsProfile: { showKitNudgeSheet = true },
                 onCloseResults: { closeSearch() },

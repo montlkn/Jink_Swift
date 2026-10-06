@@ -9,6 +9,8 @@ struct ExploreSearchBar: View {
     /// dismiss path at all — resignFirstResponder drops the keyboard but the
     /// owner's `editing` flag stays true and the panel sticks on screen.
     var onBlur: (() -> Void)? = nil
+    /// Bump to focus the field from outside (the map's Kit orb).
+    var focusTrigger: Int = 0
     @State private var localText: String = ""
     @State private var placeholderIndex: Int = 0
     @State private var typedPlaceholder: String = ""
@@ -18,9 +20,9 @@ struct ExploreSearchBar: View {
     // Rotating placeholder hints — suggest the semantic search differentiator.
     private let placeholders = [
         "who lived at the dakota",
-        "dim lit moody bars",
-        "tin ceilings in tribeca",
-        "buildings with gargoyles",
+        "mob history in little italy",
+        "haunted buildings",
+        "where basquiat worked",
         "@ a friend's username",
         "a building you saw"
     ]
@@ -46,6 +48,7 @@ struct ExploreSearchBar: View {
                     .font(.appSubheadline)
                     .submitLabel(.search)
                     .focused($isFocused)
+                    .onChange(of: focusTrigger) { _, _ in isFocused = true }
                     .onSubmit {
                         searchText = localText
                         onSearch()

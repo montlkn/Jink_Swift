@@ -65,6 +65,8 @@ struct KitAskBar: View {
     let onSelectResult: (Building) -> Void
     /// Pan the map to a coordinate.
     let onRecenter: (CLLocationCoordinate2D) -> Void
+    /// Bump to focus the search field (the map's Kit orb).
+    var focusTrigger: Int = 0
 
     @Environment(AppState.self) private var appState
     @State private var editing = false
@@ -107,7 +109,8 @@ struct KitAskBar: View {
                         editing = true
                         onFocus()
                     },
-                    onBlur: { editing = false }
+                    onBlur: { editing = false },
+                    focusTrigger: focusTrigger
                 )
                 .frame(height: 44)
                 .background(.thinMaterial, in: Capsule())
