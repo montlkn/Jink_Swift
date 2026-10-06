@@ -99,6 +99,7 @@ final class ARBuildingOverlayController: NSObject {
     private let idlePauseSeconds: TimeInterval = 180
 
     private var candidates: [OverlayCandidate] = []
+    private var pinCandidates: [OverlayCandidate] = []
     private var candidatesByBin: [String: OverlayCandidate] = [:]
     /// Every footprint near the user, including ones too anonymous to label
     /// (no name, no address). They never get a pill but they DO occlude — a
@@ -276,6 +277,12 @@ final class ARBuildingOverlayController: NSObject {
         arHeadingDegrees.map { normalizeDeg($0 + northCorrectionDeg) }
     }
 
+    /// Heading to record with a scan. On VPS the session's own heading is
+    /// already true north; the compass correction would only add error.
+    var bestHeading: Double? {
+        geoModeEnabled && everLocalized ? arHeadingDegrees : correctedARHeading
+    }
+
     private func normalizeDeg(_ a: Double) -> Double {
         var v = a.truncatingRemainder(dividingBy: 360)
         if v < 0 { v += 360 }
@@ -369,8 +376,13 @@ final class ARBuildingOverlayController: NSObject {
         // `startGeoSession` auto-falls-back when VPS is unsupported/unavailable.
         geoModeEnabled = true
         geoLocalized = false
+        everLocalized = false
+        msToLocalize = nil
+        vpsFix = nil
+        geoRefreshStartedAt = nil
         geoSessionStartedAt = nil
         geoCoverageConfirmed = false
+        locationService?.suppressHeadingCalibrationHUD = true
         startGeoSession()
     }
 
@@ -405,6 +417,7 @@ final class ARBuildingOverlayController: NSObject {
         resetHeadingEstimation()
         // Clear any compass override we were feeding.
         locationService?.updateARKitHeading(nil)
+        locationService?.suppressHeadingCalibrationHUD = false
     }
 
     /// A fresh session means a fresh ARKit north — start estimating over.
@@ -480,10 +493,16 @@ final class ARBuildingOverlayController: NSObject {
 
     /// `occluders` is every footprint near the user (labelable or not); pass
     /// the full tile set so anonymous buildings still block what's behind them.
-    func setCandidates(_ new: [OverlayCandidate], occluders: [FootprintBuilding] = []) {
+    /// `pinCandidates` is every footprint nearby, named or not. The VPS path
+    /// pins all of them; the GPS/compass bridge only labels `new`.
+    func setCandidates(_ new: [OverlayCandidate], occluders: [FootprintBuilding] = [],
+                       pinCandidates: [OverlayCandidate] = []) {
         let old = candidatesByBin
         candidates = new
-        candidatesByBin = Dictionary(uniqueKeysWithValues: new.map { ($0.bin, $0) })
+        self.pinCandidates = pinCandidates.isEmpty ? new : pinCandidates
+        // Taps and focus look bins up here, so every pinned building must be in it.
+        candidatesByBin = Dictionary(self.pinCandidates.map { ($0.bin, $0) }, uniquingKeysWith: { a, _ in a })
+        for c in new { candidatesByBin[c.bin] = c }
         occluderFootprints = occluders
         // Real geometry present only if some footprint has rings. In the
         // centroid-only fallback both `occluders` and the candidates' own
@@ -509,6 +528,7 @@ final class ARBuildingOverlayController: NSObject {
             focusedCandidate = candidatesByBin[f.bin]
             if focusedCandidate == nil { rebuildFocusOutline() }
         }
+        geoPlacementDirty = true
         // Offsets for any new bins, against the current anchor. Unchanged
         // bins get identical offsets, so their nodes do not move.
         if let user = anchorGPS?.coordinate { rebuildCachedOffsets(user: user) }
@@ -589,33 +609,45 @@ final class ARBuildingOverlayController: NSObject {
     // MARK: - Placement
 
     private func refreshPlacement(frame: ARFrame) {
-        // Geo mode, LOCALIZED: VPS owns placement via ARGeoAnchors — drift-free.
-        // The first time we localize, clear the bridge world-tracking nodes so we
-        // don't render both. None of the GPS/heading math below applies.
-        //
-        // Both modes share the visibility pass below (range, FOV, occlusion,
-        // declutter), so the geo labels follow where you point. Geo used to
-        // anchor the 8 nearest buildings ONCE at localization and never
-        // revisit them: turn around, or face past those 8, and the view stayed
-        // empty until a tab switch restarted the session.
-        let geoActive = geoModeEnabled && geoLocalized
-        if geoActive {
-            // Hand-off: the bridge's world-placed pins give way to geo anchors.
-            if !shownNodes.isEmpty { for bin in Array(shownNodes.keys) { removeBridgeNode(bin) } }
-        } else if !geoNodes.isEmpty {
-            // Localization lost: geo anchors stop tracking, the bridge resumes.
-            for bin in Array(geoNodes.keys) { removeGeoNode(bin) }
-        }
-        // Geo mode, NOT yet localized: VPS localization takes a few seconds, and
-        // making the user wait for it is the "nothing shows up" complaint. The
-        // geo config runs ordinary world tracking meanwhile, so fall through to
-        // the GPS/heading placement engine and show pins near-instantly. Once
-        // `geoLocalized` flips (branch above), we hand off to the drift-free geo
-        // anchors. No early return here — this is the bridge.
         guard let ls = locationService else { return }
         let gps = ls.smoothedLocation ?? ls.location
 
-        trust = geoActive ? .confident : computeTrust(gps: gps, now: frame.timestamp)
+        if geoModeEnabled {
+            // VPS has a fix (or had one this session): every building in range
+            // gets a fixed pin and the camera decides what's on screen. Once
+            // placed, ARKit keeps the anchors in world space even through a
+            // brief drop back to `.localizing`, so we keep showing them.
+            if geoLocalized || everLocalized {
+                if !shownNodes.isEmpty { for bin in Array(shownNodes.keys) { removeBridgeNode(bin) } }
+                if geoRefreshStartedAt == nil {
+                    // Hand-off from the bridge: its outline hangs under the
+                    // hidden world-tracking root, so rebuild it on a geo anchor.
+                    geoRefreshStartedAt = frame.timestamp
+                    outlineNode?.removeFromParentNode()
+                    outlineNode = nil
+                    outlineBin = nil
+                    rebuildFocusOutline()
+                }
+                labelRoot?.isHidden = true
+                refreshGeoPlacement(frame: frame, gps: gps)
+                return
+            }
+            // Still locking on. Show nothing rather than GPS/compass guesses:
+            // in Midtown those land on the wrong building, which is worse
+            // than a short wait with clear coaching. After
+            // `geoApproxAfterSeconds` fall through to the GPS/compass engine,
+            // capped at `.degraded` so its pins read as approximate.
+            let waited = geoSessionStartedAt.map { frame.timestamp - $0 } ?? 0
+            if waited < geoApproxAfterSeconds {
+                trust = .calibrating("LOCATING")
+                labelRoot?.isHidden = true
+                visibleLabelCount = 0
+                return
+            }
+        }
+
+        trust = computeTrust(gps: gps, now: frame.timestamp)
+        if geoModeEnabled, trust == .confident { trust = .degraded("APPROX — STILL LOCATING") }
         guard trust.showsLabels, let gps else {
             labelRoot?.isHidden = true
             visibleLabelCount = 0
@@ -642,9 +674,7 @@ final class ARBuildingOverlayController: NSObject {
         // distance/bearing/occlusion from that same origin keeps the visible set
         // as stable as the glued nodes. Only heading stays live (aiming).
         guard let anchor = anchorGPS else { return }
-        // Localized VPS heading is already true north; the compass fusion
-        // correction only exists to heal world tracking's seeded north.
-        guard let camHeading = geoActive ? arHeadingDegrees : correctedARHeading else { return }
+        guard let camHeading = correctedARHeading else { return }
 
         // ENU of every candidate relative to the user, plus polygon rings in
         // ENU for the occlusion test (only buildings near enough to matter).
@@ -757,8 +787,7 @@ final class ARBuildingOverlayController: NSObject {
                 lastDominantBin = lead.candidate.bin
                 updateFocus(bin: lead.candidate.bin)
                 let one = [(lead.candidate, lead.distance, confidence(lead, dominant: true))]
-                if geoActive { applyGeoVisibleSet(one, user: anchor.coordinate) }
-                else { applyVisibleSet(one, cameraWorld: cameraWorld) }
+                applyVisibleSet(one, cameraWorld: cameraWorld)
                 return
             }
         }
@@ -782,8 +811,7 @@ final class ARBuildingOverlayController: NSObject {
         updateFocus(bin: centred.flatMap { $0.bearingOff <= focusMaxOffDegrees ? $0.candidate.bin : nil })
 
         let visible = chosen.map { ($0.candidate, $0.distance, confidence($0)) }
-        if geoActive { applyGeoVisibleSet(visible, user: anchor.coordinate) }
-        else { applyVisibleSet(visible, cameraWorld: cameraWorld) }
+        applyVisibleSet(visible, cameraWorld: cameraWorld)
     }
 
     /// Debounce the dominant bin into a publishable focus. Entry costs a
@@ -832,21 +860,27 @@ final class ARBuildingOverlayController: NSObject {
         outlineNode = nil
         outlineBin = target?.bin
         outlineLocalOffset = nil
+        if let a = outlineGeoAnchor { session.remove(anchor: a); outlineGeoAnchor = nil }
 
+        // On VPS the outline hangs off its own geo anchor at the centroid;
+        // otherwise it is re-based against the world-tracking camera.
+        let onGeo = geoModeEnabled && everLocalized
         guard let target,
-              let user = anchorGPS?.coordinate,
-              let root = labelRoot,
               let ring = target.footprint.rings.first,
               ring.count >= 3
         else { return }
+        if !onGeo && (anchorGPS == nil || labelRoot == nil) { return }
 
         let centroid = target.footprint.centroid
+        // VPS world is already true north; the compass correction only exists
+        // to heal world tracking's seeded north.
+        let correction = onGeo ? 0 : northCorrectionDeg
         var vertices: [SCNVector3] = ring.map { coord in
             let (e, n) = GeoProjection.enuOffset(from: centroid, to: coord)
             // Same north correction the labels get, applied about the centroid.
             var east = e, north = n
-            if northCorrectionDeg != 0 {
-                let c = northCorrectionDeg * .pi / 180
+            if correction != 0 {
+                let c = correction * .pi / 180
                 let e2 = east * cos(c) - north * sin(c)
                 let n2 = east * sin(c) + north * cos(c)
                 east = e2; north = n2
@@ -882,6 +916,23 @@ final class ARBuildingOverlayController: NSObject {
         let node = SCNNode(geometry: geometry)
         node.renderingOrder = 99   // under the labels, which sit at 100
         node.opacity = 0
+        outlineNode = node
+
+        // Fade in rather than pop: the outline lands under a building the user
+        // is already looking at, and an instant hard line reads as a glitch.
+        let fade = SCNAction.fadeOpacity(to: 0.85, duration: 0.3)
+        fade.timingMode = .easeOut
+        node.runAction(fade)
+
+        if onGeo {
+            // Parented in renderer(_:didAdd:for:) once ARKit resolves the anchor.
+            let anchor = ARGeoAnchor(coordinate: centroid)
+            outlineGeoAnchor = anchor
+            session.add(anchor: anchor)
+            return
+        }
+
+        guard let user = anchorGPS?.coordinate, let root = labelRoot else { return }
         outlineLocalOffset = SCNVector3(GeoProjection.worldPosition(
             target: centroid,
             cameraGeo: user,
@@ -893,13 +944,6 @@ final class ARBuildingOverlayController: NSObject {
             node.position = SCNVector3(cam.x + off.x, cam.y + off.y, cam.z + off.z)
         }
         root.addChildNode(node)
-        outlineNode = node
-
-        // Fade in rather than pop: the outline lands under a building the user
-        // is already looking at, and an instant hard line reads as a glitch.
-        let fade = SCNAction.fadeOpacity(to: 0.85, duration: 0.3)
-        fade.timingMode = .easeOut
-        node.runAction(fade)
     }
 
     /// Honest-ish registration confidence for one shown label, derived from
@@ -1069,6 +1113,7 @@ final class ARBuildingOverlayController: NSObject {
     private func clearAllNodes() {
         outlineNode?.removeFromParentNode()
         outlineNode = nil
+        if let a = outlineGeoAnchor { session.remove(anchor: a); outlineGeoAnchor = nil }
         outlineBin = nil
         outlineLocalOffset = nil
         focusedCandidate = nil
@@ -1124,9 +1169,85 @@ final class ARBuildingOverlayController: NSObject {
     /// VPS would have localized a few seconds later, leaving no pins at all.
     private var geoCoverageConfirmed = false
     private var geoAnchorBins: [UUID: String] = [:]
+    /// Container node per geo pin (parented under its anchor's node). Holds
+    /// a small dot and, when expanded, the full card.
     private var geoNodes: [String: SCNNode] = [:]
     private var geoAnchorsByBin: [String: ARGeoAnchor] = [:]
-    private var geoMissCounts: [String: Int] = [:]
+    private var geoPins: [String: GeoPin] = [:]
+    /// Outline anchor for the focused building while on VPS.
+    private var outlineGeoAnchor: ARGeoAnchor?
+
+    /// Presentation state for one fixed geo pin.
+    private struct GeoPin {
+        let candidate: OverlayCandidate
+        let facade: CLLocationCoordinate2D
+        let dot: SCNNode
+        var card: SCNNode?
+        var cardDistanceM: Double
+        var expanded = false
+    }
+
+    /// Camera position from VPS (`getGeoLocation`), a few metres accurate
+    /// where GPS in Midtown is 10-30m off. nil until localized.
+    var vpsLocation: CLLocation? {
+        guard let fix = vpsFix, CACurrentMediaTime() - vpsFixAt <= vpsMaxAgeSeconds else { return nil }
+        return fix
+    }
+    private var vpsFix: CLLocation? = nil
+    private var vpsFixAt: CFTimeInterval = 0
+    /// A fix older than this (VPS dropped back to localizing) is not used:
+    /// placement and the scan row fall back to GPS instead of a frozen point.
+    private let vpsMaxAgeSeconds: CFTimeInterval = 5
+    private var vpsLookupInFlight = false
+    /// First geo refresh after localizing (ARKit clock). Pins wait up to
+    /// `vpsFirstFixWaitSeconds` for a VPS fix before choosing from GPS.
+    private var geoRefreshStartedAt: TimeInterval? = nil
+    private let vpsFirstFixWaitSeconds: TimeInterval = 2
+    /// Max card textures rendered per refresh; each is a shadowed UIImage
+    /// render on main, and first lock can want dozens.
+    private let geoCardRendersPerRefresh = 4
+    private var lastVPSLookup: TimeInterval = 0
+    /// True once VPS has localized in this session. Anchors stay put in world
+    /// space after a brief drop back to `.localizing`, so pins stay up.
+    private(set) var everLocalized = false
+    /// Wall-clock ms from session start to first VPS lock (analytics).
+    private(set) var msToLocalize: Int? = nil
+    private var geoStartedWall: CFTimeInterval = 0
+    /// Where the current pin set was chosen from. Re-chosen after moving
+    /// `geoReplaceMoveM`, never per frame.
+    private var geoPlacedFrom: CLLocation? = nil
+    private var geoPlacementDirty = true
+    /// Every building within this range gets a pin...
+    private let geoPinRadiusM = 150.0
+    /// ...up to this many, nearest first.
+    private let geoMaxPins = 40
+    private let geoReplaceMoveM = 10.0
+    /// Named buildings show their full card within this range; beyond it, a dot.
+    private let geoNamedCardRangeM = 120.0
+    /// Anything this close shows its full card, named or not.
+    private let geoNearCardRangeM = 35.0
+    /// The pin nearest the crosshair within this angle expands to a card.
+    private let geoCenteredDegrees = 10.0
+    /// Re-render a card's texture once its distance text is this stale.
+    private let geoCardRefreshM = 10.0
+    /// While VPS is still locking on, show nothing for this long, then fall
+    /// back to approximate GPS/compass pins.
+    private let geoApproxAfterSeconds: TimeInterval = 10.0
+
+    /// Analytics for scan events: did VPS lock, how long it took, and where
+    /// the session ended up.
+    var geoMetrics: [String: Any] {
+        var m: [String: Any] = [
+            "geo_status": geoModeEnabled
+                ? (geoLocalized ? "localized" : (everLocalized ? "lost" : "localizing"))
+                : "world_fallback",
+            "geo_localized": everLocalized,
+            "geo_coverage": geoCoverageConfirmed,
+        ]
+        if !geoModeEnabled { m["geo_fallback_reason"] = geoStatusText }
+        if let msToLocalize { m["geo_ms_to_localize"] = msToLocalize }
+        return m
+    }
     /// First frame timestamp (ARKit clock) after the geo session started. Drives
     /// the localization-timeout auto-fallback so a session that never localizes
     /// (indoors, poor coverage) drops to world tracking instead of stranding the
@@ -1169,6 +1290,7 @@ final class ARBuildingOverlayController: NSObject {
         }
         geoStatusText = "CHECKING COVERAGE"
         geoSessionStartedAt = nil   // stamped off the first frame in the delegate
+        geoStartedWall = CACurrentMediaTime()
         let geoCfg = ARGeoTrackingConfiguration()
         geoCfg.isLightEstimationEnabled = false
         session.run(geoCfg, options: [.removeExistingAnchors, .resetTracking])
@@ -1197,6 +1319,8 @@ final class ARBuildingOverlayController: NSObject {
         print("[AROverlay] geo → world-tracking fallback: \(status)")
         geoModeEnabled = false
         geoLocalized = false
+        everLocalized = false
+        vpsFix = nil
         geoStatusText = status
         geoSessionStartedAt = nil
         clearGeoAnchors()
@@ -1220,7 +1344,9 @@ final class ARBuildingOverlayController: NSObject {
         geoAnchorBins = [:]
         geoAnchorsByBin = [:]
         geoNodes = [:]
-        geoMissCounts = [:]
+        geoPins = [:]
+        geoPlacedFrom = nil
+        geoPlacementDirty = true
     }
 
     private func removeGeoNode(_ bin: String) {
@@ -1231,50 +1357,190 @@ final class ARBuildingOverlayController: NSObject {
         geoAnchorsByBin[bin] = nil
         geoNodes[bin]?.removeFromParentNode()
         geoNodes[bin] = nil
-        geoMissCounts[bin] = nil
+        geoPins[bin] = nil
     }
 
-    /// Geo-mode twin of `applyVisibleSet`: same visible set, placed as
-    /// ARGeoAnchors at each facade so VPS keeps them glued. Adds anchors for
-    /// newly visible buildings and retires ones absent for
-    /// `removalMissThreshold` refreshes, so pins follow the camera.
-    private func applyGeoVisibleSet(_ visible: [(OverlayCandidate, Double, Double)],
-                                    user: CLLocationCoordinate2D) {
-        let want = Set(visible.map { $0.0.bin })
-        for bin in Array(geoNodes.keys) where !want.contains(bin) {
-            let misses = (geoMissCounts[bin] ?? 0) + 1
-            if misses >= removalMissThreshold { removeGeoNode(bin) } else { geoMissCounts[bin] = misses }
-        }
-        for bin in want { geoMissCounts[bin] = nil }
+    /// VPS placement. Every building within `geoPinRadiusM` that isn't
+    /// hidden behind a nearer footprint gets one fixed ARGeoAnchor at its
+    /// facade. The set is chosen from the user's position only, and only
+    /// re-chosen after a real move, so pins never churn as the phone turns.
+    /// Heading only decides which pins show a full card vs a dot.
+    private func refreshGeoPlacement(frame: ARFrame, gps: CLLocation?) {
+        trust = .confident
+        requestVPSLocation(frame: frame)
+        // GPS here is often 10-30m off; a VPS fix lands within a second or
+        // two of lock, so wait briefly for it rather than place twice.
+        let waitedForVPS = frame.timestamp - (geoRefreshStartedAt ?? frame.timestamp)
+        if vpsLocation == nil, geoPins.isEmpty, waitedForVPS < vpsFirstFixWaitSeconds { return }
+        guard let user = vpsLocation ?? gps else { return }
 
-        for (c, dist, _) in visible where geoNodes[c.bin] == nil {
-            let facade = cachedFacades[c.bin] ?? GeoProjection.nearestFacade(
+        if geoPlacementDirty || geoPlacedFrom.map({ $0.distance(from: user) > geoReplaceMoveM }) ?? true {
+            geoPlacementDirty = false
+            geoPlacedFrom = user
+            placeGeoPins(user: user.coordinate)
+        }
+
+        // Which pin the user is pointing at, measured on screen: project each
+        // pin and take the one nearest the centre. Uses the rendered positions
+        // directly, so it can't disagree with what's drawn (and covers pitch).
+        let cam = frame.camera.transform.columns.3
+        let camPos = SIMD3<Float>(cam.x, cam.y, cam.z)
+        let fwd = -SIMD3<Float>(frame.camera.transform.columns.2.x,
+                                frame.camera.transform.columns.2.y,
+                                frame.camera.transform.columns.2.z)
+        let bounds = scnView?.bounds ?? .zero
+        let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+        let maxOffPx = bounds.width * 0.22
+        var centeredBin: String? = nil
+        var bestPx = maxOffPx
+        var placed: [(bin: String, dist: Double)] = []
+        for (bin, pin) in geoPins {
+            guard geoNodes[bin]?.parent != nil else { continue }   // anchor not resolved yet
+            let wp = pin.dot.worldPosition
+            let rel = SIMD3<Float>(wp.x, wp.y, wp.z) - camPos
+            let dist = Double((rel.x * rel.x + rel.z * rel.z).squareRoot())
+            placed.append((bin, dist))
+            guard simd_dot(rel, fwd) > 0, let view = scnView else { continue }
+            let p = view.projectPoint(wp)
+            let off = hypot(CGFloat(p.x) - centre.x, CGFloat(p.y) - centre.y)
+            if off < bestPx { bestPx = off; centeredBin = bin }
+        }
+
+        // Card vs dot. Named buildings in range and anything close always get
+        // the card; the centred pin gets it too, so pointing at an anonymous
+        // building names it. Texture renders are rationed, centred first.
+        placed.sort { a, b in
+            if (a.bin == centeredBin) != (b.bin == centeredBin) { return a.bin == centeredBin }
+            return a.dist < b.dist
+        }
+        var renders = 0
+        for (bin, dist) in placed {
+            guard var pin = geoPins[bin], let container = geoNodes[bin] else { continue }
+            let expand = bin == centeredBin
+                || dist <= geoNearCardRangeM
+                || (pin.candidate.hasRealName && dist <= geoNamedCardRangeM)
+            let stale = pin.card == nil || abs(pin.cardDistanceM - dist) > geoCardRefreshM
+            if expand, stale, renders < geoCardRendersPerRefresh {
+                renders += 1
+                pin.card?.removeFromParentNode()
+                let card = ARBuildingLabelNode.make(
+                    bin: bin,
+                    title: pin.candidate.displayName,
+                    subtitle: pin.candidate.subtitleLine,
+                    aesthetic: pin.candidate.aesthetic,
+                    distanceM: dist,
+                    // VPS owns registration — flat high confidence.
+                    confidence: 0.9
+                )
+                card.position = pin.dot.position
+                container.addChildNode(card)
+                pin.card = card
+                pin.cardDistanceM = dist
+            }
+            // Until its card exists, a pin keeps showing its dot.
+            let showCard = expand && pin.card != nil
+            pin.card?.isHidden = !showCard
+            pin.dot.isHidden = showCard
+            // The centred card draws over neighbours it overlaps.
+            pin.card?.renderingOrder = bin == centeredBin ? 101 : 100
+            pin.expanded = showCard
+            geoPins[bin] = pin
+        }
+
+        updateFocus(bin: centeredBin)
+        visibleLabelCount = geoNodes.count
+    }
+
+    /// Choose the pin set from `user` and diff it against what's placed.
+    private func placeGeoPins(user: CLLocationCoordinate2D) {
+        let occluderSource = occluderFootprints.isEmpty
+            ? pinCandidates.map(\.footprint)
+            : occluderFootprints
+        let occluders = GeoProjection.occluders(
+            from: occluderSource,
+            user: user,
+            maxDistanceM: geoPinRadiusM + 30
+        )
+
+        var picks: [(candidate: OverlayCandidate, facade: CLLocationCoordinate2D, dist: Double)] = []
+        for c in pinCandidates {
+            let facade = GeoProjection.nearestFacade(
                 rings: c.footprint.rings, centroid: c.footprint.centroid, from: user
             )
-            let anchor = ARGeoAnchor(coordinate: facade.coordinate)
+            let (e, n) = GeoProjection.enuOffset(from: user, to: facade.coordinate)
+            let dist = (e * e + n * n).squareRoot()
+            guard dist <= geoPinRadiusM else { continue }
+            // Standing inside or against it: the pin would sit on the lens.
+            guard dist > 3 else { continue }
+            if GeoProjection.isOccluded(
+                target: (e, n), targetDistance: dist, selfBin: c.bin, occluders: occluders
+            ) { continue }
+            picks.append((c, facade.coordinate, dist))
+        }
+        // Named first so near walk-ups can't crowd a landmark out of the cap.
+        picks.sort {
+            if $0.candidate.hasRealName != $1.candidate.hasRealName { return $0.candidate.hasRealName }
+            return $0.dist < $1.dist
+        }
+        let chosen = picks.prefix(geoMaxPins)
+        let want = Set(chosen.map { $0.candidate.bin })
+
+        for bin in Array(geoNodes.keys) where !want.contains(bin) { removeGeoNode(bin) }
+
+        for p in chosen where geoNodes[p.candidate.bin] == nil {
+            let c = p.candidate
+            let anchor = ARGeoAnchor(coordinate: p.facade)
             geoAnchorBins[anchor.identifier] = c.bin
             geoAnchorsByBin[c.bin] = anchor
-            // Node is attached in renderer(_:didAdd:for:); pre-build it here
-            // so the delegate only has to parent it.
-            let node = ARBuildingLabelNode.make(
-                bin: c.bin,
-                title: c.displayName,
-                subtitle: c.subtitleLine,
-                aesthetic: c.aesthetic,
-                distanceM: dist,
-                // VPS owns registration in geo mode — flat high confidence.
-                confidence: 0.9
-            )
-            // Geo anchors resolve to ground level; lift the label up the face.
-            node.position = SCNVector3(
+            // Geo anchors resolve to ground level; lift the pin up the face.
+            let container = SCNNode()
+            let dot = ARBuildingLabelNode.makeDot(bin: c.bin, aesthetic: c.aesthetic, distanceM: p.dist)
+            dot.position = SCNVector3(
                 0,
-                Float(GeoProjection.labelAltitude(heightRoofM: c.footprint.heightM, distanceM: dist)),
+                Float(GeoProjection.labelAltitude(heightRoofM: c.footprint.heightM, distanceM: p.dist)),
                 0
             )
-            geoNodes[c.bin] = node
+            container.addChildNode(dot)
+            // Node is attached in renderer(_:didAdd:for:).
+            geoNodes[c.bin] = container
+            geoPins[c.bin] = GeoPin(candidate: c, facade: p.facade, dot: dot, card: nil, cardDistanceM: p.dist)
             session.add(anchor: anchor)
         }
-        visibleLabelCount = geoNodes.count
+    }
+
+    /// Ask VPS where the camera is, at most once a second.
+    private func requestVPSLocation(frame: ARFrame) {
+        guard geoLocalized, !vpsLookupInFlight, frame.timestamp - lastVPSLookup >= 1 else { return }
+        vpsLookupInFlight = true
+        lastVPSLookup = frame.timestamp
+        let cam = frame.camera.transform.columns.3
+        let accuracy: CLLocationAccuracy = {
+            switch frame.geoTrackingStatus?.accuracy {
+            case .high: return 5
+            case .medium: return 10
+            case .low: return 20
+            default: return 30
+            }
+        }()
+        session.getGeoLocation(forPoint: SIMD3<Float>(cam.x, cam.y, cam.z)) { [weak self] coord, altitude, error in
+            let failed = error != nil
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.vpsLookupInFlight = false
+                guard !failed, CLLocationCoordinate2DIsValid(coord) else { return }
+                let first = self.vpsFix == nil
+                self.vpsFix = CLLocation(
+                    coordinate: coord,
+                    altitude: altitude,
+                    horizontalAccuracy: accuracy,
+                    verticalAccuracy: accuracy,
+                    timestamp: Date()
+                )
+                self.vpsFixAt = CACurrentMediaTime()
+                // The first pins were chosen from GPS; re-choose from VPS.
+                if first { self.geoPlacementDirty = true }
+            }
+        }
     }
 
     // MARK: - Bearing math
@@ -1389,6 +1655,12 @@ extension ARBuildingOverlayController: ARSessionDelegate {
         Task { @MainActor in
             guard self.geoModeEnabled else { return }
             self.geoLocalized = (state == .localized)
+            if state == .localized, !self.everLocalized {
+                self.everLocalized = true
+                self.msToLocalize = Int((CACurrentMediaTime() - self.geoStartedWall) * 1000)
+                self.geoPlacementDirty = true
+                print("[AROverlay] VPS localized in \(self.msToLocalize ?? -1)ms")
+            }
             switch state {
             case .localized: self.geoStatusText = "LOCALIZED"
             case .localizing: self.geoStatusText = "LOCALIZING — AIM AT BUILDINGS"
@@ -1417,6 +1689,10 @@ extension ARBuildingOverlayController: ARSCNViewDelegate {
         guard anchor is ARGeoAnchor else { return }
         let id = anchor.identifier
         Task { @MainActor in
+            if id == self.outlineGeoAnchor?.identifier, let outline = self.outlineNode {
+                node.addChildNode(outline)
+                return
+            }
             guard let bin = self.geoAnchorBins[id],
                   let label = self.geoNodes[bin] else { return }
             node.addChildNode(label)

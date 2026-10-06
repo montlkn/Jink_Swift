@@ -108,7 +108,10 @@ struct ARScanOverlayView: View {
                     .frame(width: 0, height: 0)
                     .task(id: controller.trust.showsLabels) {
                         guard !controller.trust.showsLabels else { return }
-                        try? await Task.sleep(for: .seconds(3))
+                        // VPS needs a few seconds to lock on; that wait is
+                        // expected, not a reason to push the picker.
+                        let locating = controller.geoModeEnabled && !controller.everLocalized
+                        try? await Task.sleep(for: .seconds(locating ? 12 : 3))
                         guard !Task.isCancelled else { return }
                         pickerEmphasized = true
                     }
@@ -152,7 +155,7 @@ struct ARScanOverlayView: View {
             .sheet(isPresented: $showPicker) {
                 LocalBuildingPickerView(
                     candidates: vm.pickerCandidates,
-                    userLocation: (locationService.smoothedLocation ?? locationService.location)?.coordinate,
+                    userLocation: bestLocation?.coordinate,
                     headingDegrees: controller.arHeadingDegrees ?? locationService.smoothedHeading,
                     occluderFootprints: vm.occluderFootprints,
                     headingTrusted: controller.trust.isConfident,
@@ -227,14 +230,14 @@ struct ARScanOverlayView: View {
             // within the cell until something loads or the task is cancelled.
             for _ in 0..<5 {
                 await vm.loadCandidates(locationService: locationService)
-                controller.setCandidates(vm.candidates, occluders: vm.occluderFootprints)
+                controller.setCandidates(vm.candidates, occluders: vm.occluderFootprints, pinCandidates: vm.pickerCandidates)
                 if !vm.pickerCandidates.isEmpty || Task.isCancelled { break }
                 try? await Task.sleep(for: .seconds(1.2))
                 if Task.isCancelled { break }
             }
             if let user = (locationService.smoothedLocation ?? locationService.location)?.coordinate,
                await vm.enrichNames(around: user), !Task.isCancelled {
-                controller.setCandidates(vm.candidates, occluders: vm.occluderFootprints)
+                controller.setCandidates(vm.candidates, occluders: vm.occluderFootprints, pinCandidates: vm.pickerCandidates)
             }
             // Warm the nearest building images so the tap-to-identify card is
             // instant instead of cold-fetching on tap.
@@ -269,7 +272,8 @@ struct ARScanOverlayView: View {
                     stage: stage,
                     numCandidates: vm.candidates.count,
                     trust: trustSlug,
-                    durationMs: elapsedScanMs
+                    durationMs: elapsedScanMs,
+                    extra: controller.geoMetrics
                 )
             }
             controller.stop()
@@ -363,8 +367,13 @@ struct ARScanOverlayView: View {
 
     /// Distance from the user to the candidate's centroid — display only.
     private func distanceTo(_ candidate: OverlayCandidate) -> Double? {
-        guard let loc = locationService.smoothedLocation ?? locationService.location else { return nil }
+        guard let loc = bestLocation else { return nil }
         return loc.coordinate.distance(to: candidate.footprint.centroid)
+    }
+
+    /// VPS position when it has locked on (a few metres), else GPS.
+    private var bestLocation: CLLocation? {
+        controller.vpsLocation ?? locationService.smoothedLocation ?? locationService.location
     }
 
     /// Tap on a label opens the confirm card. The camera frame is deep-copied
@@ -415,9 +424,9 @@ struct ARScanOverlayView: View {
         let method = pendingMethod
         pendingCandidate = nil
 
-        let loc = locationService.smoothedLocation ?? locationService.location
+        let loc = bestLocation
         let userId = appState.currentUser?.id.uuidString
-        let bearing = controller.correctedARHeading ?? locationService.smoothedHeading
+        let bearing = controller.bestHeading ?? locationService.smoothedHeading
         let candidateCount = vm.candidates.count
         let lat = loc?.coordinate.latitude ?? candidate.footprint.centroid.latitude
         let lng = loc?.coordinate.longitude ?? candidate.footprint.centroid.longitude
@@ -443,7 +452,8 @@ struct ARScanOverlayView: View {
             durationMs: scanStartedAt.map { Int(Date().timeIntervalSince($0) * 1000) },
             hasPhoto: capturedPhoto != nil,
             trust: trustSlug,
-            chosenRank: chosenRank
+            chosenRank: chosenRank,
+            extra: controller.geoMetrics
         )
 
         if let userId {
@@ -618,7 +628,7 @@ struct ARScanOverlayView: View {
         case .calibrating where controller.geoModeEnabled:
             // VPS is finding its position from the buildings in view. The
             // compass is not the problem, so don't ask for a figure-8.
-            Text("// LOCKING ON — SLOWLY SWEEP ACROSS THE BUILDINGS")
+            Text("// LOCKING ON — HOLD UP AND AIM AT THE BUILDINGS")
                 .font(.appCaption)
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)

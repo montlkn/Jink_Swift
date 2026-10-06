@@ -55,6 +55,60 @@ enum ARBuildingLabelNode {
         return node
     }
 
+    /// Small pin for a building that isn't showing its full card: a dot in
+    /// the archetype colour. It carries the same node name as a card, so a tap
+    /// on it selects the building. The texture has clear margins so the tap
+    /// target is bigger than the dot you see.
+    static func makeDot(bin: String, aesthetic: String?, distanceM: Double) -> SCNNode {
+        let accent = UIColor(AppColors.archetypeColor(for: aesthetic ?? ""))
+        let image = dotImage(accent: accent)
+        let widthM = min(dotMaxWidthM, max(dotMinWidthM, CGFloat(distanceM) * dotScreenFraction))
+        let plane = SCNPlane(width: widthM, height: widthM)
+        let material = SCNMaterial()
+        material.diffuse.contents = image
+        material.isDoubleSided = true
+        material.lightingModel = .constant
+        material.writesToDepthBuffer = false
+        plane.materials = [material]
+
+        let node = SCNNode(geometry: plane)
+        node.name = nodeNamePrefix + bin
+        let billboard = SCNBillboardConstraint()
+        billboard.freeAxes = .all
+        node.constraints = [billboard]
+        node.renderingOrder = 100
+        return node
+    }
+
+    private static let dotScreenFraction: CGFloat = 0.05
+    private static let dotMinWidthM: CGFloat = 1.0
+    private static let dotMaxWidthM: CGFloat = 7.0
+
+    /// Only touched from the main actor (the overlay controller).
+    nonisolated(unsafe) private static var dotCache: [UIColor: UIImage] = [:]
+
+    private static func dotImage(accent: UIColor) -> UIImage {
+        if let hit = dotCache[accent] { return hit }
+        let size = CGSize(width: 96, height: 96)
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
+            let cg = ctx.cgContext
+            let ring = CGRect(x: 30, y: 30, width: 36, height: 36)
+            cg.saveGState()
+            cg.setShadow(offset: CGSize(width: 0, height: 2), blur: 6,
+                         color: UIColor.black.withAlphaComponent(0.4).cgColor)
+            UIColor.white.setFill()
+            cg.fillEllipse(in: ring)
+            cg.restoreGState()
+            UIColor.black.setStroke()
+            cg.setLineWidth(3)
+            cg.strokeEllipse(in: ring.insetBy(dx: 1.5, dy: 1.5))
+            accent.setFill()
+            cg.fillEllipse(in: ring.insetBy(dx: 9, dy: 9))
+        }
+        dotCache[accent] = image
+        return image
+    }
+
     static func bin(fromNodeName name: String?) -> String? {
         guard let name, name.hasPrefix(nodeNamePrefix) else { return nil }
         return String(name.dropFirst(nodeNamePrefix.count))

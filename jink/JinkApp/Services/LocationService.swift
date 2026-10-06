@@ -10,6 +10,10 @@ final class LocationService: NSObject {
     var heading: CLHeading? = nil
     var authorizationStatus: CLAuthorizationStatus = .notDetermined
     
+    /// Set by the AR scan while it runs. Stops iOS from showing its full-screen
+    /// figure-8 compass HUD (see `locationManagerShouldDisplayHeadingCalibration`).
+    var suppressHeadingCalibrationHUD = false
+
     var devicePitch: Double = 0
     var deviceRoll: Double = 0
 
@@ -412,8 +416,12 @@ extension LocationService: CLLocationManagerDelegate {
     /// heading accuracy is bad. Apple's HUD shows the spinning figure-8
     /// instruction and actually triggers magnetometer recalibration —
     /// strictly better than a text banner.
+    ///
+    /// Not while scanning: the AR scan places pins with Apple's VPS, which
+    /// doesn't use the compass. The HUD covered the camera and told people to
+    /// wave the phone around, when VPS needs them to hold it up at buildings.
     func locationManagerShouldDisplayHeadingCalibration(_ manager: CLLocationManager) -> Bool {
-        needsCompassCalibration
+        needsCompassCalibration && !suppressHeadingCalibrationHUD
     }
 }
 
