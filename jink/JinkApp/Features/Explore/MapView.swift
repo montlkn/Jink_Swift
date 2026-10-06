@@ -553,7 +553,7 @@ struct MapView: View {
                 KitNudgeSheet(
                     aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
                     onTakeQuiz: { showQuiz = true },
-                    onContinue: { showWheel = true }
+                    onContinue: { if FeatureFlags.shared.walkThese { showWheel = true } }
                 )
             }
             .sheet(isPresented: $showQuiz) {
@@ -832,7 +832,12 @@ struct MapView: View {
             KitOrbPanel(
                 aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
                 vm: vm,
-                onOpenWheel: { showWheel = true },
+                // The wheel is a route builder; routes are v1.1 (testers).
+                // Everyone else gets Kit pointing at search instead.
+                onOpenWheel: {
+                    if FeatureFlags.shared.walkThese { showWheel = true }
+                    else { showKitBubble("Ask me anything up top: a building, a person, a story.", duration: 5.0) }
+                },
                 onNeedsProfile: { showKitNudgeSheet = true },
                 onCloseResults: { closeSearch() },
                 bubbleText: kitBubbleText,
