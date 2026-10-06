@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Auth
 
 /// Someone else's Passport: a simplified version of your own. Their orb,
 /// streak and level, what they've scanned, liked, added, stamped and listed,
