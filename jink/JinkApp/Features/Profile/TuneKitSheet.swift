@@ -15,7 +15,7 @@ struct TuneKitSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             TerminalHeader(
-                title: "Tune Kit",
+                title: "Story angles",
                 count: selected.count,
                 backAction: { dismiss() },
                 context: .sheet
@@ -28,7 +28,7 @@ struct TuneKitSheet: View {
                             .font(.appCaptionBold)
                             .kerning(2)
                             .foregroundStyle(.secondary)
-                        Text("Pick up to \(Self.maxPicks). Kit will lead with these angles when a building has them — and admit it when it doesn't.")
+                        Text("Pick up to \(Self.maxPicks). Stories lead with these when a building has them, and say so when it doesn't.")
                             .font(.appBody)
                             .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)

@@ -172,7 +172,7 @@ struct VenueDetailSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             eyebrow("Provenance")
             if let year = venue.buildingYear {
-                Text("Inside a building from \(String(year)). Kit reads the venue through its host architecture — the era is baked into how it ranks.")
+                Text("Inside a building from \(String(year)). The building's era shapes how this place ranks.")
                     .font(.appBody)
                     .lineSpacing(6)
                     .foregroundStyle(.primary)

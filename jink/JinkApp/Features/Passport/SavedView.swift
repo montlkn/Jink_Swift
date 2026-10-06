@@ -30,7 +30,7 @@ struct SavedView: View {
                             row(kind: "BUILDINGS", title: "Liked", count: likedCount)
                         }
                         NavigationLink(destination: PassagesView()) {
-                            row(kind: "KIT", title: "Passages", count: conversationCount)
+                            row(kind: "ASKED", title: "Passages", count: conversationCount)
                         }
                     }
                     .buttonStyle(.plain)

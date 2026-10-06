@@ -56,7 +56,7 @@ struct BetaFeedbackView: View {
                     VStack(spacing: 20) {
                         feedbackField(
                             label: "HOW DOES THE MAP FEEL?",
-                            placeholder: "Kit's picks, zooming in for the archive, starting a jink, the way Kit talks — what works, what you'd build...",
+                            placeholder: "Stories, scanning, routes, spots: what works, what you'd build...",
                             text: $featureIdea
                         )
 

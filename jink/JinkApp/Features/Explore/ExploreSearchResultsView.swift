@@ -394,7 +394,7 @@ struct VenueResultRow: View {
         if hit.isApple { return "APPLE MAPS" }
         let lists = (hit.listCount ?? 0) > 0
             ? "ON \(hit.listCount!) LIST\(hit.listCount == 1 ? "" : "S")" : nil
-        let parts = [hit.pick == true ? "KIT PICK" : nil, lists].compactMap { $0 }
+        let parts = [hit.pick == true ? "TOP PICK" : nil, lists].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 

@@ -256,7 +256,7 @@ struct ProfileDetailView: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text("Tune Kit")
+                                        Text("Story angles")
                                             .font(.appSubheadlineBold)
                                         tuneKitSubtitle
                                             .font(.appCaption)
@@ -540,7 +540,7 @@ struct ProfileDetailView: View {
     private var tuneKitSubtitle: Text {
         let picks = appState.loreTaste?.picks ?? []
         if picks.isEmpty {
-            return Text("Tell Kit what kind of lore you want first")
+            return Text("Pick the stories you want first")
         }
         return Text(picks.map { "\($0.icon) \($0.label)" }.joined(separator: " · "))
     }

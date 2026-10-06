@@ -21,9 +21,9 @@ struct RouteRatingSheet: View {
     private var intro: String {
         switch context {
         case .abandoned:
-            return "Did you jink the last route? Tell Kit how close each stop was to what it said, and to what you were after."
+            return "Did you walk the last route? How close was each stop to what it promised, and to what you were after?"
         case .postRoute, .inRoute:
-            return "Route done. How close was each stop to what Kit said, and to what you were after?"
+            return "Route done. How close was each stop to what it promised, and to what you were after?"
         }
     }
 
@@ -103,7 +103,7 @@ struct RouteRatingSheet: View {
             }
 
             if let said = stop.pitch ?? stop.writeup, !said.isEmpty {
-                Text("KIT SAID")
+                Text("THE ROUTE SAID")
                     .font(.appMonospacedCaption(size: 8, weight: .black))
                     .tracking(1)
                     .foregroundStyle(.tertiary)
@@ -204,7 +204,7 @@ struct StopRatingPrompt: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("HOW CLOSE WAS KIT?")
+                Text("HOW CLOSE WAS IT?")
                     .font(.appMonospacedCaption(size: 10, weight: .black))
                     .tracking(1.2)
                     .foregroundStyle(AppColors.accent)

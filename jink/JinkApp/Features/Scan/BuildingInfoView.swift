@@ -1353,7 +1353,7 @@ struct BuildingInfoView: View {
                 // loading state, then prose streams in beneath the eyebrow.
                 let status = vm.narrativeSearchStatus ?? ""
                 Text(status.isEmpty
-                     ? "KIT IS SEARCHING THE WEB…"
+                     ? "FINDING THE STORY…"
                      : "SEARCHING — \(status.uppercased())")
                     .font(.appMonospacedCaption(size: 10, weight: .bold))
                     .tracking(1)
@@ -1387,7 +1387,7 @@ struct BuildingInfoView: View {
                 )
             } else if vm.narrativeFailed {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Couldn't reach Kit just now.")
+                    Text("Couldn't load the story just now.")
                         .font(.appBody)
                         .foregroundStyle(.secondary)
                     Button {
@@ -1401,7 +1401,7 @@ struct BuildingInfoView: View {
                     .buttonStyle(.plain)
                 }
             } else {
-                Text("Kit doesn't have anything on this one yet.")
+                Text("No story on this one yet.")
                     .font(.appBody)
                     .foregroundStyle(.secondary)
             }

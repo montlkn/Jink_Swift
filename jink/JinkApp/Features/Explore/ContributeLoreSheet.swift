@@ -87,7 +87,7 @@ struct ContributeLoreSheet: View {
     private var draftingView: some View {
         VStack(spacing: 14) {
             ProgressView()
-            Text("Kit is researching and corroborating your lead…")
+            Text("Checking your lead against sources…")
                 .font(.appBody)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -351,9 +351,9 @@ struct ContributeLoreSheet: View {
     private func message(for failure: LoreContributionService.DraftFailure) -> String {
         switch failure {
         case .generationFailed:
-            return "Kit couldn't reach the research service. Try again in a moment."
+            return "Couldn't reach the research service. Try again in a moment."
         case .unusableProse, .lowQuality, .noLiveSources:
-            return "Kit couldn't corroborate this well enough to publish. Try a more specific or well-documented fact."
+            return "Couldn't confirm this well enough to publish. Try a more specific or well-documented fact."
         }
     }
 }
