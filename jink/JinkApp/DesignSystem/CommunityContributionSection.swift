@@ -107,7 +107,7 @@ struct CommunityContributionSection: View {
                         }
                     }
                     if rows.isEmpty {
-                        Text("Nothing from the community yet. Know something? Add it.")
+                        Text("Something wrong or missing? Correct a fact, add a photo or an event.")
                             .font(.appMonospacedCaption(size: 11, weight: .regular))
                             .foregroundStyle(.secondary)
                     }
@@ -139,7 +139,7 @@ struct CommunityContributionSection: View {
 
     private var header: some View {
         HStack {
-            Text("FROM THE COMMUNITY")
+            Text("FIX OR ADD INFO")
                 .font(.appMonospacedCaption(size: 10, weight: .bold))
                 .tracking(2)
                 .foregroundStyle(.secondary)
@@ -149,7 +149,7 @@ struct CommunityContributionSection: View {
                     contributeField = nil
                     showContribute = true
                 } label: {
-                    Text("＋ ADD INFO")
+                    Text("＋ FIX OR ADD")
                         .font(.appMonospacedCaption(size: 10, weight: .bold))
                         .tracking(1)
                         .foregroundStyle(accent)
