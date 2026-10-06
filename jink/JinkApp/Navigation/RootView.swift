@@ -16,13 +16,9 @@ struct RootView: View {
     // .none = respect stored version.
     private let debugForceOnboarding: OnboardingVersion.Presentation? = nil
 
-    enum Tab { case scan, map, passport }
-
-    /// Always shown. A signed-in account gets its passport even on a phone
-    /// that has not played the quiz yet: the reveal counted quiz plays per
-    /// DEVICE, so signing into an existing account after a reinstall hid the
-    /// passport the account already had. Guests get the sign-in gate instead.
-    private var showsPassportTab: Bool { true }
+    /// Scan · Map · Spots. Passport is the orb on the map (a full-screen
+    /// page), not a tab.
+    enum Tab { case scan, map, spots }
 
     var body: some View {
         ZStack {
@@ -35,30 +31,19 @@ struct RootView: View {
                     .legacyOpaqueTabBar()
                     .tag(Tab.scan)
 
-                // The map ends in rounded corners above a POSTS strip that
-                // swipes up into the social feed. See PostsFeedSheet.
-                MapWithPostsView()
+                // Full-height map. The posts feed that used to sit under it
+                // is the Spots tab now.
+                MapView()
                     .environment(appState)
                     .tabItem { Label("Map", image: "map_icon") }
                     .legacyOpaqueTabBar()
                     .tag(Tab.map)
 
-                // Passport used to stay out of the tab bar until the quiz had
-                // been played (RevealStage.full). On day one it is a profile screen for a
-                // stranger with no record to show, and its absence is what makes
-                // its arrival mean something.
-                //
-                // A guest always has the tab, but it opens a sign-in gate: it is
-                // the one obvious place to find "sign in" once someone chose to
-                // look around first.
-                if showsPassportTab {
-                    Group {
-                        if appState.isLoggedIn { PassportView() } else { GuestPassportGate() }
-                    }
-                    .tabItem { Label("Passport", image: "passport_icon") }
+                SpotsTabView()
+                    .environment(appState)
+                    .tabItem { Label("Spots", image: "spots_icon") }
                     .legacyOpaqueTabBar()
-                    .tag(Tab.passport)
-                }
+                    .tag(Tab.spots)
             }
             .tint(AppColors.accent)
             .environment(locationService)
@@ -90,6 +75,22 @@ struct RootView: View {
                 KitManifestoView(isPresented: $showManifesto, isFirstRun: manifestoIsFirstRun)
                     .transition(.opacity)
             }
+        }
+        // Your Passport, raised by the map orb. Guests get the sign-in gate.
+        .fullScreenCover(isPresented: Binding(
+            get: { appState.showPassport },
+            set: { appState.showPassport = $0 }
+        )) {
+            Group {
+                if appState.isLoggedIn {
+                    PassportView(onClose: { appState.showPassport = false })
+                } else {
+                    GuestPassportGate(onClose: { appState.showPassport = false })
+                }
+            }
+            .environment(appState)
+            .environment(BuildingCacheService.shared)
+            .environment(locationService)
         }
         .sheet(isPresented: $showFeedback) {
             BetaFeedbackView()
@@ -136,6 +137,7 @@ struct RootView: View {
             // one arrived while backgrounded).
             if phase == .active, let postId = PushNotificationService.shared.pendingFocusPostId {
                 PushNotificationService.shared.pendingFocusPostId = nil
+                appState.showPassport = false
                 selectedTab = .map
                 appState.focusPostId = postId
             }
@@ -149,6 +151,7 @@ struct RootView: View {
         .onChange(of: PushNotificationService.shared.pendingFocusPostId) { _, postId in
             guard scenePhase == .active, let postId else { return }
             PushNotificationService.shared.pendingFocusPostId = nil
+            appState.showPassport = false
             selectedTab = .map
             appState.focusPostId = postId
         }
@@ -159,12 +162,21 @@ struct RootView: View {
         }
         .onChange(of: appState.requestedTab) { _, tab in
             if let tab {
+                // Leaving the Passport page for a tab (a saved route, "scan
+                // this") closes it first.
+                if tab != "passport" { appState.showPassport = false }
                 switch tab {
                 case "scan": selectedTab = .scan
                 case "map", "walk": selectedTab = .map
-                // Never select a tab that isn't in the bar — a deep link into a
-                // hidden Passport would leave the TabView on an empty page.
-                case "passport": if showsPassportTab { selectedTab = .passport }
+                case "spots": selectedTab = .spots
+                // Deferred a beat: the request often comes from a sheet or
+                // cover that is still dismissing, and a cover can't present
+                // over one.
+                case "passport":
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(500))
+                        appState.showPassport = true
+                    }
                 default: break
                 }
                 appState.requestedTab = nil
@@ -241,17 +253,18 @@ private extension View {
 }
 
 
-/// What a guest sees on the Passport tab: the reason to have an account, and
+/// What a guest sees when the map orb opens the Passport: the reason to have an account, and
 /// the way in. Signing in migrates everything done as a guest (scans, saves,
 /// a played quiz), so the copy counts what they would keep.
 private struct GuestPassportGate: View {
     @Environment(AppState.self) private var appState
+    var onClose: (() -> Void)? = nil
 
     private var foundCount: Int { GuestActivityStore.shared.distinctBuildingCount }
 
     var body: some View {
         VStack(spacing: 0) {
-            TerminalHeader(title: "PASSPORT", status: "SIGNED OUT", context: .screen)
+            TerminalHeader(title: "PASSPORT", status: "SIGNED OUT", backAction: onClose, context: .screen)
             Spacer()
             VStack(spacing: 14) {
                 Text("Your passport")
@@ -274,7 +287,7 @@ private struct GuestPassportGate: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 24)
                         .padding(.vertical, 13)
-                        .background(AppColors.accent, in: Capsule())
+                        .background(AppColors.accent, in: Rectangle())
                 }
                 .padding(.top, 6)
             }

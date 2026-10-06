@@ -225,27 +225,9 @@ struct MapView: View {
     @State private var contributeResolvedBuilding: Building? = nil
     @State private var showContributeCorrection = false
     @State private var contributeCorrectionIsStory = false
-    /// Mood picker — three pills fanned on an arc around the orb. Replaced the
-    /// old JinkIntentSheet bottom sheet; owned here so the tap-outside scrim and
-    /// the pre-quiz nudge can drive it.
-    @State private var showKitNudgeSheet = false
     @State private var showQuiz = false
-    /// The wheel and what it produced. Replaces the mood-pill -> WalkStartView
-    /// path: the route now exists before the user is asked to commit to it.
-    @State private var showWheel = false
-    /// The route and the question that produced it, together.
-    ///
-    /// These were two separate @State values, and the summary read the intent
-    /// from the parent while the route came through the cover's item binding.
-    /// The presented content captured a stale intent, so a route full of bars
-    /// rendered under the header BUILDINGS. Carrying both in one item removes
-    /// the ordering question rather than papering over it.
-    struct WheelResult: Identifiable {
-        let route: DiscoveryRoute
-        let intent: JinkIntent
-        var id: String { route.id }
-    }
-    @State private var wheelResult: WheelResult? = nil
+    /// A Jink route is being built for the chip (shows "Finding…").
+    @State private var buildingRoute = false
     /// The last wheel route's rating loop (map tab + end-of-walk sheet).
     @State private var routeRatings = RouteRatingService.shared
     /// Non-nil presents the full route rating sheet under that context.
@@ -551,13 +533,6 @@ struct MapView: View {
                 )
                 .environment(appState)
             }
-            .sheet(isPresented: $showKitNudgeSheet) {
-                KitNudgeSheet(
-                    aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
-                    onTakeQuiz: { showQuiz = true },
-                    onContinue: { if FeatureFlags.shared.walkThese { showWheel = true } }
-                )
-            }
             .sheet(isPresented: $showQuiz) {
                 OnboardingQuizView(isPresented: $showQuiz)
                     .environment(appState)
@@ -569,7 +544,9 @@ struct MapView: View {
                 // assignment land in the same run loop turn.
                 consumePendingWalkRoute()
                 consumeFocusPost()
+                consumeComposeSpot()
             }
+            .onChange(of: appState.requestComposeSpot) { _, _ in consumeComposeSpot() }
             .onChange(of: appState.pendingWalkRoute?.id) { _, _ in consumePendingWalkRoute() }
             .onChange(of: appState.focusPostId) { _, _ in consumeFocusPost() }
             .onChange(of: reveal.pendingNarration) { _, _ in refreshLensOffer() }
@@ -580,58 +557,6 @@ struct MapView: View {
                     kitBubbleText = nil
                     kitBubbleIsLensOffer = false
                 }
-            }
-            // The orb screen. Same place the duration dial lived; the dial
-            // now picks what you're in the mood for instead of how long you
-            // have, so nothing is priced before it is seen.
-            .fullScreenCover(isPresented: $showWheel) {
-                JinkWheelView(seededIntent: nil) { route, intent in
-                    showWheel = false
-                    // A new spin replaces any rating still owed on the last one.
-                    routeRatings.begin(route: route, intent: intent)
-                    wheelResult = WheelResult(route: route, intent: intent)
-                    MapFunnel.log("wheel_route_built")
-                }
-                .environment(locationService)
-                .environment(appState)
-            }
-            .fullScreenCover(item: $wheelResult) { result in
-                RouteSummaryView(
-                    route: result.route,
-                    intent: result.intent,
-                    onStart: { live in
-                        // The walk needs an account; a guest's GO goes nowhere,
-                        // so their route counts as unwalked.
-                        if appState.currentUser != nil {
-                            routeRatings.markWalking(route: live)
-                        } else {
-                            routeRatings.markAbandoned()
-                        }
-                        appState.discoveryRoute = live
-                        wheelResult = nil
-                        startWheelWalk(live)
-                    },
-                    onDismiss: {
-                        routeRatings.markAbandoned()
-                        wheelResult = nil
-                    },
-                    // The rebuild lives here rather than in the summary: it
-                    // needs the user's position and taste vector, and the
-                    // summary is a screen about a route, not a thing that goes
-                    // looking for one.
-                    onReroll: { pinned, excluding in
-                        let coord = locationService.location?.coordinate ?? region.center
-                        return await DiscoveryRouteService.shared.buildRoute(
-                            near: coord,
-                            intent: result.intent,
-                            userVector: appState.retrievalProfile?.normalizedVector,
-                            excluding: excluding,
-                            pinned: pinned
-                        )
-                    }
-                )
-                .environment(locationService)
-                .environment(appState)
             }
             // One line of sonar feedback, above the map's own chrome. Plain
             // text on a material card rather than a toast: it is the answer to
@@ -827,21 +752,17 @@ struct MapView: View {
             // Legend is now co-located with layerControlsToolbar in bottomAreaView.
 
         }
-        // Kit orb — the bottom-right control. It does ONE thing: fan out the
-        // mood arc. Search lives in the pinned KitAskBar at the top; results in
-        // the separate KitSearchSurface, below.
+        // Kit orb — the bottom-right control. The orb is you: tapping it
+        // opens your Passport. Search lives in the pinned KitAskBar at the top.
         .overlay(alignment: .bottomTrailing) {
             if routePreviewActive { EmptyView() } else {
             KitOrbPanel(
                 aesthetic: appState.aestheticProfile ?? AestheticProfile.default,
                 vm: vm,
-                // The wheel is a route builder; routes are v1.1 (testers).
-                // Everyone else: the orb puts the cursor in ASK KIT.
-                onOpenWheel: {
-                    if FeatureFlags.shared.walkThese { showWheel = true }
-                    else { searchFocusTrigger += 1 }
+                onOrbTap: {
+                    MapFunnel.log("orb_opened_passport")
+                    appState.showPassport = true
                 },
-                onNeedsProfile: { showKitNudgeSheet = true },
                 onCloseResults: { closeSearch() },
                 bubbleText: kitBubbleText,
                 onBubbleTap: kitBubbleIsRoute
@@ -881,7 +802,10 @@ struct MapView: View {
                     route: route,
                     currentIndex: $routePreviewIndex,
                     userCoordinate: locationService.location?.coordinate,
-                    onStartWalk: { startDiscoveryWalk(route) },
+                    onStartWalk: {
+                        guard appState.requireAccount(toDo: "walk a route") else { return }
+                        startDiscoveryWalk(route)
+                    },
                     onExit: { exitRoutePreview() }
                 )
                 .padding(.horizontal, 12)
@@ -1643,14 +1567,10 @@ struct MapView: View {
                     loadDensityGrid()
                     recomputeMapItems()
                 }
-                // v1.1 (testers): turn what's around you into a walk. Reuses
-                // Kit's offered route if there is one, else the route wheel.
-                if FeatureFlags.shared.walkThese {
-                    mapChip("Jink these →", on: false) {
-                        MapFunnel.log("jink_these_tapped")
-                        if appState.discoveryRoute != nil { enterRoutePreview() }
-                        else { showWheel = true }
-                    }
+                // A Jink route: a few story stops near where the map is
+                // looking. A suggestion to browse, not a walk you must start.
+                mapChip(buildingRoute ? "Finding…" : "Jink route", on: routePreviewActive || buildingRoute) {
+                    toggleJinkRoute()
                 }
             }
             .padding(.horizontal, 16)
@@ -2858,6 +2778,37 @@ struct MapView: View {
         MapFunnel.log("discovery_route_offered")
     }
 
+    /// The "Jink route" chip. Builds a short story route around the map's
+    /// centre and shows it as numbered pins plus a card to page through.
+    /// Walking it is optional (the card's WALK IT).
+    private func toggleJinkRoute() {
+        if routePreviewActive { exitRoutePreview(); return }
+        guard !buildingRoute else { return }
+        MapFunnel.log("jink_route_tapped")
+        let center = region.center
+        // Reuse the last route if it is still around here.
+        if let route = appState.discoveryRoute,
+           route.center.distance(to: center) < max(400, route.radiusMeters * 2) {
+            enterRoutePreview()
+            return
+        }
+        buildingRoute = true
+        Task {
+            let route = await DiscoveryRouteService.shared.buildRoute(
+                near: center,
+                userVector: appState.retrievalProfile?.normalizedVector
+            )
+            buildingRoute = false
+            guard let route else {
+                showKitBubble("Not enough stories around here for a route. Try another block.", duration: 5.0, reply: true)
+                return
+            }
+            appState.discoveryRoute = route
+            enterRoutePreview()
+            MapFunnel.log("jink_route_built")
+        }
+    }
+
     private func enterRoutePreview() {
         guard let route = appState.discoveryRoute else { return }
         routePreviewIndex = 0
@@ -2902,7 +2853,15 @@ struct MapView: View {
         startDiscoveryWalk(route)
     }
 
-    /// Handles a post tapped in the Posts feed sheet: fly the map to it and
+    /// "+ ADD" on the Spots tab: open the same photo picker as the map's "+".
+    private func consumeComposeSpot() {
+        guard appState.requestComposeSpot else { return }
+        appState.requestComposeSpot = false
+        contributeComposeIsEvent = false
+        showContributePicker = true
+    }
+
+    /// Handles a post tapped in the Spots tab: fly the map to it and
     /// open its detail sheet. The post may not be in the currently-loaded
     /// `communityPosts` window (the feed is global, the map view is bbox-
     /// limited), so fall back to a direct fetch by id.

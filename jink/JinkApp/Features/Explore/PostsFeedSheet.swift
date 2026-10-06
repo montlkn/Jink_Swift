@@ -1,151 +1,20 @@
 import SwiftUI
 
-/// The Map tab: the map ends in rounded bottom corners above a POSTS strip,
-/// and the strip swipes up into a feed of every community post (the social
-/// layer without panning around to find it).
-///
-/// The strip sits inside the tab's safe area, so it stays above the tab bar
-/// and clear of the home indicator. A swipe on it never reaches the system's
-/// app-switcher gesture.
-struct MapWithPostsView: View {
-    @State private var containerHeight: CGFloat = 0
-
-    static let stripHeight: CGFloat = 58
-    private let mapCornerRadius: CGFloat = 26
-
+/// The Spots tab. Same feed that used to slide up from under the map:
+/// Following, Everyone, Activity. A spot tapped here opens on the map.
+struct SpotsTabView: View {
     var body: some View {
-        ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
-                MapView()
-                    // Masked rather than clipped: a clip cuts at the frame,
-                    // which stops at the top safe-area edge, while MapView
-                    // draws under the status bar. The mask reaches past the
-                    // top so only the bottom corners are cut.
-                    .mask(alignment: .bottom) {
-                        UnevenRoundedRectangle(
-                            bottomLeadingRadius: mapCornerRadius,
-                            bottomTrailingRadius: mapCornerRadius,
-                            style: .continuous
-                        )
-                        .padding(.top, -400)
-                    }
-                // Reserves the strip's space so the map stops above it.
-                Color.clear.frame(height: Self.stripHeight)
-            }
-
-            // Its own view so drag state lives there: a frame of drag
-            // re-renders the panel, never this container or the map.
-            PostsPanel(containerHeight: containerHeight)
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { containerHeight = $0 }
-        // Paper runs behind the rounded corners and under the floating tab
-        // bar, so the map's cut reads as a cut and not as map tiles peeking
-        // around the tab pill.
-        .background(AppColors.paper.background.ignoresSafeArea())
+        PostsFeedContent()
+            .background(AppColors.paper.background.ignoresSafeArea())
     }
 }
 
-/// The POSTS strip and the feed it opens into.
-///
-/// The panel is always laid out at its full open height and slid with
-/// `offset`, so a drag moves one layer instead of resizing and re-laying out
-/// the list every frame.
-///
-/// Drag state lives here; the feed itself lives in `PostsFeedContent`, kept
-/// as a separate view so a frame of drag re-renders this small wrapper and
-/// its offset, not the list and its image rows.
-private struct PostsPanel: View {
-    let containerHeight: CGFloat
-
-    @State private var isExpanded = false
-    /// Plain state, not `@GestureState`: a gesture state snaps back to 0
-    /// outside the release animation, so the panel jumped home for a frame
-    /// and then sprang (the flicker). Resetting it inside the same
-    /// `withAnimation` as `isExpanded` hands the finger's position straight
-    /// to the spring.
-    @State private var drag: CGFloat = 0
-
-    private var stripHeight: CGFloat { MapWithPostsView.stripHeight }
-    /// How much map stays visible above the open feed, measured from the top
-    /// of the tab's safe area. Enough to keep the ASK KIT bar and a band of
-    /// map in view so the feed reads as a layer over the map.
-    private let mapSliver: CGFloat = 132
-    private let settle = Animation.spring(response: 0.34, dampingFraction: 0.86)
-
-    private var openHeight: CGFloat { max(stripHeight, containerHeight - mapSliver) }
-    /// How far down the panel sits when docked: everything but the strip is
-    /// below the container's bottom edge and clipped away.
-    private var closedOffset: CGFloat { openHeight - stripHeight }
-
-    private var offset: CGFloat {
-        let base = isExpanded ? 0 : closedOffset
-        return min(closedOffset, max(0, base + drag))
-    }
-
-    var body: some View {
-        PostsFeedContent(
-            isExpanded: isExpanded,
-            onSetExpanded: { setExpanded($0) }
-        )
-        // `.equatable()` used to sit here as a drag-frame perf optimization.
-        // Combined with this view's internal @State (like/comment toggles,
-        // tap gestures), EquatableView suppressed the diffing SwiftUI needs
-        // to keep gesture recognizers attached — the feed rendered fine but
-        // NOTHING inside it responded to touch. `drag` lives in this parent,
-        // not in what EquatableView compared, so it wasn't even serving its
-        // intended purpose. Removed.
-        // The strip is the handle. An overlay, not a gesture inside the
-        // content, so dragging never touches the content's state; the tab
-        // row below stays tappable.
-        .overlay(alignment: .top) {
-            Color.clear
-                .frame(height: stripHeight)
-                .contentShape(Rectangle())
-                .gesture(dragGesture)
-                .onTapGesture { setExpanded(!isExpanded) }
-        }
-        .frame(height: openHeight, alignment: .top)
-        .offset(y: offset)
-        // Hide the part slid below the container so it never draws behind
-        // the tab bar. The clip is on a frame the size of the open panel,
-        // bottom-aligned, so it never cuts the map above.
-        .frame(height: openHeight, alignment: .top)
-        .clipped()
-    }
-
-    private var dragGesture: some Gesture {
-        DragGesture(minimumDistance: 1, coordinateSpace: .global)
-            .onChanged { value in
-                // Track the finger 1:1; the spring only runs on release.
-                var t = Transaction()
-                t.disablesAnimations = true
-                withTransaction(t) { drag = value.translation.height }
-            }
-            .onEnded { value in
-                // Where the panel would come to rest, including the fling.
-                let base = isExpanded ? 0 : closedOffset
-                let projected = base + value.predictedEndTranslation.height
-                setExpanded(projected < closedOffset / 2)
-            }
-    }
-
-    private func setExpanded(_ open: Bool) {
-        withAnimation(settle) {
-            isExpanded = open
-            drag = 0
-        }
-    }
-}
-
-/// The feed itself. Owns its data so the panel's drag never re-renders it.
+/// The feed itself.
 ///
 /// Following is the default: posts from you and the people you follow, newest
 /// first. Everyone is the discovery feed (every post you're allowed to see,
 /// ranked). Guests can't follow anyone, so they start on Everyone.
 private struct PostsFeedContent: View {
-    let isExpanded: Bool
-    let onSetExpanded: (Bool) -> Void
-
     @Environment(AppState.self) private var appState
 
     @State private var tab: FeedTab = .following
@@ -159,8 +28,6 @@ private struct PostsFeedContent: View {
     @State private var activityReload = 0
 
     enum FeedTab { case following, everyone, activity }
-
-    private var stripHeight: CGFloat { MapWithPostsView.stripHeight }
 
     /// The post list for the selected tab. Activity has none.
     private var posts: [CommunityPost] {
@@ -222,17 +89,6 @@ private struct PostsFeedContent: View {
             Button("Cancel", role: .cancel) { postToDelete = nil }
         }
         .frame(maxWidth: .infinity)
-        .background(
-            AppColors.paper.background
-                .clipShape(UnevenRoundedRectangle(
-                    topLeadingRadius: 22,
-                    topTrailingRadius: 22,
-                    style: .continuous
-                ))
-                // Tied to the resting state, not the drag, so the shadow is
-                // not recomputed every frame.
-                .shadow(color: .black.opacity(isExpanded ? 0.14 : 0), radius: 14, y: -4)
-        )
         .task {
             if !appState.isLoggedIn { tab = .everyone }
             await loadFeed()
@@ -242,14 +98,12 @@ private struct PostsFeedContent: View {
                 await refreshUnread()
             }
         }
-        .task(id: isExpanded) {
-            // Refresh after the spring has settled, so rows never change
-            // under a moving panel.
-            guard isExpanded else { return }
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled else { return }
-            await loadFeed()
-            await refreshUnread()
+        // Coming back to the tab picks up new spots.
+        .onAppear {
+            Task {
+                await loadFeed()
+                await refreshUnread()
+            }
         }
         .onChange(of: tab) { _, _ in
             Task { await loadFeed() }
@@ -262,12 +116,8 @@ private struct PostsFeedContent: View {
 
     private var header: some View {
         VStack(spacing: 8) {
-            Capsule()
-                .fill(AppColors.ink.hairline)
-                .frame(width: 36, height: 4)
-                .padding(.top, 8)
             HStack(spacing: 8) {
-                Text("POSTS")
+                Text("SPOTS")
                     .font(.syne(size: 22, weight: .heavy))
                     .tracking(1.2)
                     .foregroundStyle(AppColors.ink.primary)
@@ -282,10 +132,24 @@ private struct PostsFeedContent: View {
                         .font(.appCaptionSemi)
                         .foregroundStyle(AppColors.accent)
                 }
+                // Adding a spot needs a photo and a place, which the map's
+                // composer owns. Hop there and open it.
+                Button {
+                    guard appState.requireAccount(toDo: "post what you find") else { return }
+                    appState.requestedTab = "map"
+                    appState.requestComposeSpot = true
+                } label: {
+                    Text("+ ADD")
+                        .font(.appMonospacedCaption(size: 11, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(AppColors.accent)
+                }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 20)
         }
-        .frame(height: stripHeight, alignment: .top)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
     }
 
     private var tabPicker: some View {
@@ -367,7 +231,7 @@ private struct PostsFeedContent: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                Text("Nothing here yet. Be the first to drop a pin from the map with +.")
+                Text("Nothing here yet. Add the first spot with + ADD.")
                     .font(.appCaption)
                     .foregroundStyle(AppColors.ink.tertiary)
                     .multilineTextAlignment(.center)
@@ -378,7 +242,7 @@ private struct PostsFeedContent: View {
     }
 
     private func focus(postId: String) {
-        onSetExpanded(false)
+        appState.requestedTab = "map"
         appState.focusPostId = postId
     }
 

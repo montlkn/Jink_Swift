@@ -184,14 +184,8 @@ struct KitOrbPanel: View {
     /// surface currently owns the bottom of the screen.
     let vm: ExploreViewModel
 
-    /// Whether the mood arc is fanned out around the orb. Owned by MapView so
-    /// the map's tap-to-dismiss scrim and the pre-quiz nudge can drive it too.
-    /// A mood pill was tapped.
-    /// Opens the dial screen. The orb is the only way in now.
-    let onOpenWheel: () -> Void
-    /// Active mood cleared.
-    /// Orb tapped with no aesthetic profile yet (nudge to quiz).
-    let onNeedsProfile: () -> Void
+    /// Orb tap. Opens the Passport.
+    let onOrbTap: () -> Void
     /// Orb tapped while KitSearchSurface is showing results — closes it
     /// (same as the surface's own X) instead of opening the mood sheet on top.
     var onCloseResults: (() -> Void)? = nil
@@ -339,17 +333,9 @@ struct KitOrbPanel: View {
                     onCloseResults?()
                     return
                 }
-                if aesthetic.dominant == nil {
-                    // No signal yet — nudge toward the quiz instead of opening
-                    // a dial that has nothing to rank against.
-                    onNeedsProfile()
-                    return
-                }
-                // Straight to the dial. The four options used to fan out as
-                // pills over the map, which meant the same four choices existed
-                // in two places and the map ones landed on top of the city they
-                // were meant to be about.
-                onOpenWheel()
+                // The orb is you: it opens your Passport. No quiz yet is
+                // handled there (the orb offers it).
+                onOrbTap()
             },
             animatedGlow: false
         )

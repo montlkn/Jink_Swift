@@ -5,6 +5,9 @@ import MapKit
 
 struct PassportView: View {
     @Environment(AppState.self) private var appState
+    /// Set when the Passport is raised from the map orb as a full-screen
+    /// page. Shows a close chip in the header.
+    var onClose: (() -> Void)? = nil
     private var vm: PassportViewModel { appState.passportVM }
     @State private var showProfileDetail = false
     /// Grabs your live orb for the Passport share card.
@@ -24,6 +27,21 @@ struct PassportView: View {
     var body: some View {
         NavigationStack {
             passportContent
+                // Loading or failed: no header yet, so the close chip
+                // lives here.
+                .overlay(alignment: .topTrailing) {
+                    if let onClose, vm.profile == nil {
+                        Button(action: onClose) {
+                            Image(systemName: "xmark")
+                                .font(.appCaption)
+                                .foregroundStyle(AppColors.ink.primary)
+                                .frame(width: 36, height: 36)
+                                .background(AppColors.paper.inset, in: Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(16)
+                    }
+                }
                 .overlay {
                     if showCoach {
                         SpotlightCoachOverlay(
@@ -119,7 +137,7 @@ struct PassportView: View {
             let orbAesthetic = appState.aestheticProfile ?? vm.aestheticProfile ?? AestheticProfile.default
             ScrollView {
                 VStack(spacing: 0) {
-                    PassportHeaderView(vm: vm, aesthetic: orbAesthetic, snapshotter: orbSnapshotter)
+                    PassportHeaderView(vm: vm, aesthetic: orbAesthetic, snapshotter: orbSnapshotter, onClose: onClose)
 
                     ArchetypeOrb(aesthetic: orbAesthetic, tapAction: {
                         if appState.hasTakenQuiz == false { showQuiz = true } else { showProfileDetail = true }
@@ -275,6 +293,7 @@ struct PassportHeaderView: View {
     /// Your orb, for the share card.
     var aesthetic: AestheticProfile = .default
     var snapshotter: OrbSnapshotter? = nil
+    var onClose: (() -> Void)? = nil
 
     @State private var isEditingUsername = false
     @State private var draftUsername = ""
@@ -373,6 +392,20 @@ struct PassportHeaderView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Settings")
+                        if let onClose {
+                            Spacer()
+                            Button(action: onClose) {
+                                Image(systemName: "xmark")
+                                    .font(.appMicro)
+                                    .foregroundStyle(AppColors.ink.primary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(AppColors.paper.inset, in: Rectangle())
+                                    .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Close")
+                        }
                     }
                     if let privacyError {
                         Text(privacyError)

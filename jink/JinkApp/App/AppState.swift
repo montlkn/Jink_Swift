@@ -63,7 +63,12 @@ final class AppState {
     /// coefficient sneaks back in through the front door.
     var tasteAffinity: TasteAffinity? = nil
     var passportRefreshTrigger: Int = 0
-    var requestedTab: String? = nil  // "scan" | "walk" | nil
+    var requestedTab: String? = nil  // "scan" | "map" | "spots" | "passport" | nil
+    /// Passport is no longer a tab. The map orb (and "passport" deep links)
+    /// raise it as a full-screen page.
+    var showPassport = false
+    /// Set by the Spots tab's "+ ADD": the map opens its spot composer.
+    var requestComposeSpot = false
 
     /// Kit's pending discovery route for the current area, offered on a
     /// qualifying app-open. Lives here so the greeting survives tab switches.

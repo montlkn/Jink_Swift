@@ -147,7 +147,7 @@ struct JinkApp: App {
                     // No sign-in wall, even on first launch: in the beta, 7 of 30
                     // people opened the app and did nothing else. Guests get the
                     // whole map; an account is asked for when an action needs one
-                    // (appState.requireAccount), and the Passport tab is the way in.
+                    // (appState.requireAccount), and the map orb (Passport) is the way in.
                     RootView()
                 }
             }

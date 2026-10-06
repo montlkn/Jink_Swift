@@ -24,10 +24,10 @@ struct RouteStopPin: View {
 
     var body: some View {
         ZStack {
-            Circle()
+            Rectangle()
                 .fill(tint)
                 .frame(width: isHighlighted ? 30 : 22, height: isHighlighted ? 30 : 22)
-                .overlay(Circle().stroke(.white, lineWidth: isHighlighted ? 2.5 : 1.5))
+                .overlay(Rectangle().stroke(.white, lineWidth: isHighlighted ? 2.5 : 1.5))
                 .shadow(color: tint.opacity(0.55), radius: isHighlighted ? 7 : 4)
             Text("\(index + 1)")
                 .font(.appMonospacedCaption(size: isHighlighted ? 13 : 10, weight: .bold))
@@ -81,7 +81,7 @@ struct RoutePreviewCard: View {
         VStack(alignment: .leading, spacing: 10) {
             // Masthead — Kit's ink language, same as KitBriefCard.
             HStack {
-                Text("KIT'S ROUTE —")
+                Text("JINK ROUTE —")
                     .font(.appMonospacedCaption(size: 11, weight: .bold))
                     .foregroundStyle(AppColors.accent)
                 Text("\(currentIndex + 1)/\(route.stops.count)")
@@ -96,7 +96,7 @@ struct RoutePreviewCard: View {
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
-                        .background(Color.primary.opacity(0.06), in: Circle())
+                        .background(Color.primary.opacity(0.06), in: Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -106,7 +106,7 @@ struct RoutePreviewCard: View {
             HStack(alignment: .top, spacing: 12) {
                 stopImage
                     .frame(width: 72, height: 72)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(Rectangle())
 
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
@@ -115,7 +115,7 @@ struct RoutePreviewCard: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2.5)
-                            .background(badgeTint, in: Capsule())
+                            .background(badgeTint, in: Rectangle())
                         if let leg = legLabel {
                             Text(leg)
                                 .font(.appMonospacedCaption(size: 9, weight: .bold))
@@ -151,7 +151,7 @@ struct RoutePreviewCard: View {
                     HStack(spacing: 6) {
                         Image(systemName: "figure.walk")
                             .font(.system(size: 12, weight: .bold))
-                        Text(isLastStop ? "START WALK" : "WALK IT")
+                        Text("WALK IT")
                             .font(.appMonospacedCaption(size: 12, weight: .bold))
                     }
                     .foregroundStyle(isLastStop ? .white : AppColors.accent)
@@ -159,7 +159,7 @@ struct RoutePreviewCard: View {
                     .padding(.vertical, 10)
                     .background(
                         isLastStop ? AppColors.accent : AppColors.accent.opacity(0.12),
-                        in: Capsule()
+                        in: Rectangle()
                     )
                 }
                 .buttonStyle(.plain)
@@ -167,8 +167,8 @@ struct RoutePreviewCard: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.primary.opacity(0.12), lineWidth: 1))
+        .background(AppColors.paper.card, in: Rectangle())
+        .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
         .shadow(color: .black.opacity(0.15), radius: 12, x: 0, y: 5)
         .animation(.easeInOut(duration: 0.18), value: currentIndex)
     }
@@ -211,7 +211,7 @@ struct RoutePreviewCard: View {
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(disabled ? Color.secondary.opacity(0.4) : .primary)
                 .frame(width: 38, height: 38)
-                .background(Color.primary.opacity(0.06), in: Circle())
+                .background(Color.primary.opacity(0.06), in: Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(disabled)
