@@ -82,6 +82,10 @@ struct BuildingInfoView: View {
     @State private var carouselHero: UIImage? = nil
     /// v1 redesign: a collected building leads with its die-cut sticker.
     @State private var heroSticker: UIImage? = nil
+    /// One-line story hook under the title: the saved narrative's first
+    /// sentence, else Wikipedia's. Used when Kit's read has nothing to say,
+    /// so the page never opens on a bare name.
+    @State private var headline: String? = nil
     /// Spec: "On here tonight" — upcoming listings at this building (v1.1).
     @State private var onHereEvents: [CulturalEvent] = []
     /// Spec: "Nearby spots" — posts within ~150 m of the building.
@@ -522,6 +526,7 @@ struct BuildingInfoView: View {
             await loadHeroSticker()
             await loadOnHere()
             await loadNearbySpots()
+            await loadHeadline()
         }
         .sheet(item: $openedSpot) { post in
             CommunityPostDetailSheet(post: post)
@@ -530,6 +535,14 @@ struct BuildingInfoView: View {
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: carouselHero) { _, _ in Task { await loadHeroSticker() } }
+    }
+
+    private func loadHeadline() async {
+        guard let building = vm.building else { headline = nil; return }
+        let bin = building.bin.replacingOccurrences(of: ".0", with: "")
+        let teasers = await ExploreViewModel.writeupTeasers(for: [bin: building])
+        guard vm.building?.bin == building.bin else { return }
+        headline = teasers[bin]
     }
 
     /// Next listings at this BIN from the cached citywide feed. Testers only
@@ -1032,6 +1045,14 @@ struct BuildingInfoView: View {
                     .foregroundStyle(AppColors.ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .dossierTourMark(.read, active: tourStop)
+            } else if let headline, vm.kitNarrative == nil || !loreExpanded {
+                // The story's hook, when Kit has no read. Hidden while the
+                // full story is open below, so it never repeats itself.
+                Text(headline)
+                    .font(.appSubheadline)
+                    .foregroundStyle(AppColors.ink.secondary)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             // v1 redesign order: the story first, then what you can do
