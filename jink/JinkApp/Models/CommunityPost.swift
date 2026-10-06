@@ -170,11 +170,17 @@ class CommunityPostService {
 
     /// One column list, used by every read. Kept in a single place because it
     /// had already drifted between the two fetches once.
-    static let postColumns = """
+    private static let baseColumns = """
     id, user_id, image_url, caption, latitude, longitude, building_bbl, building_bin, \
     created_at, is_flagged, place_name, like_count, link_url, starts_at, \
     starts_at_has_time, ends_at, lineup
     """
+
+    /// Spots v1.1 columns are read only for testers, so builds stay working on
+    /// a server where supabase/migrations/20261006_spots_v11.sql hasn't run.
+    static var postColumns: String {
+        FeatureFlags.shared.spotsV11 ? baseColumns + ", tag, visibility" : baseColumns
+    }
 
     func fetchPosts(minLat: Double, maxLat: Double, minLng: Double, maxLng: Double) async throws -> [CommunityPost] {
         let posts: [CommunityPost] = try await SupabaseService.shared.client

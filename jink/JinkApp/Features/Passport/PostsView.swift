@@ -79,6 +79,7 @@ struct PostsSection: View {
                                 ForEach(Array(vm.posts.enumerated()), id: \.element.id) { index, post in
                                     Button { onOpenFeed(index) } label: {
                                         PostCard(post: post)
+                                            .overlay(alignment: .topLeading) { spotBadge(post) }
                                     }
                                     .buttonStyle(.plain)
                                     .contextMenu {
@@ -96,6 +97,32 @@ struct PostsSection: View {
                 }
             }
         }
+    }
+}
+
+/// Tag and who-sees-it on a spot tile (v1.1). Nothing for older posts, which
+/// carry neither and read as public.
+@ViewBuilder
+private func spotBadge(_ post: CommunityPost) -> some View {
+    let tag = post.tag.flatMap(SpotTag.init(rawValue:))?.label
+    let who: String? = {
+        switch post.visibility.flatMap(SpotVisibility.init(rawValue:)) {
+        case .onlyMe: return "ONLY ME"
+        case .friends: return "FRIENDS"
+        default: return nil
+        }
+    }()
+    let parts = [tag?.uppercased(), who].compactMap { $0 }
+    if !parts.isEmpty {
+        Text(parts.joined(separator: " · "))
+            .font(.appMonospacedCaption(size: 9, weight: .bold))
+            .tracking(0.6)
+            .foregroundStyle(AppColors.ink.primary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(AppColors.paper.card.opacity(0.92), in: RoundedRectangle(cornerRadius: 6))
+            .padding(6)
+            .lineLimit(1)
     }
 }
 
