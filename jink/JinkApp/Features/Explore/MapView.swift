@@ -836,7 +836,7 @@ struct MapView: View {
                 // Everyone else gets Kit pointing at search instead.
                 onOpenWheel: {
                     if FeatureFlags.shared.walkThese { showWheel = true }
-                    else { showKitBubble("Ask me anything up top: a building, a person, a story.", duration: 5.0) }
+                    else { showKitBubble("Ask me anything up top: a building, a person, a story.", duration: 5.0, reply: true) }
                 },
                 onNeedsProfile: { showKitNudgeSheet = true },
                 onCloseResults: { closeSearch() },
@@ -947,7 +947,7 @@ struct MapView: View {
             let text = hit.kind == .quizMiss
                 ? "You missed this one in today's quiz."
                 : "This one's on your list."
-            showKitBubble(text, bin: hit.bin, duration: 8.0)
+            showKitBubble(text, bin: hit.bin, duration: 8.0, reply: true)
         }
         // Spots v1.1: which public spots are still out of reach (testers).
         .onChange(of: locationService.location) { _, loc in
@@ -962,7 +962,7 @@ struct MapView: View {
             guard !showing,
                   discoveryWalkVM?.isWalkActive == false,
                   appState.discoveryRoute != nil else { return }
-            showKitBubble("Your route's still here if you want another go.", persistent: true)
+            showKitBubble("Your route's still here if you want another go.", persistent: true, reply: true)
             kitBubbleIsRoute = true
         }
         // Wheel route rating: a quit walk leaves the "rate it" tab; a finished
@@ -1219,7 +1219,7 @@ struct MapView: View {
             onSelectPlace: { selectedPlace = $0 },
             onSelectCommunityPost: { post in
                 if SpotReveal.shared.lockedIds.contains(post.id) {
-                    showKitBubble("Someone left a spot here. Walk within 200 m to see it.", duration: 5.0)
+                    showKitBubble("Someone left a spot here. Walk within 200 m to see it.", duration: 5.0, reply: true)
                 } else {
                     selectedPost = post
                 }
@@ -2669,7 +2669,12 @@ struct MapView: View {
     /// Display a Kit bubble for ~5s, then clear. Calls cancel any pending
     /// clear task so back-to-back bubbles don't dismiss each other early.
     /// Provisional copy throughout — final voice pass in Phase 5.
-    private func showKitBubble(_ text: String, bin: String? = nil, duration: TimeInterval = 5.0, isBrief: Bool = false, persistent: Bool = false, isLensOffer: Bool = false) {
+    private func showKitBubble(_ text: String, bin: String? = nil, duration: TimeInterval = 5.0, isBrief: Bool = false, persistent: Bool = false, isLensOffer: Bool = false, reply: Bool = false) {
+        // v1 redesign: Kit only speaks when it is answering something (a tap,
+        // a saved place nearby, a route offer for testers, a walk error).
+        // Unprompted lines (lens offer, area briefs, arrival picks, zoom and
+        // empty-map remarks) are off.
+        guard reply else { return }
         // Never let passing commentary (idle lines, zoom crossings, brief
         // hooks) stomp a live offer — route or lens. Both stay until acted on.
         if (kitBubbleIsRoute || kitBubbleIsLensOffer) && !persistent { return }
@@ -2789,6 +2794,8 @@ struct MapView: View {
     /// On a qualifying app-open (moved since last ping, or the ping went
     /// stale) build Kit's discovery route and offer it via the bubble.
     private func checkDiscoveryRoute() async {
+        // Route offers are v1.1 (testers only).
+        guard FeatureFlags.shared.walkThese else { return }
         guard !discoveryCheckRan else { return }
         guard appState.currentUser != nil else {
             print("[DiscoveryRoute] check skipped — not logged in yet")
@@ -2812,7 +2819,7 @@ struct MapView: View {
                let cached = DiscoveryRouteService.shared.loadPending() {
                 print("[DiscoveryRoute] restoring cached route (\(cached.stops.count) stops)")
                 appState.discoveryRoute = cached
-                showKitBubble(cached.greeting, persistent: true)
+                showKitBubble(cached.greeting, persistent: true, reply: true)
                 kitBubbleIsRoute = true
             }
             return
@@ -2837,7 +2844,7 @@ struct MapView: View {
         print("[DiscoveryRoute] offering \(route.stops.count) stops, local=\(route.isLocal), tour=\(route.tourMinutes)min")
         appState.discoveryRoute = route
         DiscoveryRouteService.shared.savePending(route)
-        showKitBubble(route.greeting, persistent: true)
+        showKitBubble(route.greeting, persistent: true, reply: true)
         kitBubbleIsRoute = true
         DiscoveryRouteService.shared.markOfferShown()
         MapFunnel.log("discovery_route_offered")
@@ -2927,7 +2934,7 @@ struct MapView: View {
             guard walkVM.isWalkActive else {
                 print("[DiscoveryRoute] startCustomWalk failed: \(walkVM.errorMessage ?? "unknown")")
                 routeRatings.markAbandoned()
-                showKitBubble(walkVM.errorMessage ?? "Couldn't start the walk — try again.", duration: 6.0)
+                showKitBubble(walkVM.errorMessage ?? "Couldn't start the walk — try again.", duration: 6.0, reply: true)
                 return
             }
             exitRoutePreview()
