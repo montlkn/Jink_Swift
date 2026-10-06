@@ -240,7 +240,7 @@ struct StickerTile: View {
 /// recent cutouts. Hidden when nothing is collected yet.
 struct CollectedStrip: View {
     let onAll: () -> Void
-    @Environment(BuildingCacheService.self) private var buildingCache
+    private var buildingCache: BuildingCacheService { .shared }
 
     private var buildings: [ScannedBuilding] { buildingCache.scannedBuildings }
 

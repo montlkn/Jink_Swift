@@ -923,6 +923,32 @@ struct BuildingInfoView: View {
                 }
             }
 
+            // ── Collect (v1 redesign) ─────────────────────────────────
+            // A building joins your sticker book only when scanned in
+            // person, so the page says which side of that line you're on.
+            let isCollected = BuildingCacheService.shared.scannedBuildings.contains {
+                $0.bin.replacingOccurrences(of: ".0", with: "") == building.bin.replacingOccurrences(of: ".0", with: "")
+            }
+            if isCollected || fromScan {
+                Text("COLLECTED")
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .tracking(1.5)
+                    .foregroundStyle(AppColors.accent)
+            } else {
+                Button {
+                    dismiss()
+                    appState.requestedTab = "scan"
+                } label: {
+                    Text("Scan it in person to collect")
+                        .font(.appSubheadlineSemi)
+                        .foregroundStyle(AppColors.paper.card)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(AppColors.ink.primary, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+            }
+
             // ── Quiz redemption ───────────────────────────────────────
             // Only after the proximity ping has fired for this building.
             // settledAt is set exactly when that ping is delivered, so an
