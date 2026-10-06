@@ -213,7 +213,7 @@ struct KitOrbPanel: View {
     /// Whether results exist ANYWHERE — while they do, KitSearchSurface owns
     /// the bottom of the screen and Kit stays quiet.
     private var hasResults: Bool {
-        !vm.unifiedHits.isEmpty || !vm.searchResults.isEmpty || !vm.venueHits.isEmpty || !vm.poiOnlyItems.isEmpty
+        !vm.unifiedHits.isEmpty || !vm.searchResults.isEmpty || !vm.venueHits.isEmpty || !vm.poiOnlyItems.isEmpty || !vm.spotHits.isEmpty
     }
 
     // Big orb — the bottom-right anchor. ArchetypeOrb reserves size+80 of glow
@@ -396,7 +396,7 @@ struct KitSearchSurface: View {
     /// alongside a healthy results list.
     private var hasKitLive: Bool { !vm.kitLiveText.isEmpty || vm.kitLiveStreaming }
     private var resultCount: Int {
-        if !vm.unifiedHits.isEmpty { return vm.unifiedHits.count }
+        if !vm.unifiedHits.isEmpty { return vm.unifiedHits.count + vm.spotHits.count }
         if !vm.searchResults.isEmpty { return vm.searchResults.count }
         if !vm.venueHits.isEmpty { return vm.venueHits.count }
         return vm.poiOnlyItems.count

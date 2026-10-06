@@ -197,6 +197,33 @@ class CommunityPostService {
         return posts
     }
 
+    /// Spots for a search: caption or place name contains the query, or (for
+    /// testers, once tags exist) the query names a tag. Newest first.
+    func searchSpots(query: String, limit: Int = 8) async throws -> [CommunityPost] {
+        // PostgREST filter syntax treats , ( ) as structure; keep words only.
+        let q = query.lowercased()
+            .filter { $0.isLetter || $0.isNumber || $0 == " " || $0 == "'" }
+            .trimmingCharacters(in: .whitespaces)
+        guard q.count >= 2 else { return [] }
+        var clauses = ["caption.ilike.%\(q)%", "place_name.ilike.%\(q)%"]
+        if FeatureFlags.shared.spotsV11,
+           let tag = SpotTag.allCases.first(where: {
+               $0.label.lowercased() == q || $0.rawValue.replacingOccurrences(of: "_", with: " ") == q
+                   || q.contains($0.label.lowercased())
+           }) {
+            clauses.append("tag.eq.\(tag.rawValue)")
+        }
+        let posts: [CommunityPost] = try await SupabaseService.shared.client
+            .from("community_posts")
+            .select(Self.postColumns)
+            .or(clauses.joined(separator: ","))
+            .order("created_at", ascending: false)
+            .limit(limit)
+            .execute()
+            .value
+        return posts.filter { !$0.isPastEvent && !$0.isFlagged }
+    }
+
     func fetchPost(id: String) async throws -> CommunityPost {
         try await SupabaseService.shared.client
             .from("community_posts")

@@ -24,7 +24,8 @@ struct ExploreSearchBar: View {
         "haunted buildings",
         "where basquiat worked",
         "@ a friend's username",
-        "a building you saw"
+        "a building you saw",
+        "rooftop spots"
     ]
 
     var body: some View {

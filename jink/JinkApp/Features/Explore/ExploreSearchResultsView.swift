@@ -72,6 +72,7 @@ func handleUnifiedHitTap(
 
 struct KitResultsList: View {
     let vm: ExploreViewModel
+    @Environment(AppState.self) private var appState
 
     private func openCulturalEvent(_ event: CulturalEvent) {
         onRecenter(event.coordinate)
@@ -123,6 +124,24 @@ struct KitResultsList: View {
                         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
                     }
                     .buttonStyle(.plain)
+                }
+            }
+
+            // Spots that match: what locals pinned, after the places.
+            if !vm.spotHits.isEmpty {
+                Text("SPOTS")
+                    .font(.appMonospacedCaption(size: 10, weight: .bold))
+                    .tracking(1.2)
+                    .foregroundStyle(AppColors.ink.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 6)
+                ForEach(vm.spotHits) { post in
+                    SpotResultRow(post: post) {
+                        if let lat = post.latitude, let lng = post.longitude {
+                            onRecenter(CLLocationCoordinate2D(latitude: lat, longitude: lng))
+                        }
+                        appState.focusPostId = post.id
+                    }
                 }
             }
 
@@ -611,5 +630,47 @@ enum VenueCategory {
         if c.contains("gallery") || c.contains("museum") || c.contains("art") { return Color(hex: "#16A085") }
         if c.contains("retail") || c.contains("shop") || c.contains("store") { return Color(hex: "#2980B9") }
         return AppColors.accent
+    }
+}
+
+
+/// A spot in search results: photo, caption, place and tag.
+struct SpotResultRow: View {
+    let post: CommunityPost
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 12) {
+                CachedAsyncImage(url: URL(string: post.imageUrl), contentMode: .fill)
+                    .frame(width: 56, height: 56)
+                    .blur(radius: SpotReveal.shared.lockedIds.contains(post.id) ? 8 : 0)
+                    .clipShape(Rectangle())
+                VStack(alignment: .leading, spacing: 3) {
+                    if let tag = post.tag.flatMap(SpotTag.init(rawValue:)) {
+                        Text(tag.label.uppercased())
+                            .font(.appMonospacedCaption(size: 9, weight: .bold))
+                            .tracking(1)
+                            .foregroundStyle(AppColors.accent)
+                    }
+                    Text(post.caption.isEmpty ? (post.placeName ?? "Spot") : post.caption)
+                        .font(.appSubheadlineSemi)
+                        .foregroundStyle(AppColors.ink.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    if let place = post.placeName, !place.isEmpty, !post.caption.isEmpty {
+                        Text(place)
+                            .font(.appCaption)
+                            .foregroundStyle(AppColors.ink.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(8)
+            .background(AppColors.paper.card, in: Rectangle())
+            .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 }

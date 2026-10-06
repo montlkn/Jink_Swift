@@ -239,6 +239,9 @@ final class ExploreViewModel {
     // Semantic venue results (FSQ + building provenance) from the backend — the
     // "original midcentury bar" moat. Leads the carousel for POI/venue queries.
     var venueHits: [VenueHit] = []
+    /// Spots whose caption, place or tag match the query. Shown as their own
+    /// section under the results.
+    var spotHits: [CommunityPost] = []
     // RA (Resident Advisor) events matching the current search — tonight's real
     // nightlife, filtered from the cached RA feed by title/venue/artist. Distinct
     // from the browse-layer `raEvents` (which only fills when the RA layer is on).
@@ -1371,11 +1374,22 @@ final class ExploreViewModel {
         // (with the old query's KitSearchSurface still mounted) throughout
         // the whole refine window, silently stale.
         unifiedHits = []
+        spotHits = []
         }
 
         let searchCenter = center ?? loadCenter ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
         let cleanQuery = query.trimmingCharacters(in: .whitespaces)
         lastQuery = cleanQuery
+
+        // Spots run alongside the main search; they never block it.
+        if !isAreaSearch {
+            let spotToken = token
+            Task { @MainActor in
+                let spots = (try? await CommunityPostService.shared.searchSpots(query: cleanQuery)) ?? []
+                guard self.currentToken == spotToken else { return }
+                self.spotHits = spots
+            }
+        }
 
         // (a) Instant local first paint — provisional, from the hint-index prefix
         // match already used by quickSearch. Renders immediately so the sheet
@@ -1484,10 +1498,12 @@ final class ExploreViewModel {
                 ? ranked
                 : Self.nearbyFirst(ranked, center: searchCenter, intent: response.intent)
             appleHits = appleNearby(intent: response.intent)
+            // v1: no venue-vibe results (that's Beli's game, and v2 at best).
+            // Buildings, stories, plaques, places, plus Apple for addresses.
             unifiedHits = Self.mergeAppleHits(
                 Self.relevantAppleHits(appleHits, query: cleanQuery, intent: response.intent),
                 into: rankedHits, intent: response.intent
-            )
+            ).filter { $0.type != "venue" }
             searchHeader = response.header
             searchIntent = response.intent
             searchFacets = response.facets
@@ -1565,7 +1581,7 @@ final class ExploreViewModel {
             )
 
             // Venue hits, for VenueDetailSheet / venue rows.
-            venueHits = rankedHits.filter { $0.type == "venue" }.map(VenueHit.init)
+            venueHits = []
 
             // Lore/plaque/contribution hits light up + narrow the matching map
             // layers (same mechanism as before, driven by the unified response
@@ -2026,6 +2042,7 @@ final class ExploreViewModel {
         matchedContributionIds = []
         layerSearchActive = false
         unifiedHits = []
+        spotHits = []
         searchHeader = nil
         searchIntent = nil
         buildingsByBin = [:]
