@@ -62,6 +62,25 @@ struct ScansView: View {
         return buildings.filter { scannedArchetype($0) == arch }
     }
 
+    /// NYC BINs open with a borough digit (1 Manhattan ... 5 Staten Island),
+    /// so the borough comes from the building's own id, not a lookup.
+    static func borough(forBin bin: String) -> String {
+        switch bin.first {
+        case "1": return "Manhattan"
+        case "2": return "Bronx"
+        case "3": return "Brooklyn"
+        case "4": return "Queens"
+        case "5": return "Staten Island"
+        default: return "Elsewhere"
+        }
+    }
+
+    private var boroughGroups: [(name: String, buildings: [ScannedBuilding])] {
+        Dictionary(grouping: filtered) { Self.borough(forBin: $0.bin) }
+            .map { (name: $0.key, buildings: $0.value) }
+            .sorted { $0.buildings.count > $1.buildings.count }
+    }
+
     var body: some View {
         ZStack {
             AppColors.paper.background.ignoresSafeArea()
@@ -117,17 +136,28 @@ struct ScansView: View {
 
                         // v1 redesign: the collection is a sticker book of
                         // cutouts, not a list of cards.
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
-                                            GridItem(.flexible(), spacing: 12),
-                                            GridItem(.flexible(), spacing: 12)],
-                                  spacing: 14) {
-                            ForEach(filtered) { building in
-                                Button {
-                                    selectedBuilding = building
-                                } label: {
-                                    StickerTile(building: building)
+                        // Grouped by borough, biggest first, each with its count.
+                        LazyVStack(alignment: .leading, spacing: 18) {
+                            ForEach(boroughGroups, id: \.name) { group in
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("\(group.name.uppercased()) · \(group.buildings.count)")
+                                        .font(.appMonospacedCaption(size: 10, weight: .black))
+                                        .tracking(1.5)
+                                        .foregroundStyle(.tertiary)
+                                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                                                        GridItem(.flexible(), spacing: 12),
+                                                        GridItem(.flexible(), spacing: 12)],
+                                              spacing: 14) {
+                                        ForEach(group.buildings) { building in
+                                            Button {
+                                                selectedBuilding = building
+                                            } label: {
+                                                StickerTile(building: building)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                         .padding(.horizontal)
