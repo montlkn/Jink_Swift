@@ -73,7 +73,7 @@ struct SavedView: View {
                 .foregroundStyle(AppColors.ink.tertiary)
         }
         .padding(16)
-        .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
+        .background(AppColors.paper.card, in: Rectangle())
+        .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
     }
 }

@@ -185,8 +185,8 @@ struct BuildingInfoView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 14)
-                    .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 14))
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.ink.hairline, lineWidth: 1))
+                    .background(AppColors.paper.card, in: Rectangle())
+                    .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 32)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -741,8 +741,8 @@ struct BuildingInfoView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.ink.hairline, lineWidth: 1))
+        .background(AppColors.paper.card, in: Rectangle())
+        .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
         .padding(.horizontal, 16)
     }
 
@@ -891,9 +891,9 @@ struct BuildingInfoView: View {
             }
         }
         // Field Dossier card: paper, radius md, 1px hairline, soft shadow.
-        .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 14))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.ink.hairline.opacity(0.6), lineWidth: 1))
+        .background(AppColors.paper.card, in: Rectangle())
+        .clipShape(Rectangle())
+        .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.6), lineWidth: 1))
         .shadow(color: AppColors.ink.primary.opacity(0.05), radius: 12, x: 0, y: 4)
     }
 
@@ -1044,7 +1044,7 @@ struct BuildingInfoView: View {
                         .foregroundStyle(AppColors.paper.card)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
-                        .background(AppColors.ink.primary, in: RoundedRectangle(cornerRadius: 12))
+                        .background(AppColors.ink.primary, in: Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -1068,8 +1068,8 @@ struct BuildingInfoView: View {
             loreSection(building)
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
+                .background(AppColors.paper.card, in: Rectangle())
+                .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
                 .shadow(color: AppColors.ink.primary.opacity(0.05), radius: 12, x: 0, y: 4)
                 .dossierTourMark(.lore, active: tourStop)
 
@@ -1092,7 +1092,7 @@ struct BuildingInfoView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(10)
-                .background(AppColors.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                .background(AppColors.accent.opacity(0.08), in: Rectangle())
             }
 
 
@@ -1135,8 +1135,8 @@ struct BuildingInfoView: View {
                                 CachedAsyncImage(url: URL(string: post.imageUrl), contentMode: .fill)
                                     .frame(width: 84, height: 84)
                                     .blur(radius: locked ? 8 : 0)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppColors.ink.hairline, lineWidth: 1))
+                                    .clipShape(Rectangle())
+                                    .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
                             }
                             .buttonStyle(.plain)
                         }

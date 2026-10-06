@@ -115,8 +115,8 @@ struct ArchivalPhotoSection: View {
                             } label: {
                                 CachedAsyncImage(url: img.url, contentMode: .fill)
                                     .frame(width: 160, height: 160)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppColors.ink.hairline, lineWidth: 1))
+                                    .clipShape(Rectangle())
+                                    .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)

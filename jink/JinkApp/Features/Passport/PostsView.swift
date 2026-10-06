@@ -121,7 +121,7 @@ private func spotBadge(_ post: CommunityPost) -> some View {
             .foregroundStyle(AppColors.ink.primary)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
-            .background(AppColors.paper.card.opacity(0.92), in: RoundedRectangle(cornerRadius: 6))
+            .background(AppColors.paper.card.opacity(0.92), in: Rectangle())
             .padding(6)
             .lineLimit(1)
     }
@@ -346,8 +346,8 @@ struct CommunityPostPage: View {
                 .aspectRatio(1, contentMode: .fit)
                 .frame(maxWidth: .infinity)
                 .overlay { CachedAsyncImage(url: encodedUrl, contentMode: .fill) }
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .contentShape(RoundedRectangle(cornerRadius: 14))
+                .clipShape(Rectangle())
+                .contentShape(Rectangle())
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
 
@@ -585,9 +585,9 @@ struct CommunityPostPage: View {
                                 .focused($composerFocused)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 9)
-                                .background(AppColors.paper.inset, in: RoundedRectangle(cornerRadius: 10))
+                                .background(AppColors.paper.inset, in: Rectangle())
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 10)
+                                    Rectangle()
                                         .stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1)
                                 )
 

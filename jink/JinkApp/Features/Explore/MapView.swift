@@ -1661,8 +1661,8 @@ struct MapView: View {
                 .foregroundStyle(on ? AppColors.paper.card : AppColors.ink.primary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(on ? AppColors.ink.primary : AppColors.paper.card, in: Capsule())
-                .overlay(Capsule().stroke(on ? Color.clear : AppColors.ink.hairline, lineWidth: 1))
+                .background(on ? AppColors.ink.primary : AppColors.paper.card, in: Rectangle())
+                .overlay(Rectangle().stroke(on ? Color.clear : AppColors.ink.hairline, lineWidth: 1))
                 .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 1)
         }
         .buttonStyle(.plain)

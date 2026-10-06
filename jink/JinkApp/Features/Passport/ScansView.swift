@@ -199,7 +199,7 @@ struct StickerTile: View {
     var body: some View {
         VStack(spacing: 6) {
             ZStack {
-                RoundedRectangle(cornerRadius: 14)
+                Rectangle()
                     .fill(AppColors.paper.card)
                 if let cutout {
                     Image(uiImage: cutout)
@@ -216,7 +216,7 @@ struct StickerTile: View {
                         .resizable()
                         .scaledToFill()
                         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .clipShape(Rectangle())
                         .padding(6)
                 } else {
                     Image(systemName: "building.2")
@@ -226,7 +226,7 @@ struct StickerTile: View {
                 }
             }
             .aspectRatio(0.8, contentMode: .fit)
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
+            .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
 
             Text(building.displayName)
                 .font(.appMonospacedCaption(size: 10, weight: .medium))

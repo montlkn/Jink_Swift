@@ -242,8 +242,8 @@ private struct PhotoStripRow: View {
                     Button { expandedIndex = i } label: {
                         CachedAsyncImage(url: URL(string: photo.imageUrl), contentMode: .fill)
                             .frame(width: 84, height: 84)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppColors.ink.hairline, lineWidth: 1))
+                            .clipShape(Rectangle())
+                            .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }

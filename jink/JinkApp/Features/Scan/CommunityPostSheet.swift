@@ -222,8 +222,8 @@ struct CommunityPostSheet: View {
                                     .resizable()
                                     .aspectRatio(contentMode: .fill)
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .contentShape(RoundedRectangle(cornerRadius: 12))
+                            .clipShape(Rectangle())
+                            .contentShape(Rectangle())
                             .onTapGesture { imageExpanded = true }
                     }
 
@@ -282,8 +282,8 @@ struct CommunityPostSheet: View {
                                 }
                             }
                             .frame(maxHeight: 150)
-                            .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.2), lineWidth: 1))
+                            .background(Color(.systemGray6), in: Rectangle())
+                            .overlay(Rectangle().stroke(Color.secondary.opacity(0.2), lineWidth: 1))
                         }
                     }
                     .padding(.horizontal)
@@ -461,8 +461,8 @@ struct CommunityPostSheet: View {
                 .foregroundStyle(selected ? AppColors.paper.card : AppColors.ink.primary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(selected ? AppColors.ink.primary : AppColors.paper.card, in: Capsule())
-                .overlay(Capsule().stroke(selected ? Color.clear : AppColors.ink.hairline, lineWidth: 1))
+                .background(selected ? AppColors.ink.primary : AppColors.paper.card, in: Rectangle())
+                .overlay(Rectangle().stroke(selected ? Color.clear : AppColors.ink.hairline, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }

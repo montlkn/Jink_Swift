@@ -298,8 +298,8 @@ struct PriorFragmentCard: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.ink.hairline.opacity(0.6), lineWidth: 1))
+            .background(AppColors.paper.card, in: Rectangle())
+            .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.6), lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -369,7 +369,7 @@ struct DossierBuildingRow: View {
                 }
             }
             .frame(width: thumbSize, height: thumbSize)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .clipShape(Rectangle())
 
             VStack(alignment: .leading, spacing: prominent ? 5 : 4) {
                 Text(building.displayName)
@@ -450,17 +450,17 @@ struct DossierBuildingRow: View {
 struct DossierSkeletonRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            RoundedRectangle(cornerRadius: 10)
+            Rectangle()
                 .fill(Color(.systemGray5))
                 .frame(width: 64, height: 64)
             VStack(alignment: .leading, spacing: 7) {
-                RoundedRectangle(cornerRadius: 3)
+                Rectangle()
                     .fill(Color(.systemGray5))
                     .frame(width: 150, height: 11)
-                RoundedRectangle(cornerRadius: 3)
+                Rectangle()
                     .fill(Color(.systemGray6))
                     .frame(width: 90, height: 8)
-                RoundedRectangle(cornerRadius: 3)
+                Rectangle()
                     .fill(Color(.systemGray6))
                     .frame(width: 180, height: 8)
             }
