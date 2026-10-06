@@ -370,19 +370,22 @@ struct PassportHeaderView: View {
                 .font(.appLargeTitle)
 
             if let profile = vm.profile {
-                // XP level line removed in the v1 redesign; the streak stays.
-                if profile.streakCount > 0 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "flame.fill")
-                            .font(.appMicro)
-                            .foregroundStyle(.orange.opacity(0.8))
-                        Text("\(profile.streakCount) day streak")
+                // v1 redesign (Figma): one line under the title, streak then
+                // followers and following. XP level is gone.
+                HStack(spacing: 12) {
+                    if profile.streakCount > 0 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "flame.fill")
+                                .font(.appMicro)
+                                .foregroundStyle(.orange.opacity(0.8))
+                            Text("\(profile.streakCount) day streak")
+                        }
+                        .font(.appMonospacedCaption(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        Text("|")
+                            .font(.appMonospacedCaption(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary.opacity(0.5))
                     }
-                    .font(.appMonospacedCaption(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                }
-
-                HStack(spacing: 16) {
                     NavigationLink(destination: FollowListView(ownerId: profile.id, mode: .followers)) {
                         followCount(vm.followerCount, vm.followerCount == 1 ? "follower" : "followers")
                     }
@@ -423,10 +426,10 @@ struct PassportHeaderView: View {
     private func followCount(_ value: Int, _ label: String) -> some View {
         HStack(spacing: 4) {
             Text("\(value)")
-                .font(.appSubheadlineSemi)
+                .font(.appMonospacedCaption(size: 11, weight: .bold))
                 .foregroundStyle(AppColors.ink.primary)
             Text(label)
-                .font(.appSubheadline)
+                .font(.appMonospacedCaption(size: 11, weight: .medium))
                 .foregroundStyle(AppColors.ink.secondary)
         }
     }
