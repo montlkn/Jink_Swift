@@ -1640,6 +1640,15 @@ struct MapView: View {
                     loadDensityGrid()
                     recomputeMapItems()
                 }
+                // v1.1 (testers): turn what's around you into a walk. Reuses
+                // Kit's offered route if there is one, else the route wheel.
+                if FeatureFlags.shared.walkThese {
+                    mapChip("Walk these →", on: false) {
+                        MapFunnel.log("walk_these_tapped")
+                        if appState.discoveryRoute != nil { enterRoutePreview() }
+                        else { showWheel = true }
+                    }
+                }
             }
             .padding(.horizontal, 16)
         }
