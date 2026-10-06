@@ -331,6 +331,15 @@ struct CommunityPostPage: View {
     // Compare UUIDs, not strings: Postgres renders uuid lowercase, UUID.uuidString
     // is uppercase, so string equality is never true.
     private var isOwner: Bool { appState.currentUser?.id == UUID(uuidString: post.userId) }
+    private var hasLocation: Bool { post.latitude != nil && post.longitude != nil }
+
+    /// Jump to the spot on the map. The map flies there and opens it; a
+    /// Passport page in the way closes itself (RootView).
+    private func showOnMap() {
+        guard hasLocation else { return }
+        appState.requestedTab = "map"
+        appState.focusPostId = post.id
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -348,6 +357,8 @@ struct CommunityPostPage: View {
                 .overlay { CachedAsyncImage(url: encodedUrl, contentMode: .fill) }
                 .clipShape(Rectangle())
                 .contentShape(Rectangle())
+                // A spot is a place: tapping it shows where.
+                .onTapGesture { showOnMap() }
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
 
@@ -466,15 +477,27 @@ struct CommunityPostPage: View {
                     }
 
                     // ── Place name / link ─────────────────────────────
-                    if let place = post.placeName, !place.isEmpty {
+                    if hasLocation || !(post.placeName ?? "").isEmpty {
                         HStack(spacing: 5) {
-                            Image(systemName: "mappin")
-                                .font(.appCaption2)
+                            Button(action: showOnMap) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "mappin")
+                                        .font(.appCaption2)
+                                    Text(post.placeName.flatMap { $0.isEmpty ? nil : $0 } ?? "See on map")
+                                        .font(.appCaption)
+                                    if hasLocation {
+                                        Text("ON MAP ›")
+                                            .font(.appMonospacedCaption(size: 10, weight: .bold))
+                                            .tracking(1)
+                                            .foregroundStyle(accent)
+                                    }
+                                }
                                 .foregroundStyle(.secondary)
-                            Text(place)
-                                .font(.appCaption)
-                                .foregroundStyle(.secondary)
-                            if post.latitude != nil, post.longitude != nil {
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!hasLocation)
+                            if hasLocation {
                                 Spacer(minLength: 8)
                                 Button(action: openDirections) {
                                     Image(systemName: "arrow.triangle.turn.up.right.circle")
