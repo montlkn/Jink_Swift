@@ -281,8 +281,8 @@ struct PriorFragmentCard: View {
                     Rectangle().fill(accent).frame(width: 6, height: 6)
                     Text("YOUR PASSAGE")
                         .font(.appMonospacedCaption(size: 10, weight: .bold))
-                        .tracking(2)
-                        .foregroundStyle(.secondary)
+                        .tracking(1.5)
+                        .foregroundStyle(AppColors.ink.tertiary)
                     Spacer()
                     Text(dateLine.uppercased())
                         .font(.appMonospacedCaption(size: 10))
@@ -296,9 +296,10 @@ struct PriorFragmentCard: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(14)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+            .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(AppColors.ink.hairline.opacity(0.6), lineWidth: 1))
         }
         .buttonStyle(.plain)
     }

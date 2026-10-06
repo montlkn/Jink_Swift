@@ -74,10 +74,10 @@ struct ArchivalPhotoSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("1940s TAX PHOTOS")
+            Text("THEN · 1940s TAX PHOTOS")
                 .font(.appMonospacedCaption(size: 10, weight: .bold))
-                .tracking(2)
-                .foregroundStyle(.secondary)
+                .tracking(1.5)
+                .foregroundStyle(AppColors.ink.tertiary)
 
             if isLoading {
                 HStack {
@@ -115,8 +115,8 @@ struct ArchivalPhotoSection: View {
                             } label: {
                                 CachedAsyncImage(url: img.url, contentMode: .fill)
                                     .frame(width: 160, height: 160)
-                                    .clipShape(Rectangle())
-                                    .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppColors.ink.hairline, lineWidth: 1))
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)

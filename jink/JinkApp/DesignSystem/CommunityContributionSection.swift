@@ -141,8 +141,8 @@ struct CommunityContributionSection: View {
         HStack {
             Text("FIX OR ADD INFO")
                 .font(.appMonospacedCaption(size: 10, weight: .bold))
-                .tracking(2)
-                .foregroundStyle(.secondary)
+                .tracking(1.5)
+                .foregroundStyle(AppColors.ink.tertiary)
             Spacer()
             if showAddButton {
                 Button {
@@ -242,8 +242,8 @@ private struct PhotoStripRow: View {
                     Button { expandedIndex = i } label: {
                         CachedAsyncImage(url: URL(string: photo.imageUrl), contentMode: .fill)
                             .frame(width: 84, height: 84)
-                            .clipped()
-                            .overlay(Rectangle().stroke(Color.primary.opacity(0.85), lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(AppColors.ink.hairline, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
