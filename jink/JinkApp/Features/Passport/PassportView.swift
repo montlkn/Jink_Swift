@@ -197,6 +197,11 @@ struct PassportView: View {
                         .padding(.horizontal)
                         .padding(.top, 24)
 
+                    // 2a. Collected — the sticker book's first six, as in the
+                    // Figma. "ALL" opens the full Collected page.
+                    CollectedStrip(onAll: { showScannedBuildings = true })
+                        .padding(.top, 24)
+
                     // 2b. Posts — the user's own map posts (community_posts),
                     // always open, with an always-present add button. Distinct
                     // from the Added stat above, which is the field-level

@@ -232,3 +232,46 @@ struct StickerTile: View {
         loaded = true
     }
 }
+
+
+// MARK: - Collected strip (Passport)
+
+/// The Passport preview of the sticker book: a label row and the six most
+/// recent cutouts. Hidden when nothing is collected yet.
+struct CollectedStrip: View {
+    let onAll: () -> Void
+    @Environment(BuildingCacheService.self) private var buildingCache
+
+    private var buildings: [ScannedBuilding] { buildingCache.scannedBuildings }
+
+    var body: some View {
+        if !buildings.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("COLLECTED · \(buildings.count)")
+                        .font(.appMonospacedCaption(size: 10, weight: .black))
+                        .tracking(1.5)
+                        .foregroundStyle(.tertiary)
+                    Spacer()
+                    Button(action: onAll) {
+                        Text("ALL ›")
+                            .font(.appMonospacedCaption(size: 10, weight: .bold))
+                            .tracking(1.2)
+                            .foregroundStyle(AppColors.accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                                    GridItem(.flexible(), spacing: 12),
+                                    GridItem(.flexible(), spacing: 12)],
+                          spacing: 14) {
+                    ForEach(Array(buildings.prefix(6))) { building in
+                        Button(action: onAll) { StickerTile(building: building) }
+                            .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
+}
