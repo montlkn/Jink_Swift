@@ -82,7 +82,14 @@ struct ARScanOverlayView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                         .padding(.bottom, 16)
                     } else {
-                        referenceStrip
+                        // Spec: up to 5 buildings in front of you as cards.
+                        // Works from GPS + heading alone, so it stays useful
+                        // when the AR pins drop out.
+                        if !coneCandidates.isEmpty {
+                            candidateCards
+                        } else {
+                            referenceStrip
+                        }
                         trustBanner
                     }
                 }
@@ -363,6 +370,68 @@ struct ARScanOverlayView: View {
             .map { ($0, distanceTo($0) ?? .greatestFiniteMagnitude) }
             .sorted { $0.1 < $1.1 }
             .map(\.0)
+    }
+
+    /// Buildings in a ±25° cone ahead within 150 m, nearest first, max 5.
+    private var coneCandidates: [OverlayCandidate] {
+        guard let here = bestLocation?.coordinate else { return [] }
+        let heading = controller.arHeadingDegrees ?? locationService.smoothedHeading
+        return vm.candidates
+            .compactMap { c -> (OverlayCandidate, Double)? in
+                let d = here.distance(to: c.footprint.centroid)
+                guard d <= 150 else { return nil }
+                var delta = abs(here.bearing(to: c.footprint.centroid) - heading)
+                if delta > 180 { delta = 360 - delta }
+                guard delta <= 25 else { return nil }
+                return (c, d)
+            }
+            .sorted { $0.1 < $1.1 }
+            .prefix(5)
+            .map(\.0)
+    }
+
+    private var candidateCards: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(coneCandidates) { candidate in
+                    Button { handleTap(candidate, method: "card") } label: {
+                        HStack(spacing: 10) {
+                            LookAroundThumb(
+                                bin: candidate.bin,
+                                name: candidate.hasRealName ? candidate.displayName : nil,
+                                address: candidate.address,
+                                borough: nil,
+                                lat: candidate.footprint.centroid.latitude,
+                                lng: candidate.footprint.centroid.longitude
+                            )
+                            .frame(width: 56, height: 56)
+                            .clipped()
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(candidate.displayName)
+                                    .font(.appSubheadlineSemi)
+                                    .foregroundStyle(AppColors.ink.primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                if let d = distanceTo(candidate) {
+                                    Text("\(Int(d.rounded())) M AHEAD")
+                                        .font(.appMonospacedCaption(size: 9, weight: .bold))
+                                        .tracking(1)
+                                        .foregroundStyle(AppColors.ink.tertiary)
+                                }
+                            }
+                            .frame(width: 130, alignment: .leading)
+                        }
+                        .padding(8)
+                        .background(AppColors.paper.card, in: Rectangle())
+                        .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.bottom, 8)
+        .transition(.opacity)
     }
 
     /// Distance from the user to the candidate's centroid — display only.
