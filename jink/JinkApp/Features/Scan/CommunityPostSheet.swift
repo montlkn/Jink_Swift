@@ -188,14 +188,14 @@ struct CommunityPostSheet: View {
             // Tap anywhere off an input to drop the keyboard. Same idiom as
             // ContributeSheet — without it the keyboard covers the Post button
             // with no way back.
-            Color(.systemBackground)
+            AppColors.paper.background
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { dismissKeyboard() }
 
             VStack(spacing: 0) {
             TerminalHeader(
-                title: mode == .event ? "EVENT" : "COMMUNITY_POST",
+                title: mode == .event ? "NEW_EVENT" : "NEW_SPOT",
                 status: isReadingFlyer ? "READING" : "SYNCED",
                 context: .sheet
             )
@@ -211,7 +211,6 @@ struct CommunityPostSheet: View {
                             .aspectRatio(contentMode: .fill)
                             .frame(height: 200)
                             .clipped()
-                            .cornerRadius(12)
                             .padding(.horizontal)
                             .onTapGesture { imageExpanded = true }
                     } else {
@@ -235,9 +234,9 @@ struct CommunityPostSheet: View {
                     // Place name field (Searchable)
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Place name")
-                            .font(.appHeadline)
+                            .font(.appMonospacedCaption(size: 10, weight: .bold)).tracking(1.5).textCase(.uppercase).foregroundStyle(AppColors.ink.tertiary)
                         TextField("Search nearby places...", text: $placeName)
-                            .textFieldStyle(.roundedBorder)
+                            .dossierField()
                             .submitLabel(.next)
                             .onChange(of: placeName) { _, newValue in
                                 placeSearcher.query = newValue
@@ -282,7 +281,7 @@ struct CommunityPostSheet: View {
                                 }
                             }
                             .frame(maxHeight: 150)
-                            .background(Color(.systemGray6), in: Rectangle())
+                            .background(AppColors.paper.card, in: Rectangle())
                             .overlay(Rectangle().stroke(Color.secondary.opacity(0.2), lineWidth: 1))
                         }
                     }
@@ -292,7 +291,7 @@ struct CommunityPostSheet: View {
                     // so the required field stays a single required field.
                     VStack(alignment: .leading, spacing: 8) {
                         Text(mode == .event ? "Event name" : "What did you find?")
-                            .font(.appHeadline)
+                            .font(.appMonospacedCaption(size: 10, weight: .bold)).tracking(1.5).textCase(.uppercase).foregroundStyle(AppColors.ink.tertiary)
                         TextField(
                             mode == .event
                                 ? "What's it called?"
@@ -306,7 +305,7 @@ struct CommunityPostSheet: View {
                                     submitPost()
                                 }
                             }
-                            .textFieldStyle(.roundedBorder)
+                            .dossierField()
                     }
                     .padding(.horizontal)
 
@@ -323,7 +322,7 @@ struct CommunityPostSheet: View {
                     // Optional link field
                     VStack(alignment: .leading, spacing: 8) {
                         Text(mode == .event ? "Tickets / link (optional)" : "Link (optional)")
-                            .font(.appHeadline)
+                            .font(.appMonospacedCaption(size: 10, weight: .bold)).tracking(1.5).textCase(.uppercase).foregroundStyle(AppColors.ink.tertiary)
                         TextField("https://…", text: $linkUrl)
                             .focused($focusedField, equals: .link)
                             .submitLabel(.done)
@@ -331,7 +330,7 @@ struct CommunityPostSheet: View {
                             .keyboardType(.URL)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                            .textFieldStyle(.roundedBorder)
+                            .dossierField()
                         if !linkUrl.isEmpty && !Self.isPlausibleURL(linkUrl) {
                             Text("Needs a full link, starting with http:// or https://")
                                 .font(.appCaption)
@@ -366,11 +365,12 @@ struct CommunityPostSheet: View {
                             Text(submitButtonTitle)
                                 .fontWeight(.semibold)
                         }
+                        .font(.appSubheadlineSemi)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .background(caption.trimmingCharacters(in: .whitespaces).isEmpty ? Color.gray : AppColors.accent)
-                        .foregroundStyle(.white)
-                        .cornerRadius(12)
+                        // Figma: a solid ink button, hard corners.
+                        .background(caption.trimmingCharacters(in: .whitespaces).isEmpty ? AppColors.ink.tertiary : AppColors.ink.primary)
+                        .foregroundStyle(AppColors.paper.card)
                     }
                     .disabled(caption.trimmingCharacters(in: .whitespaces).isEmpty || isSubmitting)
                     .padding(.horizontal)
@@ -431,7 +431,7 @@ struct CommunityPostSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Tag")
-                    .font(.appHeadline)
+                    .font(.appMonospacedCaption(size: 10, weight: .bold)).tracking(1.5).textCase(.uppercase).foregroundStyle(AppColors.ink.tertiary)
                 FlowLayout(spacing: 8) {
                     ForEach(SpotTag.allCases) { tag in
                         spotChip(tag.label, selected: spotTag == tag) {
@@ -442,7 +442,7 @@ struct CommunityPostSheet: View {
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text("Who sees it")
-                    .font(.appHeadline)
+                    .font(.appMonospacedCaption(size: 10, weight: .bold)).tracking(1.5).textCase(.uppercase).foregroundStyle(AppColors.ink.tertiary)
                 HStack(spacing: 8) {
                     ForEach(SpotVisibility.allCases) { option in
                         spotChip(option.label, selected: spotVisibility == option) {
@@ -500,7 +500,7 @@ struct CommunityPostSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Text("When")
-                        .font(.appHeadline)
+                        .font(.appMonospacedCaption(size: 10, weight: .bold)).tracking(1.5).textCase(.uppercase).foregroundStyle(AppColors.ink.tertiary)
                     if isReadingFlyer {
                         ProgressView().controlSize(.small)
                         Text("reading flyer…")
@@ -613,7 +613,7 @@ struct CommunityPostSheet: View {
             // ── Lineup ───────────────────────────────────────────────
             VStack(alignment: .leading, spacing: 8) {
                 Text("Lineup (optional)")
-                    .font(.appHeadline)
+                    .font(.appMonospacedCaption(size: 10, weight: .bold)).tracking(1.5).textCase(.uppercase).foregroundStyle(AppColors.ink.tertiary)
 
                 ForEach(Array(lineup.enumerated()), id: \.offset) { index, artist in
                     HStack(spacing: 8) {
@@ -636,7 +636,7 @@ struct CommunityPostSheet: View {
 
                 HStack(spacing: 8) {
                     TextField("Add an artist…", text: $lineupDraft)
-                        .textFieldStyle(.roundedBorder)
+                        .dossierField()
                         .focused($focusedField, equals: .lineup)
                         // Return commits the row and keeps the field focused,
                         // so a four-name lineup is four taps of return rather
@@ -727,7 +727,7 @@ struct CommunityPostSheet: View {
 
     private var submitButtonTitle: String {
         if isSubmitting { return mode == .event ? "Posting event..." : "Posting..." }
-        return mode == .event ? "Post event" : "Post"
+        return mode == .event ? "Post event" : "Post spot"
     }
 
     /// Events can't be filed into the past — a flyer for last night is either a
@@ -929,4 +929,24 @@ private extension UIImage {
             draw(in: CGRect(origin: .zero, size: newSize))
         }
     }
+}
+
+
+// MARK: - Dossier text field
+
+private struct DossierFieldStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.appSubheadline)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+            .background(AppColors.paper.card, in: Rectangle())
+            .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
+    }
+}
+
+private extension View {
+    /// Hard-cornered paper input with a hairline (Field Dossier), replacing
+    /// the system rounded-border field.
+    func dossierField() -> some View { modifier(DossierFieldStyle()) }
 }
