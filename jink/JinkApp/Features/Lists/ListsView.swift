@@ -8,6 +8,8 @@ struct ListsView: View {
     @State private var showRoutes = false
     @State private var routeStore = SavedRouteService.shared
     @State private var showWishlist = false
+    @State private var showLiked = false
+    @State private var showPassages = false
     private var wishlist: WishlistService { .shared }
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
@@ -20,9 +22,8 @@ struct ListsView: View {
 
             VStack(spacing: 0) {
                 TerminalHeader(
-                    title: "SAVED_LISTS",
-                    // +1: the Wishlist folder is a list too, just not a deletable one.
-                    count: vm.lists.count + 1,
+                    title: "LISTS",
+                    count: vm.lists.count,
                     status: "SYNCED",
                     backAction: { dismiss() },
                     rightView: {
@@ -47,11 +48,10 @@ struct ListsView: View {
                         .padding(.vertical, 8)
                 }
 
-                // Routes sit above the grid as ONE fixed row, not as another
-                // card in it: there is exactly one route list, the user never
-                // makes or names it, and it holds walks rather than places.
-                wishlistRow
-                routesRow
+                // The one place to keep things. Four built-in collections the
+                // user never makes or names (so edit mode can't delete them),
+                // then their own lists. Saved is gone as a separate page.
+                builtInCollections
 
                 Group {
                     if vm.isLoading {
@@ -90,7 +90,7 @@ struct ListsView: View {
                                 .foregroundStyle(.white)
                                 .frame(width: 56, height: 56)
                                 .background(AppColors.accent)
-                                .clipShape(Circle())
+                                .clipShape(Rectangle())
                                 .shadow(color: AppColors.ink.primary.opacity(0.2), radius: 6, x: 0, y: 3)
                         }
                         .padding(24)
@@ -106,7 +106,13 @@ struct ListsView: View {
             SavedRoutesView()
         }
         .navigationDestination(isPresented: $showWishlist) {
-            LikedView(title: "Wishlist", source: .wishlist)
+            LikedView(title: "Want to see", source: .wishlist)
+        }
+        .navigationDestination(isPresented: $showLiked) {
+            LikedView()
+        }
+        .navigationDestination(isPresented: $showPassages) {
+            PassagesView()
         }
         .navigationDestination(item: $selectedList) { list in
             ListDetailView(listId: list.id, vm: vm)
@@ -121,74 +127,48 @@ struct ListsView: View {
         }
     }
 
-    /// The default folder. Backed by `user_wishlist` (WishlistService), the
-    /// same store the map's wishlist pins and the Liked page read, so it is
-    /// never a copy that can drift. Sits outside the grid like Routes, so edit
-    /// mode can't delete it and it shows even when the user has no lists.
-    private var wishlistRow: some View {
-        Button { showWishlist = true } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "star.fill")
-                    .font(.appCalloutBold)
-                    .foregroundStyle(AppColors.accent)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("WISHLIST")
-                        .font(.appMonospacedCaption(size: 12, weight: .black))
-                        .tracking(1.5)
-                        .foregroundStyle(AppColors.ink.primary)
-                    Text(wishlist.wishlisted.isEmpty
-                         ? "Places you want to see"
-                         : "\(wishlist.wishlisted.count) saved")
-                        .font(.appCaption)
-                        .foregroundStyle(AppColors.ink.tertiary)
-                }
-
-                Spacer(minLength: 0)
-
-                Image(systemName: "chevron.right")
-                    .font(.appCaptionBold)
-                    .foregroundStyle(AppColors.ink.tertiary)
-            }
-            .padding(14)
-            .dossierCard(radius: 10)
+    /// Liked, Want to see, Routes, Passages. Each reads its live store, so a
+    /// count here can never drift from the page it opens.
+    private var builtInCollections: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            collectionTile(kind: "BUILDINGS", title: "Liked",
+                           count: LikesService.shared.liked.count) { showLiked = true }
+            collectionTile(kind: "PLACES", title: "Want to see",
+                           count: wishlist.wishlisted.count) { showWishlist = true }
+            collectionTile(kind: "WALKS", title: "Routes",
+                           count: routeStore.routes.count) { showRoutes = true }
+            collectionTile(kind: "ASKED", title: "Passages",
+                           count: appState.passportVM.conversationCount) { showPassages = true }
         }
-        .buttonStyle(.plain)
         .padding(.horizontal, 16)
         .padding(.top, 8)
     }
 
-    private var routesRow: some View {
-        Button { showRoutes = true } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
-                    .font(.appCalloutBold)
-                    .foregroundStyle(AppColors.accent)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("ROUTES")
-                        .font(.appMonospacedCaption(size: 12, weight: .black))
-                        .tracking(1.5)
-                        .foregroundStyle(AppColors.ink.primary)
-                    Text(routeStore.routes.isEmpty
-                         ? "Walks you keep from the wheel"
-                         : "\(routeStore.routes.count) saved")
-                        .font(.appCaption)
-                        .foregroundStyle(AppColors.ink.tertiary)
-                }
-
-                Spacer(minLength: 0)
-
-                Image(systemName: "chevron.right")
-                    .font(.appCaptionBold)
+    private func collectionTile(kind: String, title: String, count: Int, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(kind)
+                    .font(.appMonospacedCaption(size: 9, weight: .medium))
+                    .tracking(1)
                     .foregroundStyle(AppColors.ink.tertiary)
+                HStack(alignment: .firstTextBaseline) {
+                    Text(title)
+                        .font(.appHeadline)
+                        .foregroundStyle(AppColors.ink.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 4)
+                    Text("\(count)")
+                        .font(.appMonospacedCaption(size: 12, weight: .medium))
+                        .foregroundStyle(AppColors.ink.secondary)
+                }
             }
-            .padding(14)
-            .dossierCard(radius: 10)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(AppColors.paper.card, in: Rectangle())
+            .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
     }
 
     private var emptyState: some View {
@@ -217,7 +197,7 @@ struct ListsView: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
-                .background(AppColors.accent, in: RoundedRectangle(cornerRadius: 8))
+                .background(AppColors.accent, in: Rectangle())
             }
             .padding(.top, 8)
         }

@@ -156,9 +156,7 @@ struct PassportView: View {
                     PassportStatRow(
                         scanCount: vm.scanCount,
                         listCount: vm.listCount,
-                        savedCount: SavedView.total(conversationCount: vm.conversationCount),
                         contributionCount: vm.contributionCount,
-                        conversationCount: vm.conversationCount,
                         onScanTap: { showScannedBuildings = true },
                         onContributionsTap: { showMyContributions = true }
                     )
@@ -699,15 +697,13 @@ struct ShimmerView: View {
 
 
 // MARK: - Passport Stat Row
-/// Four doors, down from six. Stamps became the collection (Collected);
-/// Liked and Passages moved behind one Saved page. Lists keep
-/// their own door. Spots live in the grid below, not as a stat.
+/// Three doors. Collected is the sticker book; Lists is the one place to
+/// keep things (Liked, Want to see, Routes, Passages and your own lists);
+/// Added is what you contributed. Spots live in the grid below.
 struct PassportStatRow: View {
     let scanCount: Int
     let listCount: Int
-    let savedCount: Int
     let contributionCount: Int
-    let conversationCount: Int
     let onScanTap: () -> Void
     let onContributionsTap: () -> Void
 
@@ -718,11 +714,6 @@ struct PassportStatRow: View {
                 .frame(maxWidth: .infinity)
             NavigationLink(destination: ListsView()) {
                 statItem(value: "\(listCount)", label: "Lists")
-            }
-            .buttonStyle(.plain)
-            .frame(maxWidth: .infinity)
-            NavigationLink(destination: SavedView(conversationCount: conversationCount)) {
-                statItem(value: "\(savedCount)", label: "Saved")
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)
