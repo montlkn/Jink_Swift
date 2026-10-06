@@ -929,7 +929,10 @@ struct BuildingInfoView: View {
             let isCollected = BuildingCacheService.shared.scannedBuildings.contains {
                 $0.bin.replacingOccurrences(of: ".0", with: "") == building.bin.replacingOccurrences(of: ".0", with: "")
             }
-            if isCollected || fromScan {
+            // A fresh scan already shows COLLECTED in the hero strip.
+            if fromScan {
+                EmptyView()
+            } else if isCollected {
                 Text("COLLECTED")
                     .font(.appMonospacedCaption(size: 11, weight: .bold))
                     .tracking(1.5)
