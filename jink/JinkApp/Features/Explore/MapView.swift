@@ -212,8 +212,22 @@ struct MapView: View {
     @State private var showContributeCorrection = false
     @State private var contributeCorrectionIsStory = false
     @State private var showQuiz = false
-    /// A Jink route is being built for the chip (shows "Finding…").
-    @State private var buildingRoute = false
+    /// The route wheel: orb in the middle, moods around it, tap the orb for
+    /// a route. Opened by the "Jink route" chip.
+    @State private var showWheel = false
+    /// The route and the question that produced it, together.
+    ///
+    /// These were two separate @State values, and the summary read the intent
+    /// from the parent while the route came through the cover's item binding.
+    /// The presented content captured a stale intent, so a route full of bars
+    /// rendered under the header BUILDINGS. Carrying both in one item removes
+    /// the ordering question rather than papering over it.
+    struct WheelResult: Identifiable {
+        let route: DiscoveryRoute
+        let intent: JinkIntent
+        var id: String { route.id }
+    }
+    @State private var wheelResult: WheelResult? = nil
     /// The last wheel route's rating loop (map tab + end-of-walk sheet).
     @State private var routeRatings = RouteRatingService.shared
     /// Non-nil presents the full route rating sheet under that context.
@@ -543,6 +557,56 @@ struct MapView: View {
                     kitBubbleText = nil
                     kitBubbleIsLensOffer = false
                 }
+            }
+            // The route wheel, opened by the Jink route chip.
+            .fullScreenCover(isPresented: $showWheel) {
+                JinkWheelView(seededIntent: nil) { route, intent in
+                    showWheel = false
+                    // A new spin replaces any rating still owed on the last one.
+                    routeRatings.begin(route: route, intent: intent)
+                    wheelResult = WheelResult(route: route, intent: intent)
+                    MapFunnel.log("wheel_route_built")
+                }
+                .environment(locationService)
+                .environment(appState)
+            }
+            .fullScreenCover(item: $wheelResult) { result in
+                RouteSummaryView(
+                    route: result.route,
+                    intent: result.intent,
+                    onStart: { live in
+                        // The walk needs an account; a guest's GO goes nowhere,
+                        // so their route counts as unwalked.
+                        if appState.currentUser != nil {
+                            routeRatings.markWalking(route: live)
+                        } else {
+                            routeRatings.markAbandoned()
+                        }
+                        appState.discoveryRoute = live
+                        wheelResult = nil
+                        startDiscoveryWalk(live)
+                    },
+                    onDismiss: {
+                        routeRatings.markAbandoned()
+                        wheelResult = nil
+                    },
+                    // The rebuild lives here rather than in the summary: it
+                    // needs the user's position and taste vector, and the
+                    // summary is a screen about a route, not a thing that goes
+                    // looking for one.
+                    onReroll: { pinned, excluding in
+                        let coord = locationService.location?.coordinate ?? region.center
+                        return await DiscoveryRouteService.shared.buildRoute(
+                            near: coord,
+                            intent: result.intent,
+                            userVector: appState.retrievalProfile?.normalizedVector,
+                            excluding: excluding,
+                            pinned: pinned
+                        )
+                    }
+                )
+                .environment(locationService)
+                .environment(appState)
             }
             .navigationBarHidden(true)
             .task {
@@ -1525,10 +1589,11 @@ struct MapView: View {
                     loadDensityGrid()
                     recomputeMapItems()
                 }
-                // A Jink route: a few story stops near where the map is
-                // looking. A suggestion to browse, not a walk you must start.
-                mapChip(buildingRoute ? "Finding…" : "Jink route", on: routePreviewActive || buildingRoute) {
-                    toggleJinkRoute()
+                // A Jink route: pick a mood on the wheel, tap the orb, get a
+                // few story stops nearby. Walking it is optional.
+                mapChip("Jink route", on: showWheel || wheelResult != nil) {
+                    MapFunnel.log("jink_route_tapped")
+                    showWheel = true
                 }
             }
             .padding(.horizontal, 16)
@@ -2638,37 +2703,6 @@ struct MapView: View {
         kitBubbleIsRoute = true
         DiscoveryRouteService.shared.markOfferShown()
         MapFunnel.log("discovery_route_offered")
-    }
-
-    /// The "Jink route" chip. Builds a short story route around the map's
-    /// centre and shows it as numbered pins plus a card to page through.
-    /// Walking it is optional (the card's WALK IT).
-    private func toggleJinkRoute() {
-        if routePreviewActive { exitRoutePreview(); return }
-        guard !buildingRoute else { return }
-        MapFunnel.log("jink_route_tapped")
-        let center = region.center
-        // Reuse the last route if it is still around here.
-        if let route = appState.discoveryRoute,
-           route.center.distance(to: center) < max(400, route.radiusMeters * 2) {
-            enterRoutePreview()
-            return
-        }
-        buildingRoute = true
-        Task {
-            let route = await DiscoveryRouteService.shared.buildRoute(
-                near: center,
-                userVector: appState.retrievalProfile?.normalizedVector
-            )
-            buildingRoute = false
-            guard let route else {
-                showKitBubble("Not enough stories around here for a route. Try another block.", duration: 5.0, reply: true)
-                return
-            }
-            appState.discoveryRoute = route
-            enterRoutePreview()
-            MapFunnel.log("jink_route_built")
-        }
     }
 
     private func enterRoutePreview() {
