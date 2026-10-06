@@ -42,7 +42,7 @@ struct BuildingInfoView: View {
     /// generic, still-true line rather than fabricating a stat.
     var anomalyReason: String? = nil
     /// True when this building is one of the five sonar just lit up —
-    /// mirrors `SonarService.shared.litBins.contains(bin)`.
+    /// Sonar is gone; always false.
     var isSonarPinged: Bool = false
     /// Opt-in circular close control. Off by default: every current presentation
     /// of this view already carries its own dismissal affordance (a sheet

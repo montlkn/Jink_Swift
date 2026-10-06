@@ -16,7 +16,7 @@ struct BuildingPinMeta: Equatable {
     /// data at all, and treating absence as "not unusual" is how the old
     /// neighbour_count column became a constant nobody questioned.
     var anomalyBand: String? = nil
-    /// Lit by an active sonar ping. Expires on its own — see `SonarService`.
+    /// Legacy sonar highlight. Sonar is gone; always false.
     var isSonar: Bool = false
 }
 

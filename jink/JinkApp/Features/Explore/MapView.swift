@@ -132,20 +132,6 @@ struct MapView: View {
     /// MKMapView annotation views are pure functions of this — no per-frame
     /// Set lookups or cache scans.
     @State private var buildingMeta: [String: BuildingPinMeta] = [:]
-    /// The ping. Observed so an expiring highlight unlights itself without the
-    /// map having to poll for it.
-    @State private var sonar = SonarService.shared
-    @State private var economy = XPEconomy.shared
-    /// Set when a ping found nothing, or when a spend could not be afforded.
-    /// One line, shown over the map and cleared on the next ping.
-    @State private var sonarNote: String? = nil
-    @State private var sonarNoteTask: Task<Void, Never>? = nil
-    /// The buildings the last ping lit, kept so they can be injected into the
-    /// item set directly. A pinged building is frequently NOT in the archive
-    /// layer the viewport happens to have loaded, and it must never be
-    /// filtered out by an era toggle or the lens: the user asked for these
-    /// five specifically, and paid for the answer.
-    @State private var sonarBuildings: [Building] = []
     @State private var communityPosts: [CommunityPost] = []
     /// In-flight community-post fetch. Cancelled before a new fetch starts so
     /// a slower fetch from the prior viewport can't overwrite fresh data —
@@ -557,34 +543,6 @@ struct MapView: View {
                     kitBubbleText = nil
                     kitBubbleIsLensOffer = false
                 }
-            }
-            // One line of sonar feedback, above the map's own chrome. Plain
-            // text on a material card rather than a toast: it is the answer to
-            // a button the user just pressed, not an event that happened to
-            // them.
-            .overlay(alignment: .top) {
-                if let note = sonarNote {
-                    Text(note)
-                        .font(.appCaptionBold)
-                        .foregroundStyle(.primary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10)
-                            .stroke(Color.primary.opacity(0.12), lineWidth: 1))
-                        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
-                        .padding(.horizontal, 24)
-                        .padding(.top, 8)
-                        .transition(.opacity.combined(with: .offset(y: -8)))
-                }
-            }
-            // The ping expires on its own timer inside the service. Recompute
-            // when the lit set changes so the pins stand down without the user
-            // having to pan the map to notice.
-            .onChange(of: sonar.litBins) { _, lit in
-                if lit.isEmpty { sonarBuildings = [] }
-                recomputeMapItems()
             }
             .navigationBarHidden(true)
             .task {
@@ -1929,95 +1887,6 @@ struct MapView: View {
                     .mapControlChrome()
             }
 
-            // Sonar ping removed in the v1 redesign (2 pings in the beta).
-            // SonarService stays until the map cleanup deletes it with its pins.
-        }
-    }
-
-    // MARK: - Sonar
-
-    /// What the SONAR button's trailing badge reads.
-    ///
-    /// Three states, no countdown. A per-second timer here would redraw the
-    /// whole map view sixty times a minute to animate two digits nobody is
-    /// watching; "LIT" says the same thing for the cost of nothing.
-    private var sonarBadge: String {
-        if sonar.isActive { return "LIT" }
-        if economy.isFree(.sonarPing) { return "FREE" }
-        return "\(XPEconomy.Sink.sonarPing.cost)"
-    }
-
-    /// Charge for a ping, run it, and light what it found.
-    ///
-    /// Order matters: charge FIRST, then ping. Pinging first and charging
-    /// after would mean a failed deduction still handed over the answer, and
-    /// a sink that can be taken for free is not a sink. The refund below is
-    /// the other half of that contract — a charge that produced no answer is
-    /// given back without being asked for.
-    private func runSonarPing() {
-        sonarNoteTask?.cancel()
-        Task { @MainActor in
-            let userId = appState.currentUser?.id.uuidString
-            let coord = locationService.location?.coordinate ?? region.center
-            let outcome = await economy.spend(
-                .sonarPing,
-                userId: userId,
-                context: String(format: "%.4f,%.4f", coord.latitude, coord.longitude)
-            )
-            switch outcome {
-            case .needsAccount:
-                showSonarNote("Today's free ping is used. Sign in to spend XP on more.")
-                return
-            case .short(let by):
-                showSonarNote("\(by) XP short. Scan a building — that's 50.")
-                return
-            case .paid, .free:
-                break
-            }
-
-            // A second ping replaces the first rather than adding to it. Two
-            // overlapping ping sets with different expiries would make "lit"
-            // mean two different deadlines on one screen.
-            sonar.clear()
-            recenter(to: coord)
-
-            let hits = await sonar.ping(
-                near: coord,
-                userId: userId,
-                userVector: appState.retrievalProfile?.normalizedVector
-            )
-
-            guard !hits.isEmpty else {
-                // Give back whatever was actually charged. A free ping that
-                // found nothing costs no XP but DOES burn the day's only free
-                // use, which is the same theft in a currency the ledger cannot
-                // see — so the allowance is handed back too.
-                await economy.refund(outcome, sink: .sonarPing, userId: userId)
-                showSonarNote(outcome == .paid(XPEconomy.Sink.sonarPing.cost)
-                    ? "Nothing unscanned close by — XP refunded."
-                    : "Nothing unscanned close by. Your free ping is still yours.")
-                return
-            }
-
-            sonarBuildings = hits
-            // The archive layer around the user may not hold these rows, so
-            // load it before the recompute rather than leaving the injection
-            // to carry pins the rest of the map knows nothing about.
-            _ = await vm.load(near: coord, userId: userId)
-            await loadKitCanon()
-            recomputeMapItems()
-            showSonarNote("\(hits.count) unscanned nearby. They fade in 10 minutes.")
-        }
-    }
-
-    /// One transient line over the map. Replaces whatever was there.
-    private func showSonarNote(_ text: String) {
-        sonarNoteTask?.cancel()
-        withAnimation(.easeOut(duration: 0.2)) { sonarNote = text }
-        sonarNoteTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 3_500_000_000)
-            guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.2)) { sonarNote = nil }
         }
     }
 
@@ -2185,13 +2054,7 @@ struct MapView: View {
             // doubled. dedupedByLot collapses same-BBL rows the way the search
             // list already does, so map and list now agree.
             let extraSaved = isSearching ? [] : savedConversationBuildings
-            // Sonar injection — exempt from the era filter, the lens and even
-            // an active search. Every other layer here is something the app
-            // proposes; this is the one the user explicitly bought, and a
-            // bought answer that a stale filter can hide is a refund request.
-            let extraSonar = sonar.litBins.isEmpty ? [] :
-                sonarBuildings.filter { !injectedBins.contains(cleanBin($0.bin)) }
-            let prefiltered = (source + extraPicks + extraGhosts + extraWishlist + extraSaved + extraSonar)
+            let prefiltered = (source + extraPicks + extraGhosts + extraWishlist + extraSaved)
                 .filter { $0.latitude != nil && $0.longitude != nil }
                 .dedupedByLot()
             let span = region.span
@@ -2219,7 +2082,7 @@ struct MapView: View {
             // Pinged buildings join the protected set: collapsing one into a
             // same-named neighbour would silently answer a different question
             // than the one the ping answered.
-            let protectedBins = wishlistBinSet.union(savedBins).union(sonar.litBins)
+            let protectedBins = wishlistBinSet.union(savedBins)
             let filtered = dedupComplexes(
                 prefiltered,
                 pickBins: pickBins,
@@ -2242,7 +2105,7 @@ struct MapView: View {
             var singles = 0
             for item in result.items { if case .single = item { singles += 1 } }
             var injected: Int = source.count + extraPicks.count + extraGhosts.count
-            injected += extraWishlist.count + extraSaved.count + extraSonar.count
+            injected += extraWishlist.count + extraSaved.count
             let spanText: String = String(format: "%.4f", span.latitudeDelta)
             let counts: String = "base=\(baseSource.count) era=\(source.count) injected=\(injected) lot=\(prefiltered.count) complex=\(filtered.count) items=\(singles)"
             print("[MapCount] span=\(spanText) " + counts)
@@ -2286,8 +2149,7 @@ struct MapView: View {
                     isScanned: freshScanned.contains(b.bin) || freshScanned.contains(clean),
                     hasMemory: hasMemory,
                     labelAllowed: registerStrength > 0.0 || result.labeledBins.contains(b.bin),
-                    anomalyBand: AnomalyBandService.shared.band(for: clean),
-                    isSonar: sonar.litBins.contains(clean)
+                    anomalyBand: AnomalyBandService.shared.band(for: clean)
                 )
             }
             buildingMeta = meta
@@ -2884,10 +2746,6 @@ struct MapView: View {
                      span: MKCoordinateSpan(latitudeDelta: 0.004, longitudeDelta: 0.004))
             selectedPost = post
         }
-    }
-
-    private func startWheelWalk(_ route: DiscoveryRoute) {
-        startDiscoveryWalk(route)
     }
 
     private func startDiscoveryWalk(_ route: DiscoveryRoute) {
@@ -4638,9 +4496,6 @@ private struct ExploreSheetsModifier: ViewModifier {
                     nearbyLore: nearbyLore(for: b),
                     isAnomalous: AnomalyBandService.shared.band(for: b.bin) == "high",
                     anomalyReason: AnomalyBandService.shared.reason(for: b.bin),
-                    isSonarPinged: SonarService.shared.litBins.contains(
-                        b.bin.replacingOccurrences(of: ".0", with: "")
-                    ),
                     introLine: b.bin == firstRunBin ? "KIT'S PICK NEAR YOU" : nil
                 )
                     .environment(appState)
