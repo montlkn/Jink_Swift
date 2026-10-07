@@ -1193,6 +1193,21 @@ final class ExploreViewModel {
             for r in rows { byBin[r.bin.replacingOccurrences(of: ".0", with: "")] = r.narrative }
         }
         var teasers = byBin.compactMapValues(teaser(from:))
+        // Voice-layer hooks win when they exist: one short line per building
+        // written by the backend job (docs/VOICE_LAYER_AND_COMPUTE.md). The
+        // table may not exist yet; the read fails silently until it does.
+        struct HookRow: Decodable { let bin: String; let hook: String }
+        if !bins.isEmpty,
+           let hooks: [HookRow] = try? await SupabaseService.shared.client
+               .from("building_hooks")
+               .select("bin, hook")
+               .in("bin", values: bins)
+               .execute()
+               .value {
+            for h in hooks where !h.hook.isEmpty {
+                teasers[h.bin.replacingOccurrences(of: ".0", with: "")] = h.hook
+            }
+        }
         // No saved writeup: Wikipedia's opening sentence, also free.
         let missing = buildings.filter { teasers[$0.key] == nil }
         for (bin, line) in await wikipediaLeads(for: missing) { teasers[bin] = line }
