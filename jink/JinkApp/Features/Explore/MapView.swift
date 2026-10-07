@@ -197,6 +197,9 @@ struct MapView: View {
     @State private var contributePickedImage: UIImage? = nil
     @State private var contributeImageCoord: CLLocationCoordinate2D? = nil
     @State private var showContributePicker = false
+    /// The system photo picker's selection. SwiftUI's own picker, not the
+    /// PHPicker wrapper in a sheet, which came up blank on the first tap.
+    @State private var contributePhotoItem: PhotosPickerItem? = nil
     @State private var showContributeCompose = false
     @State private var contributeComposeIsEvent = false
     @State private var contributeResolvedBuilding: Building? = nil
@@ -460,24 +463,21 @@ struct MapView: View {
                     recenter(to: coord, span: MKCoordinateSpan(latitudeDelta: 0.005, longitudeDelta: 0.005))
                 }
             ))
-            .sheet(isPresented: $showContributePicker, onDismiss: {
-                if contributePickedImage != nil { showContributeCompose = true }
-            }) {
-                ContributePickerWrapper(
-                    onPick: { image, location in
-                        contributePickedImage = image
-                        contributeImageCoord = location
-                        if let location {
-                            Task {
-                                let b = await ExploreViewModel().nearestBuilding(lat: location.latitude, lng: location.longitude)
-                                contributeResolvedBuilding = b
-                            }
+            .photosPicker(isPresented: $showContributePicker, selection: $contributePhotoItem, matching: .images)
+            .onChange(of: contributePhotoItem) { _, item in
+                guard let item else { return }
+                contributePhotoItem = nil
+                Task { @MainActor in
+                    guard let picked = await SpotPhotoLoader.load(item) else { return }
+                    contributePickedImage = picked.image
+                    contributeImageCoord = picked.location
+                    if let location = picked.location {
+                        Task {
+                            contributeResolvedBuilding = await ExploreViewModel().nearestBuilding(lat: location.latitude, lng: location.longitude)
                         }
-                        showContributePicker = false
-                    },
-                    onCancel: { showContributePicker = false }
-                )
-                .ignoresSafeArea()
+                    }
+                    showContributeCompose = true
+                }
             }
             .sheet(isPresented: $showContributeCompose, onDismiss: {
                 contributePickedImage = nil
@@ -4333,6 +4333,37 @@ private struct ExploreSheetsModifier: ViewModifier {
                         .environment(appState)
                 }
             }
+    }
+}
+
+/// Turns a picked photo into the composer's image plus where it was taken.
+/// One file read feeds both the EXIF location and a downsampled decode
+/// (2048 px, above the 1920 px upload), same as the old PHPicker path.
+enum SpotPhotoLoader {
+    static func load(_ item: PhotosPickerItem) async -> (image: UIImage, location: CLLocationCoordinate2D?)? {
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2048,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return UIImage(data: data).map { ($0, location(from: properties)) }
+        }
+        return (UIImage(cgImage: cg), location(from: properties))
+    }
+
+    static func location(from properties: [String: Any]?) -> CLLocationCoordinate2D? {
+        guard let gps = properties?[kCGImagePropertyGPSDictionary as String] as? [String: Any],
+              let lat = gps[kCGImagePropertyGPSLatitude as String] as? Double,
+              let lng = gps[kCGImagePropertyGPSLongitude as String] as? Double else { return nil }
+        let latRef = gps[kCGImagePropertyGPSLatitudeRef as String] as? String ?? "N"
+        let lngRef = gps[kCGImagePropertyGPSLongitudeRef as String] as? String ?? "E"
+        return CLLocationCoordinate2D(latitude: latRef == "S" ? -lat : lat,
+                                      longitude: lngRef == "W" ? -lng : lng)
     }
 }
 

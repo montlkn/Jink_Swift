@@ -1,6 +1,7 @@
 import SwiftUI
 import Auth
 import CoreLocation
+import PhotosUI
 
 struct PostsSection: View {
     /// Open the vertical post feed at this index. The destination is declared at
@@ -144,26 +145,27 @@ private struct ComposeFlow: ViewModifier {
     @State private var pickedCoord: CLLocationCoordinate2D? = nil
     @State private var resolvedBuilding: Building? = nil
     @State private var showCompose = false
+    @State private var photoItem: PhotosPickerItem? = nil
 
     func body(content: Content) -> some View {
         content
-        .sheet(isPresented: $showPhotoPicker, onDismiss: {
-            if pickedImage != nil { showCompose = true }
-        }) {
-            ContributePickerWrapper(
-                onPick: { image, location in
-                    pickedImage = image
-                    pickedCoord = location
-                    if let location {
-                        Task {
-                            resolvedBuilding = await ExploreViewModel().nearestBuilding(lat: location.latitude, lng: location.longitude)
-                        }
+        // SwiftUI's own picker: the wrapped PHPicker came up blank on the
+        // first tap.
+        .photosPicker(isPresented: $showPhotoPicker, selection: $photoItem, matching: .images)
+        .onChange(of: photoItem) { _, item in
+            guard let item else { return }
+            photoItem = nil
+            Task { @MainActor in
+                guard let picked = await SpotPhotoLoader.load(item) else { return }
+                pickedImage = picked.image
+                pickedCoord = picked.location
+                if let location = picked.location {
+                    Task {
+                        resolvedBuilding = await ExploreViewModel().nearestBuilding(lat: location.latitude, lng: location.longitude)
                     }
-                    showPhotoPicker = false
-                },
-                onCancel: { showPhotoPicker = false }
-            )
-            .ignoresSafeArea()
+                }
+                showCompose = true
+            }
         }
         .sheet(isPresented: $showCompose, onDismiss: {
             pickedImage = nil
