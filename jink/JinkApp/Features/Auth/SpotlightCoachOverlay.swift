@@ -128,7 +128,7 @@ struct MapTourBeat {
     /// The first run's four beats: a story to tap, scanning to collect, a
     /// route of stories, and the orb. `pick`/`pulse`/`press` are older beats
     /// kept for reuse.
-    enum Kind { case story, scan, route, orb, pick, pulse, press }
+    enum Kind { case story, scan, spot, route, orb, pick, pulse, press }
     let kind: Kind
     let label: String
     var tint: Color = AppColors.accent
@@ -197,6 +197,8 @@ struct MapTourOverlay: View {
             storyArt(t: t)
         case .scan:
             scanArt(t: t)
+        case .spot:
+            spotArt(t: t)
         case .route:
             routeArt(t: t)
         case .orb:
@@ -285,6 +287,29 @@ struct MapTourOverlay: View {
                 .opacity(pop)
         }
         .animation(.easeOut(duration: 0.1), value: flash)
+    }
+
+    /// A photo drops onto the map and leaves a pin: a spot you know, posted.
+    private func spotArt(t: Double) -> some View {
+        let loop = t.truncatingRemainder(dividingBy: 2.4)
+        let fall = min(max(loop / 0.8, 0), 1)
+        let land = min(max((loop - 0.8) / 0.25, 0), 1)
+        return ZStack {
+            Rectangle()
+                .fill(LinearGradient(colors: [Color(hex: "#FFB27A"), AppColors.accent, Color(hex: "#7A2E00")],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 40, height: 40)
+                .overlay(Rectangle().stroke(.white, lineWidth: 3))
+                .rotationEffect(.degrees(-4))
+                .offset(y: -40 * (1 - fall) - 10)
+                .opacity(fall)
+            Rectangle()
+                .fill(AppColors.ink.primary)
+                .frame(width: 8, height: 8)
+                .scaleEffect(0.2 + 0.8 * land)
+                .offset(y: 20)
+                .opacity(land)
+        }
     }
 
     /// Three story stops, a path drawing between them: a short walk of

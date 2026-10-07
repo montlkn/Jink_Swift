@@ -2354,9 +2354,9 @@ struct MapView: View {
         }
     }
 
-    /// The first run, shown once: four animated beats on this person's own
-    /// map, two to four words each. A story to tap, scanning to collect, a
-    /// route of stories, and the orb. Nothing to read. `first_run_v2` so
+    /// The first run, shown once: five animated beats on this person's own
+    /// map, a few words each. A story to tap, scanning to collect, posting a
+    /// spot, a route of stories, and the orb. Nothing to read. `first_run_v2` so
     /// people who saw the old tour see this one too.
     private func startMapTourIfNeeded() {
         guard SpotlightCoachOverlay.shouldShow("first_run_v2"), mapTourBeats.isEmpty,
@@ -2384,6 +2384,7 @@ struct MapView: View {
         let beats: [(beat: MapTourBeat, target: CLLocationCoordinate2D?)] = [
             (MapTourBeat(kind: .story, label: "TAP A STORY"), storyTarget),
             (MapTourBeat(kind: .scan, label: "SCAN IT TO COLLECT"), nearestBuilding?.1 ?? storyTarget),
+            (MapTourBeat(kind: .spot, label: "+ POST A SPOT YOU KNOW"), nil),
             (MapTourBeat(kind: .route, label: "JINK ROUTE · A WALK OF STORIES"), nil),
             (MapTourBeat(kind: .orb, label: "THE ORB IS YOU", tint: orbTint), nil),
         ]
