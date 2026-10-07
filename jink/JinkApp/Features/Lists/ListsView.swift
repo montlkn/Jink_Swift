@@ -23,78 +23,75 @@ struct ListsView: View {
             VStack(spacing: 0) {
                 TerminalHeader(
                     title: "LISTS",
-                    count: vm.lists.count,
-                    status: "SYNCED",
                     backAction: { dismiss() },
                     rightView: {
                         AnyView(
-                            Button(action: {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                                    editMode.toggle()
+                            Group {
+                                if !vm.lists.isEmpty {
+                                    Button(action: {
+                                        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                                            editMode.toggle()
+                                        }
+                                    }) {
+                                        Text(editMode ? "Done" : "Edit")
+                                            .fontWeight(.medium)
+                                    }
                                 }
-                            }) {
-                                Text(editMode ? "Done" : "Edit")
-                                    .fontWeight(.medium)
                             }
                         )
                     }
                 )
 
-                if editMode {
-                    Text("SELECT TO DELETE")
-                        .font(.appCaptionBold)
-                        .foregroundStyle(AppColors.accent)
-                        .tracking(1)
-                        .padding(.vertical, 8)
-                }
+                // Two plain sections. What the app keeps for you on its own,
+                // then the lists you make. Each row says how things get in,
+                // because "what's the difference between these" was the
+                // confusing part.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 28) {
+                        sectionHeader("SAVED FOR YOU", note: "These fill themselves as you use Jink.")
+                        builtInCollections
 
-                // The one place to keep things. Four built-in collections the
-                // user never makes or names (so edit mode can't delete them),
-                // then their own lists. Saved is gone as a separate page.
-                builtInCollections
-
-                Group {
-                    if vm.isLoading {
-                        ProgressView()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if vm.lists.isEmpty {
-                        emptyState
-                    } else {
-                        ScrollView {
-                            LazyVGrid(columns: columns, spacing: 16) {
-                                ForEach(vm.lists) { list in
-                                    ListCardView(list: list, isEditing: editMode) {
-                                        if editMode {
-                                            confirmDelete(list)
-                                        } else {
-                                            selectedList = list
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(alignment: .firstTextBaseline) {
+                                sectionHeader("YOUR LISTS", note: "Group buildings, stories and spots. Keep them or share them.")
+                                Spacer(minLength: 8)
+                                if !editMode {
+                                    Button { vm.showCreateSheet = true } label: {
+                                        Text("+ NEW LIST")
+                                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                                            .tracking(1)
+                                            .foregroundStyle(AppColors.accent)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            if editMode {
+                                Text("TAP A LIST TO DELETE IT")
+                                    .font(.appMonospacedCaption(size: 10, weight: .bold))
+                                    .tracking(1)
+                                    .foregroundStyle(AppColors.accent)
+                            }
+                            if vm.isLoading {
+                                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
+                            } else if vm.lists.isEmpty {
+                                emptyState
+                            } else {
+                                LazyVGrid(columns: columns, spacing: 16) {
+                                    ForEach(vm.lists) { list in
+                                        ListCardView(list: list, isEditing: editMode) {
+                                            if editMode {
+                                                confirmDelete(list)
+                                            } else {
+                                                selectedList = list
+                                            }
                                         }
                                     }
                                 }
                             }
-                            .padding(16)
                         }
                     }
-                }
-            }
-            
-            // Floating Create Button
-            if !editMode && !vm.lists.isEmpty {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Button(action: { vm.showCreateSheet = true }) {
-                            Image(systemName: "plus")
-                                .font(.appTitle2)
-                                .foregroundStyle(.white)
-                                .frame(width: 56, height: 56)
-                                .background(AppColors.accent)
-                                .clipShape(Rectangle())
-                                .shadow(color: AppColors.ink.primary.opacity(0.2), radius: 6, x: 0, y: 3)
-                        }
-                        .padding(24)
-                    }
+                    .padding(16)
+                    .padding(.bottom, 24)
                 }
             }
         }
@@ -127,82 +124,97 @@ struct ListsView: View {
         }
     }
 
-    /// Liked, Want to see, Routes, Passages. Each reads its live store, so a
-    /// count here can never drift from the page it opens.
-    private var builtInCollections: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            collectionTile(kind: "BUILDINGS", title: "Liked",
-                           count: LikesService.shared.liked.count) { showLiked = true }
-            collectionTile(kind: "PLACES", title: "Want to see",
-                           count: wishlist.wishlisted.count) { showWishlist = true }
-            collectionTile(kind: "WALKS", title: "Routes",
-                           count: routeStore.routes.count) { showRoutes = true }
-            collectionTile(kind: "ASKED", title: "Passages",
-                           count: appState.passportVM.conversationCount) { showPassages = true }
+    private func sectionHeader(_ title: String, note: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.appMonospacedCaption(size: 11, weight: .black))
+                .tracking(1.5)
+                .foregroundStyle(AppColors.ink.primary)
+            Text(note)
+                .font(.appCaption)
+                .foregroundStyle(AppColors.ink.tertiary)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
     }
 
-    private func collectionTile(kind: String, title: String, count: Int, action: @escaping () -> Void) -> some View {
+    /// Liked, Want to see, Routes, Kit answers. Each reads its live store, so
+    /// a count here can never drift from the page it opens, and each says in
+    /// one line how things land in it.
+    private var builtInCollections: some View {
+        VStack(spacing: 0) {
+            collectionRow(icon: "heart", title: "Liked",
+                          how: "Buildings you tapped LIKE on",
+                          count: LikesService.shared.liked.count) { showLiked = true }
+            collectionRow(icon: "star", title: "Want to see",
+                          how: "Places you tapped WANT on",
+                          count: wishlist.wishlisted.count) { showWishlist = true }
+            collectionRow(icon: "point.topleft.down.to.point.bottomright.curvepath", title: "Routes",
+                          how: "Jink routes you saved",
+                          count: routeStore.routes.count) { showRoutes = true }
+            collectionRow(icon: "sparkle", title: "Kit answers",
+                          how: "Answers you kept from Search Kit",
+                          count: appState.passportVM.conversationCount, last: true) { showPassages = true }
+        }
+        .background(AppColors.paper.card, in: Rectangle())
+        .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
+    }
+
+    private func collectionRow(icon: String, title: String, how: String, count: Int,
+                               last: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(kind)
-                    .font(.appMonospacedCaption(size: 9, weight: .medium))
-                    .tracking(1)
-                    .foregroundStyle(AppColors.ink.tertiary)
-                HStack(alignment: .firstTextBaseline) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.appCallout)
+                    .foregroundStyle(AppColors.accent)
+                    .frame(width: 22)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.appHeadline)
                         .foregroundStyle(AppColors.ink.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Spacer(minLength: 4)
-                    Text("\(count)")
-                        .font(.appMonospacedCaption(size: 12, weight: .medium))
-                        .foregroundStyle(AppColors.ink.secondary)
+                    Text(how)
+                        .font(.appCaption)
+                        .foregroundStyle(AppColors.ink.tertiary)
+                }
+                Spacer(minLength: 8)
+                Text("\(count)")
+                    .font(.appMonospacedCaption(size: 13, weight: .medium))
+                    .foregroundStyle(AppColors.ink.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.appCaption2Bold)
+                    .foregroundStyle(AppColors.ink.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                if !last {
+                    Rectangle().fill(AppColors.ink.hairline.opacity(0.35)).frame(height: 1).padding(.leading, 48)
                 }
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AppColors.paper.card, in: Rectangle())
-            .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "albums")
-                .font(.appNumericMD)
-                .foregroundStyle(AppColors.ink.tertiary)
-
-            Text("NO LISTS YET")
-                .font(.appMonospacedCaption(size: 12, weight: .bold))
-                .tracking(1.5)
-                .foregroundStyle(AppColors.ink.secondary)
-
-            Text("Create your first list")
-                .font(.appSubheadline)
-                .foregroundStyle(AppColors.ink.tertiary)
-
-            Button(action: { vm.showCreateSheet = true }) {
-                HStack(spacing: 8) {
-                    Image(systemName: "plus")
-                        .font(.appFootnoteBold)
-                    Text("CREATE LIST")
-                        .font(.appFootnoteBold)
-                        .tracking(1)
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 12)
-                .background(AppColors.accent, in: Rectangle())
+        Button(action: { vm.showCreateSheet = true }) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Make your first list")
+                    .font(.appHeadline)
+                    .foregroundStyle(AppColors.ink.primary)
+                Text("A date route, the best stoops in Fort Greene, buildings you'd live in. Add to it from any building, story or spot with LIST.")
+                    .font(.appCaption)
+                    .foregroundStyle(AppColors.ink.secondary)
+                    .multilineTextAlignment(.leading)
+                Text("+ NEW LIST")
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .tracking(1)
+                    .foregroundStyle(AppColors.accent)
+                    .padding(.top, 4)
             }
-            .padding(.top, 8)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(Rectangle().stroke(AppColors.ink.hairline, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.bottom, 60)
+        .buttonStyle(.plain)
     }
 
     private func confirmDelete(_ list: DisplayList) {
@@ -241,11 +253,13 @@ struct ListCardView: View {
                         .foregroundStyle(AppColors.ink.primary)
                         .lineLimit(2)
 
-                    Text(list.tagline.isEmpty ? "No description" : list.tagline)
-                        .font(.appFootnote)
-                        .italic()
-                        .foregroundStyle(AppColors.ink.secondary)
-                        .lineLimit(2)
+                    if !list.tagline.isEmpty {
+                        Text(list.tagline)
+                            .font(.appFootnote)
+                            .italic()
+                            .foregroundStyle(AppColors.ink.secondary)
+                            .lineLimit(2)
+                    }
 
                     Spacer(minLength: 0)
 
@@ -254,7 +268,7 @@ struct ListCardView: View {
                         .frame(height: 1)
 
                     HStack {
-                        Text("\(list.entryCount) ENTRIES")
+                        Text("\(list.entryCount) SAVED")
                             .font(.appMonospacedCaption(size: 10, weight: .bold))
                             .tracking(1)
                             .foregroundStyle(AppColors.ink.tertiary)

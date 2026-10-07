@@ -15,7 +15,7 @@ struct PassagesView: View {
 
             VStack(spacing: 0) {
                 TerminalHeader(
-                    title: "Passages",
+                    title: "Kit answers",
                     count: count,
                     backAction: { dismiss() }
                 )
