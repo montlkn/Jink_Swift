@@ -33,11 +33,11 @@ final class CollectionStatsService {
         let fresh = bins.subtracting(loadedBins)
         guard !fresh.isEmpty else { return }
         loadedBins.formUnion(fresh)
-        let client = SupabaseService.shared.buildingsClient
-        let binArray = AnyJSON.array(Array(fresh).sorted().map { .string($0) })
+        let client: SupabaseClient = SupabaseService.shared.buildingsClient
+        let binArray: AnyJSON = .array(Array(fresh).sorted().map { AnyJSON.string($0) })
 
         if let rows: [CollectorRow] = try? await client
-            .rpc("collector_counts", params: ["p_bins": binArray])
+            .rpc("collector_counts", params: ["p_bins": binArray] as [String: AnyJSON])
             .execute().value {
             for r in rows { collectors[Self.clean(r.bin)] = r.collectors }
         }
@@ -51,11 +51,12 @@ final class CollectionStatsService {
 
         let allDistricts = Set(districts.values)
         let allArchitects = Set(collected.compactMap { Self.architect($0.architect) })
+        let totalsParams: [String: AnyJSON] = [
+            "p_districts": .array(allDistricts.sorted().map { AnyJSON.string($0) }),
+            "p_architects": .array(allArchitects.sorted().map { AnyJSON.string($0) }),
+        ]
         if let rows: [TotalRow] = try? await client
-            .rpc("collection_set_totals", params: [
-                "p_districts": .array(allDistricts.sorted().map { .string($0) }),
-                "p_architects": .array(allArchitects.sorted().map { .string($0) }),
-            ])
+            .rpc("collection_set_totals", params: totalsParams)
             .execute().value {
             for r in rows { setTotals["\(r.kind)|\(r.name)"] = r.total }
         }
