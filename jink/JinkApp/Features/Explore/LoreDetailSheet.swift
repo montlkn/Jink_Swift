@@ -52,15 +52,8 @@ struct LoreDetailSheet: View {
 
                 VStack(alignment: .leading, spacing: 14) {
 
-                    // ── Source badge ─────────────────────────────────
-                    HStack(spacing: 6) {
-                        Text(sourceIcon)
-                            .font(.appLabelSM)
-                            .foregroundStyle(sourceBadgeColor)
-                        Text(sourceLabel)
-                            .font(.appMonospacedCaption(size: 11, weight: .bold))
-                            .foregroundStyle(.secondary)
-                    }
+                    // No source badge: the Open on Wikipedia action below
+                    // already says where this came from.
 
                     // ── Title ────────────────────────────────────────
                     Text(item.title)
@@ -75,7 +68,7 @@ struct LoreDetailSheet: View {
                                 ForEach(Array(item.imageURLs.prefix(3).enumerated()), id: \.offset) { _, imgURL in
                                     CachedAsyncImage(url: imgURL, contentMode: .fill)
                                         .frame(width: 130, height: 100)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                        .clipShape(Rectangle())
                                 }
                             }
                         }

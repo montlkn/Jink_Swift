@@ -26,7 +26,10 @@ struct StoryMark: View {
     }
 
     var source: Source = .lore
-    var size: CGFloat = 30
+    /// Category icon (crime, ghost, history...) for Jink lore. Shown in place
+    /// of the orange square, so the kind of story reads at a glance.
+    var glyph: String? = nil
+    var size: CGFloat = 24
     var thumbnailURL: URL? = nil
     /// Forgotten-city entries (demolished, renamed): dashed edge.
     var isGhost: Bool = false
@@ -62,14 +65,18 @@ struct StoryMark: View {
             if pointer {
                 Triangle()
                     .fill(AppColors.ink.primary)
-                    .frame(width: 8, height: 6)
+                    .frame(width: 6, height: 5)
             }
         }
     }
 
     @ViewBuilder
     private func sourceMark(scale: CGFloat, onPhoto: Bool) -> some View {
-        if let code = source.code {
+        if let glyph, !onPhoto {
+            Text(glyph)
+                .font(.system(size: size * 0.52))
+                .opacity(isGhost ? 0.7 : 1)
+        } else if let code = source.code {
             Text(code)
                 .font(.appMonospacedCaption(size: onPhoto ? 7 : (code.count > 1 ? 9 : 11), weight: .black))
                 .foregroundStyle(AppColors.ink.primary)
@@ -105,6 +112,6 @@ struct LorePin: View {
     var body: some View {
         // Map lore items are Wikipedia only; the Atlas Obscura case in
         // LoreItem.Source is legacy and never loaded.
-        StoryMark(source: .wikipedia, size: 34, thumbnailURL: item.thumbnailURL)
+        StoryMark(source: .wikipedia, size: 28, thumbnailURL: item.thumbnailURL)
     }
 }

@@ -7,6 +7,6 @@ struct PlaquePin: View {
     static let edgeColor = Color(hex: "#7B5C2E")
 
     var body: some View {
-        StoryMark(source: .plaque, size: 26, pointer: false)
+        StoryMark(source: .plaque, size: 20, pointer: false)
     }
 }

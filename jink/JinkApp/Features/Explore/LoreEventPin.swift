@@ -33,10 +33,9 @@ struct LorePickPill: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                // Same orange square as StoryMark: this is a story.
-                Rectangle()
-                    .fill(AppColors.accent)
-                    .frame(width: 7, height: 7)
+                // The story's category icon, same as on its pin.
+                Text(event.category.icon)
+                    .font(.system(size: 10))
                 // Same treatment as the building pills, with a bit more room:
                 // this pill also carries a category glyph, and a lore pick has
                 // no dot form to fall back to, so the label has to fit here.
@@ -68,7 +67,7 @@ struct LoreEventPin: View {
     let event: LoreEvent
 
     var body: some View {
-        StoryMark(size: 30, isGhost: event.status.isGhost)
+        StoryMark(glyph: event.category.icon, size: 24, isGhost: event.status.isGhost)
     }
 }
 
@@ -94,17 +93,17 @@ struct LoreStackPin: View {
             // still reads as "several of these" without three saturated blocks.
             Rectangle()
                 .fill(AppColors.paper.card)
-                .frame(width: 40, height: 40)
+                .frame(width: 30, height: 30)
                 .overlay(Rectangle().stroke(color.opacity(0.45), lineWidth: 1.5))
                 .offset(x: 4, y: 4)
             Rectangle()
                 .fill(AppColors.paper.card)
-                .frame(width: 40, height: 40)
+                .frame(width: 30, height: 30)
                 .overlay(Rectangle().stroke(color.opacity(0.7), lineWidth: 1.5))
                 .offset(x: 2, y: 2)
             Rectangle()
                 .fill(AppColors.paper.card)
-                .frame(width: 40, height: 40)
+                .frame(width: 30, height: 30)
                 .overlay(
                     Rectangle()
                         .stroke(
