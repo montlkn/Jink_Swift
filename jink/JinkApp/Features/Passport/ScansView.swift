@@ -48,6 +48,8 @@ struct ScansView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedBuilding: ScannedBuilding? = nil
     @State private var selectedArchetype: String? = nil
+    /// A tapped set narrows the grid to its stickers. Tap again to clear.
+    @State private var selectedSet: CollectionStatsService.CollectionSet? = nil
 
     /// Another user's scans, already loaded. Nil shows your own.
     var profileBuildings: [ScannedBuilding]? = nil
@@ -58,6 +60,9 @@ struct ScansView: View {
     private var archetypeNames: [String] { AestheticProfile.default.all.map(\.name) }
 
     private var filtered: [ScannedBuilding] {
+        if let set = selectedSet {
+            return buildings.filter { CollectionStatsService.shared.isMember($0, of: set) }
+        }
         guard let arch = selectedArchetype else { return buildings }
         return buildings.filter { scannedArchetype($0) == arch }
     }
@@ -138,7 +143,15 @@ struct ScansView: View {
                         // architect, with progress when the total is known.
                         let sets = CollectionStatsService.shared.sets(for: buildings)
                         if !sets.isEmpty, selectedArchetype == nil {
-                            CollectionSetsSection(sets: Array(sets.prefix(6)))
+                            CollectionSetsSection(
+                                sets: Array(sets.prefix(6)),
+                                selectedId: selectedSet?.id,
+                                onSelect: { set in
+                                    withAnimation(.easeOut(duration: 0.2)) {
+                                        selectedSet = selectedSet?.id == set.id ? nil : set
+                                    }
+                                }
+                            )
                                 .padding(.horizontal)
                                 .padding(.bottom, 8)
                         }
@@ -420,14 +433,27 @@ struct StickerFrame: View {
 /// Sets in progress, as hard-cornered rows with a bar when the total is known.
 struct CollectionSetsSection: View {
     let sets: [CollectionStatsService.CollectionSet]
+    var selectedId: String? = nil
+    var onSelect: (CollectionStatsService.CollectionSet) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("SETS")
-                .font(.appMonospacedCaption(size: 10, weight: .black))
-                .tracking(1.5)
-                .foregroundStyle(.tertiary)
+            HStack {
+                Text("SETS")
+                    .font(.appMonospacedCaption(size: 10, weight: .black))
+                    .tracking(1.5)
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                if selectedId != nil {
+                    Text("SHOWING ONE SET · TAP TO CLEAR")
+                        .font(.appMonospacedCaption(size: 9, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(AppColors.accent)
+                }
+            }
             ForEach(sets) { set in
+                let isOn = selectedId == set.id
+                Button { onSelect(set) } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 1) {
@@ -458,7 +484,10 @@ struct CollectionSetsSection: View {
                 }
                 .padding(10)
                 .background(AppColors.paper.card, in: Rectangle())
-                .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
+                .overlay(Rectangle().stroke(isOn ? AppColors.accent : AppColors.ink.hairline.opacity(0.45), lineWidth: isOn ? 2 : 1))
+                .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
         }
     }

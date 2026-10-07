@@ -79,6 +79,13 @@ final class CollectionStatsService {
         var id: String { "\(kind.rawValue)|\(name)" }
     }
 
+    func isMember(_ b: ScannedBuilding, of set: CollectionSet) -> Bool {
+        switch set.kind {
+        case .district:  return districts[Self.clean(b.bin)] == set.name
+        case .architect: return Self.architect(b.architect) == set.name
+        }
+    }
+
     /// Sets the user has started: a historic district with one or more of
     /// their stickers, or an architect with two or more. Biggest first.
     func sets(for collected: [ScannedBuilding]) -> [CollectionSet] {
