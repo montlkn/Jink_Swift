@@ -109,7 +109,7 @@ struct ProfileDetailView: View {
                             showAskKit = true
                         } label: {
                             HStack(spacing: 6) {
-                                Text("Ask Kit more")
+                                Text("Search Kit more")
                                     .font(.appSubheadlineSemi)
                                 Text("→")
                                     .font(.appSubheadlineSemi)

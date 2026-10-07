@@ -142,16 +142,9 @@ struct BuildingInfoView: View {
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
             .ignoresSafeArea(edges: .top)
             .clipped()
-            // Any touch ends the tour and hands the card back.
-            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
-                guard tourArmed, !tourCancelled else { return }
-                tourCancelled = true
-                withAnimation(.easeOut(duration: 0.2)) { tourStop = nil }
-            })
-            .task(id: tourArmed) {
-                guard tourArmed else { return }
-                await runDossierTour(proxy)
-            }
+            // The building tour (and the zero-distance drag that ended it) is
+            // gone: that drag swallowed the sheet's swipe-down, so the page
+            // could not be dismissed.
             }
 
             // Photo save banner — shown when scan has a scanId (photo was uploaded to backend)
@@ -1034,6 +1027,11 @@ struct BuildingInfoView: View {
                 .buttonStyle(.plain)
             }
 
+            // Search Kit — right under collect, so the two things you can do
+            // with a building sit together at the top.
+            AskMoreButton(context: .fullBuilding(building: building, perception: scanPerception))
+                .environment(appState)
+
             // ── Kit's read (deterministic, map-origin only) ──────────
             // No LLM — composed from the building's own facts via
             // ScoreComponents.kitReadLine. Hidden when there isn't enough
@@ -1191,9 +1189,7 @@ struct BuildingInfoView: View {
             sectionRule
             readingSection(building)
 
-            // Ask Kit — inked block (shared AskMoreButton)
-            AskMoreButton(context: .fullBuilding(building: building, perception: scanPerception))
-                .environment(appState)
+            Color.clear.frame(height: 0)
             .sheet(isPresented: $showPriorConversation) {
                 if let convo = vm.priorConversation {
                     NavigationStack {

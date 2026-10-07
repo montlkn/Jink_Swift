@@ -40,10 +40,15 @@ struct PassportView: View {
                         .padding(16)
                     }
                 }
-                .navigationDestination(isPresented: $showProfileDetail) {
+                .sheet(isPresented: $showProfileDetail) {
+                    // A sheet, not a push: it swipes down to close.
                     if let p = vm.profile {
                         let orbAesthetic = appState.aestheticProfile ?? vm.aestheticProfile ?? AestheticProfile.default
-                        ProfileDetailView(profile: p, aestheticProfile: orbAesthetic)
+                        NavigationStack {
+                            ProfileDetailView(profile: p, aestheticProfile: orbAesthetic)
+                        }
+                        .environment(appState)
+                        .presentationDragIndicator(.visible)
                     }
                 }
                 .navigationDestination(isPresented: $showScannedBuildings) {

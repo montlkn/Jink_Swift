@@ -496,7 +496,7 @@ struct AskMoreSheet: View {
                     if messages.isEmpty && !isStreaming {
                         VStack(spacing: 16) {
                             if suggestedPrompts.isEmpty {
-                                Text("Ask Kit about this \(contextNoun).")
+                                Text("Search Kit about this \(contextNoun).")
                                     .font(.appBody)
                                     .foregroundStyle(.secondary)
                                     .multilineTextAlignment(.center)
@@ -509,7 +509,7 @@ struct AskMoreSheet: View {
                                     .font(.appBody)
                                     .foregroundStyle(.secondary)
                                     .multilineTextAlignment(.center)
-                                Text("Ask Kit what your eye says about you — and where to walk next.")
+                                Text("Search Kit for what your eye says about you, and where to walk next.")
                                     .font(.appMonospacedCaption(size: 11, weight: .bold))
                                     .foregroundStyle(.tertiary)
                                     .multilineTextAlignment(.center)
@@ -580,7 +580,7 @@ struct AskMoreSheet: View {
                     .padding(.vertical, 16)
             } else {
                 HStack(spacing: 10) {
-                    TextField("Ask Kit anything", text: $input, axis: .vertical)
+                    TextField("Search Kit about anything", text: $input, axis: .vertical)
                         .font(.appBody)
                         .lineLimit(1...4)
                         .focused($inputFocused)
@@ -1117,7 +1117,7 @@ struct AskMoreButton: View {
                 DossierGlyphs.Spark()
                     .fill(Color.white)
                     .frame(width: 15, height: 15)
-                Text("ASK KIT")
+                Text("SEARCH KIT")
                     .font(.appMonospacedCaption(size: 15, weight: .bold))
                     .tracking(2)
             }

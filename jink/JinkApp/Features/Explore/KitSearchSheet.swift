@@ -85,7 +85,7 @@ struct KitAskBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Text("ASK KIT")
+                Text("SEARCH KIT")
                     .font(.appMonospacedCaption(size: 11, weight: .bold))
                     .kerning(1.5)
                     .foregroundStyle(.primary)

@@ -113,7 +113,7 @@ private struct ConvosTabView: View {
             Text("Nothing kept here yet.")
                 .font(.appBody)
                 .foregroundStyle(AppColors.ink.secondary)
-            Text("Ask Kit about a building, then keep the answer. It lands here, filed by where you were standing.")
+            Text("Search Kit about a building, then keep the answer. It lands here, filed by where you were standing.")
                 .font(.appCaption)
                 .foregroundStyle(AppColors.ink.tertiary)
                 .multilineTextAlignment(.center)
