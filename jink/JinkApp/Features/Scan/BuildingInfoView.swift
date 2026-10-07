@@ -1410,6 +1410,64 @@ struct BuildingInfoView: View {
                     .font(.appBody)
                     .foregroundStyle(.secondary)
             }
+
+            localsSay(building)
+        }
+    }
+
+    /// Spots posted at this building, closest first. Pinned to the BIN when
+    /// the poster tagged it, else within ~40 m of the building.
+    private func localSpots(_ building: Building) -> [CommunityPost] {
+        let bin = building.bin.replacingOccurrences(of: ".0", with: "")
+        let here = nearbySpots.filter {
+            ($0.buildingBin?.replacingOccurrences(of: ".0", with: "") == bin)
+        }
+        if !here.isEmpty { return here }
+        guard let lat = building.latitude, let lng = building.longitude else { return [] }
+        let origin = CLLocation(latitude: lat, longitude: lng)
+        return nearbySpots.filter { p in
+            guard let plat = p.latitude, let plng = p.longitude, !p.caption.isEmpty else { return false }
+            return origin.distance(from: CLLocation(latitude: plat, longitude: plng)) < 40
+        }
+    }
+
+    /// The people's layer inside the story: one local's words about this
+    /// building, tapping through to their spot.
+    @ViewBuilder
+    private func localsSay(_ building: Building) -> some View {
+        let spots = localSpots(building).filter { !$0.caption.isEmpty }
+        if let spot = spots.first {
+            Button { openedSpot = spot } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(spots.count > 1 ? "LOCALS SAY · \(spots.count)" : "A LOCAL SAYS")
+                            .font(.appMonospacedCaption(size: 10, weight: .bold))
+                            .tracking(1.2)
+                            .foregroundStyle(AppColors.accent)
+                        Spacer()
+                        Text("SEE SPOT ›")
+                            .font(.appMonospacedCaption(size: 10, weight: .bold))
+                            .tracking(1)
+                            .foregroundStyle(AppColors.ink.tertiary)
+                    }
+                    HStack(alignment: .top, spacing: 10) {
+                        CachedAsyncImage(url: URL(string: spot.imageUrl), contentMode: .fill)
+                            .frame(width: 44, height: 44)
+                            .clipShape(Rectangle())
+                        Text("\u{201C}\(spot.caption)\u{201D}")
+                            .font(.appCallout.italic())
+                            .foregroundStyle(AppColors.ink.primary)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.top, 10)
+                .overlay(alignment: .top) {
+                    Rectangle().fill(AppColors.ink.hairline.opacity(0.5)).frame(height: 1)
+                }
+            }
+            .buttonStyle(.plain)
         }
     }
 

@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - StoryMark
 //
-// The one story pin. Every story layer (lore, wiki, Atlas Obscura, plaques,
+// The one story pin. Every story layer (Jink lore, Wikipedia, plaques,
 // stacks) draws this: a square of paper with an ink edge and hard corners,
 // so the map reads as one set of stories, not six pin systems. The orange
 // square in the middle is the story; a thumbnail replaces it when there is
@@ -12,16 +12,14 @@ struct StoryMark: View {
     /// Where the story comes from. Same pin, different mark inside, so the
     /// source still reads at a glance without six pin systems.
     enum Source {
-        /// Jink's own lore: the orange square.
+        /// Jink's own lore: the orange square. Wikipedia: W. Plaques: an outlined square.
         case lore
         case wikipedia
-        case atlasObscura
         case plaque
 
         var code: String? {
             switch self {
-            case .wikipedia:    return "W"
-            case .atlasObscura: return "AO"
+            case .wikipedia:     return "W"
             case .lore, .plaque: return nil
             }
         }
@@ -105,10 +103,8 @@ struct LorePin: View {
     }
 
     var body: some View {
-        StoryMark(
-            source: item.source == .wikipedia ? .wikipedia : .atlasObscura,
-            size: 34,
-            thumbnailURL: item.thumbnailURL
-        )
+        // Map lore items are Wikipedia only; the Atlas Obscura case in
+        // LoreItem.Source is legacy and never loaded.
+        StoryMark(source: .wikipedia, size: 34, thumbnailURL: item.thumbnailURL)
     }
 }
