@@ -934,7 +934,7 @@ private extension UIImage {
 
 // MARK: - Dossier text field
 
-private struct DossierFieldStyle: ViewModifier {
+private struct SpotFieldStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .font(.appSubheadline)
@@ -948,5 +948,5 @@ private struct DossierFieldStyle: ViewModifier {
 private extension View {
     /// Hard-cornered paper input with a hairline (Field Dossier), replacing
     /// the system rounded-border field.
-    func dossierField() -> some View { modifier(DossierFieldStyle()) }
+    func dossierField() -> some View { modifier(SpotFieldStyle()) }
 }
