@@ -134,6 +134,15 @@ struct ScansView: View {
                             .padding(.vertical, 10)
                         }
 
+                        // Sets you've started: a historic district or an
+                        // architect, with progress when the total is known.
+                        let sets = CollectionStatsService.shared.sets(for: buildings)
+                        if !sets.isEmpty, selectedArchetype == nil {
+                            CollectionSetsSection(sets: Array(sets.prefix(6)))
+                                .padding(.horizontal)
+                                .padding(.bottom, 8)
+                        }
+
                         // v1 redesign: the collection is a sticker book of
                         // cutouts, not a list of cards.
                         // Grouped by borough, biggest first, each with its count.
@@ -169,9 +178,11 @@ struct ScansView: View {
         }
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
-        // Block-anomaly bands feed sticker rarity. One batched call.
+        // Block-anomaly bands feed sticker rarity; collection stats feed
+        // collector counts and sets. Batched, once per change in size.
         .task(id: buildings.count) {
             await AnomalyBandService.shared.load(bins: buildings.map(\.bin))
+            await CollectionStatsService.shared.load(collected: buildings)
         }
         .sheet(item: $selectedBuilding) { building in
             BuildingInfoView(
@@ -256,6 +267,15 @@ struct StickerTile: View {
                 .foregroundStyle(AppColors.ink.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+            // "ONLY 3 HAVE THIS": scarcity from real collectors, shown only
+            // when it is actually scarce.
+            if let n = CollectionStatsService.shared.collectors[CollectionStatsService.clean(building.bin)], n <= 10 {
+                Text(n <= 1 ? "ONLY YOU HAVE THIS" : "ONLY \(n) HAVE THIS")
+                    .font(.appMonospacedCaption(size: 8, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(AppColors.accent)
+                    .lineLimit(1)
+            }
         }
         .task(id: building.bin) { await load() }
     }
@@ -389,6 +409,56 @@ struct StickerFrame: View {
             ZStack {
                 Rectangle().stroke(AppColors.accent, lineWidth: 2)
                 Rectangle().stroke(AppColors.accent, lineWidth: 1).padding(3)
+            }
+        }
+    }
+}
+
+
+// MARK: - Collection sets
+
+/// Sets in progress, as hard-cornered rows with a bar when the total is known.
+struct CollectionSetsSection: View {
+    let sets: [CollectionStatsService.CollectionSet]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("SETS")
+                .font(.appMonospacedCaption(size: 10, weight: .black))
+                .tracking(1.5)
+                .foregroundStyle(.tertiary)
+            ForEach(sets) { set in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(set.kind == .district ? "DISTRICT" : "ARCHITECT")
+                                .font(.appMonospacedCaption(size: 8, weight: .medium))
+                                .tracking(1)
+                                .foregroundStyle(AppColors.ink.tertiary)
+                            Text(set.name)
+                                .font(.appSubheadlineSemi)
+                                .foregroundStyle(AppColors.ink.primary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Text(set.total.map { "\(set.collected) / \($0)" } ?? "\(set.collected)")
+                            .font(.appMonospacedCaption(size: 12, weight: .bold))
+                            .foregroundStyle(AppColors.ink.secondary)
+                    }
+                    if let total = set.total, total > 0 {
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Rectangle().fill(AppColors.ink.hairline.opacity(0.4))
+                                Rectangle().fill(AppColors.accent)
+                                    .frame(width: geo.size.width * min(1, Double(set.collected) / Double(total)))
+                            }
+                        }
+                        .frame(height: 4)
+                    }
+                }
+                .padding(10)
+                .background(AppColors.paper.card, in: Rectangle())
+                .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
             }
         }
     }

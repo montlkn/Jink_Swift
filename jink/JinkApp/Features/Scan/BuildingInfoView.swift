@@ -536,7 +536,12 @@ struct BuildingInfoView: View {
         let bin = building.bin.replacingOccurrences(of: ".0", with: "")
         let teasers = await ExploreViewModel.writeupTeasers(for: [bin: building])
         guard vm.building?.bin == building.bin else { return }
-        headline = teasers[bin]
+        if let line = teasers[bin] { headline = line; return }
+        // No story yet: why it stands out on its block, from the same
+        // anomaly score that makes its map pin pulse.
+        await AnomalyBandService.shared.load(bins: [bin])
+        guard vm.building?.bin == building.bin else { return }
+        headline = AnomalyBandService.shared.reason(for: bin)
     }
 
     /// Next listings at this BIN from the cached citywide feed. Testers only

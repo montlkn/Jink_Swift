@@ -95,6 +95,7 @@
 		A0A20F0000000000000000C1 /* LocalBuildingPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000C0 /* LocalBuildingPickerView.swift */; };
 		A0A20F0000000000000000D1 /* SearchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000D0 /* SearchService.swift */; };
 		A0A20F00000000000000ED01 /* AnomalyBandService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F00000000000000ED02 /* AnomalyBandService.swift */; };
+		C011EC7100000000000000B1 /* CollectionStatsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C011EC7100000000000000F1 /* CollectionStatsService.swift */; };
 		A0A20F00000000000000ED03 /* LoreProximity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F00000000000000ED04 /* LoreProximity.swift */; };
 		A0A20F00000000000000ED05 /* BuildingGlyph.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F00000000000000ED06 /* BuildingGlyph.swift */; };
 		A0D52CFF541549CF8D2529F4 /* JinkSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 652E91486D144A3592AA7FEE /* JinkSwitch.swift */; };
@@ -361,6 +362,7 @@
 		A0A20F0000000000000000C0 /* LocalBuildingPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBuildingPickerView.swift; sourceTree = "<group>"; };
 		A0A20F0000000000000000D0 /* SearchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchService.swift; sourceTree = "<group>"; };
 		A0A20F00000000000000ED02 /* AnomalyBandService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnomalyBandService.swift; sourceTree = "<group>"; };
+		C011EC7100000000000000F1 /* CollectionStatsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CollectionStatsService.swift; sourceTree = "<group>"; };
 		A0A20F00000000000000ED04 /* LoreProximity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoreProximity.swift; sourceTree = "<group>"; };
 		A0A20F00000000000000ED06 /* BuildingGlyph.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuildingGlyph.swift; sourceTree = "<group>"; };
 		A31079B51DA2B47BEAB65E9C /* TerminalHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TerminalHeader.swift; sourceTree = "<group>"; };
@@ -752,6 +754,7 @@
 				A0A20F0000000000000000B6 /* ScanFootprintService.swift */,
 				A0A20F0000000000000000BE /* ScanRecordService.swift */,
 				A0A20F00000000000000ED02 /* AnomalyBandService.swift */,
+				C011EC7100000000000000F1 /* CollectionStatsService.swift */,
 				A0A20F00000000000000ED04 /* LoreProximity.swift */,
 				C7B8A9D0E1F2334455667789 /* GuestActivityStore.swift */,
 				A0A20F0000000000000000D0 /* SearchService.swift */,
@@ -1157,6 +1160,7 @@
 				A0A20F0000000000000000B7 /* ScanFootprintService.swift in Sources */,
 				A0A20F0000000000000000BF /* ScanRecordService.swift in Sources */,
 				A0A20F00000000000000ED01 /* AnomalyBandService.swift in Sources */,
+				C011EC7100000000000000B1 /* CollectionStatsService.swift in Sources */,
 				A0A20F00000000000000ED03 /* LoreProximity.swift in Sources */,
 				C7B8A9D0E1F2334455667788 /* GuestActivityStore.swift in Sources */,
 				A0A20F0000000000000000D1 /* SearchService.swift in Sources */,
