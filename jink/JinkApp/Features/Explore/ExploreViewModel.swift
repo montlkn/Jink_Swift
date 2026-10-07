@@ -1513,12 +1513,17 @@ final class ExploreViewModel {
                 ? ranked
                 : Self.nearbyFirst(ranked, center: searchCenter, intent: response.intent)
             appleHits = appleNearby(intent: response.intent)
-            // v1: no venue-vibe results (that's Beli's game, and v2 at best).
-            // Buildings, stories, plaques, places, plus Apple for addresses.
-            unifiedHits = Self.mergeAppleHits(
+            // Venues, Kit's way: only when you're asking for a place, always
+            // after the stories and buildings, and each one read through the
+            // building it's in (the backend's `why`). Not a restaurant
+            // finder; the place inside the building with the story.
+            let wantsPlaces = Self.isPlaceQuery(cleanQuery, intent: response.intent)
+            let merged = Self.mergeAppleHits(
                 Self.relevantAppleHits(appleHits, query: cleanQuery, intent: response.intent),
                 into: rankedHits, intent: response.intent
-            ).filter { $0.type != "venue" }
+            )
+            unifiedHits = merged.filter { $0.type != "venue" }
+                + (wantsPlaces ? merged.filter { $0.type == "venue" } : [])
             searchHeader = response.header
             searchIntent = response.intent
             searchFacets = response.facets
@@ -1596,7 +1601,7 @@ final class ExploreViewModel {
             )
 
             // Venue hits, for VenueDetailSheet / venue rows.
-            venueHits = []
+            venueHits = wantsPlaces ? rankedHits.filter { $0.type == "venue" }.map(VenueHit.init) : []
 
             // Lore/plaque/contribution hits light up + narrow the matching map
             // layers (same mechanism as before, driven by the unified response
@@ -1888,6 +1893,19 @@ final class ExploreViewModel {
                                                        : (e.lat == event.lat && e.lng == event.lng))
         }
         return CulturalEventGroup.group(same.isEmpty ? [event] : same).first
+    }
+
+    /// Is this query asking for somewhere to go (a drink, dinner, coffee)?
+    /// Venue results only show for these.
+    static func isPlaceQuery(_ q: String, intent: String?) -> Bool {
+        if let intent, ["venue", "poi", "category", "food", "drink"].contains(intent) { return true }
+        let words: Set<String> = ["bar", "bars", "drink", "drinks", "cocktail", "cocktails",
+            "wine", "beer", "pub", "dive", "dinner", "lunch", "brunch", "breakfast", "food",
+            "eat", "restaurant", "restaurants", "coffee", "cafe", "café", "bakery", "pizza",
+            "date", "speakeasy", "club", "jazz"]
+        return q.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .contains { words.contains($0) }
     }
 
     static func eventMatchTerms(_ q: String) -> [String] {

@@ -98,9 +98,30 @@ struct KitResultsList: View {
                 }
             }
             if !vm.unifiedHits.isEmpty {
-                ForEach(vm.unifiedHits) { hit in
+                let stories = vm.unifiedHits.filter { $0.type != "venue" }
+                let places = vm.unifiedHits.filter { $0.type == "venue" }
+                ForEach(stories) { hit in
                     UnifiedHitRow(hit: hit, vm: vm, photosByBin: photosByBin) {
                         handleUnifiedHitTap(hit, vm: vm, onSelect: onSelect, onRecenter: onRecenter, onSelectPin: onSelectPin)
+                    }
+                }
+                // Places inside buildings: each row leads with its building.
+                if !places.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("PLACES INSIDE")
+                            .font(.appMonospacedCaption(size: 10, weight: .bold))
+                            .tracking(1.2)
+                            .foregroundStyle(AppColors.ink.tertiary)
+                        Text("Read through the building they're in.")
+                            .font(.appCaption)
+                            .foregroundStyle(AppColors.ink.tertiary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 6)
+                    ForEach(places) { hit in
+                        UnifiedHitRow(hit: hit, vm: vm, photosByBin: photosByBin) {
+                            handleUnifiedHitTap(hit, vm: vm, onSelect: onSelect, onRecenter: onRecenter, onSelectPin: onSelectPin)
+                        }
                     }
                 }
             } else {
