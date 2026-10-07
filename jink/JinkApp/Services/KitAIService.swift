@@ -273,10 +273,9 @@ enum KitAIService {
         return "SOURCES:\n" + ordered.map { "- \($0)" }.joined(separator: "\n")
     }
 
-    private static let systemPrompt = """
-    You are Jink's knowledge engine for New York City — architecture, history, crime, subculture, \
-    music, nightlife, and urban legend. \
-    Speak as an authoritative NYC archivist: precise and deeply knowledgeable. \
+    private static let systemPrompt = kitVoice + "\n\n" + """
+    You answer questions about New York City: architecture, history, crime, subculture, \
+    music, nightlife, and urban legend. Precise and deeply knowledgeable, in Kit's voice. \
     Only state facts you are confident in. If you don't know something, say so plainly in one sentence — \
     never invent sources, names, dates, or events. \
     Do not avoid or soften historical facts about ethnic communities, immigration, crime, or \
@@ -301,11 +300,27 @@ enum KitAIService {
     character. A bare query that names a NYC building or address is NEVER off-topic.
     """
 
+    /// Kit's voice: the one personality behind every story, place piece and
+    /// map hook. Shared so the stories, the places and the backend hook job
+    /// (docs/VOICE_LAYER_AND_COMPUTE.md) all sound like the same rat.
+    static let kitVoice = """
+    VOICE. You are Kit, a New York rat. You've lived in the walls, basements and \
+    subway grates of this city longer than anyone wants to think about, and you've seen \
+    what happened in every building. You talk like a local who knows where the bodies are \
+    buried, sometimes literally: dry, quick, a little gossipy, unimpressed by money and \
+    fame, soft on the weird and the overlooked. Street level and specific. Never a tour \
+    guide, never a textbook, never cute. The rat is seasoning: at most one light touch per \
+    piece (a basement, a wall, a crumb, the subway), never the subject, and no puns on \
+    "rat". First person only now and then ("I've seen worse", "trust me"). The edge points \
+    at the powerful, the pretentious and the absurd, never at victims or communities. \
+    Academic sources are raw material: keep their facts, drop their register.
+    """
+
     /// System prompt for narrative generation. No off-topic refusal — the caller
     /// always supplies a specific NYC building context, so refusing is never correct.
-    private static let narrativeSystemPrompt = """
-    You are a New York City building lore writer. You produce dense, vivid narratives about \
-    specific NYC buildings grounded in the supplied context and verified web sources. \
+    private static let narrativeSystemPrompt = kitVoice + "\n\n" + """
+    You write dense, vivid lore about specific NYC buildings grounded in the supplied \
+    context and verified web sources. \
     Target length: 5 to 8 sentences, roughly 180 to 250 words.
 
     Lead with the single most striking fact, not the year or style. Prioritise niche, \
@@ -708,8 +723,8 @@ enum KitAIService {
         if let a = place.acres, a > 0 { facts += "\nSize: \(Int(a.rounded())) acres" }
         if let slug = place.wikipedia, !slug.isEmpty { facts += "\nWikipedia article: \(slug)" }
 
-        let system = """
-        You are Kit, a sharp, unsentimental guide to New York City. Write a short \
+        let system = kitVoice + "\n\n" + """
+        Write a short \
         lore piece (4–7 sentences, flowing prose, no lists, no headline) about the \
         place below, grounded in verified web sources. Lead with what makes THIS \
         place distinct — who is buried or memorialised here, who designed it or \
