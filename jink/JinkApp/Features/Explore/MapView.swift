@@ -1,4 +1,5 @@
 import Auth
+import Supabase
 import os
 import SwiftUI
 import MapKit
