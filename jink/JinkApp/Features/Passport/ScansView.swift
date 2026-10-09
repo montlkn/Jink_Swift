@@ -83,7 +83,7 @@ struct ScansView: View {
     private var boroughGroups: [(name: String, buildings: [ScannedBuilding])] {
         Dictionary(grouping: filtered) { Self.borough(forBin: $0.bin) }
             .map { (name: $0.key, buildings: $0.value) }
-            .sorted { $0.buildings.count > $1.buildings.count }
+            .sorted { ($0.buildings.count, $1.name) > ($1.buildings.count, $0.name) }
     }
 
     var body: some View {
@@ -461,7 +461,7 @@ struct CollectionSetsSection: View {
                                 .font(.appMonospacedCaption(size: 8, weight: .medium))
                                 .tracking(1)
                                 .foregroundStyle(AppColors.ink.tertiary)
-                            Text(set.name)
+                            Text(CollectionStatsService.displayName(set.name))
                                 .font(.appSubheadlineSemi)
                                 .foregroundStyle(AppColors.ink.primary)
                                 .lineLimit(1)

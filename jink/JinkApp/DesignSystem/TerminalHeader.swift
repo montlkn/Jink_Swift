@@ -30,23 +30,29 @@ struct TerminalHeader: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 12) {
                 if let backAction = backAction {
                     Button(action: backAction) {
                         Image(systemName: "chevron.left")
-                            .font(.appHeadline.bold())
+                            .font(.system(size: 20, weight: .bold))
+                            .frame(minWidth: 32, minHeight: 32, alignment: .leading)
+                            .contentShape(Rectangle())
                             .foregroundStyle(.primary)
                     }
                 }
 
                 Text(title)
-                    .font(.appMonospacedCaption(size: 14, weight: .bold))
+                    // 14pt read as a caption, not a title. 22 gives sheets
+                    // and screens a header with some weight.
+                    .font(.appMonospacedCaption(size: 22, weight: .bold))
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
 
                 if let count = count {
                     Text("\(count)")
-                        .font(.appMonoCaption)
+                        .font(.appMonospacedCaption(size: 15, weight: .medium))
                         .foregroundStyle(.secondary)
                 }
 
@@ -60,8 +66,8 @@ struct TerminalHeader: View {
             Divider().background(Color.primary).padding(.top, 4)
         }
         .padding(.horizontal, 16)
-        .padding(.top, context == .sheet ? 24 : 8)
-        .padding(.bottom, 8)
+        .padding(.top, context == .sheet ? 28 : 12)
+        .padding(.bottom, 12)
     }
 }
 

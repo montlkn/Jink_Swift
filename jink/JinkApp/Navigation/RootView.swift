@@ -44,8 +44,9 @@ struct RootView: View {
 
         }
         // Your Passport, raised by the map orb. Guests get the sign-in gate.
-        // A full-height sheet, not a cover, so it swipes down to close.
-        .sheet(isPresented: Binding(
+        // A full screen, not a sheet: Passport is a place you go, and its
+        // pages push inside it.
+        .fullScreenCover(isPresented: Binding(
             get: { appState.showPassport },
             set: { appState.showPassport = $0 }
         )) {
@@ -59,8 +60,6 @@ struct RootView: View {
             .environment(appState)
             .environment(BuildingCacheService.shared)
             .environment(locationService)
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showFeedback) {
             BetaFeedbackView()

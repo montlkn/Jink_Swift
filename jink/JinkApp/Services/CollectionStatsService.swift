@@ -44,7 +44,7 @@ final class CollectionStatsService {
 
         // District membership comes from the building rows themselves.
         for b in await BuildingQueryService.shared.buildings(bins: Array(fresh)) {
-            if let d = b.historicDistrict?.trimmingCharacters(in: .whitespaces), !d.isEmpty {
+            if let d = b.historicDistrict?.trimmingCharacters(in: .whitespaces), !Self.isPlaceholder(d) {
                 districts[Self.clean(b.bin)] = d
             }
         }
@@ -64,8 +64,26 @@ final class CollectionStatsService {
 
     static func architect(_ raw: String?) -> String? {
         guard let a = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !a.isEmpty, a.lowercased() != "unknown" else { return nil }
+              !isPlaceholder(a) else { return nil }
         return a
+    }
+
+    /// Source-data filler that is not a real district or architect: "ND",
+    /// "not determined", "unknown", and building types filed as districts.
+    static func isPlaceholder(_ raw: String) -> Bool {
+        let v = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".-"))
+        let junk: Set<String> = ["", "nd", "n/a", "na", "none", "unknown", "not determined",
+                                 "undetermined", "not known", "skyscraper", "0"]
+        return junk.contains(v) || v.count < 3
+    }
+
+    /// "william schickel" -> "William Schickel". Leaves mixed case alone.
+    static func displayName(_ name: String) -> String {
+        guard name == name.lowercased() || name == name.uppercased() else { return name }
+        return name.lowercased().split(separator: " ").map { w in
+            w.count <= 2 && w.hasSuffix(".") ? w.uppercased() : w.prefix(1).uppercased() + w.dropFirst()
+        }.joined(separator: " ")
     }
 
     struct CollectionSet: Identifiable {
@@ -102,6 +120,13 @@ final class CollectionStatsService {
         let d = byDistrict.map { CollectionSet(kind: .district, name: $0.key, collected: $0.value, total: total(.district, $0.key)) }
         let a = byArchitect.filter { $0.value >= 2 }
             .map { CollectionSet(kind: .architect, name: $0.key, collected: $0.value, total: total(.architect, $0.key)) }
-        return (d + a).sorted { $0.collected > $1.collected }
+        // Fixed order: count, then kind, then name. Count alone left ties in
+        // dictionary order, which changes between renders, so tapping a set
+        // shuffled the list.
+        return (d + a).sorted {
+            if $0.collected != $1.collected { return $0.collected > $1.collected }
+            if $0.kind != $1.kind { return $0.kind == .district }
+            return $0.name < $1.name
+        }
     }
 }

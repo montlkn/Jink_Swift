@@ -40,16 +40,16 @@ struct PassportView: View {
                         .padding(16)
                     }
                 }
-                .sheet(isPresented: $showProfileDetail) {
-                    // A sheet, not a push: it swipes down to close.
+                // A screen inside Passport, not a sheet.
+                .navigationDestination(isPresented: $showProfileDetail) {
                     if let p = vm.profile {
                         let orbAesthetic = appState.aestheticProfile ?? vm.aestheticProfile ?? AestheticProfile.default
-                        NavigationStack {
-                            ProfileDetailView(profile: p, aestheticProfile: orbAesthetic)
-                        }
-                        .environment(appState)
-                        .presentationDragIndicator(.visible)
+                        ProfileDetailView(profile: p, aestheticProfile: orbAesthetic)
                     }
+                }
+                .navigationDestination(item: $selectedWalk) { walk in
+                    WalkSummaryDetailSheet(walk: walk, vm: vm)
+                        .environment(appState)
                 }
                 .navigationDestination(isPresented: $showScannedBuildings) {
                     ScansView()
@@ -215,10 +215,6 @@ struct PassportView: View {
                             .padding(.horizontal)
                         }
                         .padding(.top, 24)
-                        .sheet(item: $selectedWalk) { walk in
-                            WalkSummaryDetailSheet(walk: walk, vm: vm)
-                                .environment(appState)
-                        }
                     }
 
                     Spacer(minLength: 16)
@@ -307,11 +303,11 @@ struct PassportHeaderView: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Text("@" + (profile.username ?? "unnamed"))
-                                    .font(.appMonospacedCaption(size: 11, weight: .medium))
+                                    .font(.appMonospacedCaption(size: 14, weight: .semibold))
                                     .foregroundStyle(.secondary)
                                     .kerning(1)
                                 Image(systemName: "pencil")
-                                    .font(.appMicro)
+                                    .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(.secondary.opacity(0.6))
                             }
                         }
@@ -341,10 +337,9 @@ struct PassportHeaderView: View {
                             settingsOnly: true
                         )) {
                             Image(systemName: "gearshape")
-                                .font(.appMicro)
+                                .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(AppColors.ink.secondary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
+                                .frame(width: 36, height: 36)
                                 .background(AppColors.paper.inset, in: Rectangle())
                                 .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
                         }
@@ -354,10 +349,9 @@ struct PassportHeaderView: View {
                             Spacer()
                             Button(action: onClose) {
                                 Image(systemName: "xmark")
-                                    .font(.appMicro)
+                                    .font(.system(size: 16, weight: .bold))
                                     .foregroundStyle(AppColors.ink.primary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
+                                    .frame(width: 36, height: 36)
                                     .background(AppColors.paper.inset, in: Rectangle())
                                     .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
                             }
@@ -374,7 +368,8 @@ struct PassportHeaderView: View {
             }
 
             Text("Passport")
-                .font(.appLargeTitle)
+                .font(.syne(size: 44))
+                .padding(.top, 6)
 
             if let profile = vm.profile {
                 // v1 redesign (Figma): one line under the title, streak then
@@ -387,10 +382,10 @@ struct PassportHeaderView: View {
                                 .foregroundStyle(.orange.opacity(0.8))
                             Text("\(profile.streakCount) day streak")
                         }
-                        .font(.appMonospacedCaption(size: 11, weight: .medium))
+                        .font(.appMonospacedCaption(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
                         Text("|")
-                            .font(.appMonospacedCaption(size: 11, weight: .medium))
+                            .font(.appMonospacedCaption(size: 13, weight: .medium))
                             .foregroundStyle(.secondary.opacity(0.5))
                     }
                     NavigationLink(destination: FollowListView(ownerId: profile.id, mode: .followers)) {
@@ -415,7 +410,7 @@ struct PassportHeaderView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
-        .padding(.top, 8)
+        .padding(.top, 16)
         .confirmationDialog(
             vm.profile?.isPrivate == true ? "Make your Passport public?" : "Make your Passport private?",
             isPresented: $confirmPrivacy,
@@ -433,10 +428,10 @@ struct PassportHeaderView: View {
     private func followCount(_ value: Int, _ label: String) -> some View {
         HStack(spacing: 4) {
             Text("\(value)")
-                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                .font(.appMonospacedCaption(size: 13, weight: .bold))
                 .foregroundStyle(AppColors.ink.primary)
             Text(label)
-                .font(.appMonospacedCaption(size: 11, weight: .medium))
+                .font(.appMonospacedCaption(size: 13, weight: .medium))
                 .foregroundStyle(AppColors.ink.secondary)
         }
     }
