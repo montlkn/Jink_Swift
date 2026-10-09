@@ -979,7 +979,7 @@ final class ExploreViewModel {
         // it is cached by the time the search is submitted.
         prefetchTask?.cancel()
         prefetchTask = Task {
-            try? await Task.sleep(nanoseconds: 700_000_000)
+            try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled else { return }
             await SearchService.shared.prefetch(query: query)
         }
@@ -1098,7 +1098,11 @@ final class ExploreViewModel {
         // a bare POI outrank one or two of our own rows, which is backwards:
         // a single hit of ours carries lore, archival photos and provenance,
         // and a thin result set is not the same thing as a wrong one.
-        let appleLeads = (intent == "address") || backendHits.isEmpty
+        let haveAddress = fresh.contains { a in
+            guard let k = addressKey(a.name) else { return false }
+            return backendHits.contains { addressKey($0.name) == k }
+        }
+        let appleLeads = (intent == "address" && !haveAddress) || backendHits.isEmpty
         return appleLeads ? fresh + backendHits : backendHits + fresh
     }
 
@@ -1152,7 +1156,14 @@ final class ExploreViewModel {
         guard !appleName.isEmpty else { return false }
         let appleLoc = CLLocation(latitude: ac.latitude, longitude: ac.longitude)
 
+        let appleAddr = addressKey(apple.name)
         return hits.contains { hit in
+            // Same street address within a block: "550 Madison" (Apple) and
+            // "550 Madison Avenue" (ours) are one place.
+            if let appleAddr, let hc = hit.coordinate, addressKey(hit.name) == appleAddr,
+               CLLocation(latitude: hc.latitude, longitude: hc.longitude).distance(from: appleLoc) <= 150 {
+                return true
+            }
             guard normalizedForDedupe(hit.name) == appleName,
                   let hc = hit.coordinate else { return false }
             // 40m, not the 150m used for building-cluster dedupe: a Manhattan
@@ -1160,6 +1171,81 @@ final class ExploreViewModel {
             return CLLocation(latitude: hc.latitude, longitude: hc.longitude)
                 .distance(from: appleLoc) <= 40
         }
+    }
+
+    /// "550 Madison Ave" and "550 Madison Avenue" -> "550 madison". Nil when
+    /// the name does not start with a house number.
+    static func addressKey(_ s: String) -> String? {
+        let words = s.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+        guard words.count >= 2, let first = words.first, first.allSatisfy(\.isNumber) else { return nil }
+        let suffixes: Set<String> = ["ave", "avenue", "st", "street", "blvd", "boulevard", "pl", "place",
+                                     "rd", "road", "dr", "drive", "ln", "lane", "pkwy", "parkway", "sq", "square"]
+        let directions: [String: String] = ["e": "east", "w": "west", "n": "north", "s": "south"]
+        var out = [first]
+        for w in words.dropFirst() {
+            if suffixes.contains(w) { break }
+            out.append(directions[w] ?? w)
+        }
+        return out.count >= 2 ? out.joined(separator: " ") : nil
+    }
+
+    /// Buildings whose architect matches every word of the query, allowing
+    /// one typo per word ("phillip johnson" finds Philip Johnson).
+    static func architectMatches(for query: String) async -> [Building] {
+        let terms = query.lowercased()
+            .components(separatedBy: CharacterSet.letters.inverted)
+            .filter { $0.count >= 3 }
+        // Two words or more: a single word ("johnson") is more often a name
+        // than a person, and floating architects would bury it.
+        guard terms.count >= 2, terms.count <= 4 else { return [] }
+        // The RPC is an exact substring match, so also ask with the longest
+        // word alone; a typo in the other word still reaches the rows.
+        let longest = terms.max { $0.count < $1.count } ?? query
+        // Sequential is fine: this whole call runs beside the backend search.
+        let full = await SearchService.shared.fallbackSearch(query: query, limit: 30) ?? []
+        let single = await SearchService.shared.fallbackSearch(query: longest, limit: 60) ?? []
+        let rows = full + single
+        var seen = Set<String>()
+        return rows.filter { b in
+            guard let arch = b.architect?.lowercased(), b.latitude != nil else { return false }
+            let words = arch.components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty }
+            let match = terms.allSatisfy { t in words.contains { w in w == t || (w.count >= 4 && editDistance(w, t) <= 1) } }
+            return match && seen.insert(b.bin.replacingOccurrences(of: ".0", with: "")).inserted
+        }.dedupedByLot()
+    }
+
+    /// Architect matches first, in the backend's order where it had them,
+    /// then any it missed; everything else keeps its order behind them.
+    static func floatArchitectMatches(_ buildings: [Building], in hits: [UnifiedHit]) -> [UnifiedHit] {
+        let bins = Set(buildings.map { $0.bin.replacingOccurrences(of: ".0", with: "") })
+        let matched = hits.filter { $0.type == "building" && bins.contains($0.cleanBin ?? "") }
+        let present = Set(matched.compactMap(\.cleanBin))
+        let missing = buildings.compactMap { b -> UnifiedHit? in
+            let bin = b.bin.replacingOccurrences(of: ".0", with: "")
+            guard !present.contains(bin) else { return nil }
+            return UnifiedHit(type: "building", id: bin, score: 0, name: b.name ?? b.address ?? "Building",
+                              year: b.yearBuilt.flatMap { Int($0.prefix(4)) }, style: b.style,
+                              lat: b.latitude, lng: b.longitude, photoUrl: b.heroImageUrl, bin: bin, bbl: b.bbl)
+        }
+        let rest = hits.filter { !($0.type == "building" && bins.contains($0.cleanBin ?? "")) }
+        return matched + missing + rest
+    }
+
+    static func editDistance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        guard !a.isEmpty else { return b.count }
+        guard !b.isEmpty else { return a.count }
+        var prev = Array(0...b.count)
+        for i in 1...a.count {
+            var cur = [i] + Array(repeating: 0, count: b.count)
+            for j in 1...b.count {
+                cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
+            }
+            prev = cur
+        }
+        return prev[b.count]
     }
 
     private static func normalizedForDedupe(_ s: String) -> String {
@@ -1452,6 +1538,14 @@ final class ExploreViewModel {
             center: searchCenter
         ) }
 
+        // The backend ranks people poorly: "philip johnson" returned Lever
+        // House and Seagram, never 550 Madison. The plain text RPC matches
+        // the architect column directly, so run it alongside and float its
+        // fuzzy architect matches. Area searches skip it (it is citywide).
+        let architectTask: Task<[Building], Never>? = isAreaSearch ? nil : Task {
+            await Self.architectMatches(for: cleanQuery)
+        }
+
         let response = await SearchService.shared.unifiedSearch(
             query: cleanQuery,
             center: searchCenter,
@@ -1509,7 +1603,7 @@ final class ExploreViewModel {
             // preserving backend order otherwise. No-op for non-numeric queries.
             let ranked = Self.rerankByHouseNumber(Self.ourRowsFirst(response.hits), query: cleanQuery)
             // "Search this area" is already bounded to the viewport.
-            let rankedHits = isAreaSearch
+            var rankedHits = isAreaSearch
                 ? ranked
                 : Self.nearbyFirst(ranked, center: searchCenter, intent: response.intent)
             appleHits = appleNearby(intent: response.intent)
@@ -1540,8 +1634,28 @@ final class ExploreViewModel {
             // searching it costs nothing on every query, not just "what's on".
             async let culturalTask = CulturalEventService.shared.fetchUpcoming()
 
+            // First paint from the hits themselves, before hydration, so the
+            // list shows as soon as the backend answers.
+            var standIns: [String: Building] = [:]
+            for hit in rankedHits where hit.type == "building" {
+                if let bin = hit.cleanBin, let b = hit.standInBuilding { standIns[bin] = b }
+            }
+            buildingsByBin = standIns
+            if response.events == nil, response.intent != "event" { isRefining = false }
+
+            let architectHits = await architectTask?.value ?? []
+            guard currentToken == token else { return }
+            if !architectHits.isEmpty {
+                unifiedHits = Self.floatArchitectMatches(architectHits, in: unifiedHits)
+                rankedHits = Self.floatArchitectMatches(architectHits, in: rankedHits)
+            }
+
             let buildingBins = rankedHits.compactMap { $0.type == "building" ? $0.cleanBin : nil }
-            let fetched = await SearchService.shared.hydrateBuildings(bins: buildingBins)
+            var fetched = await SearchService.shared.hydrateBuildings(bins: buildingBins)
+            for b in architectHits {
+                let k = b.bin.replacingOccurrences(of: ".0", with: "")
+                if fetched[k] == nil { fetched[k] = b }
+            }
             guard currentToken == token else { return }
             // A hit whose row did not load (network, or the buildings project
             // being unreachable) still gets a record built from the hit, so it
