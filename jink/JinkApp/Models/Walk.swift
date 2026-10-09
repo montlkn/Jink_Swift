@@ -41,7 +41,7 @@ enum WalkRouteType: String, CaseIterable {
     }
 }
 
-struct WalkSummary: Identifiable, Codable {
+struct WalkSummary: Identifiable, Codable, Hashable {
     let id: String
     let startedAt: Date?
     let endedAt: Date?
