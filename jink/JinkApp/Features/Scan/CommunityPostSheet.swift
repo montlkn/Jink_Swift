@@ -179,6 +179,7 @@ struct CommunityPostSheet: View {
     
     @State private var placeSearcher = PlaceSearcher()
     @State private var showCompletions = false
+    @State private var showPlaceSearch = false
     @FocusState private var focusedField: Field?
 
     private enum Field: Hashable { case place, caption, link, lineup }
@@ -194,188 +195,159 @@ struct CommunityPostSheet: View {
                 .onTapGesture { dismissKeyboard() }
 
             VStack(spacing: 0) {
-            TerminalHeader(
-                title: mode == .event ? "NEW_EVENT" : "NEW_SPOT",
-                status: isReadingFlyer ? "READING" : "SYNCED",
-                context: .sheet
-            )
-
             ScrollView {
-                VStack(spacing: 20) {
-                    // Preview image — tap to expand. A post previews as the
-                    // square it will be posted as; an event flyer keeps its
-                    // whole shape, since cropping could cut its date or lineup.
-                    if mode == .event {
-                        Image(uiImage: image)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(height: 200)
-                            .clipped()
-                            .padding(.horizontal)
-                            .onTapGesture { imageExpanded = true }
-                    } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    // Figma "5 · Post a spot": one mono line says what this
+                    // is and where it's pinned. Tap to change the place.
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { showPlaceSearch.toggle() }
+                    } label: {
+                        Text(pinnedLine)
+                            .font(.appMonospacedCaption(size: 12, weight: .medium))
+                            .tracking(1)
+                            .foregroundStyle(AppColors.ink.secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 28)
+
+                    if showPlaceSearch { placeSearchField.padding(.top, 12) }
+
+                    // Photo + caption, side by side.
+                    HStack(alignment: .top, spacing: 12) {
                         Color.clear
-                            .frame(width: 220, height: 220)
+                            .frame(width: 96, height: 96)
                             .overlay {
                                 Image(uiImage: image)
                                     .resizable()
                                     .aspectRatio(contentMode: .fill)
                             }
-                            .clipShape(Rectangle())
-                            .contentShape(Rectangle())
+                            .background(AppColors.paper.inset)
+                            .clipShape(RoundedRectangle(cornerRadius: 16))
+                            .contentShape(RoundedRectangle(cornerRadius: 16))
                             .onTapGesture { imageExpanded = true }
-                    }
 
-                    if !hideModeSwitch {
-                        modeSwitch
-                            .padding(.horizontal)
-                    }
-
-                    // Place name field (Searchable)
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Place name")
-                            .font(.appMonospacedCaption(size: 10, weight: .bold)).tracking(1.5).textCase(.uppercase).foregroundStyle(AppColors.ink.tertiary)
-                        TextField("Search nearby places...", text: $placeName)
-                            .dossierField()
-                            .submitLabel(.next)
-                            .onChange(of: placeName) { _, newValue in
-                                placeSearcher.query = newValue
-                                showCompletions = !newValue.isEmpty
-                            }
-
-                        if let address = buildingAddress, resolvedBin != nil {
-                            HStack {
-                                Text("At \(address)")
-                                    .font(.appCaption)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Button("Not this?") { resolvedBin = nil }
-                                    .font(.appCaption)
-                            }
-                        }
-
-                        if showCompletions && !placeSearcher.results.isEmpty {
-                            ScrollView {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    ForEach(placeSearcher.results, id: \.self) { result in
-                                        Button {
-                                            placeName = result.title
-                                            resolvedBin = result.bin
-                                            showCompletions = false
-                                        } label: {
-                                            VStack(alignment: .leading) {
-                                                Text(result.title)
-                                                    .foregroundStyle(.primary)
-                                                if !result.subtitle.isEmpty {
-                                                    Text(result.subtitle)
-                                                        .font(.appCaption)
-                                                        .foregroundStyle(.secondary)
-                                                }
-                                            }
-                                            .padding(.vertical, 8)
-                                            .padding(.horizontal, 12)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                        }
-                                        Divider()
-                                    }
-                                }
-                            }
-                            .frame(maxHeight: 150)
-                            .background(AppColors.paper.card, in: Rectangle())
-                            .overlay(Rectangle().stroke(Color.secondary.opacity(0.2), lineWidth: 1))
-                        }
-                    }
-                    .padding(.horizontal)
-
-                    // Caption field — the event's name when filing an event,
-                    // so the required field stays a single required field.
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(mode == .event ? "Event name" : "What did you find?")
-                            .font(.appMonospacedCaption(size: 10, weight: .bold)).tracking(1.5).textCase(.uppercase).foregroundStyle(AppColors.ink.tertiary)
                         TextField(
-                            mode == .event
-                                ? "What's it called?"
-                                : "An interesting detail, a memory, a hidden gem...",
-                            text: $caption
+                            mode == .event ? "What's it called?" : "Best bench for sunset, nobody bothers you after 9",
+                            text: $caption,
+                            axis: .vertical
                         )
-                            .focused($focusedField, equals: .caption)
-                            .submitLabel(.send)
-                            .onSubmit {
-                                if !caption.trimmingCharacters(in: .whitespaces).isEmpty && !isSubmitting {
-                                    submitPost()
-                                }
-                            }
-                            .dossierField()
+                        .font(.workSans(size: 16))
+                        .lineLimit(3...4)
+                        .focused($focusedField, equals: .caption)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(AppColors.ink.hairline, lineWidth: 1))
                     }
-                    .padding(.horizontal)
+                    .padding(.top, 16)
 
                     if FeatureFlags.shared.spotsV11 {
-                        spotFields
-                            .padding(.horizontal)
+                        sectionLabel("TAG").padding(.top, 22)
+                        FlowLayout(spacing: 6) {
+                            ForEach(SpotTag.allCases) { tag in
+                                spotChip(tag.label, selected: spotTag == tag) {
+                                    spotTag = (spotTag == tag) ? nil : tag
+                                }
+                            }
+                        }
+                        .padding(.top, 14)
+                    }
+
+                    // "Happening at a time?" turns the spot into an event:
+                    // a dated spot also shows in Tonight.
+                    if !hideModeSwitch || mode == .event {
+                        VStack(spacing: 0) {
+                            Rectangle().fill(AppColors.ink.hairline).frame(height: 1)
+                            Button {
+                                guard !hideModeSwitch else { return }
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    mode = mode == .event ? .post : .event
+                                }
+                                if mode == .event { readFlyerIfNeeded() }
+                            } label: {
+                                HStack {
+                                    Text("Happening at a time?")
+                                        .font(.workSans(size: 16))
+                                        .foregroundStyle(AppColors.ink.secondary)
+                                    Spacer(minLength: 8)
+                                    Text(mode == .event ? "REMOVE DATE" : "ADD DATE · SHOWS IN TONIGHT")
+                                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                                        .tracking(0.8)
+                                        .foregroundStyle(AppColors.accent)
+                                }
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Rectangle().fill(AppColors.ink.hairline).frame(height: 1)
+                        }
+                        .padding(.top, 16)
                     }
 
                     if mode == .event {
-                        eventFields
-                            .padding(.horizontal)
-                    }
-
-                    // Optional link field
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(mode == .event ? "Tickets / link (optional)" : "Link (optional)")
-                            .font(.appMonospacedCaption(size: 10, weight: .bold)).tracking(1.5).textCase(.uppercase).foregroundStyle(AppColors.ink.tertiary)
-                        TextField("https://…", text: $linkUrl)
-                            .focused($focusedField, equals: .link)
-                            .submitLabel(.done)
-                            .onSubmit { dismissKeyboard() }
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .dossierField()
-                        if !linkUrl.isEmpty && !Self.isPlausibleURL(linkUrl) {
-                            Text("Needs a full link, starting with http:// or https://")
-                                .font(.appCaption)
-                                .foregroundStyle(.secondary)
+                        eventFields.padding(.top, 14)
+                        VStack(alignment: .leading, spacing: 8) {
+                            sectionLabel("TICKETS / LINK (OPTIONAL)")
+                            TextField("https://…", text: $linkUrl)
+                                .focused($focusedField, equals: .link)
+                                .submitLabel(.done)
+                                .onSubmit { dismissKeyboard() }
+                                .keyboardType(.URL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .dossierField()
+                            if !linkUrl.isEmpty && !Self.isPlausibleURL(linkUrl) {
+                                Text("Needs a full link, starting with http:// or https://")
+                                    .font(.appCaption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
+                        .padding(.top, 14)
                     }
-                    .padding(.horizontal)
 
-                    // Location indicator
-                    HStack(spacing: 6) {
-                        Image(systemName: "location.fill")
-                            .font(.appCaption)
-                            .foregroundStyle(AppColors.accent)
-                        Text(String(format: "%.4f, %.4f", latitude, longitude))
-                            .font(.appCaption)
-                            .foregroundStyle(.secondary)
+                    if FeatureFlags.shared.spotsV11 {
+                        sectionLabel("WHO SEES IT").padding(.top, 16)
+                        HStack(spacing: 6) {
+                            ForEach(SpotVisibility.allCases) { option in
+                                spotChip(option.label, selected: spotVisibility == option) {
+                                    spotVisibility = option
+                                }
+                            }
+                        }
+                        .padding(.top, 14)
+                        Text("Public spots stay hidden until someone is within 200 m.")
+                            .font(.workSans(size: 12))
+                            .foregroundStyle(AppColors.ink.tertiary)
+                            .padding(.top, 16)
                     }
-                    .padding(.horizontal)
 
                     if let err = errorMessage {
                         Text(err)
                             .font(.appCaption)
                             .foregroundStyle(.red)
-                            .padding(.horizontal)
+                            .padding(.top, 12)
                     }
-
-                    Spacer(minLength: 8)
 
                     Button(action: submitPost) {
                         HStack {
                             if isSubmitting { ProgressView().tint(.white) }
                             Text(submitButtonTitle)
-                                .fontWeight(.semibold)
                         }
-                        .font(.appSubheadlineSemi)
+                        .font(.workSans(size: 16, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        // Figma: a solid ink button, hard corners.
-                        .background(caption.trimmingCharacters(in: .whitespaces).isEmpty ? AppColors.ink.tertiary : AppColors.ink.primary)
-                        .foregroundStyle(AppColors.paper.card)
+                        .background(caption.trimmingCharacters(in: .whitespaces).isEmpty ? AppColors.ink.tertiary : AppColors.ink.primary,
+                                    in: RoundedRectangle(cornerRadius: 14))
+                        .foregroundStyle(.white)
                     }
                     .disabled(caption.trimmingCharacters(in: .whitespaces).isEmpty || isSubmitting)
-                    .padding(.horizontal)
+                    .padding(.top, 16)
                     .padding(.bottom, 20)
                 }
+                .padding(.horizontal, 24)
             }
             // The ScrollView covers nearly the whole screen and sits above the
             // background in the ZStack, so the tap-to-dismiss gesture up there
@@ -454,17 +426,76 @@ struct CommunityPostSheet: View {
         }
     }
 
+    /// Figma filter chip: a pill, ink when selected.
     private func spotChip(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.appSubheadlineSemi)
-                .foregroundStyle(selected ? AppColors.paper.card : AppColors.ink.primary)
+                .font(.workSans(size: 14, weight: .semibold))
+                .foregroundStyle(selected ? Color.white : AppColors.ink.primary)
                 .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(selected ? AppColors.ink.primary : AppColors.paper.card, in: Rectangle())
-                .overlay(Rectangle().stroke(selected ? Color.clear : AppColors.ink.hairline, lineWidth: 1))
+                .padding(.vertical, 7)
+                .background(selected ? AppColors.ink.primary : Color.white, in: Capsule())
+                .overlay(Capsule().stroke(selected ? Color.clear : AppColors.ink.hairline, lineWidth: 1))
         }
         .buttonStyle(.plain)
+    }
+
+    private func sectionLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.appMonospacedCaption(size: 12, weight: .medium))
+            .tracking(1)
+            .foregroundStyle(AppColors.ink.tertiary)
+    }
+
+    /// "NEW SPOT · PINNED: PIER 45, HUDSON RIVER PARK"
+    private var pinnedLine: String {
+        let kind = mode == .event ? "NEW EVENT" : "NEW SPOT"
+        let place = placeName.trimmingCharacters(in: .whitespaces)
+        return place.isEmpty ? kind : "\(kind)  ·  PINNED: \(place.uppercased())"
+    }
+
+    /// Change where the spot is pinned: nearby buildings and places.
+    private var placeSearchField: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Search nearby places...", text: $placeName)
+                .dossierField()
+                .submitLabel(.next)
+                .onChange(of: placeName) { _, newValue in
+                    placeSearcher.query = newValue
+                    showCompletions = !newValue.isEmpty
+                }
+            if showCompletions && !placeSearcher.results.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(placeSearcher.results, id: \.self) { result in
+                            Button {
+                                placeName = result.title
+                                resolvedBin = result.bin
+                                showCompletions = false
+                                withAnimation(.easeInOut(duration: 0.2)) { showPlaceSearch = false }
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(result.title)
+                                        .foregroundStyle(.primary)
+                                    if !result.subtitle.isEmpty {
+                                        Text(result.subtitle)
+                                            .font(.appCaption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(.vertical, 8)
+                                .padding(.horizontal, 12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            Divider()
+                        }
+                    }
+                }
+                .frame(maxHeight: 150)
+                .background(AppColors.paper.card, in: Rectangle())
+                .overlay(Rectangle().stroke(Color.secondary.opacity(0.2), lineWidth: 1))
+            }
+        }
     }
 
     private var modeSwitch: some View {
