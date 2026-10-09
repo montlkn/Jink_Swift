@@ -4,12 +4,12 @@ import Supabase
 // MARK: - PlaceNarrativeService
 //
 // Web-grounded Kit narrative for a Place (park / cemetery), mirroring
-// `BuildingNarrativeService`: in-memory + `grok_narratives` DB cache, with a
+// `BuildingNarrativeService`: in-memory + `narratives` DB cache, with a
 // fresh Grok web-search generation on miss. The narrative is a stable,
 // cacheable function of the place alone.
 //
 // Cache key is `place:<id>` so place rows never collide with building BINs in
-// the shared `grok_narratives` table (MAIN project). The app already reads and
+// the shared `narratives` table (MAIN project). The app already reads and
 // writes that table via `SupabaseService.shared.client`.
 enum PlaceNarrativeService {
 
@@ -60,7 +60,7 @@ enum PlaceNarrativeService {
     private static func generate(for place: Place, key: String) async -> Outcome {
         struct NarrativeRow: Decodable { let narrative: String }
         let cachedRows: [NarrativeRow]? = try? await SupabaseService.shared.client
-            .from("grok_narratives")
+            .from("narratives")
             .select("narrative")
             .eq("bin", value: key)
             .limit(1)
@@ -95,7 +95,7 @@ enum PlaceNarrativeService {
         Task.detached {
             do {
                 _ = try await SupabaseService.shared.client
-                    .from("grok_narratives")
+                    .from("narratives")
                     .upsert(Upsert(bin: key, narrative: narrative))
                     .execute()
             } catch {
