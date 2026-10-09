@@ -220,6 +220,12 @@ struct UserProfileView: View {
                         )
                         .padding(.top, 16)
 
+                        // The sticker book's first six, as on your Passport.
+                        if let scans = vm.scans, !scans.isEmpty {
+                            CollectedStrip(onAll: { destination = .scans }, profileBuildings: scans)
+                                .padding(.top, 24)
+                        }
+
                         postsGrid
                             .padding(.top, 24)
                     }
@@ -232,57 +238,66 @@ struct UserProfileView: View {
         }
     }
 
+    /// Same layout as your own Passport: handle row, the big title, then
+    /// streak and follow counts on one mono line.
     private func header(_ summary: ProfileSummary) -> some View {
-        return VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("\(handle) Passport")
-                        .font(.appLargeTitle)
-                        .foregroundStyle(AppColors.ink.primary)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.6)
-                    if summary.isPrivate {
-                        Image(systemName: "lock.fill")
-                            .font(.appCaption)
-                            .foregroundStyle(AppColors.ink.tertiary)
-                            .accessibilityLabel("Private account")
-                    }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(handle)
+                    .font(.appMonospacedCaption(size: 14, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .kerning(1)
+                    .lineLimit(1)
+                if summary.isPrivate {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(AppColors.ink.tertiary)
+                        .accessibilityLabel("Private account")
                 }
-
-                HStack(spacing: 5) {
-                    if summary.streak > 0 {
-                        HStack(spacing: 3) {
-                            Image(systemName: "flame.fill")
-                                .font(.appMicro)
-                                .foregroundStyle(.orange.opacity(0.8))
-                            Text("\(summary.streak) day streak")
-                        }
-                    }
+                if summary.followsYou && summary.relationship != .isSelf {
+                    Text("FOLLOWS YOU")
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(AppColors.ink.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(AppColors.paper.inset, in: Rectangle())
+                        .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
                 }
-                .font(.appMonospacedCaption(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
             }
 
-            HStack(spacing: 16) {
+            Text("Passport")
+                .font(.syne(size: 44))
+                .foregroundStyle(AppColors.ink.primary)
+                .padding(.top, 6)
+
+            HStack(spacing: 12) {
+                if summary.streak > 0 {
+                    HStack(spacing: 3) {
+                        Image(systemName: "flame.fill")
+                            .font(.appMicro)
+                            .foregroundStyle(.orange.opacity(0.8))
+                        Text("\(summary.streak) day streak")
+                    }
+                    .font(.appMonospacedCaption(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    Text("|")
+                        .font(.appMonospacedCaption(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary.opacity(0.5))
+                }
                 countButton(summary.followerCount, label: summary.followerCount == 1 ? "follower" : "followers") {
                     destination = .followers
                 }
                 countButton(summary.followingCount, label: "following") {
                     destination = .following
                 }
-                if summary.followsYou && summary.relationship != .isSelf {
-                    Text("Follows you")
-                        .font(.appCaptionSemi)
-                        .foregroundStyle(AppColors.ink.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(AppColors.paper.inset, in: Capsule())
-                }
                 Spacer(minLength: 0)
             }
+            .padding(.top, 4)
 
             if summary.relationship != .isSelf {
                 followButton(summary)
+                    .padding(.top, 10)
                 if let actionError {
                     Text(actionError)
                         .font(.appCaption)
@@ -292,6 +307,7 @@ struct UserProfileView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
+        .padding(.top, 8)
     }
 
     /// Lists open only when the viewer can see content: a private account's
@@ -300,10 +316,10 @@ struct UserProfileView: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Text("\(value)")
-                    .font(.appSubheadlineSemi)
+                    .font(.appMonospacedCaption(size: 13, weight: .bold))
                     .foregroundStyle(AppColors.ink.primary)
                 Text(label)
-                    .font(.appSubheadline)
+                    .font(.appMonospacedCaption(size: 13, weight: .medium))
                     .foregroundStyle(AppColors.ink.secondary)
             }
         }
@@ -334,9 +350,9 @@ struct UserProfileView: View {
             .frame(height: 44)
             .foregroundStyle(style.filled ? .white : AppColors.ink.primary)
             .background(style.filled ? AppColors.accent : AppColors.paper.card,
-                        in: RoundedRectangle(cornerRadius: 12))
+                        in: Rectangle())
             .overlay(
-                RoundedRectangle(cornerRadius: 12)
+                Rectangle()
                     .stroke(AppColors.ink.hairline.opacity(style.filled ? 0 : 0.6), lineWidth: 1)
             )
         }
@@ -346,17 +362,13 @@ struct UserProfileView: View {
 
     @ViewBuilder
     private var orbSection: some View {
-        VStack(spacing: 4) {
-            ArchetypeOrb(aesthetic: vm.orb ?? AestheticProfile.default, size: 200, snapshotter: orbSnapshotter)
+        VStack(spacing: 6) {
+            ArchetypeOrb(aesthetic: vm.orb ?? AestheticProfile.default, snapshotter: orbSnapshotter)
             if let dominant = vm.dominantArchetype {
-                HStack(spacing: 6) {
-                    Rectangle()
-                        .fill(dominant.color)
-                        .frame(width: 8, height: 8)
-                    Text("Mostly \(dominant.name)")
-                        .font(.appCaptionSemi)
-                        .foregroundStyle(AppColors.ink.secondary)
-                }
+                Text("MOSTLY \(dominant.name.uppercased())")
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .tracking(1.5)
+                    .foregroundStyle(dominant.color)
             }
         }
         .frame(maxWidth: .infinity)
@@ -364,11 +376,11 @@ struct UserProfileView: View {
 
     private var postsGrid: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Posts (\(vm.posts.count))")
-                .font(.appTitle4)
-                .fontWeight(.semibold)
-                .foregroundStyle(AppColors.ink.primary)
-                .padding(.horizontal, 20)
+            Text("POSTS · \(vm.posts.count)")
+                .font(.appMonospacedCaption(size: 10, weight: .black))
+                .tracking(1.5)
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal)
 
             if vm.posts.isEmpty {
                 Text("No posts yet.")

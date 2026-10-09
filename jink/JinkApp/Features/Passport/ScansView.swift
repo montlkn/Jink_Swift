@@ -326,9 +326,11 @@ struct StickerTile: View {
 /// recent cutouts. Hidden when nothing is collected yet.
 struct CollectedStrip: View {
     let onAll: () -> Void
+    /// Someone else's collection. Nil shows your own.
+    var profileBuildings: [ScannedBuilding]? = nil
     private var buildingCache: BuildingCacheService { .shared }
 
-    private var buildings: [ScannedBuilding] { buildingCache.scannedBuildings }
+    private var buildings: [ScannedBuilding] { profileBuildings ?? buildingCache.scannedBuildings }
 
     var body: some View {
         if !buildings.isEmpty {
