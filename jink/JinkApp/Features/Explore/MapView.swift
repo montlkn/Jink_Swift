@@ -2665,15 +2665,26 @@ struct MapView: View {
         guard !nearby.isEmpty else { return }
         struct HookRow: Decodable { let bin: String; let hook: String }
         let bins = nearby.map { $0.0.bin.replacingOccurrences(of: ".0", with: "") }
-        guard let rows: [HookRow] = try? await SupabaseService.shared.client
+        let rows: [HookRow] = (try? await SupabaseService.shared.client
             .from("building_hooks")
             .select("bin, hook")
             .in("bin", values: bins)
             .execute()
-            .value else { return }
+            .value) ?? []
         guard !Task.isCancelled else { return }
         var hooks: [String: String] = [:]
         for r in rows where !r.hook.isEmpty { hooks[r.bin.replacingOccurrences(of: ".0", with: "")] = r.hook }
+        // No hooks here yet (the job hasn't reached this area): fall back to
+        // the same first-sentence teaser the building page uses (saved Kit
+        // narrative, then storytelling, then Wikipedia) for the nearest few.
+        if hooks.isEmpty {
+            let nearest = Dictionary(nearby.prefix(8).map {
+                ($0.0.bin.replacingOccurrences(of: ".0", with: ""), $0.0)
+            }, uniquingKeysWith: { a, _ in a })
+            hooks = await ExploreViewModel.writeupTeasers(for: nearest)
+            guard !Task.isCancelled else { return }
+        }
+        print("[StoryPeek] \(nearby.count) buildings in range, \(rows.count) hooks, \(hooks.count) usable")
         guard let (b, _) = nearby.first(where: {
             let bin = $0.0.bin.replacingOccurrences(of: ".0", with: "")
             return hooks[bin] != nil && !storyPeekDismissed.contains(bin)
