@@ -904,16 +904,15 @@ struct ARScanOverlayView: View {
     /// map tab), so this stays enabled rather than looking dead.
     private var pickFromMapButton: some View {
         Button(action: pickFromMap) {
-            Text("Not it? Pick it on the map")
-                .font(.workSans(size: 15, weight: .semibold))
-                .foregroundStyle(AppColors.ink.primary)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 11)
-                .background(Color.white, in: Capsule())
+            Text("PICK FROM MAP")
+                .font(.appCaption)
+                .foregroundStyle(.white.opacity(pickerEmphasized ? 1 : 0.85))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(.black.opacity(0.5), in: Capsule())
                 .overlay(
-                    Capsule().stroke(AppColors.accent.opacity(pickerEmphasized ? 0.9 : 0), lineWidth: 1.5)
+                    Capsule().stroke(.white.opacity(pickerEmphasized ? 0.9 : 0), lineWidth: 1.5)
                 )
-                .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
         }
     }
 }
