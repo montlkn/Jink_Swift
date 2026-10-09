@@ -1,4 +1,5 @@
 import SwiftUI
+import Supabase
 import ARKit
 import CoreLocation
 import Auth
@@ -38,6 +39,11 @@ struct ARScanOverlayView: View {
     @State private var communityPhotoBin: String? = nil
     @State private var communityPhotoAddress: String? = nil
     @State private var showCommunityPost = false
+    /// Cone membership, held steady. Recomputing the cone on every heading
+    /// tick made cards appear, vanish and reorder with each hand tremor.
+    @State private var coneBins: [String] = []
+    /// bin -> headline from the `building_hooks` job, for the card text.
+    @State private var coneHooks: [String: String] = [:]
     /// Scan-funnel instrumentation. The core loop had no success event at all —
     /// it was measured only on its failure paths — so `scan_confirmed` here is
     /// the denominator for every retention number that matters.
@@ -92,6 +98,15 @@ struct ARScanOverlayView: View {
 
                 VStack {
                     topBar
+                    if !coneBins.isEmpty {
+                        Text("SCAN  ·  \(coneBins.count) IN VIEW")
+                            .font(.appMonospacedCaption(size: 13, weight: .medium))
+                            .tracking(1)
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.5), radius: 3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 24)
+                    }
                     if showDebugHUD { debugHUD }
                     Spacer()
                     if let pending = pendingCandidate {
@@ -132,6 +147,18 @@ struct ARScanOverlayView: View {
                     Spacer()
                     fixedActionBar
                 }
+
+                // Re-pick the cone twice a second, not on every heading tick.
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .task {
+                        while !Task.isCancelled {
+                            let next = computeCone()
+                            if next != coneBins { coneBins = next }
+                            await loadConeHooks(next)
+                            try? await Task.sleep(for: .milliseconds(500))
+                        }
+                    }
 
                 Color.clear
                     .frame(width: 0, height: 0)
@@ -393,29 +420,55 @@ struct ARScanOverlayView: View {
     }
 
     /// Buildings in a ±25° cone ahead within 150 m, nearest first, max 5.
-    private var coneCandidates: [OverlayCandidate] {
+    /// A card already showing stays until it leaves ±35° or 170 m, so the
+    /// carousel only changes when you really turn.
+    private func computeCone() -> [String] {
         guard let here = bestLocation?.coordinate else { return [] }
         let heading = controller.arHeadingDegrees ?? locationService.smoothedHeading
-        return vm.candidates
-            .compactMap { c -> (OverlayCandidate, Double)? in
+        let held = Set(coneBins)
+        let picked = vm.candidates
+            .compactMap { c -> (String, Double)? in
                 let d = here.distance(to: c.footprint.centroid)
-                guard d <= 150 else { return nil }
+                let isHeld = held.contains(c.bin)
+                guard d <= (isHeld ? 170 : 150) else { return nil }
                 var delta = abs(here.bearing(to: c.footprint.centroid) - heading)
                 if delta > 180 { delta = 360 - delta }
-                guard delta <= 25 else { return nil }
-                return (c, d)
+                guard delta <= (isHeld ? 35 : 25) else { return nil }
+                return (c.bin, d)
             }
             .sorted { $0.1 < $1.1 }
             .prefix(5)
             .map(\.0)
+        // Keep held cards in their old slots; newcomers go after them.
+        let kept = coneBins.filter { picked.contains($0) }
+        return kept + picked.filter { !kept.contains($0) }
     }
 
+    private var coneCandidates: [OverlayCandidate] {
+        let byBin = Dictionary(vm.candidates.map { ($0.bin, $0) }, uniquingKeysWith: { a, _ in a })
+        return coneBins.compactMap { byBin[$0] }
+    }
+
+    private func loadConeHooks(_ bins: [String]) async {
+        let missing = bins.filter { coneHooks[$0] == nil }
+        guard !missing.isEmpty else { return }
+        struct HookRow: Decodable { let bin: String; let hook: String }
+        guard let rows: [HookRow] = try? await SupabaseService.shared.client
+            .from("building_hooks")
+            .select("bin, hook")
+            .in("bin", values: missing)
+            .execute()
+            .value else { return }
+        for r in rows where !r.hook.isEmpty { coneHooks[r.bin.replacingOccurrences(of: ".0", with: "")] = r.hook }
+    }
+
+    /// Figma "Scan candidate card": photo, name, distance, the headline story.
     private var candidateCards: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
                 ForEach(coneCandidates) { candidate in
                     Button { handleTap(candidate, method: "card") } label: {
-                        HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 0) {
                             LookAroundThumb(
                                 bin: candidate.bin,
                                 name: candidate.hasRealName ? candidate.displayName : nil,
@@ -424,34 +477,55 @@ struct ARScanOverlayView: View {
                                 lat: candidate.footprint.centroid.latitude,
                                 lng: candidate.footprint.centroid.longitude
                             )
-                            .frame(width: 56, height: 56)
-                            .clipped()
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(candidate.displayName)
-                                    .font(.appSubheadlineSemi)
-                                    .foregroundStyle(AppColors.ink.primary)
-                                    .lineLimit(2)
+                            .frame(width: 196, height: 110)
+                            .background(AppColors.paper.inset)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                            Text(candidate.displayName)
+                                .font(.syne(size: 18))
+                                .foregroundStyle(AppColors.ink.primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .padding(.top, 12)
+                            Text(cardMeta(candidate))
+                                .font(.appMonospacedCaption(size: 12, weight: .regular))
+                                .foregroundStyle(AppColors.ink.tertiary)
+                                .lineLimit(1)
+                                .padding(.top, 6)
+                            if let hook = coneHooks[candidate.bin] ?? candidate.subtitleLine {
+                                Text(hook)
+                                    .font(.workSans(size: 13))
+                                    .foregroundStyle(AppColors.ink.secondary)
+                                    .lineLimit(3)
                                     .multilineTextAlignment(.leading)
-                                if let d = distanceTo(candidate) {
-                                    Text("\(Int(d.rounded())) M AHEAD")
-                                        .font(.appMonospacedCaption(size: 9, weight: .bold))
-                                        .tracking(1)
-                                        .foregroundStyle(AppColors.ink.tertiary)
-                                }
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.top, 8)
                             }
-                            .frame(width: 130, alignment: .leading)
                         }
-                        .padding(8)
-                        .background(AppColors.paper.card, in: Rectangle())
-                        .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
+                        .frame(width: 196, alignment: .leading)
+                        .padding(12)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+                        .shadow(color: .black.opacity(0.18), radius: 10, y: 3)
                     }
                     .buttonStyle(.plain)
+                    .transition(.opacity)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 6)
         }
         .padding(.bottom, 8)
+        .animation(.easeInOut(duration: 0.3), value: coneBins)
         .transition(.opacity)
+    }
+
+    /// "40 m ahead", with the style first when we know it. Distance to the
+    /// nearest 5 m so it doesn't tick with GPS noise.
+    private func cardMeta(_ c: OverlayCandidate) -> String {
+        var parts: [String] = []
+        if let a = c.aesthetic, !a.isEmpty { parts.append(a.styleDisplayLabel()) }
+        if let d = distanceTo(c) { parts.append("\(Int((d / 5).rounded() * 5)) m ahead") }
+        return parts.joined(separator: " · ")
     }
 
     /// Distance from the user to the candidate's centroid — display only.
@@ -830,15 +904,16 @@ struct ARScanOverlayView: View {
     /// map tab), so this stays enabled rather than looking dead.
     private var pickFromMapButton: some View {
         Button(action: pickFromMap) {
-            Text("PICK FROM MAP")
-                .font(.appCaption)
-                .foregroundStyle(.white.opacity(pickerEmphasized ? 1 : 0.85))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(.black.opacity(0.5), in: Capsule())
+            Text("Not it? Pick it on the map")
+                .font(.workSans(size: 15, weight: .semibold))
+                .foregroundStyle(AppColors.ink.primary)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 11)
+                .background(Color.white, in: Capsule())
                 .overlay(
-                    Capsule().stroke(.white.opacity(pickerEmphasized ? 0.9 : 0), lineWidth: 1.5)
+                    Capsule().stroke(AppColors.accent.opacity(pickerEmphasized ? 0.9 : 0), lineWidth: 1.5)
                 )
+                .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
         }
     }
 }
