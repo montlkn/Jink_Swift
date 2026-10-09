@@ -202,3 +202,38 @@ private struct MatchedGeometryModifier: ViewModifier {
         }
     }
 }
+
+// MARK: - Mini orb
+
+/// A static orb for lists: the archetype colour as a lit sphere, drawn with
+/// gradients only. The live `ArchetypeOrb` is a GPU view, too heavy to run
+/// once per row.
+struct MiniOrb: View {
+    let archetype: String?
+    var size: CGFloat = 40
+
+    var body: some View {
+        let base = AppColors.archetypeColor(for: archetype ?? "")
+        ZStack {
+            Circle().fill(base)
+            Circle().fill(RadialGradient(
+                colors: [.white.opacity(0.75), .white.opacity(0)],
+                center: UnitPoint(x: 0.32, y: 0.28), startRadius: 0, endRadius: size * 0.45))
+            Circle().fill(RadialGradient(
+                colors: [.clear, .black.opacity(0.28)],
+                center: .center, startRadius: size * 0.25, endRadius: size * 0.55))
+        }
+        .frame(width: size, height: size)
+        .shadow(color: base.opacity(0.45), radius: size * 0.15)
+        .accessibilityHidden(true)
+    }
+}
+
+extension Color {
+    /// True when black text reads better on this colour than white.
+    var prefersDarkText: Bool {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return (0.299 * r + 0.587 * g + 0.114 * b) > 0.62
+    }
+}

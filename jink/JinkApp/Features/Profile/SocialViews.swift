@@ -9,8 +9,8 @@ struct ProfileRoute: Identifiable, Hashable {
 
 // MARK: - Person row
 
-/// A person in a list. The dot is their dominant archetype colour, the same
-/// read as their orb, without running a GPU orb for every row.
+/// A person in a list. The card is their archetype colour and the avatar is
+/// their orb, the same read as their Passport.
 struct PersonRowView<Trailing: View>: View {
     let person: PersonRow
     @ViewBuilder var trailing: () -> Trailing
@@ -21,30 +21,30 @@ struct PersonRowView<Trailing: View>: View {
     }
 
     var body: some View {
+        let tint = AppColors.archetypeColor(for: archetype ?? "")
+        let ink: Color = archetype == nil ? AppColors.ink.primary : (tint.prefersDarkText ? .black : .white)
         HStack(spacing: 12) {
-            Text(String(person.displayName.prefix(1)).uppercased())
-                .font(.appCaptionBold)
-                .foregroundStyle(.white)
-                .frame(width: 32, height: 32)
-                .background(AppColors.archetypeColor(for: archetype ?? ""), in: Circle())
+            MiniOrb(archetype: archetype, size: 40)
+                .overlay(Circle().stroke(ink.opacity(0.25), lineWidth: 1))
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text("@" + person.displayName)
                         .font(.appSubheadlineSemi)
-                        .foregroundStyle(AppColors.ink.primary)
+                        .foregroundStyle(ink)
                         .lineLimit(1)
                     if person.isPrivate {
                         Image(systemName: "lock.fill")
                             .font(.appMicro)
-                            .foregroundStyle(AppColors.ink.tertiary)
+                            .foregroundStyle(ink.opacity(0.7))
                             .accessibilityLabel("Private account")
                     }
                 }
                 if let archetype {
-                    Text(archetype)
-                        .font(.appCaption)
-                        .foregroundStyle(AppColors.ink.tertiary)
+                    Text(archetype.uppercased())
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(1)
+                        .foregroundStyle(ink.opacity(0.75))
                 }
             }
 
@@ -52,9 +52,19 @@ struct PersonRowView<Trailing: View>: View {
             trailing()
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .dossierCard()
+        .background {
+            if archetype == nil {
+                Rectangle().fill(AppColors.paper.card)
+            } else {
+                // Lit from the same corner as the orb.
+                Rectangle().fill(LinearGradient(
+                    colors: [tint.opacity(0.88), tint],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+        }
+        .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
     }
 }
 
@@ -119,9 +129,7 @@ struct PeopleSuggestionsLane: View {
 
     private func row(_ person: PersonRow) -> some View {
         HStack(spacing: 10) {
-            Circle()
-                .fill(AppColors.archetypeColor(for: person.primaryArchetype?.styleDisplayLabel() ?? ""))
-                .frame(width: 10, height: 10)
+            MiniOrb(archetype: person.primaryArchetype?.styleDisplayLabel(), size: 24)
             Text("@" + person.displayName)
                 .font(.appSubheadlineSemi)
                 .foregroundStyle(AppColors.ink.primary)
