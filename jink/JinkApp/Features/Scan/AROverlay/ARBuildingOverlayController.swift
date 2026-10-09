@@ -188,7 +188,9 @@ final class ARBuildingOverlayController: NSObject {
     /// Consecutive refreshes a shown bin has been absent from the visible set.
     private var missCounts: [String: Int] = [:]
     /// Misses required before a node is actually removed (×refreshInterval).
-    private let removalMissThreshold = 2
+    // 6 refreshes (~0.6s), not 2: at 2 a label straddling an FOV, occlusion
+    // or dominant-pass edge blinked out and back several times a second.
+    private let removalMissThreshold = 6
 
     // Tuning. Street-level identification range. 120m covers what you can
     // actually read down a NYC street/avenue; 150m reached across the East
@@ -525,7 +527,9 @@ final class ARBuildingOverlayController: NSObject {
             removeGeoNode(bin)
         }
         if let f = focusedCandidate {
-            focusedCandidate = candidatesByBin[f.bin]
+            let fresh = candidatesByBin[f.bin]
+            // Reassigning an identical record still re-renders the strip.
+            if fresh?.displayName != f.displayName || fresh == nil { focusedCandidate = fresh }
             if focusedCandidate == nil { rebuildFocusOutline() }
         }
         geoPlacementDirty = true
@@ -832,8 +836,13 @@ final class ARBuildingOverlayController: NSObject {
 
         focusLastSeen = now
 
-        // Already published and unchanged: nothing to do.
-        if focusedCandidate?.bin == bin { return }
+        // Already published and unchanged. Clear any pending rival too: a
+        // brief flip to B and back must restart B's dwell, not let B take
+        // over instantly next time on a stale timer.
+        if focusedCandidate?.bin == bin {
+            focusPendingBin = nil
+            return
+        }
 
         if focusPendingBin != bin {
             focusPendingBin = bin
@@ -1185,7 +1194,17 @@ final class ARBuildingOverlayController: NSObject {
         var card: SCNNode?
         var cardDistanceM: Double
         var expanded = false
+        /// Last time this pin earned its card. A card is held for
+        /// `geoCardHoldSeconds` after, so panning past doesn't flip it.
+        var expandedAt: TimeInterval = 0
     }
+
+    /// The pin nearest the screen centre last refresh. A rival must beat it
+    /// by `geoCentreSwitchPx` to take over, so two neighbours at similar
+    /// offsets don't trade the card back and forth every frame.
+    private var geoCentredBin: String? = nil
+    private let geoCentreSwitchPx: CGFloat = 40
+    private let geoCardHoldSeconds: TimeInterval = 1.5
 
     /// Camera position from VPS (`getGeoLocation`), a few metres accurate
     /// where GPS in Midtown is 10-30m off. nil until localized.
@@ -1393,6 +1412,7 @@ final class ARBuildingOverlayController: NSObject {
         let maxOffPx = bounds.width * 0.22
         var centeredBin: String? = nil
         var bestPx = maxOffPx
+        var currentPx: CGFloat? = nil
         var placed: [(bin: String, dist: Double)] = []
         for (bin, pin) in geoPins {
             guard geoNodes[bin]?.parent != nil else { continue }   // anchor not resolved yet
@@ -1403,8 +1423,16 @@ final class ARBuildingOverlayController: NSObject {
             guard simd_dot(rel, fwd) > 0, let view = scnView else { continue }
             let p = view.projectPoint(wp)
             let off = hypot(CGFloat(p.x) - centre.x, CGFloat(p.y) - centre.y)
+            if bin == geoCentredBin, off < maxOffPx * 1.3 { currentPx = off }
             if off < bestPx { bestPx = off; centeredBin = bin }
         }
+        // Hysteresis: keep the current centre unless the rival is clearly closer.
+        if let held = geoCentredBin, let currentPx, centeredBin != held,
+           bestPx > currentPx - geoCentreSwitchPx {
+            centeredBin = held
+        }
+        geoCentredBin = centeredBin
+        let now = frame.timestamp
 
         // Card vs dot. Named buildings in range and anything close always get
         // the card; the centred pin gets it too, so pointing at an anonymous
@@ -1416,9 +1444,11 @@ final class ARBuildingOverlayController: NSObject {
         var renders = 0
         for (bin, dist) in placed {
             guard var pin = geoPins[bin], let container = geoNodes[bin] else { continue }
-            let expand = bin == centeredBin
+            let earned = bin == centeredBin
                 || dist <= geoNearCardRangeM
                 || (pin.candidate.hasRealName && dist <= geoNamedCardRangeM)
+            if earned { pin.expandedAt = now }
+            let expand = earned || (pin.expanded && now - pin.expandedAt < geoCardHoldSeconds)
             let stale = pin.card == nil || abs(pin.cardDistanceM - dist) > geoCardRefreshM
             if expand, stale, renders < geoCardRendersPerRefresh {
                 renders += 1
@@ -1469,10 +1499,14 @@ final class ARBuildingOverlayController: NSObject {
             )
             let (e, n) = GeoProjection.enuOffset(from: user, to: facade.coordinate)
             let dist = (e * e + n * n).squareRoot()
-            guard dist <= geoPinRadiusM else { continue }
+            // A pin already placed keeps its spot a little past the radius
+            // and through occlusion edge cases; re-choosing it from a new
+            // VPS fix should not make it vanish and reappear.
+            let placed = geoNodes[c.bin] != nil
+            guard dist <= geoPinRadiusM + (placed ? 25 : 0) else { continue }
             // Standing inside or against it: the pin would sit on the lens.
             guard dist > 3 else { continue }
-            if GeoProjection.isOccluded(
+            if !placed, GeoProjection.isOccluded(
                 target: (e, n), targetDistance: dist, selfBin: c.bin, occluders: occluders
             ) { continue }
             picks.append((c, facade.coordinate, dist))

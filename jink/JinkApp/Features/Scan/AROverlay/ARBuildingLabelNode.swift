@@ -116,8 +116,19 @@ enum ARBuildingLabelNode {
 
     /// Trust-state presentation: dimmed cards signal "approximate — don't
     /// fully believe the registration".
+    /// Fades to the trust opacity instead of snapping. Trust can cross the
+    /// confident line several times a second, and a hard 1.0/0.5 switch read
+    /// as the pins flickering.
     static func apply(trustOpacity node: SCNNode, confident: Bool) {
-        node.opacity = confident ? 1.0 : 0.5
+        let target: CGFloat = confident ? 1.0 : 0.5
+        guard abs(node.opacity - target) > 0.01 else { return }
+        let key = "trustFade"
+        if let running = node.value(forKey: key) as? CGFloat, running == target,
+           node.action(forKey: key) != nil { return }
+        node.setValue(target, forKey: key)
+        let fade = SCNAction.fadeOpacity(to: target, duration: 0.4)
+        fade.timingMode = .easeInEaseOut
+        node.runAction(fade, forKey: key)
     }
 
     // MARK: - Texture

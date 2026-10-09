@@ -692,7 +692,8 @@ struct ARScanOverlayView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     if let d = distanceTo(focused) {
-                        Text("\(Int(d.rounded()))M AWAY")
+                        // Nearest 5m: GPS jitter re-rendered this every frame.
+                        Text("\(Int((d / 5).rounded() * 5))M AWAY")
                             .font(.appMonospacedCaption(size: 9, weight: .semibold))
                             .tracking(1)
                             .foregroundStyle(.secondary)
