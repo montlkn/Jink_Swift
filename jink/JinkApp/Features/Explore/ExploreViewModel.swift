@@ -1102,7 +1102,9 @@ final class ExploreViewModel {
             guard let k = addressKey(a.name) else { return false }
             return backendHits.contains { addressKey($0.name) == k }
         }
-        let appleLeads = (intent == "address" && !haveAddress) || backendHits.isEmpty
+        // Ours always first. Apple leads only when we have nothing at all.
+        _ = haveAddress
+        let appleLeads = backendHits.isEmpty
         return appleLeads ? fresh + backendHits : backendHits + fresh
     }
 

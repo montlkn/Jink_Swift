@@ -314,6 +314,10 @@ struct MapView: View {
     @State private var kitBubbleIsBrief = false
     /// Kit's writeup for the current ~1km brief cell (see KitAreaBriefService).
     @State private var kitAreaBrief: KitAreaBrief? = nil
+    /// The featured story card (Figma "Story peek"): the nearest building in
+    /// view with a headline from the `building_hooks` job.
+    @State private var storyPeek: StoryPeekItem? = nil
+    @State private var storyPeekDismissed: Set<String> = []
     /// Brief cell the current `kitAreaBrief` belongs to — refetch only when
     /// the map settles in a different cell.
     @State private var lastBriefCell: String? = nil
@@ -646,6 +650,7 @@ struct MapView: View {
                 }
 
                 await loadAreaBrief()
+                await loadStoryPeek()
                 // After the map has settled and everything's loaded: Kit's
                 // discovery-route offer (overrides the generic greeting when
                 // it fires — the route IS the greeting).
@@ -804,6 +809,21 @@ struct MapView: View {
                 )
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        // Featured story, as in the Figma map: one card above the tab bar.
+        .overlay(alignment: .bottom) {
+            if let peek = storyPeek, !routePreviewActive, !hasSearchResults,
+               vm.selectedBuilding == nil, !storyPeekDismissed.contains(peek.bin) {
+                StoryPeekCard(item: peek, onTap: {
+                    MapFunnel.log("story_peek_opened")
+                    openBuilding(forBin: peek.bin)
+                }, onDismiss: {
+                    withAnimation(.easeOut(duration: 0.2)) { _ = storyPeekDismissed.insert(peek.bin) }
+                })
+                .padding(.horizontal, 20)
+                .padding(.bottom, 84)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -1217,6 +1237,7 @@ struct MapView: View {
             await loadKitCanon()
             await loadLensLorePicks()
             await loadAreaBrief()
+            await loadStoryPeek()
         }
         Task { await loadPlaces(near: endRegion.center) }
         reloadBaseLayerIfDrifted()
@@ -2621,8 +2642,53 @@ struct MapView: View {
         // Raised from 2 to 5 minutes in the v1 redesign: one good callout
         // beats a stream of them.
         guard Date().timeIntervalSince(lastBubbleTime) > 300 else { return }
+        // The story card already speaks for this area; don't say it twice.
+        guard storyPeek == nil else { return }
         // The hook takes the bubble slot — it outranks idle flavor lines.
         showKitBubble(brief.hook, duration: 10.0, isBrief: true)
+    }
+
+    /// Pick the featured story for the viewport: buildings in view nearest
+    /// the centre, first one with a `building_hooks` headline wins.
+    private func loadStoryPeek() async {
+        let center = CLLocation(latitude: region.center.latitude, longitude: region.center.longitude)
+        var seen = Set<String>()
+        let nearby = (kitPickBuildings + vm.buildings).compactMap { b -> (Building, Double)? in
+            let bin = b.bin.replacingOccurrences(of: ".0", with: "")
+            guard let lat = b.latitude, let lng = b.longitude, seen.insert(bin).inserted else { return nil }
+            let d = center.distance(from: CLLocation(latitude: lat, longitude: lng))
+            return d <= 900 ? (b, d) : nil
+        }
+        .sorted { $0.1 < $1.1 }
+        .prefix(40)
+        guard !nearby.isEmpty else { return }
+        struct HookRow: Decodable { let bin: String; let hook: String }
+        let bins = nearby.map { $0.0.bin.replacingOccurrences(of: ".0", with: "") }
+        guard let rows: [HookRow] = try? await SupabaseService.shared.client
+            .from("building_hooks")
+            .select("bin, hook")
+            .in("bin", values: bins)
+            .execute()
+            .value else { return }
+        guard !Task.isCancelled else { return }
+        var hooks: [String: String] = [:]
+        for r in rows where !r.hook.isEmpty { hooks[r.bin.replacingOccurrences(of: ".0", with: "")] = r.hook }
+        guard let (b, _) = nearby.first(where: {
+            let bin = $0.0.bin.replacingOccurrences(of: ".0", with: "")
+            return hooks[bin] != nil && !storyPeekDismissed.contains(bin)
+        }), let lat = b.latitude, let lng = b.longitude else { return }
+        let bin = b.bin.replacingOccurrences(of: ".0", with: "")
+        // Walk time from you when we know where you are, else from the centre.
+        let from = locationService.location ?? center
+        let meters = from.distance(from: CLLocation(latitude: lat, longitude: lng))
+        let item = StoryPeekItem(
+            bin: bin,
+            year: StickerRarity.year(from: b.yearBuilt),
+            headline: hooks[bin] ?? "",
+            place: b.address.map(StoryPeekItem.street(from:)) ?? b.displayName,
+            walkMinutes: max(1, Int((meters / 80).rounded()))
+        )
+        withAnimation(.easeOut(duration: 0.25)) { storyPeek = item }
     }
 
     /// Open a building's detail sheet from a BIN reference (bubble/brief tap).
@@ -4620,3 +4686,65 @@ extension View {
     }
 }
 
+
+
+// MARK: - Story peek (Figma 2 · Map)
+
+struct StoryPeekItem: Equatable {
+    let bin: String
+    let year: Int?
+    let headline: String
+    let place: String
+    let walkMinutes: Int
+
+    /// "142 Mulberry Street" -> "Mulberry St". The card names the street, not
+    /// the door.
+    static func street(from address: String) -> String {
+        var words = address.split(separator: " ").map(String.init)
+        if let first = words.first, first.first?.isNumber == true { words.removeFirst() }
+        let short = ["Street": "St", "Avenue": "Ave", "Place": "Pl", "Boulevard": "Blvd"]
+        return words.map { w in
+            let cap = w.prefix(1).uppercased() + w.dropFirst().lowercased()
+            return short[cap] ?? cap
+        }.joined(separator: " ")
+    }
+}
+
+struct StoryPeekCard: View {
+    let item: StoryPeekItem
+    let onTap: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.year.map { "STORY  ·  \($0)" } ?? "STORY")
+                    .font(.appMonospacedCaption(size: 11, weight: .medium))
+                    .tracking(1)
+                    .foregroundStyle(AppColors.accent)
+                Text(item.headline)
+                    .font(.syne(size: 17))
+                    .foregroundStyle(AppColors.ink.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("\(item.place), \(item.walkMinutes) min walk")
+                    .font(.workSans(size: 13))
+                    .foregroundStyle(AppColors.ink.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+            .shadow(color: .black.opacity(0.12), radius: 14, y: 4)
+            .contentShape(RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.plain)
+        // Swipe down to put it away for this building.
+        .gesture(DragGesture(minimumDistance: 12).onEnded { v in
+            if v.translation.height > 30 { onDismiss() }
+        })
+        .accessibilityHint("Opens the building's story. Swipe down to dismiss.")
+    }
+}
