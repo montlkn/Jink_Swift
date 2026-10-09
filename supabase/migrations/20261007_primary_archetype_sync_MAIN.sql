@@ -20,6 +20,13 @@ begin
       order by e.value::numeric desc, e.key
       limit 1
     );
+    -- No signal yet (every score identical): show no archetype, not a
+    -- tie-break winner. 11 accounts were in this state on 2026-10-09.
+    if (select max(e.value::numeric) = min(e.value::numeric)
+          from jsonb_each_text(new.normalized_scores) as e(key, value)
+         where e.value ~ '^-?[0-9.]+$') then
+      new.primary_archetype := null;
+    end if;
   end if;
   return new;
 end;
@@ -37,7 +44,9 @@ where normalized_scores is not null;
 
 commit;
 
--- Check: should return 0.
+-- Check: should return 0 (flat profiles are skipped; ties break by key).
 -- select count(*) from public.user_aesthetic_profiles
--- where primary_archetype is distinct from (
---   select k from jsonb_each_text(normalized_scores) e(k, v) order by v::numeric desc limit 1);
+-- where normalized_scores is not null
+--   and (select max(v::numeric) <> min(v::numeric) from jsonb_each_text(normalized_scores) e(k, v))
+--   and primary_archetype is distinct from
+--       (select k from jsonb_each_text(normalized_scores) e(k, v) order by v::numeric desc, k limit 1);
