@@ -337,9 +337,9 @@ struct PassportHeaderView: View {
                             settingsOnly: true
                         )) {
                             Image(systemName: "gearshape")
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.system(size: PassportChip.iconSize, weight: .semibold))
                                 .foregroundStyle(AppColors.ink.secondary)
-                                .frame(width: 36, height: 36)
+                                .frame(width: PassportChip.height, height: PassportChip.height)
                                 .background(AppColors.paper.inset, in: Rectangle())
                                 .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
                         }
@@ -349,9 +349,9 @@ struct PassportHeaderView: View {
                             Spacer()
                             Button(action: onClose) {
                                 Image(systemName: "xmark")
-                                    .font(.system(size: 16, weight: .bold))
+                                    .font(.system(size: PassportChip.iconSize, weight: .semibold))
                                     .foregroundStyle(AppColors.ink.primary)
-                                    .frame(width: 36, height: 36)
+                                    .frame(width: PassportChip.height, height: PassportChip.height)
                                     .background(AppColors.paper.inset, in: Rectangle())
                                     .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
                             }
@@ -468,6 +468,12 @@ struct PassportHeaderView: View {
 
 /// Public / Private, beside your @username. Always visible so you know which
 /// you are; tapping asks before changing anything.
+/// One size for every chip in the Passport header row.
+enum PassportChip {
+    static let height: CGFloat = 30
+    static let iconSize: CGFloat = 13
+}
+
 struct PrivacyChip: View {
     let isPrivate: Bool
     var isSaving: Bool = false
@@ -480,14 +486,15 @@ struct PrivacyChip: View {
                     ProgressView().scaleEffect(0.5).frame(width: 10, height: 10)
                 } else {
                     Image(systemName: isPrivate ? "lock.fill" : "globe")
-                        .font(.appMicro)
+                        .font(.system(size: PassportChip.iconSize, weight: .semibold))
                 }
-                Text(isPrivate ? "Private" : "Public")
-                    .font(.appCaption2Semi)
+                Text(isPrivate ? "PRIVATE" : "PUBLIC")
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .tracking(0.8)
             }
             .foregroundStyle(isPrivate ? AppColors.ink.primary : AppColors.ink.secondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
+            .padding(.horizontal, 10)
+            .frame(height: PassportChip.height)
             .background(AppColors.paper.inset, in: Rectangle())
             .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
         }
@@ -504,10 +511,9 @@ struct ShareChip: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "square.and.arrow.up")
-                .font(.appMicro)
+                .font(.system(size: PassportChip.iconSize, weight: .semibold))
                 .foregroundStyle(AppColors.ink.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .frame(width: PassportChip.height, height: PassportChip.height)
                 .background(AppColors.paper.inset, in: Rectangle())
                 .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.5), lineWidth: 1))
                 .contentShape(Rectangle())

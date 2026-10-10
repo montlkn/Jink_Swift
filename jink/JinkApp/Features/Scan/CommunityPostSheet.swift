@@ -179,7 +179,6 @@ struct CommunityPostSheet: View {
     
     @State private var placeSearcher = PlaceSearcher()
     @State private var showCompletions = false
-    @State private var showPlaceSearch = false
     @FocusState private var focusedField: Field?
 
     private enum Field: Hashable { case place, caption, link, lineup }
@@ -197,23 +196,16 @@ struct CommunityPostSheet: View {
             VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    // Figma "5 · Post a spot": one mono line says what this
-                    // is and where it's pinned. Tap to change the place.
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) { showPlaceSearch.toggle() }
-                    } label: {
-                        Text(pinnedLine)
-                            .font(.appMonospacedCaption(size: 12, weight: .medium))
-                            .tracking(1)
-                            .foregroundStyle(AppColors.ink.secondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.top, 28)
+                    // What this is, then where it's pinned, always as a
+                    // field so it reads as changeable.
+                    Text(mode == .event ? "NEW EVENT" : "NEW SPOT")
+                        .font(.appMonospacedCaption(size: 12, weight: .medium))
+                        .tracking(1)
+                        .foregroundStyle(AppColors.ink.secondary)
+                        .padding(.top, 28)
 
-                    if showPlaceSearch { placeSearchField.padding(.top, 12) }
+                    sectionLabel("LOCATION").padding(.top, 16)
+                    placeSearchField.padding(.top, 8)
 
                     // Photo + caption, side by side.
                     HStack(alignment: .top, spacing: 12) {
@@ -225,8 +217,8 @@ struct CommunityPostSheet: View {
                                     .aspectRatio(contentMode: .fill)
                             }
                             .background(AppColors.paper.inset)
-                            .clipShape(RoundedRectangle(cornerRadius: 16))
-                            .contentShape(RoundedRectangle(cornerRadius: 16))
+                            .clipShape(Rectangle())
+                            .contentShape(Rectangle())
                             .onTapGesture { imageExpanded = true }
 
                         TextField(
@@ -239,8 +231,8 @@ struct CommunityPostSheet: View {
                         .focused($focusedField, equals: .caption)
                         .padding(14)
                         .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
-                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(AppColors.ink.hairline, lineWidth: 1))
+                        .background(Color.white, in: Rectangle())
+                        .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
                     }
                     .padding(.top, 16)
 
@@ -340,7 +332,7 @@ struct CommunityPostSheet: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                         .background(caption.trimmingCharacters(in: .whitespaces).isEmpty ? AppColors.ink.tertiary : AppColors.ink.primary,
-                                    in: RoundedRectangle(cornerRadius: 14))
+                                    in: Rectangle())
                         .foregroundStyle(.white)
                     }
                     .disabled(caption.trimmingCharacters(in: .whitespaces).isEmpty || isSubmitting)
@@ -426,7 +418,7 @@ struct CommunityPostSheet: View {
         }
     }
 
-    /// Figma filter chip: a pill, ink when selected.
+    /// Chip: hard corners like the rest of the app, ink when selected.
     private func spotChip(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
@@ -434,8 +426,8 @@ struct CommunityPostSheet: View {
                 .foregroundStyle(selected ? Color.white : AppColors.ink.primary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
-                .background(selected ? AppColors.ink.primary : Color.white, in: Capsule())
-                .overlay(Capsule().stroke(selected ? Color.clear : AppColors.ink.hairline, lineWidth: 1))
+                .background(selected ? AppColors.ink.primary : Color.white, in: Rectangle())
+                .overlay(Rectangle().stroke(selected ? Color.clear : AppColors.ink.hairline, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -447,23 +439,21 @@ struct CommunityPostSheet: View {
             .foregroundStyle(AppColors.ink.tertiary)
     }
 
-    /// "NEW SPOT · PINNED: PIER 45, HUDSON RIVER PARK"
-    private var pinnedLine: String {
-        let kind = mode == .event ? "NEW EVENT" : "NEW SPOT"
-        let place = placeName.trimmingCharacters(in: .whitespaces)
-        return place.isEmpty ? kind : "\(kind)  ·  PINNED: \(place.uppercased())"
-    }
-
     /// Change where the spot is pinned: nearby buildings and places.
     private var placeSearchField: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Search nearby places...", text: $placeName)
-                .dossierField()
-                .submitLabel(.next)
-                .onChange(of: placeName) { _, newValue in
-                    placeSearcher.query = newValue
-                    showCompletions = !newValue.isEmpty
-                }
+            HStack(spacing: 8) {
+                Image(systemName: "mappin")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(AppColors.accent)
+                TextField("Search nearby places...", text: $placeName)
+                    .submitLabel(.next)
+                    .onChange(of: placeName) { _, newValue in
+                        placeSearcher.query = newValue
+                        showCompletions = !newValue.isEmpty
+                    }
+            }
+            .dossierField()
             if showCompletions && !placeSearcher.results.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -472,7 +462,6 @@ struct CommunityPostSheet: View {
                                 placeName = result.title
                                 resolvedBin = result.bin
                                 showCompletions = false
-                                withAnimation(.easeInOut(duration: 0.2)) { showPlaceSearch = false }
                             } label: {
                                 VStack(alignment: .leading) {
                                     Text(result.title)

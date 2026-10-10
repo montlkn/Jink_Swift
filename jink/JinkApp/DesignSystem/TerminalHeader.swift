@@ -63,11 +63,23 @@ struct TerminalHeader: View {
                 }
             }
 
-            Divider().background(Color.primary).padding(.top, 4)
         }
         .padding(.horizontal, 16)
         .padding(.top, context == .sheet ? 28 : 12)
-        .padding(.bottom, 12)
+        .padding(.bottom, 20)
+        // No hard rule under the header: the paper colour fades to clear over
+        // the bottom of the header, so content scrolls softly under it.
+        .background {
+            LinearGradient(
+                stops: [
+                    .init(color: AppColors.paper.background, location: 0),
+                    .init(color: AppColors.paper.background, location: 0.55),
+                    .init(color: AppColors.paper.background.opacity(0), location: 1),
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .top)
+        }
     }
 }
 

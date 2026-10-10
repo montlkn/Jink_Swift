@@ -650,8 +650,8 @@ struct MapView: View {
                     }
                 }
 
+                Task { await loadStoryPeek() }
                 await loadAreaBrief()
-                await loadStoryPeek()
                 // After the map has settled and everything's loaded: Kit's
                 // discovery-route offer (overrides the generic greeting when
                 // it fires — the route IS the greeting).
@@ -815,7 +815,9 @@ struct MapView: View {
         }
         // Featured story, as in the Figma map: one card above the tab bar.
         .overlay(alignment: .bottom) {
+            // Kit's bubble wins while it's up; the card comes back after.
             if let peek = storyPeek, !routePreviewActive, !hasSearchResults,
+               kitBubbleText == nil,
                vm.selectedBuilding == nil, !storyPeekDismissed.contains(peek.bin) {
                 StoryPeekCard(item: peek, onTap: {
                     MapFunnel.log("story_peek_opened")
@@ -827,6 +829,11 @@ struct MapView: View {
                 .padding(.bottom, 84)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+        }
+        // Picks often land after the first settle; try the card again then.
+        .onChange(of: kitPickBuildings.count) { _, _ in
+            guard storyPeek == nil else { return }
+            Task { await loadStoryPeek() }
         }
         // Paused discovery walk — persistent resume affordance on the map.
         .overlay(alignment: .bottom) {
@@ -1237,8 +1244,8 @@ struct MapView: View {
         Task {
             await loadKitCanon()
             await loadLensLorePicks()
-            await loadAreaBrief()
             await loadStoryPeek()
+            await loadAreaBrief()
         }
         Task { await loadPlaces(near: endRegion.center) }
         reloadBaseLayerIfDrifted()
@@ -2662,7 +2669,10 @@ struct MapView: View {
         }
         .sorted { $0.1 < $1.1 }
         .prefix(40)
-        guard !nearby.isEmpty else { return }
+        guard !nearby.isEmpty else {
+            print("[StoryPeek] no buildings loaded within 900 m of the map centre")
+            return
+        }
         struct HookRow: Decodable { let bin: String; let hook: String }
         let bins = nearby.map { $0.0.bin.replacingOccurrences(of: ".0", with: "") }
         let rows: [HookRow] = (try? await SupabaseService.shared.client
