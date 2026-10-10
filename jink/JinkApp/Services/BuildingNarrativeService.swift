@@ -4,7 +4,7 @@ import Supabase
 /// Single source of truth for the building lore narrative shown in every
 /// surface (Scan / BuildingInfoView, Explore / BuildingDetailSheet, etc.).
 ///
-/// Reads from the `grok_narratives` cache in the main Supabase project, falls
+/// Reads from the `narratives` cache in the main Supabase project, falls
 /// back to a fresh Grok generation, validates the output, and writes it back.
 enum BuildingNarrativeService {
 
@@ -87,7 +87,7 @@ enum BuildingNarrativeService {
 
         // A BIN is the ONLY key the cache uses. When it's degenerate (empty from
         // a bin-less DB row, or the "0" junk sentinel) EVERY such building shares
-        // one key — the in-memory map, the in-flight dedup, and the grok_narratives
+        // one key — the in-memory map, the in-flight dedup, and the narratives
         // row all collapse together and serve one building's writeup (and its
         // SOURCES) for another. So bin-less buildings bypass caching entirely and
         // always generate fresh & uncached. See Building.isValidBin.
@@ -134,7 +134,7 @@ enum BuildingNarrativeService {
         // Only consult the shared DB cache for a real BIN. A bin-less lookup
         // (`.eq("bin", "")`/`"0"`) matches an arbitrary contaminated row.
         let cachedBaselineRows: [NarrativeRow]? = cacheable ? (try? await SupabaseService.shared.client
-            .from("grok_narratives")
+            .from("narratives")
             .select("narrative")
             .eq("bin", value: bin)
             .limit(1)
@@ -195,13 +195,13 @@ enum BuildingNarrativeService {
             // `synthesized` is the gate. In material mode this text is OCR'd
             // designation typescript and raw fetched page text — serving it
             // would put hearing boilerplate on screen AS the building's story,
-            // and `cache_grok_narrative` is first-write-wins, so it would stay
+            // and `cache_narrative` is first-write-wins, so it would stay
             // there. Only finished backend prose is ever servable here.
             if let loreContext, loreContext.synthesized {
                 let fallback = LoreAPIService.withSourcesBlock(loreContext)
                 if isUsable(fallback) {
                     print("[JINKDIAG] narrative bin=\(bin) SOURCE=lore-api-fallback tier=\(loreContext.tier) — Kit unavailable")
-                    // In-memory only, never persisted. `cache_grok_narrative`
+                    // In-memory only, never persisted. `cache_narrative`
                     // is first-write-wins, so writing designation prose here
                     // would lock this building out of a real narrative for good.
                     if cacheable { await cache.set(bin, fallback) }
@@ -264,7 +264,7 @@ enum BuildingNarrativeService {
         let bin = building.bin
         // See fetchOutcome: bin-less buildings can't share a cache key without
         // cross-contaminating each other's narrative, so they never touch the
-        // in-memory map, the in-flight dedup, or the grok_narratives row.
+        // in-memory map, the in-flight dedup, or the narratives row.
         let cacheable = Building.isValidBin(bin)
         // Backend designation-report material, when this building has any.
         // Declared out here so the stream below can hand it to Kit.
@@ -287,7 +287,7 @@ enum BuildingNarrativeService {
 
             struct NarrativeRow: Decodable { let narrative: String }
             let cachedBaselineRows: [NarrativeRow]? = try? await SupabaseService.shared.client
-                .from("grok_narratives")
+                .from("narratives")
                 .select("narrative")
                 .eq("bin", value: bin)
                 .limit(1)
@@ -320,7 +320,7 @@ enum BuildingNarrativeService {
             // as prose, and never persisted on its own.
             //
             // This path used to return the backend's text directly and cache it.
-            // `cache_grok_narrative` is first-write-wins, so that permanently
+            // `cache_narrative` is first-write-wins, so that permanently
             // locked the building out of a real narrative — the exact outcome
             // the non-streaming path's comment warns about, committed here by
             // the one path a tap actually takes. Washington Arch is the proof:
@@ -406,7 +406,7 @@ enum BuildingNarrativeService {
             }
             do {
                 _ = try await SupabaseService.shared.client
-                    .rpc("cache_grok_narrative",
+                    .rpc("cache_narrative",
                          params: NarrativeArgs(p_bin: bin, p_narrative: narrative))
                     .execute()
             } catch {

@@ -7,7 +7,7 @@ import SwiftUI
 ///
 /// Stored in `UserDefaults` keyed by (user, archetype), matching how the rest
 /// of the app persists small per-user derived text (see `PassportViewModel`'s
-/// JSON-in-UserDefaults cache). The MAIN `grok_narratives` table is keyed by
+/// JSON-in-UserDefaults cache). The MAIN `narratives` table is keyed by
 /// building identity and is shared across all users, so it is the wrong home
 /// for a per-user paragraph, and adding a per-user table there would need a
 /// hand-run migration for a few hundred bytes of throwaway copy.

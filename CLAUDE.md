@@ -19,12 +19,12 @@ Be concise. Short sentences, no filler, no em dashes, no jargon where plain word
 - **Navigation:** `RootView` (tab bar) + `NavigationStack` with state-driven sheets/covers.
 - **State:** `AppState` (@Environment) handles auth, global state, `passportRefreshTrigger`, and daily featured building cache (check `isDateInToday` before fetch).
 - **Services (singletons):** `SupabaseService`, `ProgressService`, `LocationService`, `ScanAPIService` (FastAPI on Railway), `KitAIService`.
-- **LLM/map:** `KitAIService` is the only LLM path; the model is `gpt-5.6-luna` (NOT Grok — the class was renamed after the migration, but `grok_narratives`, the `grok_search_count` PostHog key and the `jink-grok-proxy` Worker hostname all keep their names). MapKit is the map. No Google Maps, Gemini, or 3D Tiles. Google Sign-In is the only remaining Google dependency and carries no secret (public OAuth client ID).
+- **LLM/map:** `KitAIService` is the only LLM path; the model is `gpt-5.6-luna` (NOT Grok — the class was renamed after the migration, but the `grok_search_count` PostHog key and the `jink-grok-proxy` Worker hostname keep their names. The `grok_narratives` table is now `narratives` (RPC `cache_narrative`); a `grok_narratives` view and `cache_grok_narrative` stay for older builds until nobody is on them). MapKit is the map. No Google Maps, Gemini, or 3D Tiles. Google Sign-In is the only remaining Google dependency and carries no secret (public OAuth client ID).
 - **Search index (NYC_Scanning backend):** places, lore, plaques and narratives are embedded into the Railway `pgvector` DB. The API's user there is read-only; re-indexing (e.g. after adding a place) needs the owner login. Steps and the cron job: NYC_Scanning `backend/docs/SEARCH_INDEX_JOBS.md`.
 - **BIN/BBL formatting:** DB stores numeric types; always strip `.0` suffixes and pass clean strings.
 - **Supabase split & access rules:**
   - **BUILDINGS** (`cglsuoymdcchrxyzofjb`): holds `buildings_full_merge_scanning` and **`scans`**. Claude has direct SQL MCP access.
-  - **MAIN** (`gzzvhmmywaaxljpmoacm`): holds `profiles`, `user_stamps`, `walks`, `grok_narratives`, etc. Claude has no SQL access — provide SQL for the user to run.
+  - **MAIN** (`gzzvhmmywaaxljpmoacm`): holds `profiles`, `user_stamps`, `walks`, `narratives`, etc. Claude has no SQL access — provide SQL for the user to run.
   - The real `scans` table lives on BUILDINGS. Never read or write Main's stub `scans` table.
 - **Writing SQL functions on MAIN** (learned the hard way, 2026-08-10):
   - A `SECURITY DEFINER` function taking a caller-supplied user id **must** call `PERFORM public.assert_self(p_user_id);` as its first statement. Definer bypasses RLS, so without it any authenticated user can pass someone else's uuid.

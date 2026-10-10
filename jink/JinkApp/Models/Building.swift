@@ -339,7 +339,7 @@ struct Building: Identifiable, Codable, Sendable {
         // Clean at the model boundary — EVERY construction path runs through
         // here (Decodable, placeholder, and direct callers), so a float-tail
         // bin ("1016004.0") from an RPC/search payload can never survive into
-        // cache keys, grok_narratives rows, or R2 URLs.
+        // cache keys, narratives rows, or R2 URLs.
         self.bin = Building.cleanIdString(bin)
         self.bbl = bbl.map(Building.cleanIdString)
         self.name = name

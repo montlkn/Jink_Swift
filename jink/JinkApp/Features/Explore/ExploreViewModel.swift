@@ -1264,7 +1264,7 @@ final class ExploreViewModel {
     /// contains that number to the top (tier 0), keeping the backend's relative
     /// order within each tier and leaving non-building hits in place. Stable and
     /// order-preserving; a no-op when the query has no number.
-    /// Cached Kit writeups (MAIN `grok_narratives`) for these BINs, falling
+    /// Cached Kit writeups (MAIN `narratives`) for these BINs, falling
     /// back to the building row's own `storytelling`, reduced to one opening
     /// sentence. A cache read only; nothing is generated here.
     static func writeupTeasers(for buildings: [String: Building]) async -> [String: String] {
@@ -1273,7 +1273,7 @@ final class ExploreViewModel {
         var byBin = buildings.compactMapValues { $0.description }
         if !bins.isEmpty,
            let rows: [Row] = try? await SupabaseService.shared.client
-               .from("grok_narratives")
+               .from("narratives")
                .select("bin, narrative")
                .in("bin", values: bins)
                .execute()

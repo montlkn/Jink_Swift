@@ -2884,7 +2884,7 @@ struct MapView: View {
         recomputeMapItems()
         showFirstBuildingIfNeeded(near: center)
 
-        // Warm the grok_narratives cache for the strongest picks in this
+        // Warm the narratives cache for the strongest picks in this
         // canon refresh so tapping one is a cache hit instead of a cold (up
         // to 90s) Grok call. Gated by the same 800m debounce as the canon
         // fetch itself (this function only runs past it), so it can't fire a
