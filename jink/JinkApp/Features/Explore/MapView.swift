@@ -319,6 +319,9 @@ struct MapView: View {
     /// view with a headline from the `building_hooks` job.
     @State private var storyPeek: StoryPeekItem? = nil
     @State private var storyPeekDismissed: Set<String> = []
+    /// Collapsed to a small STORY tab. Remembered, so someone who wants the
+    /// plain map keeps it.
+    @AppStorage("storyPeekCollapsed") private var storyPeekCollapsed = false
     /// Brief cell the current `kitAreaBrief` belongs to — refetch only when
     /// the map settles in a different cell.
     @State private var lastBriefCell: String? = nil
@@ -819,14 +822,15 @@ struct MapView: View {
             if let peek = storyPeek, !routePreviewActive, !hasSearchResults,
                kitBubbleText == nil,
                vm.selectedBuilding == nil, !storyPeekDismissed.contains(peek.bin) {
-                StoryPeekCard(item: peek, onTap: {
+                StoryPeekCard(item: peek, collapsed: $storyPeekCollapsed, onTap: {
                     MapFunnel.log("story_peek_opened")
                     openBuilding(forBin: peek.bin)
                 }, onDismiss: {
                     withAnimation(.easeOut(duration: 0.2)) { _ = storyPeekDismissed.insert(peek.bin) }
                 })
                 .padding(.horizontal, 20)
-                .padding(.bottom, 84)
+                // Clear of the + / locate buttons and the orb below it.
+                .padding(.bottom, 104)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -4734,39 +4738,85 @@ struct StoryPeekItem: Equatable {
 
 struct StoryPeekCard: View {
     let item: StoryPeekItem
+    @Binding var collapsed: Bool
     let onTap: () -> Void
     let onDismiss: () -> Void
 
     var body: some View {
-        Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.year.map { "STORY  ·  \($0)" } ?? "STORY")
-                    .font(.appMonospacedCaption(size: 11, weight: .medium))
-                    .tracking(1)
-                    .foregroundStyle(AppColors.accent)
-                Text(item.headline)
-                    .font(.syne(size: 17))
-                    .foregroundStyle(AppColors.ink.primary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("\(item.place), \(item.walkMinutes) min walk")
-                    .font(.workSans(size: 13))
-                    .foregroundStyle(AppColors.ink.secondary)
-                    .lineLimit(1)
+        if collapsed {
+            // Collapsed: a small tab at the leading edge, tap to open again.
+            HStack {
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { collapsed = false }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("STORY")
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            .tracking(1)
+                            .foregroundStyle(AppColors.accent)
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(AppColors.ink.secondary)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 32)
+                    .background(Color.white, in: Capsule())
+                    .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Show story")
+                Spacer()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
-            .shadow(color: .black.opacity(0.12), radius: 14, y: 4)
-            .contentShape(RoundedRectangle(cornerRadius: 18))
+        } else {
+            ZStack(alignment: .topTrailing) {
+                Button(action: onTap) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        // String(year): plain interpolation of an Int adds a
+                        // thousands separator ("1,928").
+                        Text(item.year.map { "STORY  ·  " + String($0) } ?? "STORY")
+                            .font(.appMonospacedCaption(size: 11, weight: .medium))
+                            .tracking(1)
+                            .foregroundStyle(AppColors.accent)
+                        Text(item.headline)
+                            .font(.syne(size: 17))
+                            .foregroundStyle(AppColors.ink.primary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("\(item.place), \(item.walkMinutes) min walk")
+                            .font(.workSans(size: 13))
+                            .foregroundStyle(AppColors.ink.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 18)
+                    .padding(.trailing, 44)
+                    .padding(.vertical, 14)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+                    .shadow(color: .black.opacity(0.12), radius: 14, y: 4)
+                    .contentShape(RoundedRectangle(cornerRadius: 18))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { collapsed = true }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(AppColors.ink.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Collapse story")
+            }
+            // Swipe down also collapses.
+            .gesture(DragGesture(minimumDistance: 12).onEnded { v in
+                if v.translation.height > 30 {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { collapsed = true }
+                }
+            })
+            .accessibilityHint("Opens the building's story.")
         }
-        .buttonStyle(.plain)
-        // Swipe down to put it away for this building.
-        .gesture(DragGesture(minimumDistance: 12).onEnded { v in
-            if v.translation.height > 30 { onDismiss() }
-        })
-        .accessibilityHint("Opens the building's story. Swipe down to dismiss.")
     }
 }
