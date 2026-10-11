@@ -447,6 +447,7 @@ struct CommunityPostSheet: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(AppColors.accent)
                 TextField("Search nearby places...", text: $placeName)
+                    .focused($focusedField, equals: .place)
                     .submitLabel(.next)
                     .onChange(of: placeName) { _, newValue in
                         placeSearcher.query = newValue
@@ -454,6 +455,16 @@ struct CommunityPostSheet: View {
                     }
             }
             .dossierField()
+            // Tapping into the location selects the whole thing, so a new
+            // place replaces the old one in one go. Double-tap does the same.
+            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
+                guard focusedField == .place, let field = note.object as? UITextField else { return }
+                DispatchQueue.main.async { field.selectAll(nil) }
+            }
+            .simultaneousGesture(TapGesture(count: 2).onEnded {
+                focusedField = .place
+                UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil)
+            })
             if showCompletions && !placeSearcher.results.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {

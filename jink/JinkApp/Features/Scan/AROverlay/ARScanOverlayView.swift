@@ -35,10 +35,11 @@ struct ARScanOverlayView: View {
     @State private var capturedPhoto: UIImage? = nil
     @State private var currentScanId: String? = nil
     @State private var showPicker = false
-    @State private var communityPhoto: UIImage? = nil
+    /// Photo for the post composer, carried by the sheet itself so it can't
+    /// open blank (same fix as the map's "+").
+    @State private var communityDraft: SpotDraft? = nil
     @State private var communityPhotoBin: String? = nil
     @State private var communityPhotoAddress: String? = nil
-    @State private var showCommunityPost = false
     /// Cone membership, held steady. Recomputing the cone on every heading
     /// tick made cards appear, vanish and reorder with each hand tremor.
     @State private var coneBins: [String] = []
@@ -244,11 +245,10 @@ struct ARScanOverlayView: View {
                     showsCloseButton: true
                 )
             }
-            .sheet(isPresented: $showCommunityPost) {
-                if let image = communityPhoto,
-                   let coord = locationService.smoothedLocation ?? locationService.location {
+            .sheet(item: $communityDraft) { draft in
+                if let coord = locationService.smoothedLocation ?? locationService.location {
                     CommunityPostSheet(
-                        image: image,
+                        image: draft.image,
                         latitude: coord.coordinate.latitude,
                         longitude: coord.coordinate.longitude,
                         buildingBin: communityPhotoBin,
@@ -257,8 +257,8 @@ struct ARScanOverlayView: View {
                     .environment(appState)
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
-                } else if communityPhoto != nil {
-                    WaitingForFixView(onCancel: { showCommunityPost = false })
+                } else {
+                    WaitingForFixView(onCancel: { communityDraft = nil })
                         .presentationDetents([.large])
                 }
             }
@@ -613,8 +613,7 @@ struct ARScanOverlayView: View {
         communityPhotoBin = nearest?.bin
         communityPhotoAddress = nearest?.address
         Task {
-            communityPhoto = await lensCamera.capturePhoto()
-            if communityPhoto != nil { showCommunityPost = true }
+            if let photo = await lensCamera.capturePhoto() { communityDraft = SpotDraft(image: photo) }
         }
     }
 
@@ -987,8 +986,7 @@ struct ARScanOverlayView: View {
             communityPhotoBin = nearest?.bin
             communityPhotoAddress = nearest?.address
             Task {
-                communityPhoto = await controller.renderPhoto(from: buffer)
-                if communityPhoto != nil { showCommunityPost = true }
+                if let photo = await controller.renderPhoto(from: buffer) { communityDraft = SpotDraft(image: photo) }
             }
         }) {
             Text("MAKE A POST")

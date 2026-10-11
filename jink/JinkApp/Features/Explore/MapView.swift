@@ -195,13 +195,15 @@ struct MapView: View {
     @State private var mapTourReturnRegion: MKCoordinateRegion? = nil
     /// Bump to put the cursor in ASK KIT.
     @State private var searchFocusTrigger = 0
-    @State private var contributePickedImage: UIImage? = nil
     @State private var contributeImageCoord: CLLocationCoordinate2D? = nil
     @State private var showContributePicker = false
     /// The system photo picker's selection. SwiftUI's own picker, not the
     /// PHPicker wrapper in a sheet, which came up blank on the first tap.
     @State private var contributePhotoItem: PhotosPickerItem? = nil
-    @State private var showContributeCompose = false
+    /// The picked photo travels WITH the sheet. A separate `isPresented` flag
+    /// let the sheet build before the image state landed, so the first pick
+    /// of every session opened a blank white sheet.
+    @State private var contributeDraft: SpotDraft? = nil
     @State private var contributeComposeIsEvent = false
     @State private var contributeResolvedBuilding: Building? = nil
     @State private var showContributeCorrection = false
@@ -477,23 +479,25 @@ struct MapView: View {
                 contributePhotoItem = nil
                 Task { @MainActor in
                     guard let picked = await SpotPhotoLoader.load(item) else { return }
-                    contributePickedImage = picked.image
                     contributeImageCoord = picked.location
                     if let location = picked.location {
                         Task {
                             contributeResolvedBuilding = await ExploreViewModel().nearestBuilding(lat: location.latitude, lng: location.longitude)
                         }
                     }
-                    showContributeCompose = true
+                    // Let the photo picker finish dismissing first; presenting
+                    // over a closing sheet is the other way to get a blank one.
+                    try? await Task.sleep(for: .milliseconds(350))
+                    contributeDraft = SpotDraft(image: picked.image)
                 }
             }
-            .sheet(isPresented: $showContributeCompose, onDismiss: {
-                contributePickedImage = nil
+            .sheet(item: $contributeDraft, onDismiss: {
                 contributeImageCoord = nil
                 contributeResolvedBuilding = nil
                 loadCommunityPosts()
-            }) {
-                if let image = contributePickedImage {
+            }) { draft in
+                Group {
+                    let image = draft.image
                     if let coord = contributeImageCoord ?? locationService.location?.coordinate {
                         CommunityPostSheet(
                             image: image,
@@ -508,7 +512,7 @@ struct MapView: View {
                         .presentationDetents([.large])
                         .presentationDragIndicator(.visible)
                     } else {
-                        WaitingForFixView(onCancel: { showContributeCompose = false })
+                        WaitingForFixView(onCancel: { contributeDraft = nil })
                             .presentationDetents([.large])
                     }
                 }
@@ -4760,7 +4764,7 @@ struct StoryPeekCard: View {
                     }
                     .padding(.horizontal, 12)
                     .frame(height: 32)
-                    .background(Color.white, in: Capsule())
+                    .background(Color.white, in: Rectangle())
                     .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
                 }
                 .buttonStyle(.plain)
@@ -4792,9 +4796,9 @@ struct StoryPeekCard: View {
                     .padding(.leading, 18)
                     .padding(.trailing, 44)
                     .padding(.vertical, 14)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+                    .background(Color.white, in: Rectangle())
                     .shadow(color: .black.opacity(0.12), radius: 14, y: 4)
-                    .contentShape(RoundedRectangle(cornerRadius: 18))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
@@ -4819,4 +4823,11 @@ struct StoryPeekCard: View {
             .accessibilityHint("Opens the building's story.")
         }
     }
+}
+
+
+/// A photo picked for a new spot, presented as one sheet item.
+struct SpotDraft: Identifiable {
+    let id = UUID()
+    let image: UIImage
 }
