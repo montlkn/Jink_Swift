@@ -27,7 +27,9 @@ private struct PostsFeedContent: View {
     /// Bumped to rebuild Activity, which loads itself on appear.
     @State private var activityReload = 0
 
-    enum FeedTab { case following, everyone, activity }
+    enum FeedTab: Int, CaseIterable { case following, everyone, activity }
+    /// Which way the last swipe went, so the new list slides in from that side.
+    @State private var swipeForward = true
 
     /// The post list for the selected tab. Activity has none.
     private var posts: [CommunityPost] {
@@ -55,9 +57,24 @@ private struct PostsFeedContent: View {
                         .id(activityReload)
                     }
                 }
+                .id(tab)
+                .transition(.asymmetric(
+                    insertion: .move(edge: swipeForward ? .trailing : .leading).combined(with: .opacity),
+                    removal: .opacity
+                ))
                 .padding(.bottom, 24)
             }
             .refreshable { await refresh() }
+            // Swipe left or right to move between Following, Everyone and
+            // Activity. Only a clearly sideways drag counts, so scrolling the
+            // feed never flips tabs.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 30).onEnded { v in
+                    let dx = v.translation.width, dy = v.translation.height
+                    guard abs(dx) > 60, abs(dx) > abs(dy) * 1.5 else { return }
+                    switchTab(by: dx < 0 ? 1 : -1)
+                }
+            )
             // Toggling scrollDisabled dynamically (true while collapsed,
             // false once expanded) is a known SwiftUI hazard: it can leave
             // the underlying scroll view's interaction disabled even after
@@ -163,9 +180,17 @@ private struct PostsFeedContent: View {
         .padding(.bottom, 10)
     }
 
+    private func switchTab(by step: Int) {
+        guard let next = FeedTab(rawValue: tab.rawValue + step) else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
+        swipeForward = step > 0
+        withAnimation(.easeOut(duration: 0.22)) { tab = next }
+    }
+
     private func tabButton(_ title: String, _ value: FeedTab) -> some View {
         Button {
-            tab = value
+            swipeForward = value.rawValue > tab.rawValue
+            withAnimation(.easeOut(duration: 0.22)) { tab = value }
         } label: {
             Text(title)
                 .font(.appCalloutSemi)
