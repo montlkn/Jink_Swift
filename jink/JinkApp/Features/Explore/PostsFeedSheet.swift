@@ -1,4 +1,5 @@
 import SwiftUI
+import Auth
 
 /// The Spots tab. Same feed that used to slide up from under the map:
 /// Following, Everyone, Activity. A spot tapped here opens on the map.
