@@ -15,9 +15,6 @@ struct PassportView: View {
     @State private var showScannedBuildings = false
     @State private var showDailyPuzzle = false
     @State private var showMyContributions = false
-    /// Index the vertical post feed opens at. Declared here, alongside the other
-    /// destinations, rather than inside PostsSection's scrolling body.
-    @State private var postFeedStartIndex: Int? = nil
     @State private var selectedWalk: WalkSummary? = nil
     @State private var lastSeenTrigger = -1
     @State private var showQuiz = false
@@ -59,9 +56,6 @@ struct PassportView: View {
                 // difference between a clean pop and the blank-parent artifact.
                 .navigationDestination(isPresented: $showMyContributions) {
                     MyContributionsView()
-                }
-                .navigationDestination(item: $postFeedStartIndex) { start in
-                    CommunityPostFeed(posts: vm.posts, startIndex: start)
                 }
                 .fullScreenCover(isPresented: $showQuiz) {
                     OnboardingQuizView(isPresented: $showQuiz)
@@ -178,12 +172,7 @@ struct PassportView: View {
                     CollectedStrip(onAll: { showScannedBuildings = true })
                         .padding(.top, 24)
 
-                    // 2b. Posts — the user's own map posts (community_posts),
-                    // always open, with an always-present add button. Distinct
-                    // from the Added stat above, which is the field-level
-                    // contributions ledger.
-                    PostsSection(onOpenFeed: { postFeedStartIndex = $0 })
-                        .padding(.top, 24)
+                    // Your spots moved to the Spots tab (its Profile tab).
 
                     // 3. Past jinks
                     if !vm.walkSummaries.isEmpty {

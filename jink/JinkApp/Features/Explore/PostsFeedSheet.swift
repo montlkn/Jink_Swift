@@ -4,8 +4,12 @@ import SwiftUI
 /// Following, Everyone, Activity. A spot tapped here opens on the map.
 struct SpotsTabView: View {
     var body: some View {
-        PostsFeedContent()
-            .background(AppColors.paper.background.ignoresSafeArea())
+        // A stack so the Profile grid can push the scrolling post feed.
+        NavigationStack {
+            PostsFeedContent()
+                .background(AppColors.paper.background.ignoresSafeArea())
+                .navigationBarHidden(true)
+        }
     }
 }
 
@@ -27,7 +31,9 @@ private struct PostsFeedContent: View {
     /// Bumped to rebuild Activity, which loads itself on appear.
     @State private var activityReload = 0
 
-    enum FeedTab: Int, CaseIterable { case following, everyone, activity }
+    enum FeedTab: Int, CaseIterable { case following, everyone, activity, profile }
+    /// Your own spots feed opened from the Profile grid, at this index.
+    @State private var profileFeedStart: Int? = nil
     /// Which way the last swipe went, so the new list slides in from that side.
     @State private var swipeForward = true
 
@@ -36,7 +42,7 @@ private struct PostsFeedContent: View {
         switch tab {
         case .following: return followingPosts
         case .everyone:  return everyonePosts
-        case .activity:  return []
+        case .activity, .profile: return []
         }
     }
 
@@ -55,6 +61,11 @@ private struct PostsFeedContent: View {
                             onMarkedRead: { unreadCount = 0 }
                         )
                         .id(activityReload)
+                    case .profile:
+                        // Your spots, moved here from Passport: the grid, and
+                        // a tap opens the scrolling feed at that spot.
+                        PostsSection(onOpenFeed: { profileFeedStart = $0 })
+                            .padding(.top, 8)
                     }
                 }
                 .id(tab)
@@ -125,6 +136,9 @@ private struct PostsFeedContent: View {
         .onChange(of: tab) { _, _ in
             Task { await loadFeed() }
         }
+        .navigationDestination(item: $profileFeedStart) { start in
+            CommunityPostFeed(posts: appState.passportVM.posts, startIndex: start)
+        }
         .onChange(of: appState.isLoggedIn) { _, loggedIn in
             followingPosts = []
             tab = loggedIn ? .following : .everyone
@@ -174,6 +188,7 @@ private struct PostsFeedContent: View {
             tabButton("Following", .following)
             tabButton("Everyone", .everyone)
             tabButton(unreadCount > 0 ? "Activity ·" : "Activity", .activity)
+            if appState.isLoggedIn { tabButton("Profile", .profile) }
             Spacer()
         }
         .padding(.horizontal, 20)
@@ -284,14 +299,26 @@ private struct PostsFeedContent: View {
     private func refresh() async {
         if tab == .activity {
             activityReload += 1
+        } else if tab == .profile {
+            await loadProfileSpots(force: true)
         } else {
             await loadFeed()
         }
         await refreshUnread()
     }
 
+    /// Your spots live on the Passport view model; load it if Passport hasn't.
+    private func loadProfileSpots(force: Bool = false) async {
+        guard let userId = appState.currentUser?.id.uuidString else { return }
+        await appState.passportVM.load(userId: userId, force: force)
+    }
+
     private func loadFeed() async {
         let loading = tab
+        if loading == .profile {
+            await loadProfileSpots()
+            return
+        }
         guard loading != .activity else { return }
         if loading == .following && !appState.isLoggedIn { return }
         // Spinner only on the first load; a refresh swaps rows in place.
