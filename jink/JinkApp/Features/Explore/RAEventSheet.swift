@@ -21,76 +21,26 @@ struct RAEventSheet: View {
                 Color.clear.frame(height: 0)
                     .onAppear { PostHogService.shared.eventOpened(id: event.id, source: "ra") }
 
-                // ── Hero image ──────────────────────────────────────
                 if let imgURL = event.imageUrl.flatMap({ URL(string: $0) }) {
-                    CachedAsyncImage(url: imgURL, contentMode: .fill)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 200)
-                        .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .padding(.horizontal, 20)
-                        .padding(.top, 20)
+                    DossierHero(url: imgURL)
                 }
 
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: DossierSheet.spacing) {
+                    DossierKindRow(label: "Resident Advisor", color: AppColors.accent, trailing: event.date)
+                    DossierTitleBlock(
+                        title: event.title,
+                        subtitle: [event.venue.name, event.venue.address].compactMap { $0 }.joined(separator: " · ")
+                    )
 
-                    // ── RA badge ──────────────────────────────────────
-                    HStack(spacing: 6) {
-                        Image(systemName: "music.note")
-                            .font(.appFootnote)
-                            .foregroundStyle(.primary)
-                        Text("RESIDENT ADVISOR")
-                            .font(.appMonospacedCaption(size: 11, weight: .bold))
-                            .foregroundStyle(.primary)
-                        Text("·")
-                            .foregroundStyle(.tertiary)
-                        Text(event.date)
-                            .font(.appMonospacedCaption(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                    }
-
-                    // ── Title ────────────────────────────────────────
-                    Text(event.title)
-                        .font(.appTitle2)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    // ── Venue & Address ──────────────────────────────
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "building.2")
-                                .font(.appCaption2)
-                                .foregroundStyle(.secondary)
-                            Text(event.venue.name)
-                                .font(.appCaptionBold)
-                                .foregroundStyle(.primary)
-                        }
-                        
-                        if let address = event.venue.address {
-                            Text(address)
-                                .font(.appCaption)
-                                .foregroundStyle(.secondary)
-                                .padding(.leading, 18)
-                        }
-                    }
-
-                    // ── Divider ──────────────────────────────────────
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.1))
-                        .frame(height: 1)
-
-                    // ── Lineup ──────────────────────────────────────
                     if !event.artists.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("LINEUP")
-                                .font(.appMonospacedCaption(size: 10, weight: .black))
-                                .foregroundStyle(.secondary)
-                            
+                            DossierEyebrow(text: "Lineup", color: AppColors.accent)
                             Text(event.lineupString)
                                 .font(.appBody)
-                                .foregroundStyle(.primary.opacity(0.88))
+                                .foregroundStyle(AppColors.ink.primary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                        .dossierPlate()
                     }
 
                     // ── Ask More ─────────────────────────────────────
@@ -118,7 +68,7 @@ struct RAEventSheet: View {
                             .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
-                            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 13))
+                            .background(Color.primary.opacity(0.08), in: Rectangle())
                         }
 
                         Button(action: toggleWant) {
@@ -134,7 +84,7 @@ struct RAEventSheet: View {
                                 isWanted
                                     ? AppColors.archetypeColor(for: "Austerist").opacity(0.12)
                                     : Color.primary.opacity(0.08),
-                                in: RoundedRectangle(cornerRadius: 13)
+                                in: Rectangle()
                             )
                         }
 
@@ -149,18 +99,18 @@ struct RAEventSheet: View {
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 14)
-                                .background(Color.black, in: RoundedRectangle(cornerRadius: 13))
+                                .background(Color.black, in: Rectangle())
                             }
                         }
                     }
 
-                    Spacer(minLength: 32)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 16)
+                .dossierSheetBody()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .ignoresSafeArea(edges: .top)
         .scrollContentBackground(.hidden)
+        .dossierSheetBackground()
     }
 }

@@ -39,13 +39,14 @@ struct VenueDetailSheet: View {
             ScrollView {
                 VStack(spacing: 0) {
                     heroSection
-                    Rectangle().fill(Color.primary).frame(height: 2)  // hard plate rule
+                    Rectangle().fill(AppColors.ink.hairline).frame(height: 1)  // plate hairline
                     content
                 }
                 .padding(.bottom, 40)
             }
             .ignoresSafeArea(edges: .top)
         }
+        .dossierSheetBackground()
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
         .sheet(isPresented: $showAddToList) {
@@ -63,7 +64,7 @@ struct VenueDetailSheet: View {
                 borrowHero
             }
         }
-        .frame(height: 220)
+        .frame(height: DossierSheet.heroHeight)
         .frame(maxWidth: .infinity)
         .clipped()
     }
@@ -86,34 +87,12 @@ struct VenueDetailSheet: View {
     // MARK: - Content
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Category mark
-            HStack(alignment: .center, spacing: 8) {
-                Rectangle().fill(accentColor).frame(width: 10, height: 10)
-                Text(badgeLabel)
-                    .font(.appMonospacedCaption(size: 11, weight: .bold))
-                    .tracking(1.5)
-                    .foregroundStyle(accentColor)
-                    .lineLimit(1)
-                Spacer()
-            }
-            .padding(.top, 4)
-
-            // Title block
-            VStack(alignment: .leading, spacing: 3) {
-                Text(venue.name)
-                    .font(.appTitle2)
-                    .tracking(-0.5)
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let snippet = venue.snippet, !snippet.isEmpty, snippet != venue.name {
-                    Text(snippet.uppercased())
-                        .font(.appMonospacedCaption(size: 11, weight: .regular))
-                        .tracking(0.5)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-            }
+        VStack(alignment: .leading, spacing: DossierSheet.spacing) {
+            DossierKindRow(label: badgeLabel, color: accentColor)
+            DossierTitleBlock(
+                title: venue.name,
+                subtitle: venue.snippet.flatMap { $0.isEmpty || $0 == venue.name ? nil : $0 }
+            )
 
             // Metadata ledger
             let facts = ledgerFacts
@@ -129,13 +108,14 @@ struct VenueDetailSheet: View {
             if let about = venue.about, !about.isEmpty {
                 sectionRule
                 VStack(alignment: .leading, spacing: 10) {
-                    eyebrow("About")
+                    DossierEyebrow(text: "About", color: accentColor)
                     Text(about)
                         .font(.appBody)
-                        .lineSpacing(6)
-                        .foregroundStyle(.primary)
+                        .lineSpacing(3)
+                        .foregroundStyle(AppColors.ink.primary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .dossierPlate()
             }
 
             // What people's public lists say about it.
@@ -162,10 +142,8 @@ struct VenueDetailSheet: View {
             ))
             .environment(appState)
 
-            Spacer(minLength: 40)
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 16)
+        .dossierSheetBody()
     }
 
     private var provenanceSection: some View {

@@ -59,43 +59,38 @@ struct CulturalEventSheet: View {
             // Zero-height so the open is tracked without touching layout.
             Color.clear.frame(height: 0)
                 .onAppear { PostHogService.shared.eventOpened(id: group.id, source: "cultural") }
-            TerminalHeader(
-                title: group.venueName.uppercased(),
-                count: group.events.count > 1 ? group.events.count : nil,
-                status: kindsLine,
-                context: .sheet
-            )
-
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 0) {
                     if let img = group.events.lazy.compactMap({ $0.imageUrl.flatMap(URL.init(string:)) }).first {
-                        CachedAsyncImage(url: img, contentMode: .fill)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 180)
-                            .clipped()
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                        DossierHero(url: img)
                     }
+
+                VStack(alignment: .leading, spacing: DossierSheet.spacing) {
+                    DossierKindRow(
+                        label: kindsLine.isEmpty ? "On tonight" : kindsLine,
+                        color: AppColors.accent,
+                        trailing: group.events.count > 1 ? "\(group.events.count) events" : nil
+                    )
+                    DossierTitleBlock(title: group.venueName)
 
                     ForEach(group.events) { event in
                         CulturalEventRow(event: event)
                         if event.id != group.events.last?.id {
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.1))
-                                .frame(height: 1)
+                            Rectangle().fill(AppColors.ink.hairline).frame(height: 1)
                         }
                     }
 
                     directionsButton
                         .padding(.top, 4)
 
-                    Spacer(minLength: 24)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 16)
+                .dossierSheetBody()
+                }
             }
+            .ignoresSafeArea(edges: .top)
             .scrollContentBackground(.hidden)
         }
-        .background(AppColors.paper.background)
+        .dossierSheetBackground()
     }
 
     /// "FILM · MUSIC": the kinds on this place's program, in a fixed order.
@@ -120,10 +115,10 @@ struct CulturalEventSheet: View {
                 Text("Directions")
                     .font(.appSubheadlineSemi)
             }
-            .foregroundStyle(.primary)
+            .foregroundStyle(AppColors.paper.card)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 13))
+            .padding(.vertical, 12)
+            .background(AppColors.ink.primary, in: Rectangle())
         }
         .buttonStyle(.plain)
     }
