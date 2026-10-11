@@ -42,6 +42,10 @@ struct ARScanOverlayView: View {
     /// Cone membership, held steady. Recomputing the cone on every heading
     /// tick made cards appear, vanish and reorder with each hand tremor.
     @State private var coneBins: [String] = []
+    /// 1× is AR. 0.5 and zoom run the plain camera (see `ScanLens`).
+    @State private var lens: ScanLens = .ar
+    @State private var lensCamera = LensCamera()
+    @State private var pinchBase: Double? = nil
     /// bin -> headline from the `building_hooks` job, for the card text.
     @State private var coneHooks: [String: String] = [:]
     /// Scan-funnel instrumentation. The core loop had no success event at all —
@@ -93,12 +97,18 @@ struct ARScanOverlayView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                AROverlayContainer(controller: controller)
-                    .ignoresSafeArea()
+                if lens.usesAR {
+                    AROverlayContainer(controller: controller)
+                        .ignoresSafeArea()
+                } else {
+                    LensCameraPreview(session: lensCamera.session)
+                        .ignoresSafeArea()
+                        .gesture(zoomPinch)
+                }
 
                 VStack {
                     topBar
-                    if !coneBins.isEmpty {
+                    if !coneBins.isEmpty, !lens.isPostMode {
                         Text("SCAN  ·  \(coneBins.count) IN VIEW")
                             .font(.appMonospacedCaption(size: 13, weight: .medium))
                             .tracking(1)
@@ -122,12 +132,14 @@ struct ARScanOverlayView: View {
                         // Spec: up to 5 buildings in front of you as cards.
                         // Works from GPS + heading alone, so it stays useful
                         // when the AR pins drop out.
-                        if !coneCandidates.isEmpty {
+                        if lens.isPostMode {
+                            postShutter
+                        } else if !coneCandidates.isEmpty {
                             candidateCards
-                        } else {
+                        } else if lens.usesAR {
                             referenceStrip
                         }
-                        trustBanner
+                        if lens.usesAR { trustBanner }
                     }
                 }
                 // Reserves the fixed action bar's own space so the confirm
@@ -269,6 +281,8 @@ struct ARScanOverlayView: View {
             locationService.startUpdating()
             controller.configure(locationService: locationService)
             controller.onSelect = { candidate in handleTap(candidate) }
+            lensCamera.configure()
+            lens = .ar
             controller.start()
         }
         // Load candidates when the first GPS fix arrives (key goes nil→cell) and
@@ -331,6 +345,7 @@ struct ARScanOverlayView: View {
                 )
             }
             controller.stop()
+            lensCamera.stop()
             // Scan runs full-power GPS + heading + accelerometer. Step back to
             // coarse browse power on the way out so we don't leave the most
             // drain-heavy location mode running on the map. An active walk owns
@@ -424,7 +439,7 @@ struct ARScanOverlayView: View {
     /// carousel only changes when you really turn.
     private func computeCone() -> [String] {
         guard let here = bestLocation?.coordinate else { return [] }
-        let heading = controller.arHeadingDegrees ?? locationService.smoothedHeading
+        let heading = (lens.usesAR ? controller.arHeadingDegrees : nil) ?? locationService.smoothedHeading
         let held = Set(coneBins)
         let picked = vm.candidates
             .compactMap { c -> (String, Double)? in
@@ -528,6 +543,81 @@ struct ARScanOverlayView: View {
         return parts.joined(separator: " · ")
     }
 
+    // MARK: - Lenses
+
+    /// AR runs at 1× only. Every switch stops one camera before the other
+    /// starts; the phone can't feed both.
+    private func setLens(_ new: ScanLens) {
+        guard new != lens else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
+        let wasAR = lens.usesAR
+        pendingCandidate = nil
+        lens = new
+        switch new {
+        case .ar:
+            lensCamera.stop()
+            controller.start()
+        case .ultraWide:
+            if wasAR { controller.stop() }
+            lensCamera.start(displayZoom: 0.5)
+        case .zoom(let z):
+            if wasAR { controller.stop() }
+            lensCamera.start(displayZoom: z)
+        }
+    }
+
+    /// Pinch to zoom in post mode. Pinching back under ~1× returns to AR.
+    private var zoomPinch: some Gesture {
+        MagnificationGesture()
+            .onChanged { scale in
+                guard case .zoom(let z) = lens else { return }
+                let base = pinchBase ?? z
+                if pinchBase == nil { pinchBase = z }
+                let next = min(max(base * scale, 1), lensCamera.maxDisplayZoom)
+                lens = .zoom(next)
+                lensCamera.setZoom(next)
+            }
+            .onEnded { _ in
+                pinchBase = nil
+                if case .zoom(let z) = lens, z < 1.1 { setLens(.ar) }
+            }
+    }
+
+    /// Post mode: one shutter, straight into the post composer.
+    private var postShutter: some View {
+        VStack(spacing: 8) {
+            Text("ZOOMED IN: POST MODE")
+                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                .tracking(1)
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.5), radius: 3)
+            Button(action: takeLensPost) {
+                Circle()
+                    .stroke(.white, lineWidth: 4)
+                    .frame(width: 72, height: 72)
+                    .overlay(Circle().fill(.white).padding(8))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Take a photo to post")
+            .opacity(allowContribute ? 1 : 0.35)
+            .disabled(!allowContribute)
+        }
+        .padding(.bottom, 12)
+        .transition(.opacity)
+    }
+
+    private func takeLensPost() {
+        guard appState.requireAccount(toDo: "post what you find") else { return }
+        // Zoomed in, the nearest building is a guess; let the composer ask.
+        let nearest = lens.isPostMode ? nil : distanceRankedCandidates().first
+        communityPhotoBin = nearest?.bin
+        communityPhotoAddress = nearest?.address
+        Task {
+            communityPhoto = await lensCamera.capturePhoto()
+            if communityPhoto != nil { showCommunityPost = true }
+        }
+    }
+
     /// Distance from the user to the candidate's centroid — display only.
     private func distanceTo(_ candidate: OverlayCandidate) -> Double? {
         guard let loc = bestLocation else { return nil }
@@ -556,6 +646,14 @@ struct ARScanOverlayView: View {
         // grabbed when PICK FROM MAP was tapped instead.
         if method == "map_picker" {
             capturedPhoto = pickerPhoto
+        } else if !lens.usesAR {
+            let tappedBin = candidate.bin
+            Task {
+                let image = await lensCamera.capturePhoto()
+                if pendingCandidate?.bin == tappedBin || selected?.bin == tappedBin {
+                    capturedPhoto = image
+                }
+            }
         } else if method == "ar_label", let buffer = controller.captureFrame() {
             let tappedBin = candidate.bin
             Task {
@@ -566,7 +664,7 @@ struct ARScanOverlayView: View {
                 }
             }
         }
-        controller.highlight(bin: candidate.bin)
+        if lens.usesAR { controller.highlight(bin: candidate.bin) }
         pendingMethod = method
         pendingCandidate = candidate
     }
@@ -834,7 +932,9 @@ struct ARScanOverlayView: View {
     private func pickFromMap() {
         if !vm.pickerCandidates.isEmpty {
             pickerPhoto = nil
-            if let buffer = controller.captureFrame() {
+            if !lens.usesAR {
+                Task { pickerPhoto = await lensCamera.capturePhoto() }
+            } else if let buffer = controller.captureFrame() {
                 Task { pickerPhoto = await controller.renderPhoto(from: buffer) }
             }
             showPicker = true
@@ -848,7 +948,7 @@ struct ARScanOverlayView: View {
     /// Reserved height for `fixedActionBar` (buttons + their bottom inset),
     /// so the confirm card / trust banner above it can pad themselves out of
     /// its way instead of drawing underneath it.
-    private static let fixedActionBarHeight: CGFloat = 108
+    private static let fixedActionBarHeight: CGFloat = 160
 
     /// Both buttons, always rendered together in the same spot at the
     /// bottom of the screen — never added, removed, or reordered based on
@@ -859,6 +959,7 @@ struct ARScanOverlayView: View {
     /// escape hatch), and a two-column row made that mismatch obvious.
     private var fixedActionBar: some View {
         VStack(spacing: 10) {
+            LensPicker(stops: lensCamera.lensStops, current: lens, onPick: setLens)
             contributeButton
             pickFromMapButton
         }
@@ -874,6 +975,10 @@ struct ARScanOverlayView: View {
             // Same reason as the map's "+": ask before the compose sheet, not
             // after the user has filled it in.
             guard appState.requireAccount(toDo: "post what you find") else { return }
+            if !lens.usesAR {
+                takeLensPost()
+                return
+            }
             guard let buffer = controller.captureFrame() else { return }
             // Nearest labelable candidate at the moment of the tap — the same
             // implicit prediction distanceRankedCandidates() uses for scan
