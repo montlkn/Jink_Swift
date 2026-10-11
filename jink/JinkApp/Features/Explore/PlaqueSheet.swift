@@ -17,77 +17,33 @@ struct PlaqueSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
 
-                // ── Hero image ───────────────────────────────────────────
                 if let imgURL = plaque.imageUrl.flatMap({ URL(string: $0) }) {
-                    CachedAsyncImage(url: imgURL, contentMode: .fill)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 180)
-                        .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .padding(.horizontal, 20)
-                        .padding(.top, 20)
+                    DossierHero(url: imgURL)
                 }
 
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: DossierSheet.spacing) {
+                    DossierKindRow(label: "Historic plaque", color: bronzeAccent,
+                                   trailing: plaque.year.map { String($0) })
 
-                    // ── Badge ─────────────────────────────────────────────
-                    HStack(spacing: 6) {
-                        Text("🪧")
-                            .font(.appFootnote)
-                        Text("HISTORIC PLAQUE")
-                            .font(.appMonospacedCaption(size: 11, weight: .bold))
-                            .foregroundStyle(bronzeAccent)
-                        if let year = plaque.year {
-                            Text("·")
-                                .foregroundStyle(.tertiary)
-                            Text(String(year))
-                                .font(.appMonospacedCaption(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    DossierTitleBlock(
+                        title: plaque.title,
+                        subtitle: [plaque.subject, plaque.address]
+                            .compactMap { $0 }.filter { !$0.isEmpty }
+                            .joined(separator: " · ")
+                    )
 
-                    // ── Title ──────────────────────────────────────────────
-                    Text(plaque.title)
-                        .font(.appTitle2)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    // ── Subject + series ───────────────────────────────────
-                    if let subject = plaque.subject, !subject.isEmpty {
-                        HStack(spacing: 5) {
-                            Image(systemName: "person")
-                                .font(.appCaption2)
-                                .foregroundStyle(.secondary)
-                            Text(subject)
-                                .font(.appCaption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    // ── Address ────────────────────────────────────────────
-                    if let address = plaque.address, !address.isEmpty {
-                        HStack(spacing: 5) {
-                            Image(systemName: "mappin")
-                                .font(.appCaption2)
-                                .foregroundStyle(.secondary)
-                            Text(address)
-                                .font(.appCaption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    // ── Divider ────────────────────────────────────────────
-                    Rectangle()
-                        .fill(bronzeAccent.opacity(0.3))
-                        .frame(height: 1)
-
-                    // ── Inscription ────────────────────────────────────────
+                    // The plaque's own words, on the story card.
                     if let inscription = plaque.inscription, !inscription.isEmpty {
-                        Text(inscription)
-                            .font(.appBody)
-                            .foregroundStyle(.primary.opacity(0.88))
-                            .fixedSize(horizontal: false, vertical: true)
-                            .italic()
+                        VStack(alignment: .leading, spacing: 8) {
+                            DossierEyebrow(text: "Inscription", color: bronzeAccent)
+                            Text(inscription)
+                                .font(.appBody)
+                                .italic()
+                                .foregroundStyle(AppColors.ink.primary)
+                                .lineSpacing(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .dossierPlate()
                     }
 
                     // ── Series label ───────────────────────────────────────
@@ -117,13 +73,13 @@ struct PlaqueSheet: View {
                     )
                     .environment(appState)
 
-                    Spacer(minLength: 32)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 16)
+                .dossierSheetBody()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .ignoresSafeArea(edges: .top)
         .scrollContentBackground(.hidden)
+        .dossierSheetBackground()
     }
 }

@@ -283,46 +283,17 @@ struct PlaceDetailSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                // ── Hero image (resolved from the place's Wikipedia article) ──
                 if let heroURL {
-                    CachedAsyncImage(url: heroURL, contentMode: .fill)
-                        .frame(height: 200)
-                        .containerRelativeFrame(.horizontal) { w, _ in w - 40 }
-                        .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .padding(.top, 20)
-                        .padding(.horizontal, 20)
+                    DossierHero(url: heroURL)
                 }
 
-                VStack(alignment: .leading, spacing: 14) {
-                    // ── Source badge ─────────────────────────────────
-                    HStack(spacing: 6) {
-                        Text(place.kind.glyph)
-                            .font(.system(size: 12))
-                        Text(sourceBadgeLabel)
-                            .font(.appMonospacedCaption(size: 11, weight: .bold))
-                            .foregroundStyle(.secondary)
-                    }
-
-                    // ── Title ────────────────────────────────────────
-                    Text(place.name)
-                        .font(.appTitle2)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    // ── Meta row (borough · acres) ───────────────────
-                    HStack(spacing: 8) {
-                        if let b = place.borough {
-                            Text(b.uppercased())
-                                .font(.appMonoCaption)
-                                .foregroundStyle(.secondary)
-                        }
-                        if let a = place.acres, a > 0 {
-                            Text("· \(Int(a.rounded())) ACRES")
-                                .font(.appMonoCaption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                VStack(alignment: .leading, spacing: DossierSheet.spacing) {
+                    DossierKindRow(label: sourceBadgeLabel, color: place.kind.pinColor)
+                    DossierTitleBlock(
+                        title: place.name,
+                        subtitle: [place.borough, place.acres.flatMap { $0 > 0 ? "\(Int($0.rounded())) acres" : nil }]
+                            .compactMap { $0 }.joined(separator: " · ")
+                    )
 
                     // ── Writeup ──────────────────────────────────────
                     // Kit's web-grounded narrative, rendered as flowing editorial
@@ -372,14 +343,14 @@ struct PlaceDetailSheet: View {
                     )
                     .padding(.top, 4)
 
-                    Spacer(minLength: 32)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 16)
+                .dossierSheetBody()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .ignoresSafeArea(edges: .top)
         .scrollContentBackground(.hidden)
+        .dossierSheetBackground()
         .task(id: place.id) {
             narrativeLoading = true
             if let slug = place.wikipedia, !slug.isEmpty {

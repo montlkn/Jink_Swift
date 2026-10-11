@@ -3839,88 +3839,70 @@ struct CommunityPostDetailSheet: View {
 
     private let accent = AppColors.accent
 
+    /// "SPOT · ROOFTOP", "EVENT".
+    private var kindLabel: String {
+        if post.isEvent { return "Event" }
+        if let raw = post.tag, let tag = SpotTag(rawValue: raw) { return "Spot · \(tag.label)" }
+        return "Spot"
+    }
+
+    /// When it happens for an event; how long ago it was posted otherwise.
+    private var kindTrailing: String? {
+        if let startsAt = post.startsAt {
+            let start = Self.eventDateText(startsAt, hasTime: post.startsAtHasTime)
+            guard let endsAt = post.endsAt else { return start }
+            return start + " – " + Self.eventEndText(start: startsAt, end: endsAt)
+        }
+        guard let date = post.createdAt else { return nil }
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .abbreviated
+        return f.localizedString(for: date, relativeTo: Date())
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
 
-                // ── Hero image — tap to expand ─────────────────────────
+                // ── Hero: the building sheet's full-bleed plate ─────────
                 let encodedUrl = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
                 ZStack(alignment: .bottomTrailing) {
-                    CachedAsyncImage(url: encodedUrl, contentMode: .fill)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 220)
-                        .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .onTapGesture { imageExpanded = true }
+                    DossierHero(url: encodedUrl, height: 320, onTap: { imageExpanded = true })
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.appCaption)
+                        .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(.white)
-                        .padding(6)
-                        .background(.black.opacity(0.5), in: Circle())
-                        .padding(10)
+                        .frame(width: 28, height: 28)
+                        .background(.black.opacity(0.5), in: Rectangle())
+                        .padding(12)
                         .allowsHitTesting(false)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 20)
 
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: DossierSheet.spacing) {
 
-                    // ── Author ─────────────────────────────────────────
+                    // ── Kind row: SPOT · tag, or EVENT with its date ─────
+                    // An event leads with when it happens, not when it was
+                    // filed: "posted 3 days ago" is the wrong fact to put at
+                    // the top of a party.
+                    DossierKindRow(label: kindLabel, color: accent, trailing: kindTrailing)
+
+                    // ── Caption as title, place under it ─────────────────
+                    DossierTitleBlock(
+                        title: post.caption.isEmpty ? (post.placeName ?? "A spot") : post.caption,
+                        subtitle: post.caption.isEmpty ? nil : post.placeName
+                    )
+
+                    // ── Author ───────────────────────────────────────────
                     if let authorName {
                         Button {
                             profileRoute = ProfileRoute(id: post.userId)
                         } label: {
-                            Text("@" + authorName)
-                                .font(.appFootnoteBold)
+                            Text("BY @" + authorName.uppercased())
+                                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                                .tracking(1)
                                 .foregroundStyle(AppColors.ink.primary)
+                                .underline()
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint("Opens their Passport")
-                    }
-
-                    // ── Timestamp ──────────────────────────────────────
-                    // An event leads with when it happens, not when it was
-                    // filed: "posted 3 days ago" is the wrong fact to put at
-                    // the top of a party.
-                    if let startsAt = post.startsAt {
-                        HStack(spacing: 6) {
-                            Image(systemName: "music.note")
-                                .font(.appFootnote)
-                            Text(Self.eventDateText(startsAt, hasTime: post.startsAtHasTime))
-                                .font(.appMonospacedCaption(size: 11, weight: .bold))
-                            if let endsAt = post.endsAt {
-                                Text("–")
-                                    .font(.appMonospacedCaption(size: 11, weight: .bold))
-                                    .foregroundStyle(.secondary)
-                                Text(Self.eventEndText(start: startsAt, end: endsAt))
-                                    .font(.appMonospacedCaption(size: 11, weight: .bold))
-                            }
-                        }
-                        .foregroundStyle(.primary)
-                    } else if let date = post.createdAt {
-                        Text(date, style: .relative)
-                            .font(.appMonospacedCaption(size: 11, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                    }
-
-                    // ── Caption as title ─────────────────────────────
-                    if !post.caption.isEmpty {
-                        Text(post.caption)
-                            .font(.appTitle2)
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    // ── Place name ────────────────────────────────────
-                    if let place = post.placeName, !place.isEmpty {
-                        HStack(spacing: 5) {
-                            Image(systemName: "mappin")
-                                .font(.appCaption2)
-                                .foregroundStyle(.secondary)
-                            Text(place)
-                                .font(.appCaption)
-                                .foregroundStyle(.secondary)
-                        }
                     }
 
                     // ── Lineup ────────────────────────────────────────
@@ -3928,6 +3910,7 @@ struct CommunityPostDetailSheet: View {
                     // reads as a bill, not as a sentence.
                     if let lineup = post.lineup, !lineup.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
+                            DossierEyebrow(text: "Lineup", color: accent)
                             ForEach(Array(lineup.enumerated()), id: \.offset) { _, artist in
                                 Text(artist)
                                     .font(.appCaption)
@@ -3935,12 +3918,11 @@ struct CommunityPostDetailSheet: View {
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
+                        .dossierPlate()
                     }
 
                     // ── Divider ───────────────────────────────────────
-                    Rectangle()
-                        .fill(accent.opacity(0.3))
-                        .frame(height: 1)
+                    DossierRule()
 
                     // ── Like / Comment count / Report row ────────────
                     HStack(spacing: 18) {
@@ -4021,7 +4003,7 @@ struct CommunityPostDetailSheet: View {
                     }
 
                     // ── Comments ──────────────────────────────────────
-                    DossierSectionLabel(text: "COMMENTS", tint: AppColors.ink.tertiary)
+                    DossierEyebrow(text: comments.isEmpty ? "Comments" : "Comments · \(comments.count)")
                         .padding(.top, 4)
 
                     if commentsLoaded && comments.isEmpty {
@@ -4059,9 +4041,9 @@ struct CommunityPostDetailSheet: View {
                             .focused($composerFocused)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
-                            .background(AppColors.paper.inset, in: RoundedRectangle(cornerRadius: 10))
+                            .background(AppColors.paper.inset, in: Rectangle())
                             .overlay(
-                                RoundedRectangle(cornerRadius: 10)
+                                Rectangle()
                                     .stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1)
                             )
 
@@ -4076,14 +4058,15 @@ struct CommunityPostDetailSheet: View {
                     }
                     .padding(.top, 4)
 
-                    Spacer(minLength: 24)
                 }
-                .padding(.horizontal, 20)
+                .dossierSheetBody()
                 .padding(.top, 16)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .ignoresSafeArea(edges: .top)
         .scrollContentBackground(.hidden)
+        .dossierSheetBackground()
         .sheet(isPresented: $imageExpanded) {
             let encodedUrl = URL(string: post.imageUrl) ?? URL(string: post.imageUrl.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
             ExploreFullScreenImageViewer(url: encodedUrl, onDismiss: { imageExpanded = false })

@@ -39,27 +39,14 @@ struct LoreDetailSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                // ── Hero image ───────────────────────────────────────
+                // Same plate as the building sheet: full-bleed photo, hairline.
                 if let thumbURL = item.thumbnailURL {
-                    CachedAsyncImage(url: thumbURL, contentMode: .fill)
-                        .frame(height: 200)
-                        .containerRelativeFrame(.horizontal) { w, _ in w - 40 }
-                        .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .padding(.top, 20)
-                        .padding(.horizontal, 20)
+                    DossierHero(url: thumbURL)
                 }
 
-                VStack(alignment: .leading, spacing: 14) {
-
-                    // No source badge: the Open on Wikipedia action below
-                    // already says where this came from.
-
-                    // ── Title ────────────────────────────────────────
-                    Text(item.title)
-                        .font(.appTitle2)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: DossierSheet.spacing) {
+                    DossierKindRow(label: sourceLabel, color: sourceBadgeColor)
+                    DossierTitleBlock(title: item.title)
 
                     // ── Additional images ────────────────────────────
                     if !item.imageURLs.isEmpty {
@@ -69,6 +56,7 @@ struct LoreDetailSheet: View {
                                     CachedAsyncImage(url: imgURL, contentMode: .fill)
                                         .frame(width: 130, height: 100)
                                         .clipShape(Rectangle())
+                                        .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
                                 }
                             }
                         }
@@ -78,8 +66,10 @@ struct LoreDetailSheet: View {
                     if !item.summary.isEmpty {
                         Text(item.summary)
                             .font(.appBody)
-                            .foregroundStyle(.primary.opacity(0.85))
+                            .foregroundStyle(AppColors.ink.primary)
+                            .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
+                            .dossierPlate()
                     }
 
                     // ── Ask More ─────────────────────────────────────
@@ -101,14 +91,14 @@ struct LoreDetailSheet: View {
                     )
                     .environment(appState)
 
-                    Spacer(minLength: 32)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 16)
+                .dossierSheetBody()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .ignoresSafeArea(edges: .top)
         .scrollContentBackground(.hidden)
+        .dossierSheetBackground()
         // Feeds the entity-generalized taste profile: lore is an entity type
         // alongside buildings, and a view is the denominator its save rate is
         // measured against.

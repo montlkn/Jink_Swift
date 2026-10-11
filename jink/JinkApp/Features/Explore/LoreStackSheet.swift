@@ -34,26 +34,17 @@ struct LoreStackSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                // Terminal header
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("THIS LOCATION")
-                        .font(.appMonospacedCaption(size: 11, weight: .bold))
-                        .foregroundStyle(.secondary)
-                    Text("\(events.count) ENTRIES")
-                        .font(.appTitle3)
-                        .foregroundStyle(.primary)
-                    if let address {
-                        Text(address)
-                            .font(.appCallout)
-                            .foregroundStyle(.secondary)
-                    }
+                // Same header as every sheet: kind row, then the title.
+                VStack(alignment: .leading, spacing: DossierSheet.spacing) {
+                    DossierKindRow(label: "Stories here", color: AppColors.accent,
+                                   trailing: "\(events.count) entries")
+                    DossierTitleBlock(title: address ?? "This location")
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 20)
-                .padding(.bottom, 14)
+                .padding(.horizontal, DossierSheet.margin)
+                .padding(.top, 28)
+                .padding(.bottom, DossierSheet.spacing)
 
-                Divider()
-                    .padding(.horizontal, 20)
+                Rectangle().fill(AppColors.ink.hairline).frame(height: 1)
 
                 LazyVStack(spacing: 0) {
                     ForEach(events) { event in
@@ -63,12 +54,14 @@ struct LoreStackSheet: View {
                             LoreStackRow(event: event)
                         }
                         .buttonStyle(.plain)
-                        Divider().padding(.leading, 20)
+                        Rectangle().fill(AppColors.ink.hairline.opacity(0.6)).frame(height: 1)
+                            .padding(.leading, DossierSheet.margin)
                     }
                 }
                 .padding(.bottom, 24)
             }
         }
+        .dossierSheetBackground()
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
@@ -107,43 +100,46 @@ private struct LoreStackRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Text(categoryIcon)
-                .font(.appBody)
-                .frame(width: 24)
-
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    if let year = event.year {
-                        Text(String(year))
-                            .font(.appMonospacedCaption(size: 11, weight: .semibold))
-                            .foregroundStyle(accentColor)
-                    }
-                    if let badge = event.status.badge {
-                        Text(badge)
-                            .font(.appMonospacedCaption(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(Color.primary.opacity(0.75)))
-                    }
+                HStack(spacing: 8) {
+                    Rectangle().fill(accentColor).frame(width: 8, height: 8)
+                    Text(([categoryLabel] + [event.year.map { String($0) }, event.status.badge].compactMap { $0 })
+                            .joined(separator: " · "))
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
+                        .tracking(1.2)
+                        .foregroundStyle(accentColor)
                 }
                 Text(event.title)
-                    .font(.appBody.weight(.medium))
-                    .foregroundStyle(.primary)
+                    .font(.appHeadline)
+                    .foregroundStyle(AppColors.ink.primary)
                     .multilineTextAlignment(.leading)
                 Text(event.summary)
                     .font(.appFootnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppColors.ink.secondary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
-                .font(.appCaption.weight(.semibold))
-                .foregroundStyle(.tertiary)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(AppColors.ink.tertiary)
+                .padding(.top, 2)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, DossierSheet.margin)
         .padding(.vertical, 14)
         .contentShape(Rectangle())
+    }
+
+    private var categoryLabel: String {
+        switch event.category {
+        case .crime:        return "DARK HISTORY"
+        case .popcult:      return "POP CULTURE"
+        case .history:      return "HISTORY"
+        case .weird:        return "WEIRD NYC"
+        case .disaster:     return "DISASTER"
+        case .supernatural: return "SUPERNATURAL"
+        case .industrial:   return "INDUSTRIAL"
+        case .skybridge:    return "SKYBRIDGE"
+        }
     }
 }

@@ -90,6 +90,12 @@ struct LoreEventSheet: View {
         }
     }
 
+    /// "1931 · DEMOLISHED": year and status, when known.
+    private var kindTrailing: String? {
+        let parts = [event.year.map { String($0) }, event.status.badge].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private var accentColor: Color {
         switch event.category {
         case .crime:        return Color(hex: "#8B0000")
@@ -107,68 +113,25 @@ struct LoreEventSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
 
-                // ── Hero image (if available) ────────────────────────
+                // ── Hero: the building sheet's full-bleed plate ──────
                 // Not gated on the liveness probe: that probe is built for
                 // hallucinated citation links, and a network blip made it hide
                 // the hero for the rest of the session. The image loader is the
                 // authority here. It retries and shows a tap-to-retry state.
                 if let imgURL = event.imageUrl.flatMap({ URL(string: $0) }) {
-                    CachedAsyncImage(url: imgURL, contentMode: .fill)
-                        .frame(height: 200)
-                        .containerRelativeFrame(.horizontal) { w, _ in w - 40 }
-                        .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                        .padding(.top, 20)
-                        .padding(.horizontal, 20)
+                    DossierHero(url: imgURL)
                 }
 
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: DossierSheet.spacing) {
 
-                    // ── Category + status badges ─────────────────────
-                    HStack(spacing: 6) {
-                        Text(categoryIcon)
-                            .font(.appFootnote)
-                        Text(categoryLabel)
-                            .font(.appMonospacedCaption(size: 11, weight: .bold))
-                            .foregroundStyle(accentColor)
-                        if let year = event.year {
-                            Text("·")
-                                .foregroundStyle(.tertiary)
-                            Text(String(year))
-                                .font(.appMonospacedCaption(size: 11, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                        if let badge = event.status.badge {
-                            Text("·")
-                                .foregroundStyle(.tertiary)
-                            Text(badge)
-                                .font(.appMonospacedCaption(size: 11, weight: .bold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    Capsule().fill(Color.primary.opacity(0.75))
-                                )
-                        }
-                    }
+                    // ── Kind row: category swatch, year on the right ─
+                    DossierKindRow(
+                        label: categoryLabel,
+                        color: accentColor,
+                        trailing: kindTrailing
+                    )
 
-                    // ── Title ────────────────────────────────────────
-                    Text(event.title)
-                        .font(.appTitle2)
-                        .foregroundStyle(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    // ── Address ──────────────────────────────────────
-                    if let address = event.address {
-                        HStack(spacing: 5) {
-                            Image(systemName: "mappin")
-                                .font(.appCaption2)
-                                .foregroundStyle(.secondary)
-                            Text(address)
-                                .font(.appCaption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    DossierTitleBlock(title: event.title, subtitle: event.address)
 
                     // ── Community attribution ────────────────────────
                     if event.isCommunityContributed {
@@ -183,18 +146,18 @@ struct LoreEventSheet: View {
                         }
                     }
 
-                    // ── Divider ──────────────────────────────────────
-                    Rectangle()
-                        .fill(accentColor.opacity(0.3))
-                        .frame(height: 1)
-
-                    // ── Summary ──────────────────────────────────────
+                    // ── The story: same card as the building sheet's ─
                     // narrativeAttributed: native bold/italic, inline
                     // [[n]](url) citation tokens stripped, no raw asterisks.
-                    Text(narrativeAttributed(displaySummary))
-                        .font(.appBody)
-                        .foregroundStyle(.primary.opacity(0.88))
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 8) {
+                        DossierEyebrow(text: "The story", color: AppColors.accent)
+                        Text(narrativeAttributed(displaySummary))
+                            .font(.appBody)
+                            .foregroundStyle(AppColors.ink.primary)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .dossierPlate()
 
                     // ── Media strip ─────────────────────────────────
                     // Only show media whose URL probed live (or isn't yet probed).
@@ -246,14 +209,14 @@ struct LoreEventSheet: View {
                         flagRow
                     }
 
-                    Spacer(minLength: 32)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 16)
+                .dossierSheetBody()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .ignoresSafeArea(edges: .top)
         .scrollContentBackground(.hidden)
+        .dossierSheetBackground()
         .task(id: event.id) {
             // No `lore_open` here any more. An open is not a preference: the
             // lore layer surfaces what is nearby, so opening a card mostly
