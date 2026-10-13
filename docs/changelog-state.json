@@ -1,4 +1,545 @@
 {
-  "lastSha": "c8ebd47bc53bd8d852d2b91041b33c4cb3bdb4ea",
-  "commits": []
+  "lastSha": "e2c8a49a09347ec6ecb89e80c5336173291726a5",
+  "commits": [
+    {
+      "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
+      "date": "2026-10-03",
+      "subject": "AR scan: fixed VPS pins for every building, no figure-8"
+    },
+    {
+      "sha": "cdb078772ba3b775f8391dee730171d4ed5a7670",
+      "date": "2026-10-01",
+      "subject": "Add search diagnostic logging"
+    },
+    {
+      "sha": "64bbe1deec740d086d82f4e609a2d64e3ae76b5b",
+      "date": "2026-10-01",
+      "subject": "Fall back to text search when the unified backend returns no hits"
+    },
+    {
+      "sha": "f4fcd1d7d02823f28db359af7e61a7ca707a26c9",
+      "date": "2026-10-06",
+      "subject": "Redesign v1, week 1: Passport regroup, tester flag, telemetry"
+    },
+    {
+      "sha": "b1128aa3037ac659e7d00c70be491e94181ff8be",
+      "date": "2026-10-06",
+      "subject": "Map: collapse the 10-toggle layer panel into 4 groups"
+    },
+    {
+      "sha": "d0a729316e6c981b8f8ec9bf301dccd3c2fbe4e1",
+      "date": "2026-10-06",
+      "subject": "Map: quiet Kit's unprompted bubbles"
+    },
+    {
+      "sha": "b4dfa6da5607dca36a2d2e2d5cec42682e2332d9",
+      "date": "2026-10-06",
+      "subject": "Spots v1.1: tag and who-sees-it on the post composer (testers only)"
+    },
+    {
+      "sha": "104b40e26c235738e34a9737ba7e6fddf42c6900",
+      "date": "2026-10-06",
+      "subject": "Spots: show tag and who-sees-it on Passport spot tiles"
+    },
+    {
+      "sha": "f0355cb8c1bcc04e115792a10c6cecde0647835f",
+      "date": "2026-10-06",
+      "subject": "spots_v11.sql: run in one transaction and reload the PostgREST schema"
+    },
+    {
+      "sha": "1bfa36c794fbb5d7857833f2e9cc058aabc3509d",
+      "date": "2026-10-06",
+      "subject": "Add SavedView and FeatureFlags to the Xcode target"
+    },
+    {
+      "sha": "2a9409d3dbc9c5d42840e1694b0f1273430d80df",
+      "date": "2026-10-06",
+      "subject": "UserProfileView: import Auth for currentUser.id"
+    },
+    {
+      "sha": "a8515604c8d2cf97494afdeff99005f3174bac29",
+      "date": "2026-10-06",
+      "subject": "Passport: cut featured building and orb summary, restore Lists, drop Spots stat"
+    },
+    {
+      "sha": "392556811cc6cc1a7812ec0519d7f6d972bdd107",
+      "date": "2026-10-06",
+      "subject": "Map: four always-visible chips under search replace the LAYERS button"
+    },
+    {
+      "sha": "6213b4a80f030ea17df410de30be6d8ed61bcb15",
+      "date": "2026-10-06",
+      "subject": "Building page: story first, architecture last"
+    },
+    {
+      "sha": "88d857a2bd54cf0e27b12cafaabe9205875dbdfd",
+      "date": "2026-10-06",
+      "subject": "Building page: frame community additions as \"Fix or add info\""
+    },
+    {
+      "sha": "47f433011b38eae747c19fc1546e15deb8f03178",
+      "date": "2026-10-06",
+      "subject": "Remove XP from what users see; make every XP spend free"
+    },
+    {
+      "sha": "21fac2fddc1c82573a65438019c8fa04a30a57dc",
+      "date": "2026-10-06",
+      "subject": "Map: intent wheel only for testers"
+    },
+    {
+      "sha": "8197f11b6ed2378aac1a7c1d026754d6f1858440",
+      "date": "2026-10-06",
+      "subject": "Spots v1.1: public spots stay blurred until you're within 200 m (testers)"
+    },
+    {
+      "sha": "227b4d64d0183edcf5037189a7f5a4cdc3d5998f",
+      "date": "2026-10-06",
+      "subject": "Map: \"Walk these\" chip for testers"
+    },
+    {
+      "sha": "44ede275d828fb2b1e7e24ff07173fd258342e61",
+      "date": "2026-10-06",
+      "subject": "Collected becomes a sticker book of building cutouts"
+    },
+    {
+      "sha": "4fcf00913b8a361d463f5c997a8d72c8e59ec67e",
+      "date": "2026-10-06",
+      "subject": "Passport: Collected sticker strip"
+    },
+    {
+      "sha": "79fe30fb7554757f90fd5a848be3b7a6cb1c18bd",
+      "date": "2026-10-06",
+      "subject": "Building page: collect state"
+    },
+    {
+      "sha": "ae1b78524ea4d3da4940347c9f1bed235df4549b",
+      "date": "2026-10-06",
+      "subject": "Building page: don't repeat COLLECTED after a fresh scan"
+    },
+    {
+      "sha": "03784b7d13e41f0fb1e6ae992232ad08a3829c03",
+      "date": "2026-10-06",
+      "subject": "Share a collected building as its sticker"
+    },
+    {
+      "sha": "50236b52bad3cca889e5e354df7a373db56c2921",
+      "date": "2026-10-06",
+      "subject": "Collected: group stickers by borough with counts"
+    },
+    {
+      "sha": "ce1cdab8468bb433a7b8cea7034d8a86b0c5d584",
+      "date": "2026-10-06",
+      "subject": "Map: Kit only speaks when answering"
+    },
+    {
+      "sha": "5890589a8358f242689864b28f642cf90970bc8b",
+      "date": "2026-10-06",
+      "subject": "Map: \"+\" posts a spot directly"
+    },
+    {
+      "sha": "7de1e65f4508db5e3e30e7102bb9ee23292dc0dc",
+      "date": "2026-10-06",
+      "subject": "Building page: collected buildings lead with their sticker"
+    },
+    {
+      "sha": "88e1884698969667f042b4291ea661bcdaf02ff1",
+      "date": "2026-10-06",
+      "subject": "Passport header: one line for streak and follows, as in the Figma"
+    },
+    {
+      "sha": "25b16f26ef18a3dc80ce3297a658a615e84f60e0",
+      "date": "2026-10-06",
+      "subject": "Passport: consistent mono section labels"
+    },
+    {
+      "sha": "50ff62f635fe92e852dd9537b1f6d6a8acba555d",
+      "date": "2026-10-06",
+      "subject": "Building page: Field Dossier tokens for rules, labels and spacing"
+    },
+    {
+      "sha": "149d1646e13176cb534d26655fef775173982e51",
+      "date": "2026-10-06",
+      "subject": "Building page: the story as a card, lighter top"
+    },
+    {
+      "sha": "285df905cb06211bc8017c2e1e507038c0195930",
+      "date": "2026-10-06",
+      "subject": "Building page: actions strip as a Field Dossier card"
+    },
+    {
+      "sha": "a433b6839ee17bfdbf8f61dac52d5678d1d32088",
+      "date": "2026-10-06",
+      "subject": "Building page: hairline plate rule, paper banners, ARCHITECTURE label"
+    },
+    {
+      "sha": "0a9e1bbfc424d76b22e81b6fca6223730abb08da",
+      "date": "2026-10-06",
+      "subject": "Building page lower sections: one label style, rounded hairline photos"
+    },
+    {
+      "sha": "dfa99d25ff141d7a0de866e4f344500c15e6796c",
+      "date": "2026-10-06",
+      "subject": "Building page: \"On here\" listings for testers"
+    },
+    {
+      "sha": "609d251a0d4c3e48bc9e10ce8cec11951e2579d9",
+      "date": "2026-10-06",
+      "subject": "Building page: Nearby spots"
+    },
+    {
+      "sha": "8a9f1f224591cddfc861c61a6d2ba7183d8f50c6",
+      "date": "2026-10-06",
+      "subject": "Orb detail: say what the orb's colour means"
+    },
+    {
+      "sha": "edbae19be2b47c5ee27c076c44fff08e6bd9fd74",
+      "date": "2026-10-06",
+      "subject": "Hard corners everywhere the redesign touched"
+    },
+    {
+      "sha": "247d009341c9bb505449d99b3afac8301b7d5a4c",
+      "date": "2026-10-06",
+      "subject": "Cutouts: only keep a lift that is actually the building"
+    },
+    {
+      "sha": "91ea0672b4a3b030e73f5933f72f469e0ad7ac68",
+      "date": "2026-10-06",
+      "subject": "Map: Kit orb focuses ASK KIT instead of opening routes"
+    },
+    {
+      "sha": "b72237d32d846e07fa992968358712198f2bbaa2",
+      "date": "2026-10-06",
+      "subject": "Spot composer styled to the Figma and brand"
+    },
+    {
+      "sha": "b1b995232c3b88080b7c85034ce6c1c1ce09200e",
+      "date": "2026-10-06",
+      "subject": "Scan: candidate cards for the buildings in front of you"
+    },
+    {
+      "sha": "880160d83a16d65906af0bf4e625f9b8252aad50",
+      "date": "2026-10-06",
+      "subject": "Settings on the Passport header; orange map chips; \"Jink these\""
+    },
+    {
+      "sha": "1cc2ad3a8ad54417060f4a78e5e983eff3d16b65",
+      "date": "2026-10-06",
+      "subject": "Saved: drop Want to see and Saved routes (they live on Lists)"
+    },
+    {
+      "sha": "df9e24385c696f341bb437cc354a7b6461f0e2f7",
+      "date": "2026-10-06",
+      "subject": "Routes become an on-demand Jink route chip; orb opens Passport; Spots tab"
+    },
+    {
+      "sha": "70c6c27d2fe31efc3161c63d228637bf8dfbf3ae",
+      "date": "2026-10-06",
+      "subject": "Delete dead map code: route wheel, intent wheel, Kit nudge sheet, sonar"
+    },
+    {
+      "sha": "d87d0255452a9ce90c801b0b61932cbff5c69ab8",
+      "date": "2026-10-06",
+      "subject": "Bring back the route wheel, opened from the Jink route chip"
+    },
+    {
+      "sha": "5455b4869177dfa2c22c6cc2759336b4263fd8b1",
+      "date": "2026-10-06",
+      "subject": "Dead code pass: layers panel, contribute pills, stamps UI, XP labels"
+    },
+    {
+      "sha": "2d59f909f1a2d52e25855d86e92272f4d0c2dc14",
+      "date": "2026-10-06",
+      "subject": "One story pin, brand-style map pins"
+    },
+    {
+      "sha": "d4a997cb84bdf0d1bcfb25a2067f5e4d8e9dbdb7",
+      "date": "2026-10-06",
+      "subject": "Narrower search: no venue results, spots included"
+    },
+    {
+      "sha": "296312169d0b94a0135ad3a39533c7c88ee565b4",
+      "date": "2026-10-06",
+      "subject": "Building page headline: one-line story hook under the title"
+    },
+    {
+      "sha": "936053399b6a2e296e9db25075567b2fd9a88072",
+      "date": "2026-10-06",
+      "subject": "Sticker rarity frames by building age"
+    },
+    {
+      "sha": "00a4d8d137846e931c798bfc3b165b74c0b32122",
+      "date": "2026-10-06",
+      "subject": "Pins: keep building pins as they were; story pins show their source"
+    },
+    {
+      "sha": "5b766e0e910ba86d442af2ac01fb67b822b78df4",
+      "date": "2026-10-06",
+      "subject": "Remove the featured building and achievement work from Passport"
+    },
+    {
+      "sha": "aef03d54db33ffaa8e36d0937a558d77d0f7448d",
+      "date": "2026-10-06",
+      "subject": "Sticker rarity from block anomaly plus age"
+    },
+    {
+      "sha": "622400f381999a8e042689a695ae4f8372fe19bf",
+      "date": "2026-10-06",
+      "subject": "Tapping a spot opens it on the map"
+    },
+    {
+      "sha": "3a1fc38d8ed2d65495907d849d8c3bbba54e87d0",
+      "date": "2026-10-06",
+      "subject": "One first run: show, don't tell"
+    },
+    {
+      "sha": "3a64cc58e682cf4a33545714e2b6722618962fdf",
+      "date": "2026-10-06",
+      "subject": "Naming: Kit is the voice you ask, everything else says what it is"
+    },
+    {
+      "sha": "d96ca4e12453c0313bfc68e4e2ed717972ef17a6",
+      "date": "2026-10-06",
+      "subject": "Scan telemetry: catch labels that show and then vanish"
+    },
+    {
+      "sha": "4713ddf2183318c06b6a851de21805e18b06f6cb",
+      "date": "2026-10-06",
+      "subject": "Delete unreferenced files: XP levels, demo views, parallax hero, legend"
+    },
+    {
+      "sha": "6770a6d6f5a6e878d8d55d3a87bbbbcc02ec35df",
+      "date": "2026-10-06",
+      "subject": "One place to keep things: Lists"
+    },
+    {
+      "sha": "38b36c05ad6bef171ae4bb6030087c6603276a4b",
+      "date": "2026-10-07",
+      "subject": "Collection sets, collector counts, anomaly headline"
+    },
+    {
+      "sha": "9771ea8ee97e22a320c99843b661139326bc9eaf",
+      "date": "2026-10-07",
+      "subject": "Voice layer: app reads building_hooks first; backend handoff doc"
+    },
+    {
+      "sha": "cfa346865d0fb6854c200dfc6adfd1e085587198",
+      "date": "2026-10-07",
+      "subject": "Kit's voice: one New York rat behind stories, places, chat and hooks"
+    },
+    {
+      "sha": "5fae1f2f0533b8afd4f3a072e1aa6ae27af8dab1",
+      "date": "2026-10-07",
+      "subject": "Stories carry the people's layer; drop the Atlas Obscura mark"
+    },
+    {
+      "sha": "e70099715edd3233a2fd3473c6ac905022208880",
+      "date": "2026-10-07",
+      "subject": "First run: add the Spots beat"
+    },
+    {
+      "sha": "b1297f6a6e5060c2c4f76c27a8e8f9380a2aa2e7",
+      "date": "2026-10-07",
+      "subject": "Fix build: rename spot composer field style (clashed with AuthView)"
+    },
+    {
+      "sha": "f39bfa64ad8cddec8b656f60ae43b95db05d84ad",
+      "date": "2026-10-07",
+      "subject": "Fix build: type the buildings client and RPC params in CollectionStatsService"
+    },
+    {
+      "sha": "0717ad79d10a1ed9f13141b602e6a035c1c429d1",
+      "date": "2026-10-07",
+      "subject": "Search Kit, moved under collect; swipe down closes story, Passport, profile"
+    },
+    {
+      "sha": "7a1251dd26b8856260b7c601c2d76fa0cd9d8299",
+      "date": "2026-10-07",
+      "subject": "Collected: tap a set to see its stickers"
+    },
+    {
+      "sha": "fe9b701a8277ea949a5229d7f7e6e559091d3f46",
+      "date": "2026-10-07",
+      "subject": "Story pins: category icons back, smaller; wiki sheet loses its badge"
+    },
+    {
+      "sha": "9929b28ec112456d0ba85b0b8e386dd8b2106b83",
+      "date": "2026-10-07",
+      "subject": "SQL: keep primary_archetype in sync with the orb"
+    },
+    {
+      "sha": "705ea6ee3d09c7a91482ae7278cad8946ffec568",
+      "date": "2026-10-07",
+      "subject": "Add spot: use SwiftUI's photo picker, no more blank first sheet"
+    },
+    {
+      "sha": "0b05684f397e44ff37adc8606440f3acc6981b07",
+      "date": "2026-10-07",
+      "subject": "Lists: two clear sections, each collection says how things get in"
+    },
+    {
+      "sha": "3aad5458f82e94ae3f1a8f6d3c90b28c77476b8a",
+      "date": "2026-10-07",
+      "subject": "Search: venues back, Kit's way"
+    },
+    {
+      "sha": "c16242ab7927af071a0761d0b0e781cb690c7831",
+      "date": "2026-10-09",
+      "subject": "Search: drop Apple duplicates of our own address rows, float architect matches, paint hits before hydration"
+    },
+    {
+      "sha": "1cff2839fba598af3396c5586628e69d62a0df47",
+      "date": "2026-10-09",
+      "subject": "Passport back to a full screen with pushed pages; larger headers; Collected sets keep a fixed order and drop ND/not determined"
+    },
+    {
+      "sha": "05fb3f21709e77026f52b994602682a467b62abb",
+      "date": "2026-10-09",
+      "subject": "People lists: archetype-coloured cards with orb avatars"
+    },
+    {
+      "sha": "ec3827c627548f8cf99ad8f9d863d41b54867a0e",
+      "date": "2026-10-09",
+      "subject": "Other people's profiles use the Passport layout: big title, mono counts, full orb, Collected strip"
+    },
+    {
+      "sha": "2fcdce859c1d01ea20ca0e537a3d4b71763d31aa",
+      "date": "2026-10-09",
+      "subject": "AR: steady pins and Looking At strip (centre hysteresis, card hold, longer removal debounce, faded trust opacity, focus dwell reset)"
+    },
+    {
+      "sha": "11a51e2d3e87b437ed571eecf230ce1e8b349375",
+      "date": "2026-10-09",
+      "subject": "Map: featured Story peek card from building_hooks (Figma); our results always above Apple"
+    },
+    {
+      "sha": "1046b1c2d0d6467b24bc274482b6789ef43444e4",
+      "date": "2026-10-09",
+      "subject": "Scan: Figma candidate cards (photo, name, distance, headline story), steady cone, Not it? Pick it on the map"
+    },
+    {
+      "sha": "aac02aca1ec9fbb8cbe33fae35c80856363eafce",
+      "date": "2026-10-09",
+      "subject": "Post a spot: match the Figma (pinned line, photo + caption row, pill chips, date row, who sees it, Post spot)"
+    },
+    {
+      "sha": "93465f03427db386da9ff3224c8e9c3375fdf9c5",
+      "date": "2026-10-09",
+      "subject": "Scan: restore the original PICK FROM MAP button"
+    },
+    {
+      "sha": "cabcc58bb1b7a2757293b5c4cadc8375c544498f",
+      "date": "2026-10-09",
+      "subject": "Fix build: WalkSummary is Hashable for navigationDestination(item:)"
+    },
+    {
+      "sha": "9cbd92b19bc8e050164efc3a2b7320eae30224de",
+      "date": "2026-10-09",
+      "subject": "Fix build: import Supabase in MapView for the story peek query"
+    },
+    {
+      "sha": "92330411f385c16293f428ab17265f64f7aa7af6",
+      "date": "2026-10-09",
+      "subject": "Story peek: fall back to the building page teaser when building_hooks has nothing nearby; log why it's empty"
+    },
+    {
+      "sha": "3e089d06f5a1870b75bf0d8c097e4bbd58f1db30",
+      "date": "2026-10-09",
+      "subject": "Rename grok_narratives to narratives (staged, old names kept)"
+    },
+    {
+      "sha": "f1c9e2bc2d625f785be58bc63b8d257bde104e96",
+      "date": "2026-10-09",
+      "subject": "SQL: flat profiles get no archetype; correct the check query"
+    },
+    {
+      "sha": "4a8f8ea02ebe4cabf95217c6945bdd313f9e1a7d",
+      "date": "2026-10-10",
+      "subject": "Post a spot: hard corners, location always a field; Passport header chips one size; headers fade out instead of a rule; story card loads on its own and yields to Kit's bubble"
+    },
+    {
+      "sha": "489e0bbffb6988fbfe3ff82093992f1b9c6b15d0",
+      "date": "2026-10-10",
+      "subject": "Story card: sits higher, collapses to a STORY tab (remembered), year shown without a thousands comma"
+    },
+    {
+      "sha": "766a3cc13f407027f31c02d788570fa88c4858ea",
+      "date": "2026-10-10",
+      "subject": "Add SQL to restore bad voice rewrites on MAIN"
+    },
+    {
+      "sha": "bf438807fc2474e2bfe9d63fb286449b1c3b6c42",
+      "date": "2026-10-11",
+      "subject": "Scan: iPhone lenses. 1x is AR; 0.5 is a plain wide camera that keeps the building cards; above 1x is post mode (no AR, shutter into the post composer, pinch to zoom)"
+    },
+    {
+      "sha": "387e9fa386ce1cb315f61113a48e6767ca0f3f6a",
+      "date": "2026-10-11",
+      "subject": "Story card and tab: square corners. New spot photo opens with the sheet (no blank first sheet) on map + and scan. Location field selects all on tap and double-tap"
+    },
+    {
+      "sha": "30c5a1bf179f331ddd9413fe769477622cf2252f",
+      "date": "2026-10-11",
+      "subject": "Spots tab: swipe left and right between Following, Everyone and Activity"
+    },
+    {
+      "sha": "a77692f70988e8f12cfddf8859df1a3dcd273f71",
+      "date": "2026-10-11",
+      "subject": "Sheets: one dossier look (full-bleed hero, kind row, Syne title, 16pt margins, hard corners) for posts, stories, Wikipedia, plaques, places and the stories-here list"
+    },
+    {
+      "sha": "eb9c6edcc50bc14269b9303adea4b764c5f9de85",
+      "date": "2026-10-11",
+      "subject": "Sheets: venue, Resident Advisor and cultural event sheets use the dossier look"
+    },
+    {
+      "sha": "568fbdb09d5700bc7cad31c253aba37cbb42b593",
+      "date": "2026-10-11",
+      "subject": "Spots tab: Profile tab with your spots grid (tap opens the feed); removed Your spots from Passport"
+    },
+    {
+      "sha": "1183581565460de8266dfd8c092bf8467c9e2142",
+      "date": "2026-10-11",
+      "subject": "Fix build: new files weren't in the Xcode target; move dossier sheet parts into AppColors.swift and the lens camera into ARScanOverlayView.swift"
+    },
+    {
+      "sha": "aa57100a7f9ad6b6249de6b960e3d6a315932aa6",
+      "date": "2026-10-11",
+      "subject": "Fix build: import Auth in PostsFeedSheet. Dossier sheet parts and the lens camera back in their own files, registered in the Xcode target"
+    },
+    {
+      "sha": "d1bd55b28baf035381e36efd3cd6768db56faf4a",
+      "date": "2026-10-13",
+      "subject": "Scan: AR view stays mounted (no black flip back to 1x); zoomed-in post mode drops the shutter, MAKE A POST gets a circling light. Spots: taps right after a swipe are ignored"
+    },
+    {
+      "sha": "4c1f97075bfb63f7de0e2d29cd64c19d148455a7",
+      "date": "2026-10-13",
+      "subject": "Route card in the sheet style; spots take a custom category (+ Other), with SQL to allow it on MAIN"
+    },
+    {
+      "sha": "c758da5f66f5a2e1805d3ff928ff9f5c02325e75",
+      "date": "2026-10-13",
+      "subject": "Profile tab + ADD: photo travels with the sheet (no blank first sheet)"
+    },
+    {
+      "sha": "03081807794a23b0b74fc35acd4c065d2745bb29",
+      "date": "2026-10-13",
+      "subject": "Sheets without a photo: 40pt above the kind row so the header clears the grab handle"
+    },
+    {
+      "sha": "82c02287d9d6d7cd010b37b407fd59ebf93fea00",
+      "date": "2026-10-13",
+      "subject": "Release prep SQL for MAIN: hooks check, custom spot tags, testers by email"
+    },
+    {
+      "sha": "70fa20d7783566e3c26ed6fd10747c76402de61f",
+      "date": "2026-10-13",
+      "subject": "Release prep SQL: use app_events' real column names"
+    },
+    {
+      "sha": "e2c8a49a09347ec6ecb89e80c5336173291726a5",
+      "date": "2026-10-13",
+      "subject": "Spots tags, Tonight and Walk these on for everyone (TestFlight relaunch); drop tester step from release SQL"
+    }
+  ]
 }
