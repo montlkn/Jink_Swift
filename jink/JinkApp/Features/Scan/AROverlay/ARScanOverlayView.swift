@@ -98,13 +98,16 @@ struct ARScanOverlayView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                if lens.usesAR {
-                    AROverlayContainer(controller: controller)
-                        .ignoresSafeArea()
-                } else {
+                // The AR view stays mounted at every lens. Removing it on a
+                // lens switch rebuilt the ARSCNView on the way back to 1x,
+                // which came up black and animated in rotated.
+                AROverlayContainer(controller: controller)
+                    .ignoresSafeArea()
+                if !lens.usesAR {
                     LensCameraPreview(session: lensCamera.session)
                         .ignoresSafeArea()
                         .gesture(zoomPinch)
+                        .transition(.identity)
                 }
 
                 VStack {
@@ -134,7 +137,7 @@ struct ARScanOverlayView: View {
                         // Works from GPS + heading alone, so it stays useful
                         // when the AR pins drop out.
                         if lens.isPostMode {
-                            postShutter
+                            postModeLabel
                         } else if !coneCandidates.isEmpty {
                             candidateCards
                         } else if lens.usesAR {
@@ -551,8 +554,12 @@ struct ARScanOverlayView: View {
         guard new != lens else { return }
         UISelectionFeedbackGenerator().selectionChanged()
         let wasAR = lens.usesAR
-        pendingCandidate = nil
-        lens = new
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            pendingCandidate = nil
+            lens = new
+        }
         switch new {
         case .ar:
             lensCamera.stop()
@@ -583,27 +590,15 @@ struct ARScanOverlayView: View {
             }
     }
 
-    /// Post mode: one shutter, straight into the post composer.
-    private var postShutter: some View {
-        VStack(spacing: 8) {
-            Text("ZOOMED IN: POST MODE")
-                .font(.appMonospacedCaption(size: 11, weight: .bold))
-                .tracking(1)
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.5), radius: 3)
-            Button(action: takeLensPost) {
-                Circle()
-                    .stroke(.white, lineWidth: 4)
-                    .frame(width: 72, height: 72)
-                    .overlay(Circle().fill(.white).padding(8))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Take a photo to post")
-            .opacity(allowContribute ? 1 : 0.35)
-            .disabled(!allowContribute)
-        }
-        .padding(.bottom, 12)
-        .transition(.opacity)
+    /// Post mode has no shutter of its own: MAKE A POST lights up instead.
+    private var postModeLabel: some View {
+        Text("ZOOMED IN: TAP MAKE A POST")
+            .font(.appMonospacedCaption(size: 11, weight: .bold))
+            .tracking(1)
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.5), radius: 3)
+            .padding(.bottom, 12)
+            .transition(.opacity)
     }
 
     private func takeLensPost() {
@@ -996,6 +991,10 @@ struct ARScanOverlayView: View {
                 .padding(.vertical, 12)
                 .background(.black.opacity(0.5), in: Capsule())
                 .overlay(Capsule().stroke(.white.opacity(0.25), lineWidth: 1))
+                // Zoomed in, this is the shutter: a light runs round its edge.
+                .overlay {
+                    if lens.isPostMode { CirclingShimmer() }
+                }
         }
         .opacity(allowContribute ? 1 : 0.35)
         .disabled(!allowContribute)
@@ -1207,5 +1206,33 @@ struct WaitingForFixView: View {
                 .padding(.bottom, 28)
         }
         .terminalHeaderScreenChrome()
+    }
+}
+
+/// A bright arc that runs round a capsule's edge, on a loop.
+private struct CirclingShimmer: View {
+    @State private var spin = false
+
+    var body: some View {
+        Capsule()
+            .strokeBorder(
+                AngularGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: AppColors.accent, location: 0.12),
+                        .init(color: .white, location: 0.18),
+                        .init(color: AppColors.accent, location: 0.24),
+                        .init(color: .clear, location: 0.36),
+                        .init(color: .clear, location: 1),
+                    ],
+                    center: .center,
+                    angle: .degrees(spin ? 360 : 0)
+                ),
+                lineWidth: 2.5
+            )
+            .onAppear {
+                withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) { spin = true }
+            }
+            .allowsHitTesting(false)
     }
 }

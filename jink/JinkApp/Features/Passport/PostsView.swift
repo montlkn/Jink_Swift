@@ -339,6 +339,7 @@ struct CommunityPostPage: View {
     /// Passport page in the way closes itself (RootView).
     private func showOnMap() {
         guard hasLocation else { return }
+        guard !FeedSwipeGuard.justSwiped else { return }
         appState.requestedTab = "map"
         appState.focusPostId = post.id
     }

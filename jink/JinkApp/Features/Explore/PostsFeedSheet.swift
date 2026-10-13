@@ -37,6 +37,13 @@ private struct PostsFeedContent: View {
     @State private var profileFeedStart: Int? = nil
     /// Which way the last swipe went, so the new list slides in from that side.
     @State private var swipeForward = true
+    /// Last time a sideways drag moved. A swipe also lands as a tap on the
+    /// post under the finger; taps this soon after one are ignored.
+    private var lastSwipeAt: Date {
+        get { FeedSwipeGuard.lastSwipeAt }
+        nonmutating set { FeedSwipeGuard.lastSwipeAt = newValue }
+    }
+    private var justSwiped: Bool { FeedSwipeGuard.justSwiped }
 
     /// The post list for the selected tab. Activity has none.
     private var posts: [CommunityPost] {
@@ -65,7 +72,7 @@ private struct PostsFeedContent: View {
                     case .profile:
                         // Your spots, moved here from Passport: the grid, and
                         // a tap opens the scrolling feed at that spot.
-                        PostsSection(onOpenFeed: { profileFeedStart = $0 })
+                        PostsSection(onOpenFeed: { if !justSwiped { profileFeedStart = $0 } })
                             .padding(.top, 8)
                     }
                 }
@@ -81,11 +88,16 @@ private struct PostsFeedContent: View {
             // Activity. Only a clearly sideways drag counts, so scrolling the
             // feed never flips tabs.
             .simultaneousGesture(
-                DragGesture(minimumDistance: 30).onEnded { v in
-                    let dx = v.translation.width, dy = v.translation.height
-                    guard abs(dx) > 60, abs(dx) > abs(dy) * 1.5 else { return }
-                    switchTab(by: dx < 0 ? 1 : -1)
-                }
+                DragGesture(minimumDistance: 12)
+                    .onChanged { v in
+                        if abs(v.translation.width) > abs(v.translation.height) { lastSwipeAt = Date() }
+                    }
+                    .onEnded { v in
+                        let dx = v.translation.width, dy = v.translation.height
+                        if abs(dx) > abs(dy) { lastSwipeAt = Date() }
+                        guard abs(dx) > 60, abs(dx) > abs(dy) * 1.5 else { return }
+                        switchTab(by: dx < 0 ? 1 : -1)
+                    }
             )
             // Toggling scrollDisabled dynamically (true while collapsed,
             // false once expanded) is a known SwiftUI hazard: it can leave
@@ -283,6 +295,7 @@ private struct PostsFeedContent: View {
     }
 
     private func focus(postId: String) {
+        guard !justSwiped else { return }
         appState.requestedTab = "map"
         appState.focusPostId = postId
     }
@@ -384,4 +397,12 @@ func shortAge(_ date: Date, now: Date = Date()) -> String {
     case ..<31_536_000: return "\(Int(s / 2_592_000))mo"
     default: return "\(Int(s / 31_536_000))y"
     }
+}
+
+/// Shared with the post cards: a sideways swipe also lands as a tap on the
+/// card under the finger, which jumped to the map. Taps right after a swipe
+/// are ignored.
+enum FeedSwipeGuard {
+    static var lastSwipeAt = Date.distantPast
+    static var justSwiped: Bool { Date().timeIntervalSince(lastSwipeAt) < 0.5 }
 }
