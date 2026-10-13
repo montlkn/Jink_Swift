@@ -168,6 +168,7 @@ struct PassportView: View {
                         scanCount: vm.scanCount,
                         listCount: vm.listCount,
                         contributionCount: vm.contributionCount,
+                        answerCount: vm.conversationCount,
                         onScanTap: { showScannedBuildings = true },
                         onContributionsTap: { showMyContributions = true }
                     )
@@ -711,6 +712,8 @@ struct PassportStatRow: View {
     let scanCount: Int
     let listCount: Int
     let contributionCount: Int
+    /// Saved Kit answers (passages).
+    var answerCount: Int = 0
     let onScanTap: () -> Void
     let onContributionsTap: () -> Void
 
@@ -725,6 +728,17 @@ struct PassportStatRow: View {
             .frame(maxWidth: .infinity)
             Button(action: onContributionsTap) {
                 statItem(value: "\(contributionCount)", label: "Added")
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            // Moved here from the Lists page.
+            NavigationLink(destination: SavedRoutesView()) {
+                statItem(value: "\(SavedRouteService.shared.routes.count)", label: "Routes")
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            NavigationLink(destination: PassagesView()) {
+                statItem(value: "\(answerCount)", label: "Kit answers")
             }
             .buttonStyle(.plain)
             .frame(maxWidth: .infinity)

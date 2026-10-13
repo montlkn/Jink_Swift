@@ -713,6 +713,11 @@ struct MapView: View {
             // of the screen in dark or auto color mode.
 
             // Route-preview takeover: all chrome yields to the map + card.
+            // Featured story: under the controls column, so the Key covers it.
+            storyPeekLayer
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .zIndex(0.5)
+
             if !routePreviewActive {
                 VStack(spacing: 0) {
                     // ASK KIT is pinned here, inside the safe area, above the
@@ -822,25 +827,6 @@ struct MapView: View {
                 )
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        // Featured story, as in the Figma map: one card above the tab bar.
-        .overlay(alignment: .bottom) {
-            // Kit's bubble wins while it's up; the card comes back after.
-            if let peek = storyPeek, !routePreviewActive, !hasSearchResults,
-               kitBubbleText == nil, !vm.searchEditing, !legendExpanded,
-               vm.selectedBuilding == nil, !storyPeekDismissed.contains(peek.bin) {
-                StoryPeekCard(item: peek, collapsed: $storyPeekCollapsed, onTap: {
-                    MapFunnel.log("story_peek_opened")
-                    openBuilding(forBin: peek.bin)
-                }, onDismiss: {
-                    withAnimation(.easeOut(duration: 0.2)) { _ = storyPeekDismissed.insert(peek.bin) }
-                })
-                .padding(.horizontal, 20)
-                // Above the left control column (+ / locate, and the Key when
-                // the Buildings layer shows it), so nothing stacks on top.
-                .padding(.bottom, showArchive ? 226 : 188)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -2674,6 +2660,29 @@ struct MapView: View {
         // The hook takes the bubble slot — it outranks idle flavor lines.
         showKitBubble(brief.hook, duration: 10.0, isBrief: true)
     }
+
+
+    /// The featured story card / STORY tab. Sits in the map's own layer stack
+    /// under the controls, so the open Key draws over it rather than under.
+    @ViewBuilder
+    private var storyPeekLayer: some View {
+            // Kit's bubble wins while it's up; the card comes back after.
+            if let peek = storyPeek, !routePreviewActive, !hasSearchResults,
+               kitBubbleText == nil, !vm.searchEditing,
+               vm.selectedBuilding == nil, !storyPeekDismissed.contains(peek.bin) {
+                StoryPeekCard(item: peek, collapsed: $storyPeekCollapsed, onTap: {
+                    MapFunnel.log("story_peek_opened")
+                    openBuilding(forBin: peek.bin)
+                }, onDismiss: {
+                    withAnimation(.easeOut(duration: 0.2)) { _ = storyPeekDismissed.insert(peek.bin) }
+                })
+                .padding(.horizontal, 20)
+                // Above the left control column (+ / locate, and the Key when
+                // the Buildings layer shows it), so nothing stacks on top.
+                .padding(.bottom, showArchive ? 226 : 188)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
 
     /// Pick the featured story for the viewport: buildings in view nearest
     /// the centre, first one with a `building_hooks` headline wins.
