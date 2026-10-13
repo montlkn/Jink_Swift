@@ -1,5 +1,5 @@
 {
-  "lastSha": "3374de89b9923aafcb7b75c6f2057a950f03ca73",
+  "lastSha": "c625ad5ba2d7f9e3cdba6e531f7a4ebbbe4c6ccb",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -550,6 +550,11 @@
       "sha": "7bce45c3a5daa162acbfdf545921f9b3a8cf571b",
       "date": "2026-10-13",
       "subject": "Fix build: restore RouteStopPin body and RoutePreviewCard's properties lost in the route card restyle"
+    },
+    {
+      "sha": "06a7ad60400c11190e786c34d4eb890212655350",
+      "date": "2026-10-13",
+      "subject": "Map: Key and story tab square and no longer overlap; Apple logo moved into the clear gap. Cards app-wide hard-cornered (dossierCard default), Lists too. Passport: shimmering 'tap the orb' line"
     }
   ]
 }
