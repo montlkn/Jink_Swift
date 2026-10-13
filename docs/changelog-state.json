@@ -1,5 +1,5 @@
 {
-  "lastSha": "b9991782b486925c65dbebd895ac178f747e94fe",
+  "lastSha": "093b13c75effdc3f62f624e8ede9ed3d9e4e5fa2",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -615,6 +615,11 @@
       "sha": "03c6363c59df047a5268e1b65a8fc4a0dd5e7bd6",
       "date": "2026-10-13",
       "subject": "Headers: solid paper with a paper-to-clear fade hanging over the page top, so scrolled content dissolves into the header instead of being cut at a line"
+    },
+    {
+      "sha": "faca7ef7b32d0c711db38e644429ff4d6eb3bb35",
+      "date": "2026-10-13",
+      "subject": "Passport stat row drops Collected (the strip shows it); Lists drops Routes and Kit answers; map story steps aside while the Key is open"
     }
   ]
 }
