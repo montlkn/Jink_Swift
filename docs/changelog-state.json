@@ -1,5 +1,5 @@
 {
-  "lastSha": "c625ad5ba2d7f9e3cdba6e531f7a4ebbbe4c6ccb",
+  "lastSha": "d2f023a7baa372e4956a80c8318f398ca7e396e6",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -555,6 +555,11 @@
       "sha": "06a7ad60400c11190e786c34d4eb890212655350",
       "date": "2026-10-13",
       "subject": "Map: Key and story tab square and no longer overlap; Apple logo moved into the clear gap. Cards app-wide hard-cornered (dossierCard default), Lists too. Passport: shimmering 'tap the orb' line"
+    },
+    {
+      "sha": "1184e960366d30944e66079aecd952341c7b743f",
+      "date": "2026-10-13",
+      "subject": "Search bar as in the tester notes (white, ink outline, orange SEARCH KIT, orange caret, no overlapping hints). Back swipe: wider edge, rightward only, wins over scrolling, never on a stack's first screen, delegate no longer freed"
     }
   ]
 }
