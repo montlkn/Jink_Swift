@@ -1,5 +1,5 @@
 {
-  "lastSha": "c38b30442a36c70ff823d37071c7a98bf481bbdb",
+  "lastSha": "79a1a73c501fd64eef0579bac2d43154ec10b314",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -660,6 +660,11 @@
       "sha": "8d936d90f4df3418207785323bb50242f9984865",
       "date": "2026-10-13",
       "subject": "Saved: collected buildings stand on the map as their own sticker cutout; the square photo pin only when no cutout exists"
+    },
+    {
+      "sha": "024f31239a27b77bc4e33bcd57b76a55c2c40091",
+      "date": "2026-10-13",
+      "subject": "Kit's take only when the search asks something: questions, story searches and long phrases qualify, lookups don't, and Kit can decline (NONE, never shown). Grounded in the result rows plus the top buildings' saved stories, so 'who lived at the dakota' gets Lennon"
     }
   ]
 }
