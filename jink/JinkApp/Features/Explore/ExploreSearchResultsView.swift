@@ -668,8 +668,8 @@ struct SpotResultRow: View {
                     .blur(radius: SpotReveal.shared.lockedIds.contains(post.id) ? 8 : 0)
                     .clipShape(Rectangle())
                 VStack(alignment: .leading, spacing: 3) {
-                    if let tag = post.tag.flatMap(SpotTag.init(rawValue:)) {
-                        Text(tag.label.uppercased())
+                    if let tagLabel = SpotTag.label(for: post.tag) {
+                        Text(tagLabel.uppercased())
                             .font(.appMonospacedCaption(size: 9, weight: .bold))
                             .tracking(1)
                             .foregroundStyle(AppColors.accent)

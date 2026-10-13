@@ -106,7 +106,7 @@ struct PostsSection: View {
 /// carry neither and read as public.
 @ViewBuilder
 private func spotBadge(_ post: CommunityPost) -> some View {
-    let tag = post.tag.flatMap(SpotTag.init(rawValue:))?.label
+    let tag = SpotTag.label(for: post.tag)
     let who: String? = {
         switch post.visibility.flatMap(SpotVisibility.init(rawValue:)) {
         case .onlyMe: return "ONLY ME"

@@ -172,6 +172,9 @@ struct CommunityPostSheet: View {
     @State private var didReadFlyer = false
     /// Spots v1.1 (testers only, see FeatureFlags): optional tag and who sees it.
     @State private var spotTag: SpotTag? = nil
+    /// "Other": a category the list doesn't have, typed by the poster.
+    @State private var customTag = ""
+    @State private var showCustomTag = false
     @State private var spotVisibility: SpotVisibility = .everyone
     @State private var isSubmitting = false
     @State private var errorMessage: String? = nil
@@ -242,10 +245,26 @@ struct CommunityPostSheet: View {
                             ForEach(SpotTag.allCases) { tag in
                                 spotChip(tag.label, selected: spotTag == tag) {
                                     spotTag = (spotTag == tag) ? nil : tag
+                                    if spotTag != nil { showCustomTag = false; customTag = "" }
                                 }
+                            }
+                            spotChip(showCustomTag ? "Other ✓" : "+ Other", selected: showCustomTag) {
+                                showCustomTag.toggle()
+                                if showCustomTag { spotTag = nil } else { customTag = "" }
                             }
                         }
                         .padding(.top, 14)
+                        if showCustomTag {
+                            TextField("Your own category, e.g. late night bodega", text: $customTag)
+                                .font(.workSans(size: 15))
+                                .textInputAutocapitalization(.never)
+                                .submitLabel(.done)
+                                .onChange(of: customTag) { _, v in
+                                    if v.count > 24 { customTag = String(v.prefix(24)) }
+                                }
+                                .dossierField()
+                                .padding(.top, 10)
+                        }
                     }
 
                     // "Happening at a time?" turns the spot into an event:
@@ -887,7 +906,7 @@ struct CommunityPostSheet: View {
                     startsAtHasTime: isEvent && includeTime,
                     endsAt: isEvent ? resolvedEndsAt : nil,
                     lineup: isEvent && !artists.isEmpty ? artists : nil,
-                    tag: spotsOn ? spotTag?.rawValue : nil,
+                    tag: spotsOn ? (spotTag?.rawValue ?? (showCustomTag ? SpotTag.custom(customTag) : nil)) : nil,
                     visibility: spotsOn ? spotVisibility.rawValue : nil
                 )
                 // No XP here, deliberately. An event earns once its date has

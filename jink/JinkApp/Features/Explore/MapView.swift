@@ -3842,7 +3842,7 @@ struct CommunityPostDetailSheet: View {
     /// "SPOT · ROOFTOP", "EVENT".
     private var kindLabel: String {
         if post.isEvent { return "Event" }
-        if let raw = post.tag, let tag = SpotTag(rawValue: raw) { return "Spot · \(tag.label)" }
+        if let label = SpotTag.label(for: post.tag) { return "Spot · \(label)" }
         return "Spot"
     }
 

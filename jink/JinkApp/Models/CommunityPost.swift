@@ -147,6 +147,24 @@ enum SpotTag: String, CaseIterable, Identifiable {
         case .event: return "Event"
         }
     }
+
+    /// Display label for any stored tag: a fixed tag's label, or a custom
+    /// one as typed ("late night bodega").
+    static func label(for raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        if let tag = SpotTag(rawValue: raw) { return tag.label }
+        return raw.prefix(1).uppercased() + raw.dropFirst()
+    }
+
+    /// A typed category, cleaned for storage: lowercase, single spaces,
+    /// 2 to 24 characters. Nil if nothing usable is left.
+    static func custom(_ text: String) -> String? {
+        let cleaned = text.lowercased()
+            .components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+            .joined(separator: " ")
+        let cut = String(cleaned.prefix(24))
+        return cut.count >= 2 ? cut : nil
+    }
 }
 
 /// Who sees a spot. Enforced by the `community_posts_read` RLS policy, not
@@ -212,6 +230,9 @@ class CommunityPostService {
                    || q.contains($0.label.lowercased())
            }) {
             clauses.append("tag.eq.\(tag.rawValue)")
+        } else if FeatureFlags.shared.spotsV11 {
+            // Custom categories are stored as typed.
+            clauses.append("tag.ilike.%\(q)%")
         }
         let posts: [CommunityPost] = try await SupabaseService.shared.client
             .from("community_posts")
