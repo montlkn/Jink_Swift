@@ -1587,8 +1587,9 @@ struct MapView: View {
         // 40pt tall and the orb's circle is 64, so matching bottom edges left
         // the row visibly low against it. The extra 12pt is half that
         // difference — it centres the 40pt row on the orb's centre instead.
-        // +22 over the old 36: the Apple logo now sits under this row.
-        .padding(.bottom, 58)
+        // Centres the + / locate row on the orb's centre line. The Apple logo
+        // fits under it.
+        .padding(.bottom, 36)
         .animation(.easeInOut(duration: 0.25), value: isTierKeyZoom)
     }
 
@@ -2768,9 +2769,9 @@ struct MapView: View {
                     withAnimation(.easeOut(duration: 0.2)) { _ = storyPeekDismissed.insert(peek.bin) }
                 })
                 .padding(.horizontal, 20)
-                // Above the left control column (+ / locate, and the Key when
-                // the Buildings layer shows it), so nothing stacks on top.
-                .padding(.bottom, showArchive ? 226 : 188)
+                // Just above the orb's top edge. The Key, when open, draws
+                // over it.
+                .padding(.bottom, 98)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
