@@ -385,7 +385,7 @@ struct DossierBuildingRow: View {
                         .lineLimit(1)
                 }
                 HStack(spacing: 5) {
-                    Circle()
+                    Rectangle()
                         .fill(AppColors.archetypeColor(for: building.primaryAesthetic ?? building.style ?? ""))
                         .frame(width: 6, height: 6)
                     if let metaLine {

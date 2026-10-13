@@ -6,23 +6,55 @@ import MapKit
 struct KitLivePanel: View {
     let text: String
     let isStreaming: Bool
+    /// Places the text may cite as `[[n]]`. Each renders as its name, tappable.
+    var places: [UnifiedHit] = []
+    var onOpenPlace: ((UnifiedHit) -> Void)? = nil
 
-    /// Shared renderer — native bold/italic, citations stripped, no stray
-    /// asterisks. `stripStreaming` additionally withholds a half-arrived
-    /// citation token while this panel is live-streaming.
-    private var richText: Text {
-        Text(narrativeAttributed(InlineCitations.stripStreaming(text)))
-            .font(.appCaption)
+    /// Text with `[[n]]` markers swapped for linked place names. A marker
+    /// still arriving mid-stream ("[[", "[[3") is held back until complete.
+    private var rendered: AttributedString {
+        var raw = InlineCitations.stripStreaming(text)
+        if isStreaming, let open = raw.range(of: "[[", options: .backwards),
+           !raw[open.lowerBound...].contains("]]") {
+            raw = String(raw[..<open.lowerBound])
+        }
+        guard !places.isEmpty, raw.contains("[[") else { return narrativeAttributed(raw) }
+        var out = AttributedString()
+        var rest = Substring(raw)
+        while let open = rest.range(of: "[["),
+              let close = rest.range(of: "]]", range: open.upperBound..<rest.endIndex) {
+            out += narrativeAttributed(String(rest[..<open.lowerBound]))
+            let token = rest[open.upperBound..<close.lowerBound]
+            if let n = Int(token), places.indices.contains(n) {
+                var name = AttributedString(places[n].name)
+                name.link = URL(string: "jinkplace://\(n)")
+                name.foregroundColor = AppColors.accent
+                name.underlineStyle = .single
+                out += name
+            }
+            rest = rest[close.upperBound...]
+        }
+        out += narrativeAttributed(String(rest))
+        return out
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            richText
-                .foregroundStyle(.primary.opacity(0.88))
+            Text(rendered)
+                .font(.appCallout)
+                .foregroundStyle(AppColors.ink.primary)
                 .fixedSize(horizontal: false, vertical: true)
                 .lineSpacing(3)
+                .tint(AppColors.accent)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Tapping a cited place opens it, like its row in the list.
+        .environment(\.openURL, OpenURLAction { url in
+            guard url.scheme == "jinkplace", let n = Int(url.host ?? ""),
+                  places.indices.contains(n) else { return .systemAction }
+            onOpenPlace?(places[n])
+            return .handled
+        })
     }
 }
 
@@ -142,7 +174,8 @@ struct KitResultsList: View {
                             onDirections: buildingDirections(building)
                         )
                         .padding(8)
-                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .background(AppColors.paper.card, in: Rectangle())
+            .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.55), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
@@ -211,7 +244,8 @@ struct UnifiedHitRow: View {
                         onDirections: buildingDirections(building)
                     )
                     .padding(8)
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .background(AppColors.paper.card, in: Rectangle())
+            .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.55), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
             } else {
@@ -282,8 +316,9 @@ struct SearchFacetChips: View {
                         .foregroundStyle(AppColors.accent)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background(.thinMaterial, in: Capsule())
-                        .contentShape(Capsule())
+                        .background(AppColors.paper.card, in: Rectangle())
+                        .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.6), lineWidth: 1))
+                        .contentShape(Rectangle())
                         .onTapGesture { vm.clearFilter(param: chip.param, center: center) }
                     }
                 }
@@ -327,7 +362,7 @@ struct CompactHitRow<Thumb: View>: View {
             HStack(alignment: .top, spacing: 12) {
                 thumb()
                     .frame(width: 72, height: 72)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .clipShape(Rectangle())
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text(title)
@@ -338,7 +373,7 @@ struct CompactHitRow<Thumb: View>: View {
                     if metaDotColor != nil || metaText != nil {
                         HStack(spacing: 5) {
                             if let metaDotColor {
-                                Circle().fill(metaDotColor).frame(width: 6, height: 6)
+                                Rectangle().fill(metaDotColor).frame(width: 6, height: 6)
                             }
                             if let metaText {
                                 Text(metaText)
@@ -376,7 +411,8 @@ struct CompactHitRow<Thumb: View>: View {
                 }
             }
             .padding(8)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .background(AppColors.paper.card, in: Rectangle())
+            .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.55), lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -391,7 +427,7 @@ struct UnifiedFallbackRow: View {
     var body: some View {
         CompactHitRow(title: hit.name, whyLine: hit.why, coordinate: hit.coordinate) {
             ZStack {
-                RoundedRectangle(cornerRadius: 10).fill(Color(.systemGray5))
+                Rectangle().fill(AppColors.paper.inset)
                 Image(systemName: "building.columns").font(.system(size: 22)).foregroundStyle(AppColors.accent.opacity(0.6))
             }
         } action: {
@@ -505,7 +541,7 @@ struct LoreHitRow: View {
 
     private var glyphTile: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 10).fill(Color(.systemGray5))
+            Rectangle().fill(AppColors.paper.inset)
             Image(systemName: glyph).font(.system(size: 20)).foregroundStyle(AppColors.accent.opacity(0.7))
         }
     }
@@ -539,7 +575,7 @@ struct CulturalEventResultRow: View {
 
     private var glyph: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 10).fill(Color(.systemGray5))
+            Rectangle().fill(AppColors.paper.inset)
             Image(systemName: event.kind.icon).font(.system(size: 20)).foregroundStyle(AppColors.accent.opacity(0.7))
         }
     }
@@ -565,11 +601,11 @@ struct RowDirectionsButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
-                .font(.system(size: 15, weight: .semibold))
+            Image(systemName: "arrow.turn.up.right")
+                .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(AppColors.accent)
                 .frame(width: 34, height: 34)
-                .background(AppColors.accent.opacity(0.12), in: Circle())
+                .overlay(Rectangle().stroke(AppColors.accent.opacity(0.5), lineWidth: 1))
         }
         .buttonStyle(.plain)
         // Its own trailing column, top-aligned with the row, with a fixed gap
@@ -593,7 +629,7 @@ struct RAEventResultRow: View {
             coordinate: event.coordinate
         ) {
             ZStack {
-                RoundedRectangle(cornerRadius: 10).fill(Color.black)
+                Rectangle().fill(Color.black)
                 Image(systemName: "headphones").font(.system(size: 20)).foregroundStyle(.white)
             }
         } action: {

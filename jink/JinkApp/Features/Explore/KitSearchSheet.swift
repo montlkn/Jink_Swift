@@ -502,14 +502,16 @@ struct KitSearchSurface: View {
                         // result set — at peek height they'd eat the whole
                         // sheet and push every actual result out of view, so
                         // they only appear once the user has pulled up.
+                        // Kit's take leads whenever there is one, at every
+                        // height: for a topic search it IS the answer.
+                        if hasKitLive {
+                            aiBlock
+                        }
                         if detent != .peek {
                             if let header = vm.searchHeader, !header.isEmpty {
                                 Text(header)
                                     .font(.appCaption)
                                     .foregroundStyle(.secondary)
-                            }
-                            if hasKitLive {
-                                aiBlock
                             }
                             SearchFacetChips(vm: vm, center: vm.loadCenter)
                         }
@@ -542,12 +544,12 @@ struct KitSearchSurface: View {
             }
             .frame(height: resolved, alignment: .top)
             .frame(maxWidth: .infinity)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(Color.primary.opacity(0.10), lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.14), radius: 14, y: -3)
+            // The app's own surface: paper, a hairline top edge, hard corners.
+            .background(AppColors.paper.background, in: Rectangle())
+            .overlay(alignment: .top) {
+                Rectangle().fill(AppColors.ink.hairline).frame(height: 1)
+            }
+            .shadow(color: .black.opacity(0.12), radius: 14, y: -3)
             .frame(maxHeight: .infinity, alignment: .bottom)
             .animation(.spring(response: 0.36, dampingFraction: 0.86), value: detent)
             .animation(.interactiveSpring(response: 0.3, dampingFraction: 0.9), value: dragOffset)
@@ -556,34 +558,41 @@ struct KitSearchSurface: View {
     }
 
     private var grabber: some View {
-        Capsule()
-            .fill(Color.primary.opacity(0.22))
-            .frame(width: 38, height: 5)
+        Rectangle()
+            .fill(AppColors.ink.hairline)
+            .frame(width: 36, height: 4)
             .frame(maxWidth: .infinity)
             .frame(height: grabberHeight)
     }
 
+    /// Same header as every sheet: a mono kind line, the query as the title.
     private var header: some View {
-        HStack(spacing: 8) {
-            Text("Results")
-                .font(.appTitle3)
-                .foregroundStyle(.primary)
-            Text("\(resultCount)")
-                .font(.appMonoFootnote)
-                .foregroundStyle(.secondary)
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("RESULTS · \(resultCount)")
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .tracking(1.5)
+                    .foregroundStyle(AppColors.accent)
+                Text(searchText.isEmpty ? "Results" : searchText.prefix(1).uppercased() + searchText.dropFirst())
+                    .font(.appTitle3)
+                    .foregroundStyle(AppColors.ink.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
             Spacer()
             // The only way to close results. The sheet can't be swiped away.
             Button(action: onClose) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 34, height: 34)
-                    .background(Color.primary.opacity(0.06), in: Circle())
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(AppColors.ink.secondary)
+                    .frame(width: 32, height: 32)
+                    .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Close results")
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, 8)
+        .padding(.bottom, 10)
     }
 
     /// Same mono-caption loading voice as AskMoreSheet/BuildingInfoView's
@@ -593,19 +602,23 @@ struct KitSearchSurface: View {
         SearchingStatusLine(query: searchText)
     }
 
+    /// A place named in Kit's take: same as tapping its row.
+    private func openCitedPlace(_ hit: UnifiedHit) {
+        handleUnifiedHitTap(hit, vm: vm, onSelect: onSelect,
+                            onRecenter: { c in detent = .peek; onRecenter(c) },
+                            onSelectPin: onSelectPin)
+    }
+
     private var aiBlock: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) { aiExpanded.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
-                        .font(.appCaptionSemi)
+                    Text("KIT'S TAKE")
+                        .font(.appMonospacedCaption(size: 10, weight: .bold))
                         .foregroundStyle(AppColors.accent)
-                    Text("JINK AI")
-                        .font(.appMicroBold)
-                        .foregroundStyle(AppColors.accent)
-                        .kerning(1.5)
+                        .tracking(1.5)
                     Spacer()
                     if vm.kitLiveStreaming {
                         ProgressView().scaleEffect(0.6).tint(.secondary)
@@ -619,15 +632,13 @@ struct KitSearchSurface: View {
             .buttonStyle(.plain)
 
             if aiExpanded {
-                KitLivePanel(text: vm.kitLiveText, isStreaming: vm.kitLiveStreaming)
+                KitLivePanel(text: vm.kitLiveText, isStreaming: vm.kitLiveStreaming,
+                             places: vm.kitLivePlaces, onOpenPlace: openCitedPlace)
                     .padding(.top, 8)
                     .transition(.opacity)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+        .dossierPlate()
     }
 
     /// System tab bar (~49pt) + home indicator (~34pt), rounded up. The sheet

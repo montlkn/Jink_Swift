@@ -233,6 +233,9 @@ final class ExploreViewModel {
 
     var kitLiveText: String = ""
     var kitLiveStreaming: Bool = false
+    /// Places Kit's take may cite, by number: `[[n]]` in `kitLiveText` is
+    /// `kitLivePlaces[n]`, rendered as its tappable name.
+    var kitLivePlaces: [UnifiedHit] = []
     /// The last search finished with nothing to show at all. The bar says so,
     /// instead of the map just sitting there.
     var searchFoundNothing = false
@@ -1319,7 +1322,7 @@ final class ExploreViewModel {
     /// hits themselves. The status line keeps saying it is still working.
     private func showFirstPass(_ quick: UnifiedSearchResponse, center: CLLocationCoordinate2D,
                                isAreaSearch: Bool, query: String) {
-        let ranked = Self.rerankByHouseNumber(Self.ourRowsFirst(quick.hits), query: query)
+        let ranked = Self.rerankByHouseNumber(Self.orderForIntent(quick.hits, intent: quick.intent), query: query)
         unifiedHits = isAreaSearch ? ranked : Self.nearbyFirst(ranked, center: center, intent: quick.intent)
         var standIns: [String: Building] = [:]
         for hit in unifiedHits where hit.type == "building" {
@@ -1401,6 +1404,17 @@ final class ExploreViewModel {
     /// Wikipedia lore item for St. Bartholomew's above the building row itself,
     /// so the result that opens the building page, with its photo and pin,
     /// sat second. Stable within each tier so the backend's order survives.
+    /// Topic searches ("mob history in little italy") keep the backend's
+    /// order, where the stories lead: moving every building ahead of them
+    /// buried Murder Inc. and the Joe Gallo murder under police HQ. Name,
+    /// address and place searches still put our own rows first.
+    static func orderForIntent(_ hits: [UnifiedHit], intent: String?) -> [UnifiedHit] {
+        switch intent {
+        case "lore", "prose", "event", "architect", "style": return hits
+        default: return ourRowsFirst(hits)
+        }
+    }
+
     static func ourRowsFirst(_ hits: [UnifiedHit]) -> [UnifiedHit] {
         func tier(_ hit: UnifiedHit) -> Int {
             hit.type == "building" || hit.type == "venue" ? 0 : 1
@@ -1493,6 +1507,10 @@ final class ExploreViewModel {
         defer { if currentToken == token { isLoading = false } }
         let isAreaSearch = areaRadiusMeters != nil
         if !isAreaSearch {
+        // The last search's take must not sit over this one's results.
+        kitLiveText = ""
+        kitLiveStreaming = false
+        kitLivePlaces = []
         poiOnlyItems = []
         venueHits = []
         matchedLoreIds = []
@@ -1671,7 +1689,7 @@ final class ExploreViewModel {
             // 469-475 Broome at rank 21. When the query carries a street number
             // we float the buildings whose address range contains it to the top,
             // preserving backend order otherwise. No-op for non-numeric queries.
-            let ranked = Self.rerankByHouseNumber(Self.ourRowsFirst(response.hits), query: cleanQuery)
+            let ranked = Self.rerankByHouseNumber(Self.orderForIntent(response.hits, intent: response.intent), query: cleanQuery)
             // "Search this area" is already bounded to the viewport.
             var rankedHits = isAreaSearch
                 ? ranked
@@ -1937,9 +1955,62 @@ final class ExploreViewModel {
                     token: token
                 )
             }
+        } else if ["lore", "prose", "event"].contains(searchIntent ?? "") {
+            // A topic search gets a short answer from Kit that names the
+            // places in the results, each one tappable.
+            startTopicTake(query: cleanQuery, hits: unifiedHits, token: token)
         } else {
             kitLiveText = ""
             kitLiveStreaming = false
+            kitLivePlaces = []
+        }
+    }
+
+    /// Kit's take on a topic search: 3 or 4 sentences answering it from the
+    /// facts on the result rows only. Places are written as `[[n]]` and the
+    /// panel shows each as its tappable name, so every claim points at a
+    /// result the user can open.
+    private func startTopicTake(query: String, hits: [UnifiedHit], token: UUID) {
+        let places = Array(hits.filter { $0.coordinate != nil || $0.type == "building" }.prefix(8))
+        guard places.count >= 2 else { return }
+        kitLivePlaces = places
+        let facts = places.enumerated().map { i, h -> String in
+            var line = "[[\(i)]] \(h.name) (\(h.type)"
+            if let y = h.year { line += ", \(y)" }
+            line += ")"
+            let text = (h.summary ?? h.snippet ?? h.why ?? "")
+                .replacingOccurrences(of: "\n", with: " ")
+            if !text.isEmpty { line += ": " + String(text.prefix(320)) }
+            return line
+        }.joined(separator: "\n")
+        let prompt = KitAIService.kitVoice + "\n\n" + """
+        Someone searched: "\(query)"
+        These are the results they can see, numbered:
+        \(facts)
+
+        Answer the search in 3 or 4 short sentences, using ONLY the facts above.
+        Refer to a place by writing just its number in double brackets where its
+        name would go, like [[2]]. The app shows the name. Mention 2 to 4 places.
+        Never name a place that is not in the list. No intro, no sign-off.
+        """
+        kitLiveText = ""
+        kitLiveStreaming = true
+        Task { @MainActor [weak self] in
+            await KitAIService.streamResponse(
+                messages: [["role": "user", "content": prompt]],
+                maxTokens: 260,
+                temperature: 0.4,
+                onChunk: { @MainActor [weak self] chunk in
+                    guard let self, self.currentToken == token else { return }
+                    self.kitLiveText += chunk
+                },
+                onComplete: { @MainActor [weak self] in self?.kitLiveStreaming = false },
+                onError: { @MainActor [weak self] _ in
+                    guard let self else { return }
+                    self.kitLiveStreaming = false
+                    if self.kitLiveText.isEmpty { self.kitLivePlaces = [] }
+                }
+            )
         }
     }
 
@@ -2211,6 +2282,7 @@ final class ExploreViewModel {
             guard let self else { return }
             guard self.currentToken == token else { return }
             self.kitLiveText = ""
+            self.kitLivePlaces = []
             self.kitLiveStreaming = true
 
             let loreBlock = loreTitles.isEmpty ? "" : """
@@ -2266,6 +2338,7 @@ final class ExploreViewModel {
         poiOnlyItems = []
         kitLiveText = ""
         kitLiveStreaming = false
+        kitLivePlaces = []
         searchFoundNothing = false
         matchedLoreIds = []
         matchedPlaqueIds = []
