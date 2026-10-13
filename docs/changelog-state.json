@@ -1,5 +1,5 @@
 {
-  "lastSha": "0ce736935e924c6cf48e4deb3a9ee950ebf33921",
+  "lastSha": "c38b30442a36c70ff823d37071c7a98bf481bbdb",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -635,6 +635,31 @@
       "sha": "1204a298db3930c32756049c5d8a878b70a26dff",
       "date": "2026-10-13",
       "subject": "Fix build: no await inside ?? in the streaming search"
+    },
+    {
+      "sha": "543c7b77ce80608368e5db79e9f502dbaf3148bd",
+      "date": "2026-10-13",
+      "subject": "Search: topic queries keep the backend's story-first order; Kit's take answers topic searches in 3-4 sentences with tappable cited places; results surface restyled (paper, hard corners, mono kind line, query as title, square rows and buttons)"
+    },
+    {
+      "sha": "7c2266d157113549854b27080e248ab2d5ba55da",
+      "date": "2026-10-13",
+      "subject": "Map: + / locate centred on the orb; story tab and card just above the orb's top edge"
+    },
+    {
+      "sha": "53eb1b6db435cb8c1f57bd7d9d8ddc94ad1f19e5",
+      "date": "2026-10-13",
+      "subject": "Search bar: lines up with the chips, smaller and lighter (thinner outline, softer shadow, 15pt text)"
+    },
+    {
+      "sha": "6a6587c08caf0b7a41317b37bd41f08684d05183",
+      "date": "2026-10-13",
+      "subject": "Search bar: smaller and lighter (thinner outline, softer shadow, 15pt text, smaller label)"
+    },
+    {
+      "sha": "8d936d90f4df3418207785323bb50242f9984865",
+      "date": "2026-10-13",
+      "subject": "Saved: collected buildings stand on the map as their own sticker cutout; the square photo pin only when no cutout exists"
     }
   ]
 }
