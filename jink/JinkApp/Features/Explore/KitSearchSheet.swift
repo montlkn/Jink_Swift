@@ -85,10 +85,11 @@ struct KitAskBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
+                // Tester-notes bar: orange mono label, then the query.
                 Text("SEARCH KIT")
                     .font(.appMonospacedCaption(size: 11, weight: .bold))
                     .kerning(1.5)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(AppColors.accent)
                     .fixedSize()
                 ExploreSearchBar(
                     searchText: $searchText,
@@ -112,12 +113,10 @@ struct KitAskBar: View {
                     onBlur: { editing = false },
                     focusTrigger: focusTrigger
                 )
-                .frame(height: 44)
-                .background(.thinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 1))
+                .frame(height: 30)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
 
             // A submitted search that hasn't landed results yet (semantic
             // queries have no name-prefix provisional match) shows the same mono
@@ -164,14 +163,12 @@ struct KitAskBar: View {
         .animation(.easeInOut(duration: 0.2), value: vm.isRefining)
         .animation(.easeOut(duration: 0.18), value: showSuggestions)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(Color.primary.opacity(0.10), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.14), radius: 12, y: 3)
+        // One hard-cornered white bar with an ink outline, as in the tester notes.
+        .background(AppColors.paper.card, in: Rectangle())
+        .overlay(Rectangle().stroke(AppColors.ink.primary, lineWidth: 1.5))
+        .shadow(color: .black.opacity(0.10), radius: 10, y: 3)
         // Only the card itself takes taps; the map keeps every gesture around it.
-        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .contentShape(Rectangle())
     }
 }
 

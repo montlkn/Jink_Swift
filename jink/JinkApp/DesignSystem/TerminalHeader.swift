@@ -84,34 +84,48 @@ struct TerminalHeader: View {
 }
 
 private struct SwipeBackEnablerView: UIViewRepresentable {
-    /// Standing in as the pop gesture's delegate (rather than nil-ing it out)
-    /// keeps it cooperating with sibling gestures (e.g. horizontal ScrollViews);
-    /// a nil delegate let the recognizer fire but dropped that coordination.
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        // Unconditional `true` here removed the screen-edge-only constraint a
-        // plain UIScreenEdgePanGestureRecognizer normally enforces on its own,
-        // letting the interactive-pop pan begin recognizing from ANY touch
-        // ANYWHERE on screen -- not just the left edge. That pan then competed
-        // with (and starved) every Button's own tap recognizer on every screen
-        // using this modifier: Like, Comment, and Directions all went
-        // completely dead, while Menu (a different interaction model entirely)
-        // and SwiftUI's own `.simultaneousGesture` weren't subject to that same
-        // native gesture-arbitration competition and kept working. Restoring
-        // the edge check fixes both — the swipe-to-go-back gesture and every
-        // ordinary button on the screen.
+    /// One shared delegate for the pop gesture. A per-view coordinator was
+    /// freed when its screen closed, leaving the gesture with no delegate; a
+    /// back swipe on the first screen of a stack could then freeze half-way.
+    @MainActor
+    final class PopDelegate: NSObject, UIGestureRecognizerDelegate {
+        static let shared = PopDelegate()
+
+        // Edge only, rightward, mostly horizontal, and never on the first
+        // screen. An unconditional `true` here once let the pop pan start
+        // anywhere and starve every button's tap on the screen.
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let view = gestureRecognizer.view else { return true }
-            return gestureRecognizer.location(in: view).x < 24
+            // The pop gesture lives on its navigation controller's view, so
+            // the right stack is found from the gesture, not stored.
+            guard let view = gestureRecognizer.view,
+                  let nav = view.next as? UINavigationController,
+                  nav.viewControllers.count > 1 else { return false }
+            guard gestureRecognizer.location(in: view).x < 36 else { return false }
+            if let pan = gestureRecognizer as? UIPanGestureRecognizer {
+                let v = pan.velocity(in: view)
+                return v.x > 0 && abs(v.x) > abs(v.y)
+            }
+            return true
         }
+
+        // Not alongside scrolling: running both at once is what made the
+        // swipe feel sticky (the page scrolled while it was being dragged).
         func gestureRecognizer(
             _ gestureRecognizer: UIGestureRecognizer,
             shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
-            true
+            false
+        }
+
+        // Scroll views wait for the edge swipe to fail first. Outside the
+        // edge it fails at once, so ordinary scrolling is untouched.
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            otherGestureRecognizer is UIPanGestureRecognizer
         }
     }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
@@ -124,9 +138,8 @@ private struct SwipeBackEnablerView: UIViewRepresentable {
             var responder: UIResponder? = uiView
             while let r = responder {
                 if let nav = r as? UINavigationController {
-                    guard nav.viewControllers.count > 1 else { break }
                     nav.interactivePopGestureRecognizer?.isEnabled = true
-                    nav.interactivePopGestureRecognizer?.delegate = context.coordinator
+                    nav.interactivePopGestureRecognizer?.delegate = PopDelegate.shared
                     break
                 }
                 responder = r.next

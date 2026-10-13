@@ -14,6 +14,9 @@ struct ExploreSearchBar: View {
     @State private var localText: String = ""
     @State private var placeholderIndex: Int = 0
     @State private var typedPlaceholder: String = ""
+    /// Placeholder fades out, swaps, fades in. A crossfade drew the old and
+    /// new hints on top of each other ("abtuilding you saw").
+    @State private var placeholderOpacity: Double = 0
     @State private var rotationTask: Task<Void, Never>? = nil
     @FocusState private var isFocused: Bool
 
@@ -30,23 +33,21 @@ struct ExploreSearchBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image("search_icon")
-                .resizable()
-                .renderingMode(.template)
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 22, height: 22)
-                .foregroundStyle(.secondary)
-
             ZStack(alignment: .leading) {
                 if localText.isEmpty && !isFocused && !typedPlaceholder.isEmpty {
-                    Text(typedPlaceholder)
-                        .font(.appSubheadline)
-                        .foregroundStyle(.secondary)
-                        .id(typedPlaceholder)
-                        .transition(.opacity)
+                    // As in the tester notes: the hint in ink, an orange caret.
+                    HStack(spacing: 2) {
+                        Text(typedPlaceholder)
+                            .font(.appBody)
+                            .foregroundStyle(AppColors.ink.secondary)
+                            .lineLimit(1)
+                        BlinkingCaret()
+                    }
+                    .opacity(placeholderOpacity)
                 }
                 TextField("", text: $localText)
-                    .font(.appSubheadline)
+                    .font(.appBody)
+                    .tint(AppColors.accent)
                     .submitLabel(.search)
                     .focused($isFocused)
                     .onChange(of: focusTrigger) { _, _ in isFocused = true }
@@ -65,9 +66,10 @@ struct ExploreSearchBar: View {
                     onSearch()
                     onTextChange?("")
                 }) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.appSubheadline)
-                        .foregroundStyle(.secondary)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(AppColors.ink.secondary)
+                        .frame(width: 28, height: 28)
                 }
                 .transition(.opacity)
             }
@@ -91,9 +93,6 @@ struct ExploreSearchBar: View {
             // This prevents the entire MapView from re-rendering on every keystroke
             onTextChange?(newValue)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .background(.ultraThinMaterial, in: Capsule())
         .animation(.easeOut(duration: 0.2), value: localText.isEmpty)
     }
 
@@ -108,12 +107,28 @@ struct ExploreSearchBar: View {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                     continue
                 }
-                withAnimation(.easeInOut(duration: 0.6)) {
-                    typedPlaceholder = placeholders[placeholderIndex % placeholders.count]
-                }
+                withAnimation(.easeIn(duration: 0.25)) { placeholderOpacity = 0 }
+                try? await Task.sleep(nanoseconds: 260_000_000)
+                typedPlaceholder = placeholders[placeholderIndex % placeholders.count]
+                withAnimation(.easeOut(duration: 0.35)) { placeholderOpacity = 1 }
                 placeholderIndex += 1
                 try? await Task.sleep(nanoseconds: 4_000_000_000)
             }
         }
+    }
+}
+
+/// Orange text caret that blinks. A repeating animation, so it costs no
+/// re-renders of the bar.
+private struct BlinkingCaret: View {
+    @State private var on = true
+    var body: some View {
+        Rectangle()
+            .fill(AppColors.accent)
+            .frame(width: 2, height: 20)
+            .opacity(on ? 1 : 0)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) { on = false }
+            }
     }
 }
