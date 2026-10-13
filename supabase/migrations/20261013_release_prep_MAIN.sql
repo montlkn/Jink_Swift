@@ -20,6 +20,7 @@ commit;
 select p.proname
 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
 where n.nspname = 'public'
+  and p.prokind = 'f'   -- aggregates have no body to read
   and pg_get_functiondef(p.oid) ilike '%smoke_spot%';
 
 -- 3. Testers: no longer needed. Spots tags, Tonight and "Walk these" are on
