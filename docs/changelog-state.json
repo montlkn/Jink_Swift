@@ -1,5 +1,5 @@
 {
-  "lastSha": "ec1e1ee20a669ec84c27e8df036efdc0b6a216a1",
+  "lastSha": "a2324678c86f4d4732df61a80e4277957bfa899c",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -605,6 +605,11 @@
       "sha": "046b5b63adea8e73e9e732c21bc3c36e0beb18bc",
       "date": "2026-10-13",
       "subject": "Passport: 'tap the orb to uncover more' on one line"
+    },
+    {
+      "sha": "d1e072adba0586d52d23fa4f07f731e512d07a0e",
+      "date": "2026-10-13",
+      "subject": "Back swipe: no extra rules that make swipes fail, and edge touches wait for the swipe, so a back swipe never taps the sticker under it"
     }
   ]
 }
