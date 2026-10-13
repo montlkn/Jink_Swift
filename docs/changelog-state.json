@@ -1,5 +1,5 @@
 {
-  "lastSha": "7335a144a6e977c8a96905a2fe03ed7906ae20f4",
+  "lastSha": "ec1e1ee20a669ec84c27e8df036efdc0b6a216a1",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -600,6 +600,11 @@
       "sha": "f3e97ae0d3b6d8701082347dc128f1c0be810b3a",
       "date": "2026-10-13",
       "subject": "Search feels live: orange progress line on the bar while the full answer comes, result pins drop in one after another, list rows glide to the final order; status text only before anything is on screen"
+    },
+    {
+      "sha": "046b5b63adea8e73e9e732c21bc3c36e0beb18bc",
+      "date": "2026-10-13",
+      "subject": "Passport: 'tap the orb to uncover more' on one line"
     }
   ]
 }
