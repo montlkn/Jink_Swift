@@ -1,5 +1,5 @@
 {
-  "lastSha": "e2c8a49a09347ec6ecb89e80c5336173291726a5",
+  "lastSha": "88be8d3038a5fa166535919e8f5bb1442fb40acd",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -540,6 +540,11 @@
       "sha": "e2c8a49a09347ec6ecb89e80c5336173291726a5",
       "date": "2026-10-13",
       "subject": "Spots tags, Tonight and Walk these on for everyone (TestFlight relaunch); drop tester step from release SQL"
+    },
+    {
+      "sha": "f4aac6dbe1f7d1f748cabbdaddd65f5936226db8",
+      "date": "2026-10-13",
+      "subject": "Release prep SQL: skip aggregates in the tag-check scan"
     }
   ]
 }
