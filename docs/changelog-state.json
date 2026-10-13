@@ -1,5 +1,5 @@
 {
-  "lastSha": "224bd6419f896bfa0f61a950a31785f41e3a331b",
+  "lastSha": "7335a144a6e977c8a96905a2fe03ed7906ae20f4",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -595,6 +595,11 @@
       "sha": "a7214c9a3513eee505244acc1cf0f325807030d9",
       "date": "2026-10-13",
       "subject": "Tracking: scan_started with a scan session id (also on confirm/abandon), abandon logged on lock/background; grok_search_count renamed kit_web_search_count; walks under 0.3 km log walk_ended_short instead of walk_completed"
+    },
+    {
+      "sha": "f3e97ae0d3b6d8701082347dc128f1c0be810b3a",
+      "date": "2026-10-13",
+      "subject": "Search feels live: orange progress line on the bar while the full answer comes, result pins drop in one after another, list rows glide to the final order; status text only before anything is on screen"
     }
   ]
 }
