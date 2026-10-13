@@ -776,7 +776,8 @@ struct MapView: View {
                         },
                         focusTrigger: searchFocusTrigger
                     )
-                    .padding(.horizontal, 12)
+                    // Same 16pt edge as the chips below, so the two line up.
+                    .padding(.horizontal, 16)
                     .padding(.top, 4)
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { hudTopEdge = $0 }
                     // Its suggestions float over the chips below, so it draws on top.
