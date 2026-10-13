@@ -13,6 +13,8 @@ enum DossierSheet {
     /// Gap between blocks in the body.
     static let spacing: CGFloat = 16
     static let heroHeight: CGFloat = 260
+    /// Top inset when a sheet has no photo: clears the grab handle with air.
+    static let noHeroTop: CGFloat = 40
 }
 
 /// Full-bleed photo at the top of a sheet, with the plate hairline under it.
@@ -115,11 +117,12 @@ extension View {
             .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
     }
 
-    /// Sheet body margins, under the hero.
-    func dossierSheetBody() -> some View {
+    /// Sheet body margins. Without a photo the body sits at the very top of
+    /// the sheet, so it gets room to clear the grab handle.
+    func dossierSheetBody(hasHero: Bool = true) -> some View {
         self
             .padding(.horizontal, DossierSheet.margin)
-            .padding(.top, DossierSheet.spacing)
+            .padding(.top, hasHero ? DossierSheet.spacing + 4 : DossierSheet.noHeroTop)
             .padding(.bottom, 40)
             .frame(maxWidth: .infinity, alignment: .leading)
     }

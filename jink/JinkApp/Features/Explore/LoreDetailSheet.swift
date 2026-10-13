@@ -92,7 +92,7 @@ struct LoreDetailSheet: View {
                     .environment(appState)
 
                 }
-                .dossierSheetBody()
+                .dossierSheetBody(hasHero: item.thumbnailURL != nil)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

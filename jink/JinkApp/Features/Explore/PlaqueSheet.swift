@@ -74,7 +74,7 @@ struct PlaqueSheet: View {
                     .environment(appState)
 
                 }
-                .dossierSheetBody()
+                .dossierSheetBody(hasHero: plaque.imageUrl.flatMap({ URL(string: $0) }) != nil)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

@@ -41,7 +41,7 @@ struct LoreStackSheet: View {
                     DossierTitleBlock(title: address ?? "This location")
                 }
                 .padding(.horizontal, DossierSheet.margin)
-                .padding(.top, 28)
+                .padding(.top, DossierSheet.noHeroTop)
                 .padding(.bottom, DossierSheet.spacing)
 
                 Rectangle().fill(AppColors.ink.hairline).frame(height: 1)

@@ -344,7 +344,7 @@ struct PlaceDetailSheet: View {
                     .padding(.top, 4)
 
                 }
-                .dossierSheetBody()
+                .dossierSheetBody(hasHero: heroURL != nil)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

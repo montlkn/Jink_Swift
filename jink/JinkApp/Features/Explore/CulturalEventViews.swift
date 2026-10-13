@@ -84,7 +84,7 @@ struct CulturalEventSheet: View {
                         .padding(.top, 4)
 
                 }
-                .dossierSheetBody()
+                .dossierSheetBody(hasHero: group.events.contains { $0.imageUrl.flatMap(URL.init(string:)) != nil })
                 }
             }
             .ignoresSafeArea(edges: .top)
