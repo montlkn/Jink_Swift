@@ -1,5 +1,5 @@
 {
-  "lastSha": "4a26ca53c94789d960904849d2616cdf465b6803",
+  "lastSha": "630bcf249421bd2e1f496e0f727107eaed35c133",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -625,6 +625,11 @@
       "sha": "f963a03505958219c0c753fcb4293179ce1f62ce",
       "date": "2026-10-13",
       "subject": "Passport stat row gains Routes and Kit answers (moved from Lists); map Key now draws over the story tab instead of hiding it"
+    },
+    {
+      "sha": "2c74b6e2a0d529c93e7e1df847303d044e95ef7d",
+      "date": "2026-10-13",
+      "subject": "Map: Saved chip first in the row. Shows only your collected (check), liked (heart) and want-to-see (star) places, hides other layers and restores them after, fits the map to them; tapping opens the building"
     }
   ]
 }
