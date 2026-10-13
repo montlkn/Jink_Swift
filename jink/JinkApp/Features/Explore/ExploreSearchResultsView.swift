@@ -182,6 +182,9 @@ struct KitResultsList: View {
                 }
             }
         }
+        // When the full answer replaces the first pass, rows glide to their
+        // new places and new ones fade in, instead of the list jumping.
+        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: vm.unifiedHits.map(\.id))
     }
 }
 

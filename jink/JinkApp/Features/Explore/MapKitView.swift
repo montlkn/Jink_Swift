@@ -1012,9 +1012,26 @@ struct MapKitView: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
             let (top, bottom) = hudBand(on: mapView)
+            var searchIndex = 0
             for v in views {
                 guard let ann = v.annotation, !(ann is MKUserLocation) else { continue }
                 maskView(v, for: ann, on: mapView, top: top, bottom: bottom)
+                // Search results land rather than appear: a short drop and
+                // fade, one after another, so the map visibly answers.
+                if let o = ann as? OverlayAnnotation, case .searchHit = o.payload {
+                    let target = v.alpha
+                    v.alpha = 0
+                    v.transform = CGAffineTransform(translationX: 0, y: -14).scaledBy(x: 0.85, y: 0.85)
+                    UIView.animate(
+                        withDuration: 0.45, delay: 0.035 * Double(min(searchIndex, 12)),
+                        usingSpringWithDamping: 0.72, initialSpringVelocity: 0.4,
+                        options: [.allowUserInteraction, .beginFromCurrentState]
+                    ) {
+                        v.alpha = target
+                        v.transform = .identity
+                    }
+                    searchIndex += 1
+                }
             }
         }
 

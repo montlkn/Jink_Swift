@@ -39,6 +39,28 @@ struct SearchingStatusLine: View {
     }
 }
 
+/// Indeterminate progress: an orange segment sweeping along a hairline.
+/// One repeating animation, no per-frame state.
+struct SearchProgressLine: View {
+    @State private var run = false
+
+    var body: some View {
+        GeometryReader { g in
+            Rectangle()
+                .fill(LinearGradient(colors: [AppColors.accent.opacity(0), AppColors.accent, AppColors.accent.opacity(0)],
+                                     startPoint: .leading, endPoint: .trailing))
+                .frame(width: g.size.width * 0.35, height: 2)
+                .offset(x: run ? g.size.width : -g.size.width * 0.35)
+        }
+        .frame(height: 2)
+        .clipped()
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: false)) { run = true }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 // MARK: - KitAskBar
 //
 // The ASK KIT search bar, pinned at the top of the map screen and always
@@ -90,6 +112,11 @@ struct KitAskBar: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background { barBackground }
             .overlay(Rectangle().stroke(AppColors.ink.primary.opacity(0.55), lineWidth: 1))
+            // Still working: a thin orange line runs along the bar's bottom
+            // edge, the way a browser shows a page loading.
+            .overlay(alignment: .bottom) {
+                if vm.isRefining { SearchProgressLine().transition(.opacity) }
+            }
             .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
             // Only the card itself takes taps; the map keeps every gesture around it.
             .contentShape(Rectangle())
@@ -155,7 +182,7 @@ struct KitAskBar: View {
             // A submitted search that hasn't landed results yet (semantic
             // queries have no name-prefix provisional match) shows the same mono
             // status line the results surface uses once it takes over.
-            if vm.isRefining {
+            if vm.isRefining && vm.unifiedHits.isEmpty {
                 SearchingStatusLine(query: searchText)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 10)
@@ -201,7 +228,7 @@ struct KitAskBar: View {
                 .transition(.opacity)
             }
         }
-        if vm.isRefining || showSuggestions || (editing && isPeopleQuery)
+        if (vm.isRefining && vm.unifiedHits.isEmpty) || showSuggestions || (editing && isPeopleQuery)
             || (vm.searchFoundNothing && !vm.kitLiveStreaming && vm.kitLiveText.isEmpty
                 && !editing && !searchText.isEmpty) {
             content
