@@ -35,6 +35,9 @@ struct SearchHitPin: View {
 
     private var glyph: String {
         switch hit.type {
+        case "collected":    return "checkmark"
+        case "liked":        return "heart.fill"
+        case "want":         return "star.fill"
         case "plaque":       return "seal"
         case "contribution": return "person.crop.circle.badge.plus"
         case "wiki":         return "text.book.closed"
@@ -47,6 +50,9 @@ struct SearchHitPin: View {
 
     private var tint: Color {
         switch hit.type {
+        case "collected":    return AppColors.ink.primary
+        case "liked":        return AppColors.accent
+        case "want":         return Color(hex: "#C49A3C")
         case "plaque":       return Color(hex: "#C49A3C")
         case "contribution": return AppColors.accent
         // Same grey as the Wikipedia map layer's own pins (LorePin).

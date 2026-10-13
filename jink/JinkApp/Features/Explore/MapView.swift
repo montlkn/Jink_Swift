@@ -327,6 +327,10 @@ struct MapView: View {
     /// The map Key is open. It grows upward over where the story tab sits,
     /// so the story steps aside while it's open.
     @State private var legendExpanded = false
+    /// Saved chip: only your collected, liked and want-to-see places.
+    @State private var savedMode = false
+    /// Layer state from before Saved was turned on, restored when it's off.
+    @State private var layersBeforeSaved: (stories: Bool, spots: Bool, tonight: Bool, archive: Bool)? = nil
     /// Brief cell the current `kitAreaBrief` belongs to — refetch only when
     /// the map settles in a different cell.
     @State private var lastBriefCell: String? = nil
@@ -405,6 +409,25 @@ struct MapView: View {
     /// thing — but resolves lore/plaque/contribution to their real sheets when
     /// the underlying row is loaded, instead of only recentering.
     private func openUnifiedHitDetail(_ hit: UnifiedHit) {
+        // Saved pins: a building opens its page (fetched if it isn't loaded);
+        // anything else centres on it.
+        if ["collected", "liked", "want"].contains(hit.type) {
+            if let bin = hit.cleanBin {
+                if let b = vm.buildingsByBin[bin] ?? (kitPickBuildings + vm.buildings + wishlistBuildings)
+                    .first(where: { $0.bin.replacingOccurrences(of: ".0", with: "") == bin }) {
+                    vm.selectedBuilding = b
+                } else {
+                    Task {
+                        let fetched = await SearchService.shared.hydrateBuildings(bins: [bin])
+                        if let b = fetched[bin] { vm.selectedBuilding = b }
+                        else if let c = hit.coordinate { recenter(to: c, span: MKCoordinateSpan(latitudeDelta: 0.004, longitudeDelta: 0.004)) }
+                    }
+                }
+            } else if let c = hit.coordinate {
+                recenter(to: c, span: MKCoordinateSpan(latitudeDelta: 0.004, longitudeDelta: 0.004))
+            }
+            return
+        }
         switch hit.type {
         case "building":
             if let b = hit.cleanBin.flatMap({ vm.buildingsByBin[$0] }) { vm.selectedBuilding = b }
@@ -1156,7 +1179,7 @@ struct MapView: View {
             // The layer arrays above can only render a hit whose full row is
             // already loaded locally, which silently dropped any lore/plaque
             // match outside the fetch radius and EVERY contribution match.
-            searchHits: nonBuildingSearchHits,
+            searchHits: (savedMode ? savedHits : []) + nonBuildingSearchHits,
             selectedSearchHitID: selectedSearchHitID,
             onSelectSearchHit: { hit in
                 selectedSearchHitID = hit.id
@@ -1580,6 +1603,8 @@ struct MapView: View {
     private var mapFilterChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                // Your own places first: what you collected, liked or want.
+                mapChip("Saved", on: savedMode) { toggleSaved() }
                 mapChip("Stories", on: storiesLayerOn) { setStoriesLayer(!storiesLayerOn) }
                 mapChip("Spots", on: vm.showCommunityPosts) { vm.showCommunityPosts.toggle() }
                 if FeatureFlags.shared.tonight {
@@ -1619,6 +1644,72 @@ struct MapView: View {
                 .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 1)
         }
         .buttonStyle(.plain)
+    }
+
+    /// Collected, liked and want-to-see places as pins. One pin per place;
+    /// collected wins over want, want over liked.
+    private var savedHits: [UnifiedHit] {
+        var out: [UnifiedHit] = []
+        var seen = Set<String>()
+        func add(_ type: String, key: String, name: String, lat: Double?, lng: Double?,
+                 photo: String?, bin: String?) {
+            guard let lat, let lng, seen.insert(key).inserted else { return }
+            out.append(UnifiedHit(type: type, id: "saved:\(key)", score: 0, name: name,
+                                  lat: lat, lng: lng, photoUrl: photo, bin: bin))
+        }
+        for s in BuildingCacheService.shared.scannedBuildings {
+            let bin = s.bin.replacingOccurrences(of: ".0", with: "")
+            add("collected", key: "building:\(bin)", name: s.name ?? s.address ?? "Collected",
+                lat: s.latitude, lng: s.longitude, photo: s.photoUrl, bin: bin)
+        }
+        for (type, refs) in [("want", WishlistService.shared.wishlisted), ("liked", LikesService.shared.liked)] {
+            for r in refs {
+                let isBuilding = r.kind == .building
+                let bin = isBuilding ? r.refId.replacingOccurrences(of: ".0", with: "") : nil
+                add(type, key: isBuilding ? "building:\(bin ?? "")" : "\(r.kind.rawValue):\(r.refId)",
+                    name: r.title, lat: r.lat, lng: r.lng, photo: r.imageURL, bin: bin)
+            }
+        }
+        return out
+    }
+
+    /// Saved on: hide the other layers (remembering them) and fit the map to
+    /// your places. Off: put the layers back as they were.
+    private func toggleSaved() {
+        if savedMode {
+            savedMode = false
+            if let prev = layersBeforeSaved {
+                setStoriesLayer(prev.stories)
+                vm.showCommunityPosts = prev.spots
+                vm.showResidentAdvisor = prev.tonight
+                showArchive = prev.archive
+                loadDensityGrid()
+                recomputeMapItems()
+            }
+            layersBeforeSaved = nil
+            return
+        }
+        MapFunnel.log("saved_chip_on")
+        layersBeforeSaved = (storiesLayerOn, vm.showCommunityPosts, vm.showResidentAdvisor, showArchive)
+        setStoriesLayer(false)
+        vm.showCommunityPosts = false
+        vm.showResidentAdvisor = false
+        showArchive = false
+        recomputeMapItems()
+        savedMode = true
+        let coords = savedHits.compactMap(\.coordinate)
+        guard let first = coords.first else { return }
+        var minLat = first.latitude, maxLat = first.latitude
+        var minLng = first.longitude, maxLng = first.longitude
+        for c in coords {
+            minLat = min(minLat, c.latitude); maxLat = max(maxLat, c.latitude)
+            minLng = min(minLng, c.longitude); maxLng = max(maxLng, c.longitude)
+        }
+        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLng + maxLng) / 2)
+        // Room for the chips above and the controls below.
+        let span = MKCoordinateSpan(latitudeDelta: max(0.006, (maxLat - minLat) * 1.6),
+                                    longitudeDelta: max(0.006, (maxLng - minLng) * 1.4))
+        recenter(to: center, span: span)
     }
 
     /// The Stories chip: every layer that is a story about a place.
