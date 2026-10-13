@@ -202,7 +202,8 @@ struct KitAskBar: View {
             }
         }
         if vm.isRefining || showSuggestions || (editing && isPeopleQuery)
-            || (vm.searchFoundNothing && !editing && !searchText.isEmpty) {
+            || (vm.searchFoundNothing && !vm.kitLiveStreaming && vm.kitLiveText.isEmpty
+                && !editing && !searchText.isEmpty) {
             content
                 .padding(.top, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
