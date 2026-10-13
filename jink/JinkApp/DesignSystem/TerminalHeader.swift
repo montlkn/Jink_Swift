@@ -29,6 +29,9 @@ struct TerminalHeader: View {
         self.rightView = rightView()
     }
 
+    /// How far the fade reaches down over the page.
+    static let fadeHeight: CGFloat = 28
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 12) {
@@ -66,20 +69,24 @@ struct TerminalHeader: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, context == .sheet ? 28 : 12)
-        .padding(.bottom, 20)
-        // No hard rule under the header: the paper colour fades to clear over
-        // the bottom of the header, so content scrolls softly under it.
-        .background {
+        .padding(.bottom, 12)
+        // No hard line under the header. The header itself is solid paper,
+        // and a fade from paper to clear hangs below it, over the top of the
+        // page, so content scrolling up dissolves into the header instead of
+        // being cut off at an edge.
+        .background(AppColors.paper.background.ignoresSafeArea(edges: .top))
+        .overlay(alignment: .bottom) {
             LinearGradient(
-                stops: [
-                    .init(color: AppColors.paper.background, location: 0),
-                    .init(color: AppColors.paper.background, location: 0.55),
-                    .init(color: AppColors.paper.background.opacity(0), location: 1),
-                ],
+                colors: [AppColors.paper.background, AppColors.paper.background.opacity(0)],
                 startPoint: .top, endPoint: .bottom
             )
-            .ignoresSafeArea(edges: .top)
+            .frame(height: Self.fadeHeight)
+            .offset(y: Self.fadeHeight)
+            .allowsHitTesting(false)
         }
+        // Draw above the page content that follows it, so the fade lies
+        // on top of it.
+        .zIndex(1)
     }
 }
 
