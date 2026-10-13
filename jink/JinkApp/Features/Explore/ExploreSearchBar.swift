@@ -43,7 +43,7 @@ struct ExploreSearchBar: View {
                     // As in the tester notes: the hint in ink, an orange caret.
                     HStack(spacing: 2) {
                         Text(typedPlaceholder)
-                            .font(.appBody)
+                            .font(.workSans(size: 15))
                             .foregroundStyle(AppColors.ink.primary)
                             .lineLimit(1)
                             .fixedSize()
@@ -59,7 +59,7 @@ struct ExploreSearchBar: View {
                     .opacity(placeholderOpacity)
                 }
                 TextField("", text: $localText)
-                    .font(.appBody)
+                    .font(.workSans(size: 15))
                     .tint(AppColors.accent)
                     .submitLabel(.search)
                     .focused($isFocused)
@@ -144,7 +144,7 @@ private struct BlinkingCaret: View {
     var body: some View {
         Rectangle()
             .fill(AppColors.accent)
-            .frame(width: 2, height: 20)
+            .frame(width: 2, height: 17)
             .opacity(on ? 1 : 0)
             .onAppear {
                 withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) { on = false }

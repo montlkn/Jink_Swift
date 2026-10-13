@@ -111,13 +111,13 @@ struct KitAskBar: View {
         barRow
             .frame(maxWidth: .infinity, alignment: .leading)
             .background { barBackground }
-            .overlay(Rectangle().stroke(AppColors.ink.primary.opacity(0.55), lineWidth: 1))
+            .overlay(Rectangle().stroke(AppColors.ink.primary.opacity(0.22), lineWidth: 1))
             // Still working: a thin orange line runs along the bar's bottom
             // edge, the way a browser shows a page loading.
             .overlay(alignment: .bottom) {
                 if vm.isRefining { SearchProgressLine().transition(.opacity) }
             }
-            .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+            .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
             // Only the card itself takes taps; the map keeps every gesture around it.
             .contentShape(Rectangle())
             .overlay(alignment: .bottom) {
@@ -134,7 +134,7 @@ struct KitAskBar: View {
     private var barBackground: some View {
         ZStack {
             Rectangle().fill(.ultraThinMaterial)
-            Rectangle().fill(AppColors.paper.card.opacity(0.78))
+            Rectangle().fill(AppColors.paper.card.opacity(0.6))
         }
     }
 
@@ -142,8 +142,8 @@ struct KitAskBar: View {
         HStack(spacing: 10) {
             // Tester-notes bar: orange mono label, then the query.
             Text("SEARCH KIT")
-                .font(.appMonospacedCaption(size: 11, weight: .bold))
-                .kerning(1.5)
+                .font(.appMonospacedCaption(size: 10, weight: .semibold))
+                .kerning(1.3)
                 .foregroundStyle(AppColors.accent)
                 .fixedSize()
             ExploreSearchBar(
@@ -168,10 +168,10 @@ struct KitAskBar: View {
                 onBlur: { editing = false },
                 focusTrigger: focusTrigger
             )
-            .frame(height: 26)
+            .frame(height: 22)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
 
     }
 
