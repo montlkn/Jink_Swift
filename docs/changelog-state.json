@@ -1,5 +1,5 @@
 {
-  "lastSha": "d44b4e1a5a894cd1d00eda1b635ebb14928a4888",
+  "lastSha": "224bd6419f896bfa0f61a950a31785f41e3a331b",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -590,6 +590,11 @@
       "sha": "d44b4e1a5a894cd1d00eda1b635ebb14928a4888",
       "date": "2026-10-13",
       "subject": "Search dropdown: no empty panel while Kit's answer streams"
+    },
+    {
+      "sha": "a7214c9a3513eee505244acc1cf0f325807030d9",
+      "date": "2026-10-13",
+      "subject": "Tracking: scan_started with a scan session id (also on confirm/abandon), abandon logged on lock/background; grok_search_count renamed kit_web_search_count; walks under 0.3 km log walk_ended_short instead of walk_completed"
     }
   ]
 }
