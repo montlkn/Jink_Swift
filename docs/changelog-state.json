@@ -1,5 +1,5 @@
 {
-  "lastSha": "630bcf249421bd2e1f496e0f727107eaed35c133",
+  "lastSha": "0ce736935e924c6cf48e4deb3a9ee950ebf33921",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -630,6 +630,11 @@
       "sha": "2c74b6e2a0d529c93e7e1df847303d044e95ef7d",
       "date": "2026-10-13",
       "subject": "Map: Saved chip first in the row. Shows only your collected (check), liked (heart) and want-to-see (star) places, hides other layers and restores them after, fits the map to them; tapping opens the building"
+    },
+    {
+      "sha": "1204a298db3930c32756049c5d8a878b70a26dff",
+      "date": "2026-10-13",
+      "subject": "Fix build: no await inside ?? in the streaming search"
     }
   ]
 }
