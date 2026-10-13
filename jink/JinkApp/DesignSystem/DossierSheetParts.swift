@@ -26,9 +26,14 @@ struct DossierHero: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            CachedAsyncImage(url: url, contentMode: .fill)
+            // The photo is an overlay on a fixed-size box, so a wide image
+            // can't report its own width to the layout. Placed directly, a
+            // wide "fill" image (a logo, a panorama) widened the whole sheet
+            // and cut the text off on both sides.
+            Color.clear
                 .frame(height: height)
                 .frame(maxWidth: .infinity)
+                .overlay { CachedAsyncImage(url: url, contentMode: .fill) }
                 .clipped()
                 .contentShape(Rectangle())
                 .onTapGesture { onTap?() }
@@ -125,6 +130,8 @@ extension View {
             .padding(.top, hasHero ? DossierSheet.spacing + 4 : DossierSheet.noHeroTop)
             .padding(.bottom, 40)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Never wider than the sheet, whatever a child asks for.
+            .containerRelativeFrame(.horizontal)
     }
 
     /// Paper background behind the whole sheet, edge to edge.
