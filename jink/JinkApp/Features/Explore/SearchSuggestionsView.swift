@@ -99,10 +99,13 @@ private struct SuggestionRow: View {
 
                 Spacer(minLength: 0)
             }
-            .frame(height: 40)
-            .padding(.horizontal, 10)
+            .frame(height: 38)
+            .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
+            // Plain rows on hairlines, like every list in the app.
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(AppColors.ink.hairline.opacity(0.5)).frame(height: 1)
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

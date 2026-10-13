@@ -233,6 +233,12 @@ final class ExploreViewModel {
 
     var kitLiveText: String = ""
     var kitLiveStreaming: Bool = false
+    /// The last search finished with nothing to show at all. The bar says so,
+    /// instead of the map just sitting there.
+    var searchFoundNothing = false
+    /// The search bar is open for typing. The map hides the story card then,
+    /// so the suggestions never run into it.
+    var searchEditing = false
     var loreSearchResults: [LoreItem] = []
     // POI-only results when MapKit found venues but none matched a DB building
     var poiOnlyItems: [MKMapItem] = []
@@ -1199,9 +1205,15 @@ final class ExploreViewModel {
         let terms = query.lowercased()
             .components(separatedBy: CharacterSet.letters.inverted)
             .filter { $0.count >= 3 }
-        // Two words or more: a single word ("johnson") is more often a name
-        // than a person, and floating architects would bury it.
-        guard terms.count >= 2, terms.count <= 4 else { return [] }
+        // Two or three words that read like a name. A single word
+        // ("johnson") is more often a building; a phrase ("mob history in
+        // little italy") is a topic, and running the full-table text match
+        // for it only cost time.
+        let words = query.lowercased().split(separator: " ")
+        let topicWords: Set<String> = ["in", "of", "the", "and", "a", "at", "near", "with", "for",
+                                       "history", "bar", "bars", "spots", "food", "buildings", "building"]
+        guard terms.count >= 2, terms.count <= 3, words.count <= 3,
+              !words.contains(where: { topicWords.contains(String($0)) }) else { return [] }
         // The RPC is an exact substring match, so also ask with the longest
         // word alone; a typo in the other word still reaches the rows.
         let longest = terms.max { $0.count < $1.count } ?? query
@@ -1460,6 +1472,7 @@ final class ExploreViewModel {
         currentToken = token
 
         isLoading = true
+        searchFoundNothing = false
         defer { if currentToken == token { isLoading = false } }
         let isAreaSearch = areaRadiusMeters != nil
         if !isAreaSearch {
@@ -1645,7 +1658,18 @@ final class ExploreViewModel {
             buildingsByBin = standIns
             if response.events == nil, response.intent != "event" { isRefining = false }
 
-            let architectHits = await architectTask?.value ?? []
+            // Never hold the results for it: the text RPC is a full-table
+            // match and can take seconds. Use it if it's back within 1.2s.
+            let architectHits: [Building] = await withTaskGroup(of: [Building]?.self) { group in
+                group.addTask { await architectTask?.value }
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 1_200_000_000)
+                    return nil
+                }
+                let first = (await group.next() ?? nil) ?? []
+                group.cancelAll()
+                return first
+            }
             guard currentToken == token else { return }
             if !architectHits.isEmpty {
                 unifiedHits = Self.floatArchitectMatches(architectHits, in: unifiedHits)
@@ -1823,6 +1847,7 @@ final class ExploreViewModel {
         // so it reads as an honest answer to a near-empty result set instead of
         // appearing alongside a full unified results list.
         let thinResults = (unifiedHits.isEmpty ? searchResults.count : unifiedHits.count) < 2
+        searchFoundNothing = unifiedHits.isEmpty && searchResults.isEmpty && venueHits.isEmpty
         if thinResults {
             // Apple as a RESCUE for a near-empty result set — never as a
             // replacement for a good one.
@@ -2186,6 +2211,7 @@ final class ExploreViewModel {
         poiOnlyItems = []
         kitLiveText = ""
         kitLiveStreaming = false
+        searchFoundNothing = false
         matchedLoreIds = []
         matchedPlaqueIds = []
         matchedContributionIds = []

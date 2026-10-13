@@ -824,7 +824,7 @@ struct MapView: View {
         .overlay(alignment: .bottom) {
             // Kit's bubble wins while it's up; the card comes back after.
             if let peek = storyPeek, !routePreviewActive, !hasSearchResults,
-               kitBubbleText == nil,
+               kitBubbleText == nil, !vm.searchEditing,
                vm.selectedBuilding == nil, !storyPeekDismissed.contains(peek.bin) {
                 StoryPeekCard(item: peek, collapsed: $storyPeekCollapsed, onTap: {
                     MapFunnel.log("story_peek_opened")
@@ -835,7 +835,7 @@ struct MapView: View {
                 .padding(.horizontal, 20)
                 // Above the left control column (+ / locate, and the Key when
                 // the Buildings layer shows it), so nothing stacks on top.
-                .padding(.bottom, showArchive ? 204 : 166)
+                .padding(.bottom, showArchive ? 226 : 188)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -1022,6 +1022,10 @@ struct MapView: View {
     /// True once a search has produced anything worth showing in the sheet.
     private var hasSearchResults: Bool {
         !vm.unifiedHits.isEmpty || !vm.searchResults.isEmpty || !vm.venueHits.isEmpty || !vm.poiOnlyItems.isEmpty
+            // A search with no hits answers with Kit's write-up. That panel
+            // lives in the results surface, which never opened for it, so a
+            // dead-end search left the screen blank.
+            || vm.kitLiveStreaming || !vm.kitLiveText.isEmpty
     }
 
     /// Fit the camera to the top ~10 unified-hit coordinates when a search
@@ -1569,7 +1573,8 @@ struct MapView: View {
         // 40pt tall and the orb's circle is 64, so matching bottom edges left
         // the row visibly low against it. The extra 12pt is half that
         // difference — it centres the 40pt row on the orb's centre instead.
-        .padding(.bottom, 36)
+        // +22 over the old 36: the Apple logo now sits under this row.
+        .padding(.bottom, 58)
         .animation(.easeInOut(duration: 0.25), value: isTierKeyZoom)
     }
 

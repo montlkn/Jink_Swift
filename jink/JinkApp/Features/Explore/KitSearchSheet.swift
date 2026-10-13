@@ -113,16 +113,25 @@ struct KitAskBar: View {
                     onBlur: { editing = false },
                     focusTrigger: focusTrigger
                 )
-                .frame(height: 30)
+                .frame(height: 26)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
 
             // A submitted search that hasn't landed results yet (semantic
             // queries have no name-prefix provisional match) shows the same mono
             // status line the results surface uses once it takes over.
             if vm.isRefining {
                 SearchingStatusLine(query: searchText)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 10)
+                    .transition(.opacity)
+            } else if vm.searchFoundNothing && !vm.kitLiveStreaming && vm.kitLiveText.isEmpty
+                        && !searchText.isEmpty && !editing {
+                Text("NOTHING FOUND. TRY A NAME, AN ADDRESS OR A TOPIC.")
+                    .font(.appMonospacedCaption(size: 10, weight: .bold))
+                    .tracking(1)
+                    .foregroundStyle(AppColors.ink.secondary)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 10)
                     .transition(.opacity)
@@ -162,11 +171,19 @@ struct KitAskBar: View {
         }
         .animation(.easeInOut(duration: 0.2), value: vm.isRefining)
         .animation(.easeOut(duration: 0.18), value: showSuggestions)
+        .onChange(of: editing) { _, now in vm.searchEditing = now }
         .frame(maxWidth: .infinity, alignment: .leading)
         // One hard-cornered white bar with an ink outline, as in the tester notes.
-        .background(AppColors.paper.card, in: Rectangle())
-        .overlay(Rectangle().stroke(AppColors.ink.primary, lineWidth: 1.5))
-        .shadow(color: .black.opacity(0.10), radius: 10, y: 3)
+        // Lighter than a solid card: paper over frosted glass, a hairline
+        // ink edge, a soft shadow.
+        .background {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(AppColors.paper.card.opacity(0.78))
+            }
+        }
+        .overlay(Rectangle().stroke(AppColors.ink.primary.opacity(0.55), lineWidth: 1))
+        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
         // Only the card itself takes taps; the map keeps every gesture around it.
         .contentShape(Rectangle())
     }
