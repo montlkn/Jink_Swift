@@ -1613,13 +1613,20 @@ final class ExploreViewModel {
             return first
         }
         var response: UnifiedSearchResponse?
+        // `??` takes its right side as an autoclosure, which can't await, so
+        // each fallback is awaited into a value first.
         if !firstBack.isFast {
-            response = firstBack.response ?? (await fastTask.value)
+            if let full = firstBack.response {
+                response = full
+            } else {
+                response = await fastTask.value
+            }
         } else {
             if let quick = firstBack.response, !quick.hits.isEmpty, currentToken == token {
                 showFirstPass(quick, center: searchCenter, isAreaSearch: isAreaSearch, query: cleanQuery)
             }
-            response = (await fullTask.value) ?? firstBack.response
+            let full = await fullTask.value
+            response = full ?? firstBack.response
         }
         guard currentToken == token else { return }
 
