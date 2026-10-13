@@ -191,6 +191,13 @@ extension PostHogService {
     // measurement). `numCandidates`, `trust`, and `chosenRank` are the honest
     // signals.
 
+    /// Top of the scan funnel: the scan screen is open. `scanSessionId` ties
+    /// this to the session's `scan_confirmed` or `scan_abandoned`, so
+    /// started minus (confirmed + abandoned) counts exits that logged nothing.
+    func scanStarted(scanSessionId: String) {
+        capture("scan_started", properties: ["scan_session_id": scanSessionId])
+    }
+
     /// Where the scan funnel dies. `stage` should be a stable slug, e.g.
     /// "camera_permission", "no_candidates", "user_dismissed".
     func scanAbandoned(

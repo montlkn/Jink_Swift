@@ -53,6 +53,13 @@ struct ARScanOverlayView: View {
     /// it was measured only on its failure paths — so `scan_confirmed` here is
     /// the denominator for every retention number that matters.
     @State private var scanStartedAt: Date? = nil
+    /// One id per visit to the scan screen (and per return from background),
+    /// on scan_started, scan_confirmed and scan_abandoned.
+    @State private var scanSessionId = UUID().uuidString
+    /// Set once this visit's abandon is logged (e.g. on backgrounding), so
+    /// leaving the tab later doesn't log it twice.
+    @State private var abandonLogged = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var didConfirmScan = false
     /// Label stability for this scan session. The beta's worst scan bug is
     /// labels that show and then vanish; these say how often, and when.
@@ -275,8 +282,23 @@ struct ARScanOverlayView: View {
             if let last = labelStats.lastShowsLabels, last != shows { labelStats.trustFlips += 1 }
             labelStats.lastShowsLabels = shows
         }
+        // Locking the phone or leaving the app is an exit too: it used to log
+        // nothing, so those scans vanished from the funnel. Coming back
+        // starts a fresh session.
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background:
+                if !didConfirmScan && !abandonLogged && elapsedScanMs >= Self.minimumScanAttemptMs {
+                    logAbandon(stage: "backgrounded")
+                }
+            case .active:
+                if abandonLogged && !didConfirmScan { beginScanSession() }
+            default:
+                break
+            }
+        }
         .onAppear {
-            scanStartedAt = Date()
+            beginScanSession()
             didConfirmScan = false
             labelStats = LabelStats()
             pickerEmphasized = false
@@ -315,7 +337,7 @@ struct ARScanOverlayView: View {
             // Left without confirming. `stage` says where the funnel died: the
             // difference between "we never found anything to label" and "we
             // labelled it and they still walked away" is the whole diagnosis.
-            if !didConfirmScan {
+            if !didConfirmScan && !abandonLogged {
                 let stage: String
                 // A departure inside `minimumScanAttemptMs` is not an abandoned
                 // scan. AR needs seconds to localize, so every sub-second exit
@@ -339,13 +361,7 @@ struct ARScanOverlayView: View {
                 } else {
                     stage = "labels_shown_no_tap"
                 }
-                PostHogService.shared.scanAbandoned(
-                    stage: stage,
-                    numCandidates: vm.candidates.count,
-                    trust: trustSlug,
-                    durationMs: elapsedScanMs,
-                    extra: controller.geoMetrics.merging(labelStats.properties) { a, _ in a }
-                )
+                logAbandon(stage: stage)
             }
             controller.stop()
             lensCamera.stop()
@@ -626,6 +642,25 @@ struct ARScanOverlayView: View {
     /// Tap on a label opens the confirm card. The camera frame is deep-copied
     /// the instant the tap lands (so the photo matches what was framed) and
     /// converted off-main while the user reads the card.
+    private func beginScanSession() {
+        scanSessionId = UUID().uuidString
+        scanStartedAt = Date()
+        abandonLogged = false
+        PostHogService.shared.scanStarted(scanSessionId: scanSessionId)
+    }
+
+    private func logAbandon(stage: String) {
+        abandonLogged = true
+        PostHogService.shared.scanAbandoned(
+            stage: stage,
+            numCandidates: vm.candidates.count,
+            trust: trustSlug,
+            durationMs: elapsedScanMs,
+            extra: controller.geoMetrics.merging(labelStats.properties) { a, _ in a }
+                .merging(["scan_session_id": scanSessionId]) { a, _ in a }
+        )
+    }
+
     private func handleTap(_ candidate: OverlayCandidate, method: String = "ar_label") {
         // Guard against a fast double-tap: a second confirm before navigation
         // would write a duplicate `scans` row (flipping the XP dedup's count>1
@@ -709,6 +744,7 @@ struct ARScanOverlayView: View {
             trust: trustSlug,
             chosenRank: chosenRank,
             extra: controller.geoMetrics.merging(labelStats.properties) { a, _ in a }
+                .merging(["scan_session_id": scanSessionId]) { a, _ in a }
         )
 
         if let userId {

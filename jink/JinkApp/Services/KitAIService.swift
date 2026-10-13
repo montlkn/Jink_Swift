@@ -163,7 +163,7 @@ enum KitAIService {
         // generatePlaceNarrative, generateLoreContribution) are actually being
         // honored, instead of hoping a console grep catches it.
         if webSearch {
-            PostHogService.shared.capture("grok_search_count", properties: ["label": label, "searches": searches])
+            PostHogService.shared.capture("kit_web_search_count", properties: ["label": label, "searches": searches])
         }
         return parseResponses(json)
     }
@@ -487,7 +487,7 @@ enum KitAIService {
         // Buildings with architect + style + materials already on file get a
         // narrower NICHE-only search brief below; sparse rows get a broader one.
         // This split was intended as the main lever on web_search call volume. It is NOT —
-        // KITPERF telemetry (grok_search_count) shows this instruction is
+        // KITPERF telemetry (kit_web_search_count, was grok_search_count) shows this instruction is
         // ignored: the "2 to 3" rich-context path has logged 24 searches,
         // the sparse path 13-19, regardless of exact wording tried. xAI's
         // Responses API has no parameter to cap search count (confirmed
@@ -999,7 +999,7 @@ enum KitAIService {
                 tFirstText.map { $0.timeIntervalSince(t0) } ?? -1,
                 Date().timeIntervalSince(t0), searchCount
             ))
-            PostHogService.shared.capture("grok_search_count", properties: ["label": "narrative-stream", "searches": searchCount])
+            PostHogService.shared.capture("kit_web_search_count", properties: ["label": "narrative-stream", "searches": searchCount])
 
             // Emit anything still safely held in the sanitizer buffer (partial
             // special-token guard) — never anything from `visibleBuffer`,

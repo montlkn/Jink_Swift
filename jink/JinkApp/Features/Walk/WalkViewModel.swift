@@ -56,6 +56,9 @@ struct WalkCompletionStats {
 
 @Observable
 final class WalkViewModel {
+    /// Walks shorter than this end as `walk_ended_short`, not `walk_completed`.
+    static let minCompletedWalkKm: Double = 0.3
+
     /// Auto-complete any walk that was active when the app was killed
     static func cleanUpOrphanedWalk() {
         guard let walkId = UserDefaults.standard.string(forKey: "active_walk_id"),
@@ -856,11 +859,18 @@ final class WalkViewModel {
         UserDefaults.standard.removeObject(forKey: "active_walk_user_id")
         stopTrackingLocation()
         WalkLiveActivityService.shared.end()
-        PostHogService.shared.capture("walk_completed", properties: [
-            "buildings_visited": visitedBuildingIds.count,
-            "distance_km": distance ?? 0,
-            "xp_earned": totalXP
-        ])
+        // A "completed" walk has to have been walked: 13 m and 17 s walks
+        // were counting as completions. Under the bar it is logged as its
+        // own event, so short ends stay visible without inflating the rate.
+        let walkedKm = distance ?? 0
+        PostHogService.shared.capture(
+            walkedKm >= Self.minCompletedWalkKm ? "walk_completed" : "walk_ended_short",
+            properties: [
+                "buildings_visited": visitedBuildingIds.count,
+                "distance_km": walkedKm,
+                "duration_min": duration ?? 0,
+                "xp_earned": totalXP
+            ])
         showXPSummary = true
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
     }
