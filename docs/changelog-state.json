@@ -1,5 +1,5 @@
 {
-  "lastSha": "4317b0ccef96166ea688896255ddf474c4ec4470",
+  "lastSha": "926f8c52d210093e8a515c9c60c725b2407a5ff5",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -565,6 +565,11 @@
       "sha": "745106d79a56f11b07d29b7c797c2eb756cee681",
       "date": "2026-10-13",
       "subject": "Search bar: hints type out and erase with the orange caret, as in the tester notes"
+    },
+    {
+      "sha": "41c91151c7dbb678f7cab6e69019a4cffe520548",
+      "date": "2026-10-13",
+      "subject": "Sheets: a wide photo can no longer widen the sheet and cut text off (hero is an overlay; body pinned to sheet width)"
     }
   ]
 }
