@@ -1314,6 +1314,23 @@ final class ExploreViewModel {
         return teasers
     }
 
+    /// Put the fast first pass on screen while the full answer is coming:
+    /// hits in the same order the full pass will use, building rows from the
+    /// hits themselves. The status line keeps saying it is still working.
+    private func showFirstPass(_ quick: UnifiedSearchResponse, center: CLLocationCoordinate2D,
+                               isAreaSearch: Bool, query: String) {
+        let ranked = Self.rerankByHouseNumber(Self.ourRowsFirst(quick.hits), query: query)
+        unifiedHits = isAreaSearch ? ranked : Self.nearbyFirst(ranked, center: center, intent: quick.intent)
+        var standIns: [String: Building] = [:]
+        for hit in unifiedHits where hit.type == "building" {
+            if let bin = hit.cleanBin, let b = hit.standInBuilding { standIns[bin] = b }
+        }
+        buildingsByBin = standIns
+        searchHeader = quick.header
+        searchIntent = quick.intent
+        isRefining = true
+    }
+
     /// Opening sentence of each building's Wikipedia article, in ONE batched
     /// request (the API takes up to 20 titles). Matched by exact title, and
     /// kept only when the article's own geotag is within 200m of the building:
@@ -1561,19 +1578,50 @@ final class ExploreViewModel {
             await Self.architectMatches(for: cleanQuery)
         }
 
-        let response = await SearchService.shared.unifiedSearch(
-            query: cleanQuery,
-            center: searchCenter,
-            radiusMeters: areaRadiusMeters ?? 4000,
-            filters: activeFilters,
-            userVector: hasVector ? vector : nil,
-            scannedBins: scannedBins.isEmpty ? nil : scannedBins,
-            // 40 was a quota the backend filled with whatever the corpus had,
-            // because no relevance floor existed. The floor now trims the tail
-            // server-side, so this is a genuine ceiling on a good list.
-            limit: 18,
-            areaOnly: isAreaSearch
-        )
+        let filters = activeFilters
+        func unified(fast: Bool) async -> UnifiedSearchResponse? {
+            await SearchService.shared.unifiedSearch(
+                query: cleanQuery,
+                center: searchCenter,
+                radiusMeters: areaRadiusMeters ?? 4000,
+                filters: filters,
+                userVector: hasVector ? vector : nil,
+                scannedBins: scannedBins.isEmpty ? nil : scannedBins,
+                // 40 was a quota the backend filled with whatever the corpus
+                // had, because no relevance floor existed. The floor now trims
+                // the tail server-side, so this is a genuine ceiling.
+                limit: 18,
+                areaOnly: isAreaSearch,
+                fast: fast
+            )
+        }
+
+        // Stream: the first pass (no wait for the AI rewrite) and the full
+        // answer run side by side. A topic query's first run used to wait
+        // up to 4.5s on the rewrite with nothing on screen, and past the
+        // timeout showed nothing at all. Now the first pass shows as soon as
+        // it lands and the full answer replaces it.
+        let fullTask = Task { await unified(fast: false) }
+        let fastTask = Task { await unified(fast: true) }
+        let firstBack: (isFast: Bool, response: UnifiedSearchResponse?) = await withTaskGroup(
+            of: (Bool, UnifiedSearchResponse?).self
+        ) { group in
+            group.addTask { (false, await fullTask.value) }
+            group.addTask { (true, await fastTask.value) }
+            let first = await group.next() ?? (false, nil)
+            group.cancelAll()
+            return first
+        }
+        var response: UnifiedSearchResponse?
+        if !firstBack.isFast {
+            response = firstBack.response ?? (await fastTask.value)
+        } else {
+            if let quick = firstBack.response, !quick.hits.isEmpty, currentToken == token {
+                showFirstPass(quick, center: searchCenter, isAreaSearch: isAreaSearch, query: cleanQuery)
+            }
+            response = (await fullTask.value) ?? firstBack.response
+        }
+        guard currentToken == token else { return }
 
         // MKLocalSearch's region is only a hint: "cutty bars" came back as the
         // Cutty Sark in London and "scene bars" as Schenectady, and the camera

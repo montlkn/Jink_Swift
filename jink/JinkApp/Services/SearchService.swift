@@ -438,11 +438,12 @@ final class SearchService {
     private let resultCacheTTL: TimeInterval = 300
     private let resultCacheMax = 32
 
-    private func cacheKey(query: String, center: CLLocationCoordinate2D?, radiusMeters: Double?, filters: Filters, limit: Int, areaOnly: Bool = false) -> String {
+    private func cacheKey(query: String, center: CLLocationCoordinate2D?, radiusMeters: Double?, filters: Filters, limit: Int, areaOnly: Bool = false, fast: Bool = false) -> String {
         let qlat = center.map { Int(($0.latitude / 0.005).rounded()) }
         let qlng = center.map { Int(($0.longitude / 0.005).rounded()) }
         return [
             areaOnly ? "area:\(Int(radiusMeters ?? 0))" : "free",
+            fast ? "fast" : "full",
             query.lowercased(), "\(qlat ?? 0)", "\(qlng ?? 0)",
             "\(radiusMeters ?? 0)", "\(limit)",
             "\(filters.yearFrom ?? 0)-\(filters.yearTo ?? 0)",
@@ -461,12 +462,16 @@ final class SearchService {
         userVector: [Double]? = nil,
         scannedBins: [String]? = nil,
         limit: Int = 40,
-        areaOnly: Bool = false
+        areaOnly: Bool = false,
+        /// First pass only: the backend skips its wait for the AI rewrite.
+        /// Sent alongside the full request so results show at once. Ignored
+        /// by backends without the flag (they answer in full).
+        fast: Bool = false
     ) async -> UnifiedSearchResponse? {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        let key = cacheKey(query: trimmed, center: center, radiusMeters: radiusMeters, filters: filters, limit: limit, areaOnly: areaOnly)
+        let key = cacheKey(query: trimmed, center: center, radiusMeters: radiusMeters, filters: filters, limit: limit, areaOnly: areaOnly, fast: fast)
         if let cached = resultCache[key], Date().timeIntervalSince(cached.timestamp) < resultCacheTTL {
             return cached.response
         }
@@ -486,6 +491,7 @@ final class SearchService {
         // most queries, so without this the button re-ran the query and
         // returned results from anywhere in the city.
         if areaOnly { items.append(URLQueryItem(name: "area", value: "true")) }
+        if fast { items.append(URLQueryItem(name: "fast", value: "true")) }
         if let yf = filters.yearFrom { items.append(URLQueryItem(name: "year_from", value: String(yf))) }
         if let yt = filters.yearTo { items.append(URLQueryItem(name: "year_to", value: String(yt))) }
         if let b = filters.borough { items.append(URLQueryItem(name: "borough", value: b)) }
@@ -508,7 +514,9 @@ final class SearchService {
         // retrieving with it. Cut off at 8, that one request fell back to
         // plain ILIKE, the worst possible answer for exactly those queries.
         // Every repeat is cached server-side and returns in ~1-2s.
-        request.timeoutInterval = 10
+        // The full answer can wait longer now that the fast pass is already
+        // on screen; the fast pass itself should never hold anyone up.
+        request.timeoutInterval = fast ? 8 : 15
 
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
