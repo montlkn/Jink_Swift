@@ -1,5 +1,5 @@
 {
-  "lastSha": "a2324678c86f4d4732df61a80e4277957bfa899c",
+  "lastSha": "b9991782b486925c65dbebd895ac178f747e94fe",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -610,6 +610,11 @@
       "sha": "d1e072adba0586d52d23fa4f07f731e512d07a0e",
       "date": "2026-10-13",
       "subject": "Back swipe: no extra rules that make swipes fail, and edge touches wait for the swipe, so a back swipe never taps the sticker under it"
+    },
+    {
+      "sha": "03c6363c59df047a5268e1b65a8fc4a0dd5e7bd6",
+      "date": "2026-10-13",
+      "subject": "Headers: solid paper with a paper-to-clear fade hanging over the page top, so scrolled content dissolves into the header instead of being cut at a line"
     }
   ]
 }
