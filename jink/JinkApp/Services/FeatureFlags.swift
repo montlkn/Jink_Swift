@@ -19,9 +19,12 @@ final class FeatureFlags {
 
     /// v1.1 surfaces. One switch for now; split only when a feature needs to
     /// ship on its own.
-    var spotsV11: Bool { isTester }
-    var tonight: Bool { isTester }
-    var walkThese: Bool { isTester }
+    /// On for everyone since the Oct 2026 TestFlight relaunch: the whole
+    /// TestFlight group is the test group. `isTester` is still read, so a
+    /// feature can be gated again later by pointing it back at it.
+    var spotsV11: Bool { true }
+    var tonight: Bool { true }
+    var walkThese: Bool { true }
 
     private struct Row: Decodable { let user_id: String }
 
