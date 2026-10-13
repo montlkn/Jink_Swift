@@ -69,7 +69,33 @@ struct SearchHitPin: View {
         return hasPhoto ? 40 : 32
     }
 
+    /// A collected building's own sticker cutout, when one has been made.
+    @State private var cutout: UIImage? = nil
+
     var body: some View {
+        Group {
+            if let cutout {
+                // Collected, with a cutout: the sticker itself stands on the
+                // map, die-cut edge and all, no box.
+                Image(uiImage: cutout)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: isSelected ? 56 : 44, height: isSelected ? 56 : 44)
+                    .shadow(color: .white, radius: 0.8)
+                    .shadow(color: .white, radius: 0.8)
+                    .shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
+                    .opacity(emphasis == .dimmed ? 0.45 : 1.0)
+            } else {
+                boxedPin
+            }
+        }
+        .task(id: hit.id) {
+            guard hit.type == "collected", let bin = hit.cleanBin else { return }
+            cutout = CutoutService.shared.cached(bin: bin)
+        }
+    }
+
+    private var boxedPin: some View {
         VStack(spacing: 0) {
             ZStack {
                 Rectangle()
