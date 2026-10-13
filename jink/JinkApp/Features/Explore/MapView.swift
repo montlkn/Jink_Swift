@@ -748,6 +748,8 @@ struct MapView: View {
                     .padding(.horizontal, 12)
                     .padding(.top, 4)
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { hudTopEdge = $0 }
+                    // Its suggestions float over the chips below, so it draws on top.
+                    .zIndex(2)
                     topBarView
                     Spacer()
                     bottomAreaView

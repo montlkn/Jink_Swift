@@ -83,41 +83,75 @@ struct KitAskBar: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                // Tester-notes bar: orange mono label, then the query.
-                Text("SEARCH KIT")
-                    .font(.appMonospacedCaption(size: 11, weight: .bold))
-                    .kerning(1.5)
-                    .foregroundStyle(AppColors.accent)
-                    .fixedSize()
-                ExploreSearchBar(
-                    searchText: $searchText,
-                    onSearch: {
-                        // An @ query is answered by the People lane, not Kit.
-                        guard !isPeopleQuery else { return }
-                        editing = false
-                        onSearch()
-                    },
-                    onTextChange: { text in
-                        // Only track live text around an @ query, so ordinary
-                        // typing doesn't redraw this bar on every key.
-                        if text.hasPrefix("@") || liveText.hasPrefix("@") { liveText = text }
-                        guard !text.hasPrefix("@") else { return }
-                        onTextChange(text)
-                    },
-                    onFocus: {
-                        editing = true
-                        onFocus()
-                    },
-                    onBlur: { editing = false },
-                    focusTrigger: focusTrigger
-                )
-                .frame(height: 26)
+        // Google Maps-style: the bar keeps a fixed place in the layout and
+        // everything under it (suggestions, status) floats OVER the chips
+        // and the map instead of pushing them down.
+        barRow
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { barBackground }
+            .overlay(Rectangle().stroke(AppColors.ink.primary.opacity(0.55), lineWidth: 1))
+            .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+            // Only the card itself takes taps; the map keeps every gesture around it.
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                dropdown
+                    .fixedSize(horizontal: false, vertical: true)
+                    .alignmentGuide(.bottom) { $0[.top] - 6 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .animation(.easeInOut(duration: 0.2), value: vm.isRefining)
+            .animation(.easeOut(duration: 0.18), value: showSuggestions)
+            .onChange(of: editing) { _, now in vm.searchEditing = now }
+    }
 
+    /// Lighter than a solid card: paper over frosted glass.
+    private var barBackground: some View {
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial)
+            Rectangle().fill(AppColors.paper.card.opacity(0.78))
+        }
+    }
+
+    private var barRow: some View {
+        HStack(spacing: 10) {
+            // Tester-notes bar: orange mono label, then the query.
+            Text("SEARCH KIT")
+                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                .kerning(1.5)
+                .foregroundStyle(AppColors.accent)
+                .fixedSize()
+            ExploreSearchBar(
+                searchText: $searchText,
+                onSearch: {
+                    // An @ query is answered by the People lane, not Kit.
+                    guard !isPeopleQuery else { return }
+                    editing = false
+                    onSearch()
+                },
+                onTextChange: { text in
+                    // Only track live text around an @ query, so ordinary
+                    // typing doesn't redraw this bar on every key.
+                    if text.hasPrefix("@") || liveText.hasPrefix("@") { liveText = text }
+                    guard !text.hasPrefix("@") else { return }
+                    onTextChange(text)
+                },
+                onFocus: {
+                    editing = true
+                    onFocus()
+                },
+                onBlur: { editing = false },
+                focusTrigger: focusTrigger
+            )
+            .frame(height: 26)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+
+    }
+
+    /// Status line or suggestions, in their own floating panel.
+    @ViewBuilder
+    private var dropdown: some View {
+        let content = VStack(alignment: .leading, spacing: 0) {
             // A submitted search that hasn't landed results yet (semantic
             // queries have no name-prefix provisional match) shows the same mono
             // status line the results surface uses once it takes over.
@@ -136,7 +170,6 @@ struct KitAskBar: View {
                     .padding(.bottom, 10)
                     .transition(.opacity)
             } else if editing && isPeopleQuery {
-                Divider().background(Color.primary.opacity(0.12))
                 PeopleSuggestionsLane(query: liveText) { person in
                     editing = false
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -145,7 +178,6 @@ struct KitAskBar: View {
                 .padding(.bottom, 6)
                 .transition(.opacity)
             } else if showSuggestions {
-                Divider().background(Color.primary.opacity(0.12))
                 SearchSuggestionsView(
                     vm: vm,
                     query: searchText,
@@ -169,23 +201,15 @@ struct KitAskBar: View {
                 .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: vm.isRefining)
-        .animation(.easeOut(duration: 0.18), value: showSuggestions)
-        .onChange(of: editing) { _, now in vm.searchEditing = now }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // One hard-cornered white bar with an ink outline, as in the tester notes.
-        // Lighter than a solid card: paper over frosted glass, a hairline
-        // ink edge, a soft shadow.
-        .background {
-            ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                Rectangle().fill(AppColors.paper.card.opacity(0.78))
-            }
+        if vm.isRefining || showSuggestions || (editing && isPeopleQuery)
+            || (vm.searchFoundNothing && !editing && !searchText.isEmpty) {
+            content
+                .padding(.top, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background { barBackground }
+                .overlay(Rectangle().stroke(AppColors.ink.primary.opacity(0.25), lineWidth: 1))
+                .shadow(color: .black.opacity(0.10), radius: 10, y: 3)
         }
-        .overlay(Rectangle().stroke(AppColors.ink.primary.opacity(0.55), lineWidth: 1))
-        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-        // Only the card itself takes taps; the map keeps every gesture around it.
-        .contentShape(Rectangle())
     }
 }
 
