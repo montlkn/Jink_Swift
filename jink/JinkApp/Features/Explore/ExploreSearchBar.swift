@@ -17,6 +17,11 @@ struct ExploreSearchBar: View {
     /// Placeholder fades out, swaps, fades in. A crossfade drew the old and
     /// new hints on top of each other ("abtuilding you saw").
     @State private var placeholderOpacity: Double = 0
+    /// Typewriter, as in the tester notes: how much of the hint is shown
+    /// (0 to 1). One animated value per hint, not a state change per letter,
+    /// so the bar isn't rebuilt 28 times a second like the old typewriter.
+    @State private var reveal: CGFloat = 0
+    @State private var hintWidth: CGFloat = 0
     @State private var rotationTask: Task<Void, Never>? = nil
     @FocusState private var isFocused: Bool
 
@@ -39,8 +44,16 @@ struct ExploreSearchBar: View {
                     HStack(spacing: 2) {
                         Text(typedPlaceholder)
                             .font(.appBody)
-                            .foregroundStyle(AppColors.ink.secondary)
+                            .foregroundStyle(AppColors.ink.primary)
                             .lineLimit(1)
+                            .fixedSize()
+                            .background(GeometryReader { g in
+                                Color.clear
+                                    .onAppear { hintWidth = g.size.width }
+                                    .onChange(of: g.size.width) { _, w in hintWidth = w }
+                            })
+                            .frame(width: hintWidth * reveal, alignment: .leading)
+                            .clipped()
                         BlinkingCaret()
                     }
                     .opacity(placeholderOpacity)
@@ -107,12 +120,18 @@ struct ExploreSearchBar: View {
                     try? await Task.sleep(nanoseconds: 1_000_000_000)
                     continue
                 }
-                withAnimation(.easeIn(duration: 0.25)) { placeholderOpacity = 0 }
-                try? await Task.sleep(nanoseconds: 260_000_000)
-                typedPlaceholder = placeholders[placeholderIndex % placeholders.count]
-                withAnimation(.easeOut(duration: 0.35)) { placeholderOpacity = 1 }
+                let hint = placeholders[placeholderIndex % placeholders.count]
                 placeholderIndex += 1
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                reveal = 0
+                typedPlaceholder = hint
+                placeholderOpacity = 1
+                // Type it out at about 16 letters a second, hold, then erase.
+                let typeTime = Double(hint.count) * 0.06
+                withAnimation(.linear(duration: typeTime)) { reveal = 1 }
+                try? await Task.sleep(nanoseconds: UInt64((typeTime + 2.6) * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                withAnimation(.linear(duration: 0.45)) { reveal = 0 }
+                try? await Task.sleep(nanoseconds: 700_000_000)
             }
         }
     }
