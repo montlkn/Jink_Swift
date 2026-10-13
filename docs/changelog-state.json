@@ -1,5 +1,5 @@
 {
-  "lastSha": "85e287baa810f0565d92f70efda3177ee2151843",
+  "lastSha": "d44b4e1a5a894cd1d00eda1b635ebb14928a4888",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -580,6 +580,16 @@
       "sha": "704cdd0862898c95bac5288b58ae0da66ac246c6",
       "date": "2026-10-13",
       "subject": "Search streams: a fast first pass (no wait for the AI rewrite) shows at once, the full answer replaces it; full request timeout 15s. Suggestions back to shadowed boxes, square"
+    },
+    {
+      "sha": "bc45de85e8d464670c06c87ba620b6e307149331",
+      "date": "2026-10-13",
+      "subject": "Search: suggestions and status float over the chips and map instead of pushing them down"
+    },
+    {
+      "sha": "d44b4e1a5a894cd1d00eda1b635ebb14928a4888",
+      "date": "2026-10-13",
+      "subject": "Search dropdown: no empty panel while Kit's answer streams"
     }
   ]
 }
