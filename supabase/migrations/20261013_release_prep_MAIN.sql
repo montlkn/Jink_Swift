@@ -24,11 +24,11 @@ where n.nspname = 'public'
 
 -- ── 3. Testers ─────────────────────────────────────────────────────────
 -- Who has used the app, most recent first, so you can pick testers.
-select u.id, u.email, pr.username, max(e.created_at) as last_seen,
-       count(*) filter (where e.event_type ilike '%scan%') as scan_events
+select u.id, u.email, pr.username, max(e.occurred_at) as last_seen,
+       count(e.*) filter (where e.event ilike '%scan%') as scan_events
 from auth.users u
 left join public.profiles pr on pr.id = u.id
-left join public.app_events e on e.user_id = u.id
+left join public.app_events e on e.user_id::text = u.id::text
 group by u.id, u.email, pr.username
 order by last_seen desc nulls last
 limit 50;
