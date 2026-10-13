@@ -91,21 +91,18 @@ private struct SwipeBackEnablerView: UIViewRepresentable {
     final class PopDelegate: NSObject, UIGestureRecognizerDelegate {
         static let shared = PopDelegate()
 
-        // Edge only, rightward, mostly horizontal, and never on the first
-        // screen. An unconditional `true` here once let the pop pan start
-        // anywhere and starve every button's tap on the screen.
+        // Never on the first screen of a stack. Otherwise any swipe the
+        // system's edge recognizer accepts goes: the recognizer already only
+        // starts at the left edge. Extra rules here (a narrow zone, a
+        // sideways-only check) made some back swipes fail, and a failed
+        // swipe was delivered as a tap on whatever sat under the finger,
+        // opening a sticker on Collected instead of going back.
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             // The pop gesture lives on its navigation controller's view, so
             // the right stack is found from the gesture, not stored.
             guard let view = gestureRecognizer.view,
-                  let nav = view.next as? UINavigationController,
-                  nav.viewControllers.count > 1 else { return false }
-            guard gestureRecognizer.location(in: view).x < 36 else { return false }
-            if let pan = gestureRecognizer as? UIPanGestureRecognizer {
-                let v = pan.velocity(in: view)
-                return v.x > 0 && abs(v.x) > abs(v.y)
-            }
-            return true
+                  let nav = view.next as? UINavigationController else { return false }
+            return nav.viewControllers.count > 1
         }
 
         // Not alongside scrolling: running both at once is what made the
@@ -140,6 +137,12 @@ private struct SwipeBackEnablerView: UIViewRepresentable {
                 if let nav = r as? UINavigationController {
                     nav.interactivePopGestureRecognizer?.isEnabled = true
                     nav.interactivePopGestureRecognizer?.delegate = PopDelegate.shared
+                    // A touch at the left edge waits to see if it's a back
+                    // swipe before anything under it hears about it. If it
+                    // is, the tap never happens. Touches elsewhere are not
+                    // delayed: the edge recognizer drops them at once.
+                    nav.interactivePopGestureRecognizer?.delaysTouchesBegan = true
+                    nav.interactivePopGestureRecognizer?.cancelsTouchesInView = true
                     break
                 }
                 responder = r.next
