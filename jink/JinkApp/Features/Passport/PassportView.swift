@@ -112,8 +112,8 @@ struct PassportView: View {
                                 }
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8)
-                                .background(AppColors.paper.card, in: RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(AppColors.ink.hairline, lineWidth: 1))
+                                .background(AppColors.paper.card, in: Rectangle())
+                                .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
                             }
                             .buttonStyle(.plain)
                             .offset(y: 14)
@@ -121,6 +121,18 @@ struct PassportView: View {
                     }
                     .padding(.top, 8)
                     .padding(.bottom, appState.hasTakenQuiz == false ? 18 : 0)
+
+                    // The orb opens your archetype page, which nothing said.
+                    // A slow shimmer line under it says so without shouting.
+                    if appState.hasTakenQuiz != false {
+                        Button { showProfileDetail = true } label: {
+                            ShimmerInstructionText(text: "Tap the orb to uncover more")
+                                .scaleEffect(0.8)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Open your archetype")
+                        .padding(.top, 4)
+                    }
 
                     if vm.scanCount == 0 && vm.walkSummaries.isEmpty {
                         VStack(spacing: 16) {

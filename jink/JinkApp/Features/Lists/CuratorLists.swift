@@ -481,7 +481,7 @@ struct ListEntryThumb: View {
             }
         }
         .frame(width: 56, height: 56)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .clipShape(Rectangle())
     }
 
     @ViewBuilder private var lookAround: some View {

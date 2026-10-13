@@ -462,7 +462,7 @@ struct ListBuildingCard: View {
                 }
             }
             .frame(width: 56, height: 56)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .clipShape(Rectangle())
             .task(id: building.bin) {
                 // No prefix filter: saved photos are keepers, and the old guard
                 // here discarded every one of them (see BuildingInfoViewModel).

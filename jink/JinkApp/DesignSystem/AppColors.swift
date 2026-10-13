@@ -132,7 +132,7 @@ struct DossierSectionLabel: View {
 
 extension View {
     /// Field Dossier card: flat paper surface + 1px hairline + soft print shadow.
-    func dossierCard(radius: CGFloat = 14, surface: Color = AppColors.paper.card) -> some View {
+    func dossierCard(radius: CGFloat = 0, surface: Color = AppColors.paper.card) -> some View {
         self
             .background(surface, in: RoundedRectangle(cornerRadius: radius))
             .overlay(

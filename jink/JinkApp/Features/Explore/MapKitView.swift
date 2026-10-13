@@ -222,7 +222,11 @@ struct MapKitView: UIViewRepresentable {
         // layout margins. Left at the default they sat underneath the LAYERS /
         // recenter row and the tab bar — attribution has to stay visible, so
         // lift it above our own bottom chrome rather than moving the controls.
-        map.layoutMargins = UIEdgeInsets(top: 0, left: 8, bottom: 96, right: 8)
+        // The left column (Key, +, locate) and the orb on the right both sit
+        // where the logo used to land, so the logo goes in the clear gap
+        // between the locate button and the orb, level with that row. Legal
+        // keeps clear of the orb on the right.
+        map.layoutMargins = UIEdgeInsets(top: 0, left: 112, bottom: 118, right: 92)
         map.pointOfInterestFilter = .excludingAll
         map.isRotateEnabled = false
         map.isPitchEnabled = false

@@ -87,7 +87,7 @@ struct SavedRoutesView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .dossierCard(radius: 10)
+        .dossierCard()
         .contextMenu {
             Button(role: .destructive) { store.remove(id: saved.id) } label: {
                 Label("Delete route", systemImage: "trash")

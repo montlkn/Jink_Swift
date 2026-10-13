@@ -307,7 +307,7 @@ struct DashedStrokeModifier: ViewModifier {
     func body(content: Content) -> some View {
         if active {
             content.overlay(
-                RoundedRectangle(cornerRadius: 12)
+                Rectangle()
                     .stroke(AppColors.accent, style: StrokeStyle(lineWidth: 2, dash: [5]))
             )
         } else {
@@ -380,7 +380,7 @@ struct CreateListSheet: View {
                         .padding(.vertical, 16)
                         .background(
                             vm.newListName.isEmpty ? AppColors.ink.tertiary : AppColors.accent,
-                            in: RoundedRectangle(cornerRadius: 14)
+                            in: Rectangle()
                         )
                 }
                 .disabled(vm.newListName.isEmpty)

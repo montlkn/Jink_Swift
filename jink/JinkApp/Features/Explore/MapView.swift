@@ -833,8 +833,9 @@ struct MapView: View {
                     withAnimation(.easeOut(duration: 0.2)) { _ = storyPeekDismissed.insert(peek.bin) }
                 })
                 .padding(.horizontal, 20)
-                // Clear of the + / locate buttons and the orb below it.
-                .padding(.bottom, 104)
+                // Above the left control column (+ / locate, and the Key when
+                // the Buildings layer shows it), so nothing stacks on top.
+                .padding(.bottom, showArchive ? 204 : 166)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -3670,8 +3671,9 @@ private struct MapLegend: View {
             }
             .buttonStyle(.plain)
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-        .shadow(color: .black.opacity(0.1), radius: 4, y: 2)
+        .background(AppColors.paper.card, in: Rectangle())
+        .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.6), lineWidth: 1))
+        .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
     }
 
     private var tierSection: some View {
