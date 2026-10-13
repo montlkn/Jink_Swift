@@ -23,6 +23,61 @@ struct RouteStopPin: View {
     }
 
     var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(tint)
+                .frame(width: isHighlighted ? 30 : 22, height: isHighlighted ? 30 : 22)
+                .overlay(Rectangle().stroke(.white, lineWidth: isHighlighted ? 2.5 : 1.5))
+                .shadow(color: tint.opacity(0.55), radius: isHighlighted ? 7 : 4)
+            Text("\(index + 1)")
+                .font(.appMonospacedCaption(size: isHighlighted ? 13 : 10, weight: .bold))
+                .foregroundStyle(.white)
+        }
+        .animation(.spring(duration: 0.25), value: isHighlighted)
+    }
+}
+
+// MARK: - RoutePreviewCard
+// Bottom step-through card for the map's route-preview takeover mode. Pages
+// through the route's stops (name, source badge, image, writeup) with a
+// persistent Start-walk CTA that gets emphasized on the final stop.
+
+struct RoutePreviewCard: View {
+    let route: DiscoveryRoute
+    @Binding var currentIndex: Int
+    /// Live user location — anchors the first stop's "from you" distance.
+    var userCoordinate: CLLocationCoordinate2D? = nil
+    let onStartWalk: () -> Void
+    let onExit: () -> Void
+
+    private var stop: RouteStop { route.stops[currentIndex] }
+    private var isLastStop: Bool { currentIndex == route.stops.count - 1 }
+
+    /// "180 M FROM YOU" for the first stop, "120 M FROM STOP n" after.
+    private var legLabel: String? {
+        let from: CLLocationCoordinate2D? = currentIndex == 0
+            ? userCoordinate
+            : route.stops[currentIndex - 1].coordinate
+        guard let from else { return nil }
+        let meters = from.distance(to: stop.coordinate)
+        let dist = meters < 950
+            ? "\(max(10, Int((meters / 10).rounded() * 10))) M"
+            : String(format: "%.1f KM", meters / 1000)
+        return currentIndex == 0 ? "\(dist) FROM YOU" : "\(dist) FROM STOP \(currentIndex)"
+    }
+
+    private var badgeTint: Color {
+        switch stop.source {
+        case .building: return archetypeColor(for: stop.primaryAesthetic)
+        case .lore: return Color(hex: "#7A5CFA")
+        case .wiki: return Color(hex: "#5C7A8A")
+        // A venue takes the tint of the building it sits in — on the map it is
+        // that building, just with the lights on.
+        case .venue: return archetypeColor(for: stop.primaryAesthetic)
+        }
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             // Same kind row as every sheet: what this is, where you are in it.
             HStack(alignment: .center, spacing: 8) {
