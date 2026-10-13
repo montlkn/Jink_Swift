@@ -136,7 +136,7 @@ struct ListsView: View {
         }
     }
 
-    /// Liked, Want to see, Routes, Kit answers. Each reads its live store, so
+    /// Liked and Want to see. Each reads its live store, so
     /// a count here can never drift from the page it opens, and each says in
     /// one line how things land in it.
     private var builtInCollections: some View {
@@ -146,13 +146,7 @@ struct ListsView: View {
                           count: LikesService.shared.liked.count) { showLiked = true }
             collectionRow(icon: "star", title: "Want to see",
                           how: "Places you tapped WANT on",
-                          count: wishlist.wishlisted.count) { showWishlist = true }
-            collectionRow(icon: "point.topleft.down.to.point.bottomright.curvepath", title: "Routes",
-                          how: "Jink routes you saved",
-                          count: routeStore.routes.count) { showRoutes = true }
-            collectionRow(icon: "sparkle", title: "Kit answers",
-                          how: "Answers you kept from Search Kit",
-                          count: appState.passportVM.conversationCount, last: true) { showPassages = true }
+                          count: wishlist.wishlisted.count, last: true) { showWishlist = true }
         }
         .background(AppColors.paper.card, in: Rectangle())
         .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))

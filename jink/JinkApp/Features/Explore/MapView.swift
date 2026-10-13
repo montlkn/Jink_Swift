@@ -324,6 +324,9 @@ struct MapView: View {
     /// Collapsed to a small STORY tab. Remembered, so someone who wants the
     /// plain map keeps it.
     @AppStorage("storyPeekCollapsed") private var storyPeekCollapsed = false
+    /// The map Key is open. It grows upward over where the story tab sits,
+    /// so the story steps aside while it's open.
+    @State private var legendExpanded = false
     /// Brief cell the current `kitAreaBrief` belongs to — refetch only when
     /// the map settles in a different cell.
     @State private var lastBriefCell: String? = nil
@@ -826,7 +829,7 @@ struct MapView: View {
         .overlay(alignment: .bottom) {
             // Kit's bubble wins while it's up; the card comes back after.
             if let peek = storyPeek, !routePreviewActive, !hasSearchResults,
-               kitBubbleText == nil, !vm.searchEditing,
+               kitBubbleText == nil, !vm.searchEditing, !legendExpanded,
                vm.selectedBuilding == nil, !storyPeekDismissed.contains(peek.bin) {
                 StoryPeekCard(item: peek, collapsed: $storyPeekCollapsed, onTap: {
                     MapFunnel.log("story_peek_opened")
@@ -1558,7 +1561,7 @@ struct MapView: View {
                             // only at block zoom, leaving the city-zoom map a
                             // set of colors with no way to decode them. The
                             // TIERS half still waits for the tiers it describes.
-                            MapLegend(entries: legendEntries, showsTiers: isTierKeyZoom)
+                            MapLegend(entries: legendEntries, showsTiers: isTierKeyZoom, expanded: $legendExpanded)
                                 .frame(maxWidth: 240, alignment: .leading)
                                 .transition(.opacity)
                         }
@@ -3644,7 +3647,7 @@ private struct MapLegend: View {
     /// The ghost / landmark dot tiers only render at block zoom, so their rows
     /// only earn their place there. The archetype key is always relevant.
     var showsTiers: Bool = true
-    @State private var expanded = false
+    @Binding var expanded: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

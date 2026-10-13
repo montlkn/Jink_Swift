@@ -716,9 +716,8 @@ struct PassportStatRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            Button(action: onScanTap) { statItem(value: "\(scanCount)", label: "Collected") }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity)
+            // No Collected count here: the sticker strip below already shows
+            // it ("COLLECTED · N", with ALL).
             NavigationLink(destination: ListsView()) {
                 statItem(value: "\(listCount)", label: "Lists")
             }
