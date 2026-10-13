@@ -1,5 +1,5 @@
 {
-  "lastSha": "7ca18eaa284ce4004d6787e78102de19427a5fc4",
+  "lastSha": "85e287baa810f0565d92f70efda3177ee2151843",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -575,6 +575,11 @@
       "sha": "ba1821d0171481e03d23d574f8d8428f5f894243",
       "date": "2026-10-13",
       "subject": "Search: dead-end searches show Kit's answer or a NOTHING FOUND line instead of a blank map; architect lookup only for name-like queries and never holds results past 1.2s. Bar lighter and smaller, plain suggestion rows, story card hides while typing. Bottom left: Apple logo under + / locate, story above"
+    },
+    {
+      "sha": "704cdd0862898c95bac5288b58ae0da66ac246c6",
+      "date": "2026-10-13",
+      "subject": "Search streams: a fast first pass (no wait for the AI rewrite) shows at once, the full answer replaces it; full request timeout 15s. Suggestions back to shadowed boxes, square"
     }
   ]
 }
