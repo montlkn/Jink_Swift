@@ -141,10 +141,11 @@ private struct ComposeFlow: ViewModifier {
     // second sheet nested inside that wrapper raced ContributePickerWrapper's
     // own manual picker.dismiss(animated:) and silently dropped the whole
     // flow the instant a photo was picked.
-    @State private var pickedImage: UIImage? = nil
+    /// The photo travels with the sheet (same fix as the map's "+"), so the
+    /// composer can't open blank on the first pick of a session.
+    @State private var draft: SpotDraft? = nil
     @State private var pickedCoord: CLLocationCoordinate2D? = nil
     @State private var resolvedBuilding: Building? = nil
-    @State private var showCompose = false
     @State private var photoItem: PhotosPickerItem? = nil
 
     func body(content: Content) -> some View {
@@ -157,18 +158,18 @@ private struct ComposeFlow: ViewModifier {
             photoItem = nil
             Task { @MainActor in
                 guard let picked = await SpotPhotoLoader.load(item) else { return }
-                pickedImage = picked.image
                 pickedCoord = picked.location
                 if let location = picked.location {
                     Task {
                         resolvedBuilding = await ExploreViewModel().nearestBuilding(lat: location.latitude, lng: location.longitude)
                     }
                 }
-                showCompose = true
+                // Let the photo picker finish closing first.
+                try? await Task.sleep(for: .milliseconds(350))
+                draft = SpotDraft(image: picked.image)
             }
         }
-        .sheet(isPresented: $showCompose, onDismiss: {
-            pickedImage = nil
+        .sheet(item: $draft, onDismiss: {
             pickedCoord = nil
             resolvedBuilding = nil
             Task {
@@ -176,11 +177,11 @@ private struct ComposeFlow: ViewModifier {
                     await vm.load(userId: userId, force: true)
                 }
             }
-        }) {
-            if let image = pickedImage {
+        }) { draft in
+            Group {
                 if let coord = pickedCoord ?? locationService.location?.coordinate {
                     CommunityPostSheet(
-                        image: image,
+                        image: draft.image,
                         latitude: coord.latitude,
                         longitude: coord.longitude,
                         buildingBin: resolvedBuilding?.bin,
@@ -190,7 +191,7 @@ private struct ComposeFlow: ViewModifier {
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
                 } else {
-                    WaitingForFixView(onCancel: { showCompose = false })
+                    WaitingForFixView(onCancel: { self.draft = nil })
                         .presentationDetents([.large])
                 }
             }
