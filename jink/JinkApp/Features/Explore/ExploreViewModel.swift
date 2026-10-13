@@ -1955,7 +1955,7 @@ final class ExploreViewModel {
                     token: token
                 )
             }
-        } else if ["lore", "prose", "event"].contains(searchIntent ?? "") {
+        } else if Self.wantsTake(query: cleanQuery, intent: searchIntent) {
             // A topic search gets a short answer from Kit that names the
             // places in the results, each one tappable.
             startTopicTake(query: cleanQuery, hits: unifiedHits, token: token)
@@ -1970,41 +1970,103 @@ final class ExploreViewModel {
     /// facts on the result rows only. Places are written as `[[n]]` and the
     /// panel shows each as its tappable name, so every claim points at a
     /// result the user can open.
+    /// Worth asking Kit about? Questions, story searches and longer phrases
+    /// are; a name, an address, an architect's buildings or a kind of place
+    /// is a lookup the list already answers. Kit makes the final call (it can
+    /// answer NONE), this only keeps it from being asked every time.
+    static func wantsTake(query: String, intent: String?) -> Bool {
+        if ["address", "poi"].contains(intent ?? "") { return false }
+        let words = query.lowercased().split(separator: " ").map(String.init)
+        let questionWords: Set<String> = ["who", "what", "when", "where", "why", "how", "which", "whose"]
+        if let first = words.first, questionWords.contains(first) { return true }
+        if query.hasSuffix("?") { return true }
+        if ["lore", "prose", "event"].contains(intent ?? "") { return words.count >= 3 }
+        return words.count >= 5
+    }
+
+    /// Kit's take: a short answer above the results, only when the search
+    /// asks something the list alone doesn't say ("who lived at the dakota").
+    /// Built only from the result rows and the top buildings' saved stories.
+    /// Places are written as `[[n]]` and shown as their tappable names. Kit
+    /// answers NONE when there's nothing worth adding, and then nothing shows.
     private func startTopicTake(query: String, hits: [UnifiedHit], token: UUID) {
         let places = Array(hits.filter { $0.coordinate != nil || $0.type == "building" }.prefix(8))
-        guard places.count >= 2 else { return }
+        guard places.count >= 1 else { return }
         kitLivePlaces = places
-        let facts = places.enumerated().map { i, h -> String in
-            var line = "[[\(i)]] \(h.name) (\(h.type)"
-            if let y = h.year { line += ", \(y)" }
-            line += ")"
-            let text = (h.summary ?? h.snippet ?? h.why ?? "")
-                .replacingOccurrences(of: "\n", with: " ")
-            if !text.isEmpty { line += ": " + String(text.prefix(320)) }
-            return line
-        }.joined(separator: "\n")
-        let prompt = KitAIService.kitVoice + "\n\n" + """
-        Someone searched: "\(query)"
-        These are the results they can see, numbered:
-        \(facts)
-
-        Answer the search in 3 or 4 short sentences, using ONLY the facts above.
-        Refer to a place by writing just its number in double brackets where its
-        name would go, like [[2]]. The app shows the name. Mention 2 to 4 places.
-        Never name a place that is not in the list. No intro, no sign-off.
-        """
         kitLiveText = ""
-        kitLiveStreaming = true
+        kitLiveStreaming = false
         Task { @MainActor [weak self] in
+            guard let self else { return }
+            // The saved stories for the top three buildings: that's where the
+            // good facts live (who lived there, what happened), not the row.
+            struct Row: Decodable { let bin: String; let narrative: String }
+            let bins = places.prefix(3).compactMap { $0.type == "building" ? $0.cleanBin : nil }
+            var stories: [String: String] = [:]
+            if !bins.isEmpty, let rows: [Row] = try? await SupabaseService.shared.client
+                .from("narratives").select("bin, narrative").in("bin", values: bins)
+                .execute().value {
+                for r in rows {
+                    stories[r.bin.replacingOccurrences(of: ".0", with: "")] =
+                        InlineCitations.extract(from: r.narrative).clean
+                }
+            }
+            guard self.currentToken == token else { return }
+            let facts = places.enumerated().map { i, h -> String in
+                var line = "[[\(i)]] \(h.name) (\(h.type)"
+                if let y = h.year { line += ", \(y)" }
+                line += ")"
+                let row = (h.summary ?? h.snippet ?? h.why ?? "").replacingOccurrences(of: "\n", with: " ")
+                if !row.isEmpty { line += ": " + String(row.prefix(320)) }
+                if let bin = h.cleanBin, let story = stories[bin] {
+                    line += "\n    Its story: " + String(story.replacingOccurrences(of: "\n", with: " ").prefix(900))
+                }
+                return line
+            }.joined(separator: "\n")
+            let prompt = KitAIService.kitVoice + "\n\n" + """
+            Someone searched: "\(query)"
+            These are the results they can see, numbered, with what we know:
+            \(facts)
+
+            If the search is a plain lookup that the list itself answers (a name,
+            an address, a kind of place), reply with exactly: NONE
+
+            Otherwise answer it directly in 2 to 4 short sentences, using ONLY the
+            facts above. Lead with the answer ("John Lennon lived at [[0]]..."),
+            not a summary of the list. Refer to a place by writing just its number
+            in double brackets where its name would go, like [[2]]; the app shows
+            the name. Never name a place that is not in the list. If the facts
+            don't answer it, reply with exactly: NONE
+            """
+            // Held until we know it isn't NONE, so a declined take never
+            // flashes on screen.
+            let buf = TakeBuffer()
             await KitAIService.streamResponse(
                 messages: [["role": "user", "content": prompt]],
                 maxTokens: 260,
-                temperature: 0.4,
+                temperature: 0.3,
                 onChunk: { @MainActor [weak self] chunk in
                     guard let self, self.currentToken == token else { return }
-                    self.kitLiveText += chunk
+                    if buf.shown { self.kitLiveText += chunk; return }
+                    buf.pending += chunk
+                    let head = buf.pending.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if head.count >= 4 && !head.uppercased().hasPrefix("NONE") {
+                        buf.shown = true
+                        self.kitLiveStreaming = true
+                        self.kitLiveText = buf.pending
+                    }
                 },
-                onComplete: { @MainActor [weak self] in self?.kitLiveStreaming = false },
+                onComplete: { @MainActor [weak self] in
+                    guard let self, self.currentToken == token else { return }
+                    self.kitLiveStreaming = false
+                    if !buf.shown {
+                        let head = buf.pending.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if head.isEmpty || head.uppercased().hasPrefix("NONE") {
+                            self.kitLivePlaces = []
+                        } else {
+                            self.kitLiveText = buf.pending
+                        }
+                    }
+                },
                 onError: { @MainActor [weak self] _ in
                     guard let self else { return }
                     self.kitLiveStreaming = false
@@ -2013,6 +2075,7 @@ final class ExploreViewModel {
             )
         }
     }
+
 
     /// Instant, provisional first paint from the client-side hint index (same
     /// prefix/substring matching `quickSearch` uses), so the sheet shows
@@ -2494,4 +2557,11 @@ final class ExploreViewModel {
         if name == nil && architect == nil && address == nil { return nil }
         return ColloquialExpansion(canonicalName: name, architect: architect, address: address)
     }
+}
+
+/// Kit's take, held back until it's clear the answer isn't NONE.
+@MainActor
+private final class TakeBuffer {
+    var pending = ""
+    var shown = false
 }
