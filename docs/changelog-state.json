@@ -1,5 +1,5 @@
 {
-  "lastSha": "926f8c52d210093e8a515c9c60c725b2407a5ff5",
+  "lastSha": "7ca18eaa284ce4004d6787e78102de19427a5fc4",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -570,6 +570,11 @@
       "sha": "41c91151c7dbb678f7cab6e69019a4cffe520548",
       "date": "2026-10-13",
       "subject": "Sheets: a wide photo can no longer widen the sheet and cut text off (hero is an overlay; body pinned to sheet width)"
+    },
+    {
+      "sha": "ba1821d0171481e03d23d574f8d8428f5f894243",
+      "date": "2026-10-13",
+      "subject": "Search: dead-end searches show Kit's answer or a NOTHING FOUND line instead of a blank map; architect lookup only for name-like queries and never holds results past 1.2s. Bar lighter and smaller, plain suggestion rows, story card hides while typing. Bottom left: Apple logo under + / locate, story above"
     }
   ]
 }
