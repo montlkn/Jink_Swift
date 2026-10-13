@@ -5,6 +5,8 @@ import SwiftUI
 /// Luxe shimmer sweep — dim base text with a bright highlight beam passing left↔right
 struct ShimmerInstructionText: View {
     let text: String
+    /// Keep to one line, shrinking a little if it has to.
+    var singleLine: Bool = false
 
     var body: some View {
         TimelineView(.animation) { tl in
@@ -25,7 +27,9 @@ struct ShimmerInstructionText: View {
                 .font(.appSubheadlineSemi)
                 .kerning(2.5)
                 .textCase(.uppercase)
-                .frame(width: 280, alignment: .center)
+                .lineLimit(singleLine ? 1 : nil)
+                .minimumScaleFactor(singleLine ? 0.6 : 1)
+                .frame(width: singleLine ? 340 : 280, alignment: .center)
                 .foregroundStyle(
                     LinearGradient(
                         stops: [

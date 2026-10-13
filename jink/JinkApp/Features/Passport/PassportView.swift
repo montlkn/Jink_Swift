@@ -126,7 +126,7 @@ struct PassportView: View {
                     // A slow shimmer line under it says so without shouting.
                     if appState.hasTakenQuiz != false {
                         Button { showProfileDetail = true } label: {
-                            ShimmerInstructionText(text: "Tap the orb to uncover more")
+                            ShimmerInstructionText(text: "Tap the orb to uncover more", singleLine: true)
                                 .scaleEffect(0.8)
                         }
                         .buttonStyle(.plain)
