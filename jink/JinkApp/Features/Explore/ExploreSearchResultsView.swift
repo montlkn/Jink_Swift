@@ -13,8 +13,10 @@ struct KitLivePanel: View {
     /// Text with `[[n]]` markers swapped for linked place names. A marker
     /// still arriving mid-stream ("[[", "[[3") is held back until complete.
     private var rendered: AttributedString {
-        var raw = InlineCitations.stripStreaming(text)
-        if isStreaming, let open = raw.range(of: "[[", options: .backwards),
+        // Not InlineCitations.stripStreaming: that deletes every `[[n]]` as a
+        // web citation, which blanked each place name out of the sentence.
+        var raw = text
+        if isStreaming, let open = raw.range(of: "[", options: .backwards),
            !raw[open.lowerBound...].contains("]]") {
             raw = String(raw[..<open.lowerBound])
         }
@@ -533,7 +535,21 @@ struct LoreHitRow: View {
     @ViewBuilder
     private var glyphThumb: some View {
         if let photo = hit.photoUrl, let url = URL(string: photo) {
-            CachedFirstAvailableImage(urls: [url], contentMode: .fill) { glyphTile }
+            CachedFirstAvailableImage(urls: [url], contentMode: .fill) { placeThumb }
+        } else {
+            placeThumb
+        }
+    }
+
+    /// No photo of its own: the street where it happened, from Look Around.
+    /// No name is passed, so the provider can't swap in some other place's
+    /// picture by name; the spot itself is the honest image.
+    @ViewBuilder
+    private var placeThumb: some View {
+        if hit.coordinate != nil {
+            LookAroundThumb(bin: "", name: nil, address: nil, borough: nil, lat: hit.lat, lng: hit.lng) {
+                glyphTile
+            }
         } else {
             glyphTile
         }

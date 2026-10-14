@@ -2032,10 +2032,21 @@ final class ExploreViewModel {
 
             Otherwise answer it directly in 2 to 4 short sentences, using ONLY the
             facts above. Lead with the answer ("John Lennon lived at [[0]]..."),
-            not a summary of the list. Refer to a place by writing just its number
-            in double brackets where its name would go, like [[2]]; the app shows
-            the name. Never name a place that is not in the list. If the facts
-            don't answer it, reply with exactly: NONE
+            not a summary of the list.
+
+            Rules:
+            - Use only places that truly fit the search. Skip any place whose facts
+              put it somewhere else or about something else (if the search names a
+              neighborhood, a story set in another borough does not count).
+            - Refer to a place by writing just its number in double brackets where
+              its name would go, like [[2]]. The app shows the name, so never also
+              write the name, and never write "here" or "this place" instead.
+            - Never mention the results, the list, the facts, the data, or what is
+              missing from them. No hedging, no "though", no "no further detail".
+            - State only what the facts say. Don't add dates, numbers or claims of
+              your own.
+            - If no place truly fits, or the facts don't answer it,
+              reply with exactly: NONE
             """
             // Held until we know it isn't NONE, so a declined take never
             // flashes on screen.
