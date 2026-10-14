@@ -2052,6 +2052,8 @@ final class ExploreViewModel {
               missing from them. No hedging, no "though", no "no further detail".
             - State only what the facts say. Don't add dates, numbers or claims of
               your own.
+            - A story's title is not a person. "The Dakota — Rosemary's Baby" is a
+              film shot there, not a resident: say what the story is, or leave it out.
             - If no place truly fits, or the facts don't answer it,
               reply with exactly: NONE
             """
