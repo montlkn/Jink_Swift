@@ -1,5 +1,5 @@
 {
-  "lastSha": "e200720046b221b2ccf43fdd500653fd9c030c32",
+  "lastSha": "cc536d222bd653b1950acd233b896509b26aa255",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -675,6 +675,11 @@
       "sha": "1845c43c307b92dd041326b39ff258b9696762b9",
       "date": "2026-10-14",
       "subject": "Search: Kit's take shows place names again (the citation stripper was deleting the [[n]] links), stricter prompt (only places that fit, no talk about the results, no added facts); lore rows show a Look Around photo of the spot instead of a book glyph"
+    },
+    {
+      "sha": "830104588067620d12cecaaa6834bbc4629d9448",
+      "date": "2026-10-14",
+      "subject": "Photo thumbs: show the placeholder after 6s instead of spinning forever when a lookup never answers"
     }
   ]
 }
