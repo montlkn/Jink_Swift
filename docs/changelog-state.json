@@ -1,5 +1,5 @@
 {
-  "lastSha": "cc536d222bd653b1950acd233b896509b26aa255",
+  "lastSha": "27f95f728d967736e540e2ff7a9b7c77cd8f2e70",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -680,6 +680,11 @@
       "sha": "830104588067620d12cecaaa6834bbc4629d9448",
       "date": "2026-10-14",
       "subject": "Photo thumbs: show the placeholder after 6s instead of spinning forever when a lookup never answers"
+    },
+    {
+      "sha": "cfb913bfece13549742788864c8b4b8a040ce0d3",
+      "date": "2026-10-14",
+      "subject": "Search: questions keep the backend's order (stories no longer sink under buildings); example hints are only searches the eval set checks"
     }
   ]
 }
