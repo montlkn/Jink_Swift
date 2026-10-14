@@ -12,9 +12,5 @@
 	<array>
 		<string>group.com.lucienmount.jink</string>
 	</array>
-	<key>keychain-access-groups</key>
-	<array>
-		<string>$(AppIdentifierPrefix)com.lucienmount.jink</string>
-	</array>
 </dict>
 </plist>

@@ -109,6 +109,7 @@
 		A731F003D324C48A8389FE47 /* AtkinsonHyperlegible-Italic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B4E39678BFD360AC54E85439 /* AtkinsonHyperlegible-Italic.ttf */; };
 		A731F004D324C48A8389FE47 /* AtkinsonHyperlegible-BoldItalic.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B4E39678BFD360AC54E8543A /* AtkinsonHyperlegible-BoldItalic.ttf */; };
 		AA001001AA001001AA001001 /* PassportContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001001BB001001BB001001 /* PassportContent.swift */; };
+		GMLR0001GMLR0001GMLR0001 /* GoogleMapsLinkResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = GMLR0002GMLR0002GMLR0002 /* GoogleMapsLinkResolver.swift */; };
 		AA001003AA001003AA001003 /* ListStorageService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001003BB001003BB001003 /* ListStorageService.swift */; };
 		AA001011AA001011AA001011 /* StampsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001011BB001011BB001011 /* StampsViewModel.swift */; };
 		AA001012AA001012AA001012 /* StampsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA001012BB001012BB001012 /* StampsView.swift */; };
@@ -376,6 +377,7 @@
 		A7D63DCECBADFE5F0989092E /* WalkStopInsightsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkStopInsightsView.swift; sourceTree = "<group>"; };
 		A9B76CBEC29C4317A3B10BCB /* ProfileDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileDetailView.swift; sourceTree = "<group>"; };
 		AA001001BB001001BB001001 /* PassportContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PassportContent.swift; sourceTree = "<group>"; };
+		GMLR0002GMLR0002GMLR0002 /* GoogleMapsLinkResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleMapsLinkResolver.swift; sourceTree = "<group>"; };
 		AA001003BB001003BB001003 /* ListStorageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListStorageService.swift; sourceTree = "<group>"; };
 		AA001011BB001011BB001011 /* StampsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StampsViewModel.swift; sourceTree = "<group>"; };
 		AA001012BB001012BB001012 /* StampsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StampsView.swift; sourceTree = "<group>"; };
@@ -790,6 +792,7 @@
 				BB001001CC001001CC001001 /* JourneyArcService.swift */,
 				PH001002PH001002PH001002 /* PostHogService.swift */,
 				AA001003BB001003BB001003 /* ListStorageService.swift */,
+				GMLR0002GMLR0002GMLR0002 /* GoogleMapsLinkResolver.swift */,
 				SHRL0002SHRL0002SHRL0002 /* ShareLinks.swift */,
 				AE398129521FE1E061166289 /* GPSGridCacheService.swift */,
 				AA002003BB002003BB002003 /* WalkLiveActivityService.swift */,
@@ -1205,6 +1208,7 @@
 				BD66930E4F9240649EF480C5 /* ProfileDetailView.swift in Sources */,
 				AA001001AA001001AA001001 /* PassportContent.swift in Sources */,
 				AA001003AA001003AA001003 /* ListStorageService.swift in Sources */,
+				GMLR0001GMLR0001GMLR0001 /* GoogleMapsLinkResolver.swift in Sources */,
 				SHRL0001SHRL0001SHRL0001 /* ShareLinks.swift in Sources */,
 				AA001011AA001011AA001011 /* StampsViewModel.swift in Sources */,
 				AA001012AA001012AA001012 /* StampsView.swift in Sources */,
