@@ -1,5 +1,5 @@
 {
-  "lastSha": "fdede4cadedccaed0d5bf25b4d9eebc768ba1f87",
+  "lastSha": "e200720046b221b2ccf43fdd500653fd9c030c32",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -670,6 +670,11 @@
       "sha": "6a69b5b346983de599e161df7f42d2bebe0dbc17",
       "date": "2026-10-14",
       "subject": "AR: pin cards stay readable up close (min width 1.2m, was 4.5m), 'HERE' instead of '0 FT'; buildings with several doors show the address range and Queens numbers sort right; Looking At strip restyled. Search bar a little taller"
+    },
+    {
+      "sha": "1845c43c307b92dd041326b39ff258b9696762b9",
+      "date": "2026-10-14",
+      "subject": "Search: Kit's take shows place names again (the citation stripper was deleting the [[n]] links), stricter prompt (only places that fit, no talk about the results, no added facts); lore rows show a Look Around photo of the spot instead of a book glyph"
     }
   ]
 }
