@@ -20,6 +20,94 @@ out of commit-speak into what it means for someone using the app.
    clears the `commits` array back to `[]` and pushes.
 3. Commits whose subject contains `[skip changelog]` (the workflow's own
    bookkeeping commits) are never included.
+4. A day with many small same-feature commits (a redesign sprint, an
+   afternoon of UI polish) gets grouped into a handful of themed entries
+   instead of one bullet per commit — the raw commit list in
+   `docs/changelog-state.json`'s history is still the exact record.
+
+## Oct 14, 2026
+
+- **Fix:** AR labels readable up close. AR pin cards for nearby buildings no longer blur together up close, show "HERE" instead of "0 FT" right on top of a building, and buildings with several entrances now show their address range in the right order.
+- **Fix:** Kit's search answers cite places correctly again. Fixed Kit's search answers accidentally stripping out the place names it was citing, tightened its prompt to stay grounded in the actual results, and search history rows now show a real street photo instead of a book icon.
+- **Fix:** Stuck photo thumbnails show a placeholder. A photo that fails to load now shows a placeholder after 6 seconds instead of spinning forever.
+
+## Oct 13, 2026
+
+- **New:** Everyone gets spot tags, Tonight, and Walk these. These were tester-only features; they're now on for everyone ahead of the TestFlight relaunch.
+- **New:** Search streams results live. Results show a fast first pass immediately, then upgrade to the full answer, with a progress line on the search bar, pins dropping onto the map one by one, and rows animating into their final order.
+- **New:** Search handles dead ends and topics better. A search with no results now shows Kit's answer or a clear "nothing found" instead of a blank map; topic searches keep a story-first order, with Kit citing specific places in a short answer, but only when you're actually asking something.
+- **New:** Search bar redesigned. Lighter and smaller, with a thinner outline and hints that type themselves out, matching what testers asked for.
+- **New:** Map controls repositioned. The +/locate buttons now center on the orb, the Key and story tab are square and no longer overlap, and a new Saved chip filters the map to just your collected, liked, and want-to-see places.
+- **New:** Collected buildings stand out on the map. They now show as their own sticker cutout instead of a plain pin.
+- **New:** Passport's stat row shows Routes and Kit-answer counts instead of repeating Collected, which already has its own strip.
+- **Fix:** Back-swipe made more reliable, and screen headers now fade into the page instead of ending at a hard line.
+- **Fix:** AR scanning stays mounted when you change zoom, instead of flashing black; zoomed-in post mode has its own clean path into the post composer.
+- **New:** Spots can carry a custom tag, and the route summary card now matches the app's sheet style.
+- **Fix:** Sheet polish. Photos attach immediately when you add them, spacing above photo-less sheets was fixed, and an oversized photo can no longer stretch a sheet wider than the screen.
+- **Internal:** Build fixes and tracking cleanup, including renaming an analytics key and restoring two route views lost in the restyle.
+
+## Oct 11, 2026
+
+- **New:** Scan adapts to your zoom. 1x stays in AR mode, 0.5x is a plain wide camera that still shows building cards, and zooming in past 1x switches to post mode with pinch-to-zoom.
+- **New:** Spots tab gains Following, Everyone, and Activity. Swipe between the three, and a new Profile tab shows your own spots in a grid.
+- **New:** Every sheet shares one look. Posts, stories, Wikipedia, plaques, places, venues, Resident Advisor, and cultural events now all open in the same consistent dossier-style sheet.
+- **Fix:** Spot photos attach the moment you add them, the location field now selects all its text on tap, and story cards match the app's square-corner style.
+- **Internal:** Two build fixes: missing files added to the Xcode target, a missing import restored.
+
+## Oct 10, 2026
+
+- **New:** Spot composer and headers polished. The spot composer's location field is now always visible, Passport header chips are a consistent size, and screen headers fade out instead of ending in a hard line.
+- **New:** Story card tucks away neatly. It now sits higher on screen and collapses into a remembered STORY tab; years display without a comma, so "1925" instead of "1,925."
+- **Internal:** Fixed a batch of bad AI-written story rewrites in the database.
+
+## Oct 9, 2026
+
+- **Fix:** Search results load faster and cleaner. Search no longer shows duplicate Apple results for addresses we already have, surfaces architect matches sooner, and paints results before the extra data finishes loading.
+- **New:** Passport is a full screen again, with pushed pages and larger headers; Collected sets now hold a fixed order.
+- **New:** People on lists get a real face. People in lists now show as archetype-colored cards with their orb avatar, and other users' profiles now use the same layout as your own Passport.
+- **Fix:** AR pin labels hold steady and no longer jitter as you move the camera.
+- **New:** Map and scan get their designed look. The map now shows a featured story card near you, our own results stay above Apple's, and scanning shows the designed candidate cards with a steadier targeting cone, plus a restored "Pick it on the map" fallback.
+- **New:** Posting a spot now matches the intended design exactly.
+- **Internal:** Build fixes, a fallback and logging for when there's no nearby story to show, the start of a backend table rename, and a tightened archetype-sync check.
+
+## Oct 7, 2026
+
+- **New:** Collected gains sets and counts. Collected buildings now group into sets with collector counts and a headline that calls out anomalies.
+- **New:** Kit has one consistent voice. Kit now speaks as one voice across stories, places, chat, and building hooks, stories now carry real people's accounts, and the Atlas Obscura attribution mark was dropped.
+- **New:** First run adds a Spots beat, introducing Spots as part of the opening walkthrough.
+- **New:** Search for Kit moved under Collect, and swiping down now closes story, Passport, and profile sheets.
+- **New:** Tap a Collected set to see its stickers.
+- **Fix:** Story pins cleaned up. Category icons are back on story pins (smaller), and the Wikipedia sheet no longer shows a redundant badge.
+- **New:** Adding a spot's photo is simpler, now using the system photo picker instead of a blank first sheet.
+- **New:** Lists split into two clear sections, each explaining how things get added.
+- **New:** Venue search is back, done Kit's way.
+- **Internal:** Two build fixes and a database change that keeps your primary archetype in sync with your orb.
+
+## Oct 6, 2026
+
+- **New:** Redesign v1 ships. The first wave of a full visual and structural redesign landed today, covering the Passport, Map, and Building pages described below.
+- **New:** Map controls simplified. The map's 10-toggle layers panel collapsed into 4 chip groups, plus a Saved chip, a "Walk these" chip, and quick settings, replacing the old LAYERS button.
+- **New:** Spots: a new way to post. Post a "spot" with a tag and a choice of who sees it, tap any spot to open it on the map, and public spots stay blurred until you're within 200 meters.
+- **New:** Collected: your buildings become stickers. Scanning or collecting a building now earns a cutout sticker, shown on your Passport grouped by borough, with rarity based on how unusual or old the building is.
+- **New:** Passport reorganized around your Collected stickers, a streak-and-follows header line, and consistent section labels, dropping the old featured-building and achievement blocks.
+- **New:** Building pages redesigned to lead with the story instead of architecture facts, using the Field Dossier visual style throughout, with nearby spots shown and community edits framed as "Fix or add info."
+- **New:** One place to keep things: Lists. "Want to see" and saved routes moved into Lists; routes now open on demand from a map chip instead of living in Saved.
+- **Fix:** Kit speaks less, more usefully. Kit's orb no longer pops up unprompted, only speaks when it's actually answering something, and focuses on "Ask Kit" instead of opening routes.
+- **New:** XP works quietly in the background. XP no longer shows in the UI, and every XP-gated action is now free to use.
+- **New:** Orb detail explains itself. Tapping into your orb's detail view now explains what its color means.
+- **New:** Hard corners, app-wide. The redesign's square-cornered look was applied everywhere it touched, replacing the old rounded style.
+- **New:** Scan shows candidate cards for the buildings in front of you instead of a single guess.
+- **New:** A real first run. Onboarding was reworked to show what the app does instead of explaining it in text.
+- **Internal:** Cleanup and telemetry. Removed unreferenced files and dead map code, fixed a build issue in profile views, and added telemetry for scan labels that appear and then vanish.
+
+## Oct 3, 2026
+
+- **Fix:** AR scan pins fixed for every building. Pins over buildings in AR no longer drift in a figure-8 pattern.
+
+## Oct 1, 2026
+
+- **Fix:** Search falls back gracefully. If the main search backend returns nothing, search now falls back to a plain text search instead of showing no results.
+- **Internal:** Added diagnostic logging to search, to help track down issues faster.
 
 ## Sep 29, 2026
 
