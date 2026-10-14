@@ -27,6 +27,7 @@ out of commit-speak into what it means for someone using the app.
 
 ## Oct 14, 2026
 
+- **Fix:** Search questions keep story results in order. Fixed search sometimes burying story results under building results when you asked a question, and trimmed the example search hints down to ones that are actually tested.
 - **Fix:** AR labels readable up close. AR pin cards for nearby buildings no longer blur together up close, show "HERE" instead of "0 FT" right on top of a building, and buildings with several entrances now show their address range in the right order.
 - **Fix:** Kit's search answers cite places correctly again. Fixed Kit's search answers accidentally stripping out the place names it was citing, tightened its prompt to stay grounded in the actual results, and search history rows now show a real street photo instead of a book icon.
 - **Fix:** Stuck photo thumbnails show a placeholder. A photo that fails to load now shows a placeholder after 6 seconds instead of spinning forever.
