@@ -44,6 +44,13 @@ struct LookAroundThumb<Placeholder: View>: View {
                 placeholder()
             }
         }
+        // A lookup that never answers (Look Around has nothing there, a
+        // network stall) left the row spinning forever. After 6s show the
+        // placeholder; a late picture still replaces it.
+        .task(id: "\(bin)|\(lat ?? 0)|\(lng ?? 0)") {
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled, image == nil { resolved = true }
+        }
         .task(id: "\(bin)|\(name ?? "")|\(lat ?? 0)|\(lng ?? 0)|\(architect ?? "")|\(heroURL ?? "")") {
             let result = await BuildingImageProvider.shared.image(for: bin, name: name, address: address, borough: borough, lat: lat, lng: lng, architect: architect, heroURL: heroURL)
             switch result {
