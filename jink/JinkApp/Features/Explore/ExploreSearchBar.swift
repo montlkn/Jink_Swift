@@ -25,15 +25,18 @@ struct ExploreSearchBar: View {
     @State private var rotationTask: Task<Void, Never>? = nil
     @FocusState private var isFocused: Bool
 
-    // Rotating placeholder hints — suggest the semantic search differentiator.
+    // Rotating placeholder hints. Only searches the backend's eval set
+    // (NYC_Scanning backend/tests/search_eval_cases.json) checks, so a tester
+    // who copies one gets a good answer. Add one here only after adding it there.
     private let placeholders = [
         "who lived at the dakota",
         "mob history in little italy",
-        "haunted buildings",
-        "where basquiat worked",
-        "@ a friend's username",
-        "a building you saw",
-        "rooftop spots"
+        "where did famous writers live",
+        "kitty genovese",
+        "gargoyles",
+        "demolished theaters",
+        "gothic church in harlem",
+        "@ a friend's username"
     ]
 
     var body: some View {

@@ -1322,7 +1322,7 @@ final class ExploreViewModel {
     /// hits themselves. The status line keeps saying it is still working.
     private func showFirstPass(_ quick: UnifiedSearchResponse, center: CLLocationCoordinate2D,
                                isAreaSearch: Bool, query: String) {
-        let ranked = Self.rerankByHouseNumber(Self.orderForIntent(quick.hits, intent: quick.intent), query: query)
+        let ranked = Self.rerankByHouseNumber(Self.orderForIntent(quick.hits, intent: quick.intent, query: query), query: query)
         unifiedHits = isAreaSearch ? ranked : Self.nearbyFirst(ranked, center: center, intent: quick.intent)
         var standIns: [String: Building] = [:]
         for hit in unifiedHits where hit.type == "building" {
@@ -1408,7 +1408,14 @@ final class ExploreViewModel {
     /// order, where the stories lead: moving every building ahead of them
     /// buried Murder Inc. and the Joe Gallo murder under police HQ. Name,
     /// address and place searches still put our own rows first.
-    static func orderForIntent(_ hits: [UnifiedHit], intent: String?) -> [UnifiedHit] {
+    static func orderForIntent(_ hits: [UnifiedHit], intent: String?, query: String = "") -> [UnifiedHit] {
+        // A question ("who lived at the dakota") is answered by stories as
+        // much as by buildings: keep the backend's order, or Lennon's lore
+        // sinks under every apartment house that mentions the Dakota.
+        let questionWords: Set<String> = ["who", "whose", "what", "when", "where", "which", "why", "how"]
+        if let first = query.lowercased().split(separator: " ").first, questionWords.contains(String(first)) {
+            return hits
+        }
         switch intent {
         case "lore", "prose", "event", "architect", "style": return hits
         default: return ourRowsFirst(hits)
@@ -1689,7 +1696,7 @@ final class ExploreViewModel {
             // 469-475 Broome at rank 21. When the query carries a street number
             // we float the buildings whose address range contains it to the top,
             // preserving backend order otherwise. No-op for non-numeric queries.
-            let ranked = Self.rerankByHouseNumber(Self.orderForIntent(response.hits, intent: response.intent), query: cleanQuery)
+            let ranked = Self.rerankByHouseNumber(Self.orderForIntent(response.hits, intent: response.intent, query: cleanQuery), query: cleanQuery)
             // "Search this area" is already bounded to the viewport.
             var rankedHits = isAreaSearch
                 ? ranked
