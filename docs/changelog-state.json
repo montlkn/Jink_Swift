@@ -1,5 +1,5 @@
 {
-  "lastSha": "79a1a73c501fd64eef0579bac2d43154ec10b314",
+  "lastSha": "fdede4cadedccaed0d5bf25b4d9eebc768ba1f87",
   "commits": [
     {
       "sha": "d04b5a1390bdcaab892b838c4b1287ae0b11a680",
@@ -665,6 +665,11 @@
       "sha": "024f31239a27b77bc4e33bcd57b76a55c2c40091",
       "date": "2026-10-13",
       "subject": "Kit's take only when the search asks something: questions, story searches and long phrases qualify, lookups don't, and Kit can decline (NONE, never shown). Grounded in the result rows plus the top buildings' saved stories, so 'who lived at the dakota' gets Lennon"
+    },
+    {
+      "sha": "6a69b5b346983de599e161df7f42d2bebe0dbc17",
+      "date": "2026-10-14",
+      "subject": "AR: pin cards stay readable up close (min width 1.2m, was 4.5m), 'HERE' instead of '0 FT'; buildings with several doors show the address range and Queens numbers sort right; Looking At strip restyled. Search bar a little taller"
     }
   ]
 }
