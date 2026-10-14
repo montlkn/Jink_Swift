@@ -886,11 +886,12 @@ struct ARScanOverlayView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("LOOKING AT")
-                        .font(.appMonospacedCaption(size: 9, weight: .semibold))
+                        .font(.appMonospacedCaption(size: 9, weight: .bold))
                         .tracking(1.2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppColors.accent)
                     Text(focused.displayName)
-                        .font(.appSubheadlineSemi)
+                        .font(.syne(size: 16))
+                        .foregroundStyle(AppColors.ink.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     if let d = distanceTo(focused) {
@@ -903,9 +904,11 @@ struct ARScanOverlayView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(8)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.primary.opacity(0.15), lineWidth: 1))
+            .padding(10)
+            // Same square paper card as the scan cards and sheets.
+            .background(AppColors.paper.card, in: Rectangle())
+            .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.6), lineWidth: 1))
+            .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
             .transition(.opacity)

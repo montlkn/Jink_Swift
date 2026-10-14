@@ -14,7 +14,9 @@ enum ARBuildingLabelNode {
     private static let screenFraction: CGFloat = 0.16
     /// Floor on apparent width so close buildings still get a legible card,
     /// and a ceiling so a 10m building doesn't fill the screen.
-    private static let minWidthM: CGFloat = 4.5
+    // 1.2, not 4.5: the old floor was sized for across-the-street, so
+    // standing at a building the card was metres wide and filled the screen.
+    private static let minWidthM: CGFloat = 1.2
     private static let maxWidthM: CGFloat = 18.0
 
     static func make(
@@ -81,7 +83,7 @@ enum ARBuildingLabelNode {
     }
 
     private static let dotScreenFraction: CGFloat = 0.05
-    private static let dotMinWidthM: CGFloat = 1.0
+    private static let dotMinWidthM: CGFloat = 0.4
     private static let dotMaxWidthM: CGFloat = 7.0
 
     /// Only touched from the main actor (the overlay controller).
@@ -148,7 +150,8 @@ enum ARBuildingLabelNode {
         // Round feet to the nearest 5 so the number doesn't jitter frame to
         // frame as the AR distance wobbles.
         let feet = (distanceM * 3.28084 / 5).rounded() * 5
-        let distText = "\(Int(feet)) FT"
+        // Under ~15 ft you're at it; "0 FT" read as a bug.
+        let distText = feet < 15 ? "HERE" : "\(Int(feet)) FT"
         let confText = "\(Int((confidence * 100).rounded()))%"
 
         let ink = UIColor.black

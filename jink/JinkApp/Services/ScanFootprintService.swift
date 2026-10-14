@@ -209,17 +209,34 @@ actor BinAddressService {
               (response as? HTTPURLResponse)?.statusCode == 200,
               let decoded = try? JSONDecoder().decode(Response.self, from: data)
         else { return nil }
-        // Lowest house number first, so a lot with a range of addresses reads
-        // by its first one rather than whichever the geocoder listed first.
         let matches = decoded.features
             .filter { $0.properties.addendum?.pad?.bin == bin }
             .compactMap { $0.properties.label.split(separator: ",").first.map(String.init) }
-        let best = matches.min { houseNumber($0) < houseNumber($1) }
-        return best.map(formatted)
+        guard let low = matches.min(by: { houseNumber($0) < houseNumber($1) }) else { return nil }
+        // One building, several doors on the same street ("39-39" to "39-43
+        // 47 AVENUE"): show the range. Showing only the lowest named a
+        // neighbour's door for half the people standing in front of it.
+        let street = streetPart(low)
+        let sameStreet = matches.filter { streetPart($0) == street }
+        if let high = sameStreet.max(by: { houseNumber($0) < houseNumber($1) }),
+           houseNumber(high) != houseNumber(low) {
+            return formatted("\(numberPart(low))–\(numberPart(high)) \(street)")
+        }
+        return formatted(low)
     }
 
+    /// "39-43 47 AVENUE" -> 3943, so Queens hyphenated numbers sort right.
+    /// Reading only up to the hyphen made 39-39 and 39-43 both "39".
     private static func houseNumber(_ s: String) -> Int {
-        Int(s.prefix { $0.isNumber }) ?? .max
+        Int(numberPart(s).filter(\.isNumber)) ?? .max
+    }
+
+    private static func numberPart(_ s: String) -> String {
+        String(s.split(separator: " ").first ?? "")
+    }
+
+    private static func streetPart(_ s: String) -> String {
+        s.split(separator: " ").dropFirst().joined(separator: " ")
     }
 
     /// "23 WEST 39 STREET" → "23 West 39th Street". A number that follows a

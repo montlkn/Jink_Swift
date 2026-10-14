@@ -168,10 +168,11 @@ struct KitAskBar: View {
                 onBlur: { editing = false },
                 focusTrigger: focusTrigger
             )
-            .frame(height: 22)
+            .frame(height: 24)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        // 12, not 8: a thinner bar was hard to hit with a thumb.
+        .padding(.vertical, 12)
 
     }
 
