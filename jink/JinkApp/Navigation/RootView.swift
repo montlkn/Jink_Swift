@@ -101,6 +101,11 @@ struct RootView: View {
             get: { appState.presentedSavedPage },
             set: { appState.presentedSavedPage = $0 }
         ))
+        // The building page reads LocationService from the environment, and
+        // nothing above RootView provides it: without this, opening a shared
+        // building link crashed on the spot.
+        .environment(locationService)
+        .environment(BuildingCacheService.shared)
         .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in
             showFeedback = true
         }
