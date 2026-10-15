@@ -490,6 +490,8 @@ struct MapView: View {
 
     var body: some View {
         mainContentView
+            // A saved pin that isn't a building (story, plaque, venue, event).
+            .savedRefSheet($savedRefPage)
             .modifier(ExploreSheetsModifier(
                 vm: vm,
                 appState: appState,
@@ -4611,7 +4613,6 @@ private struct ExploreSheetsModifier: ViewModifier {
                     }
                 }
             }
-            .savedRefSheet($savedRefPage)
             .sheet(item: $selectedPlaque) { plaque in
                 PlaqueSheet(plaque: plaque)
                     .environment(appState)
