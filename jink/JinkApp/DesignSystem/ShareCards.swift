@@ -95,13 +95,24 @@ struct ShareRule: View {
 /// Hero band, or a paper-toned well when there is no picture.
 struct ShareCardHero: View {
     let image: UIImage?
-    var glyph: String = "building.2"
     var height: CGFloat = 260
     /// A collected building's cutout: shown whole on paper with a die-cut
     /// edge instead of cropped edge to edge.
     var isSticker: Bool = false
 
     var body: some View {
+        if image == nil {
+            // No picture: no placeholder plate. A hairline keeps the header
+            // and the title apart.
+            Rectangle()
+                .fill(AppColors.ink.hairline)
+                .frame(width: shareCardWidth, height: 1)
+        } else {
+            plate
+        }
+    }
+
+    private var plate: some View {
         Group {
             if let image, isSticker {
                 AppColors.paper.inset
@@ -119,13 +130,6 @@ struct ShareCardHero: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-            } else {
-                AppColors.paper.inset
-                    .overlay(
-                        Image(systemName: glyph)
-                            .font(.system(size: 44))
-                            .foregroundStyle(AppColors.ink.tertiary)
-                    )
             }
         }
         .frame(width: shareCardWidth, height: height)
@@ -265,7 +269,7 @@ struct LoreShareCard: View {
         ShareCardChrome {
             ShareCardHeader(kindLabel: subtitle, accent: accent)
 
-            ShareCardHero(image: heroImage, glyph: "book.closed")
+            ShareCardHero(image: heroImage)
 
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
