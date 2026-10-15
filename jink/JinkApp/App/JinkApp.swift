@@ -159,6 +159,12 @@ struct JinkApp: App {
             // paper. Pin the app to light so both ramps agree.
             .preferredColorScheme(.light)
             .onOpenURL { url in
+                // A shared jink.quest link (universal link): open what it points at.
+                if let link = DeepLink.route(url) {
+                    Task { await appState.open(link) }
+                    return
+                }
+                if url.host?.lowercased().hasSuffix(JinkLink.host) == true { return }
                 if GIDSignIn.sharedInstance.handle(url) {
                     return
                 }

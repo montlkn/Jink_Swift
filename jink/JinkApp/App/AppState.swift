@@ -86,6 +86,27 @@ final class AppState {
     /// A profile to open over whatever is on screen. RootView presents it, so
     /// a post author, commenter or Activity row can open one from anywhere.
     var presentedProfile: ProfileRoute? = nil
+    /// A building or story opened from a shared jink.quest link.
+    var presentedSavedPage: SavedRefPage? = nil
+
+    /// Opens a shared jink.quest link on the screen it points at.
+    func open(_ link: DeepLink) async {
+        PostHogService.shared.capture("deep_link_opened")
+        switch link {
+        case .building(let bin):
+            presentedSavedPage = .building(SavedRef(kind: .building, refId: bin, title: ""))
+        case .lore(let id):
+            presentedSavedPage = await SavedRefResolver.page(for: SavedRef(kind: .lore, refId: id, title: "Story"))
+        case .profile(let username):
+            struct Row: Decodable { let id: String }
+            let rows: [Row] = (try? await SupabaseService.shared.client
+                .from("profiles").select("id").eq("username", value: username).limit(1)
+                .execute().value) ?? []
+            if let id = rows.first?.id { presentedProfile = ProfileRoute(id: id) }
+        case .cutout(let userId, let bin):
+            presentedProfile = ProfileRoute(id: userId, focusBin: bin)
+        }
+    }
     var passportVM = PassportViewModel()
     var stampsVM = StampsViewModel()
 

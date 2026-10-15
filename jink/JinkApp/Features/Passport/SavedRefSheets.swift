@@ -177,7 +177,6 @@ private struct SavedRefFallbackSheet: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 180)
                             .clipped()
-                            .clipShape(RoundedRectangle(cornerRadius: 14))
                     }
 
                     Text(ref.title)
@@ -206,7 +205,7 @@ private struct SavedRefFallbackSheet: View {
                             .foregroundStyle(AppColors.ink.primary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
-                            .background(AppColors.ink.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 13))
+                            .background(AppColors.ink.primary.opacity(0.08), in: Rectangle())
                         }
                         .buttonStyle(.plain)
                     }

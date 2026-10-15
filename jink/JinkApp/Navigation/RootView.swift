@@ -90,12 +90,17 @@ struct RootView: View {
             set: { appState.presentedProfile = $0 }
         )) { route in
             NavigationStack {
-                UserProfileView(profileId: route.id)
+                UserProfileView(profileId: route.id, focusBin: route.focusBin)
             }
             .environment(appState)
             .environment(BuildingCacheService.shared)
             .environment(locationService)
         }
+        // A shared building or story link, opened from outside the app.
+        .savedRefSheet(Binding(
+            get: { appState.presentedSavedPage },
+            set: { appState.presentedSavedPage = $0 }
+        ))
         .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in
             showFeedback = true
         }

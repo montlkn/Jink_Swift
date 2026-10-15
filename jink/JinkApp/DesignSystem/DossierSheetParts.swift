@@ -22,7 +22,9 @@ enum DossierSheet {
 struct DossierHero: View {
     let url: URL?
     var height: CGFloat = DossierSheet.heroHeight
+    /// Overrides the default tap, which opens the photo full screen.
     var onTap: (() -> Void)? = nil
+    @State private var gallery: ViewerGallery? = nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,9 +38,13 @@ struct DossierHero: View {
                 .overlay { CachedAsyncImage(url: url, contentMode: .fill) }
                 .clipped()
                 .contentShape(Rectangle())
-                .onTapGesture { onTap?() }
+                .onTapGesture {
+                    if let onTap { onTap() }
+                    else if let url { gallery = ViewerGallery(images: [.url(url)]) }
+                }
             Rectangle().fill(AppColors.ink.hairline).frame(height: 1)
         }
+        .imageViewer($gallery)
     }
 }
 

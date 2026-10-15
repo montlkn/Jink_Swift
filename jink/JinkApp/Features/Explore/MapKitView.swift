@@ -570,6 +570,7 @@ struct MapKitView: UIViewRepresentable {
                 // pin instead of keeping yesterday's title under a stable id.
                 add("cev_\(g.id)_\(g.signature)", .eventGroup(g), g.coordinate)
             }
+            if parent.searchHits.isEmpty { droppedHitIDs.removeAll() }
             for hit in parent.searchHits {
                 guard let c = hit.coordinate else { continue }
                 // Selection is baked into the id so a selection change re-adds
@@ -1010,6 +1011,9 @@ struct MapKitView: UIViewRepresentable {
             if let m = v as? HUDMaskable, m.hudHidden != covered { m.hudHidden = covered }
         }
 
+        /// Search pins that already played their drop.
+        var droppedHitIDs = Set<String>()
+
         func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
             let (top, bottom) = hudBand(on: mapView)
             var searchIndex = 0
@@ -1018,7 +1022,11 @@ struct MapKitView: UIViewRepresentable {
                 maskView(v, for: ann, on: mapView, top: top, bottom: bottom)
                 // Search results land rather than appear: a short drop and
                 // fade, one after another, so the map visibly answers.
-                if let o = ann as? OverlayAnnotation, case .searchHit = o.payload {
+                // Once per hit: a selection change re-adds every search pin
+                // (emphasis is in the id), and replaying the drop on each tap
+                // made the whole map jump.
+                if let o = ann as? OverlayAnnotation, case .searchHit(let hit, _) = o.payload,
+                   droppedHitIDs.insert(hit.id).inserted {
                     let target = v.alpha
                     v.alpha = 0
                     v.transform = CGAffineTransform(translationX: 0, y: -14).scaledBy(x: 0.85, y: 0.85)

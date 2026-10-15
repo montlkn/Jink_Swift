@@ -457,6 +457,7 @@ private struct LoreOwnerEditSheet: View {
 private struct MediaItemView: View {
     let item: LoreMedia
     let accentColor: Color
+    @State private var gallery: ViewerGallery? = nil
 
     var body: some View {
         switch item.type {
@@ -465,7 +466,6 @@ private struct MediaItemView: View {
                 CachedAsyncImage(url: url, contentMode: .fill)
                 .frame(width: 160, height: 110)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(alignment: .bottomLeading) {
                     if !item.caption.isEmpty {
                         Text(item.caption)
@@ -473,10 +473,12 @@ private struct MediaItemView: View {
                             .foregroundStyle(.white)
                             .padding(6)
                             .background(.black.opacity(0.55))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
                             .padding(6)
                     }
                 }
+                .contentShape(Rectangle())
+                .onTapGesture { gallery = ViewerGallery(images: [.url(url)]) }
+                .imageViewer($gallery)
             }
         case "quote":
             // Trusted-domain extras (NYT, Atlas Obscura, Brownstoner, etc.)

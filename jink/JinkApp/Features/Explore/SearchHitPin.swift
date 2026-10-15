@@ -74,7 +74,9 @@ struct SearchHitPin: View {
 
     var body: some View {
         Group {
-            if let cutout {
+            if hit.type == "liked" || hit.type == "want" {
+                savedMark
+            } else if let cutout {
                 // Collected, with a cutout: the sticker itself stands on the
                 // map, die-cut edge and all, no box.
                 Image(uiImage: cutout)
@@ -84,14 +86,16 @@ struct SearchHitPin: View {
                     .shadow(color: .white, radius: 0.8)
                     .shadow(color: .white, radius: 0.8)
                     .shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
-                    .opacity(emphasis == .dimmed ? 0.45 : 1.0)
             } else {
                 boxedPin
             }
         }
+        // Something else is selected: this one steps back, colour and all.
+        .grayscale(emphasis == .dimmed ? 1 : 0)
+        .opacity(emphasis == .dimmed ? 0.35 : 1.0)
         .task(id: hit.id) {
             guard hit.type == "collected", let bin = hit.cleanBin else { return }
-            cutout = CutoutService.shared.cached(bin: bin)
+            cutout = await CutoutService.shared.cached(bin: bin)
         }
     }
 
@@ -123,6 +127,18 @@ struct SearchHitPin: View {
                 .frame(width: 9, height: 6)
                 .shadow(color: .black.opacity(0.15), radius: 1, x: 0, y: 1)
         }
-        .opacity(emphasis == .dimmed ? 0.45 : 1.0)
+    }
+
+    /// Liked and want-to-see: just the heart or the star, no box. Saved mode
+    /// with a photo pin for every place was too busy to read.
+    private var savedMark: some View {
+        let size: CGFloat = isSelected ? 34 : 26
+        return Image(systemName: glyph)
+            .font(.system(size: size, weight: .bold))
+            .foregroundStyle(tint)
+            .shadow(color: .white, radius: 1)
+            .shadow(color: .white, radius: 1)
+            .shadow(color: .black.opacity(0.3), radius: 3, x: 0, y: 2)
+            .frame(width: size + 10, height: size + 10)
     }
 }

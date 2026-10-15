@@ -363,7 +363,8 @@ final class DiscoveryRouteService {
 
         let center = centroid(of: ordered.map(\.coordinate))
         let radius = ordered.map { $0.coordinate.distance(to: center) }.max() ?? 0
-        let firstStop = ordered.first!
+        // Trimming for the time cap can, in principle, leave nothing.
+        guard let firstStop = ordered.first else { return nil }
         let walkMinutes = max(1, Int((coord.distance(to: firstStop.coordinate) / walkMetersPerMinute).rounded(.up)))
 
         return DiscoveryRoute(

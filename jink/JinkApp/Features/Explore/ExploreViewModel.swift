@@ -1722,9 +1722,10 @@ final class ExploreViewModel {
             // runs concurrently with building hydration + layer loading below
             // instead of waiting behind them.
             let eventsAsk = response.events
-            async let raEventsTask: [RAEvent] = (response.intent == "event" || eventsAsk != nil)
-                ? RAService.shared.fetchEvents(near: searchCenter)
-                : []
+            // Always fetched (cached for the hour): a query that names a venue
+            // ("nowadays", "whats on at public records") gets its listings even
+            // when nothing in it says "events".
+            async let raEventsTask: [RAEvent] = RAService.shared.fetchEvents(near: searchCenter)
             // Held in memory for the map layer already (30-minute cache), so
             // searching it costs nothing on every query, not just "what's on".
             async let culturalTask = CulturalEventService.shared.fetchUpcoming()
@@ -1861,7 +1862,10 @@ final class ExploreViewModel {
                         .joined(separator: " ").lowercased()
                     return genres.contains { hay.contains($0) }
                 }
-                let chosen = byGenre.isEmpty ? raAll : byGenre
+                // "whats on at nowadays": only that venue's nights.
+                let atVenue = Self.namedVenue(cleanQuery, in: raAll.map(\.venue.name))
+                let chosen = !atVenue.isEmpty ? raAll.filter { atVenue.contains($0.venue.name) }
+                    : (byGenre.isEmpty ? raAll : byGenre)
                 // RA is club music only: no RA when the query asked for films
                 // or galleries.
                 let kinds = eventsAsk.kinds ?? []
@@ -1869,8 +1873,11 @@ final class ExploreViewModel {
                     ? chosen.sorted { ($0.date, $0.startTime ?? "") < ($1.date, $1.startTime ?? "") }
                     : []
                 culturalSearchPool = await culturalTask
-                searchedCulturalEvents = Self.culturalMatches(
-                    culturalSearchPool, ask: eventsAsk, center: searchCenter)
+                let culturalVenue = Self.namedVenue(cleanQuery, in: culturalSearchPool.compactMap(\.venueName))
+                searchedCulturalEvents = !culturalVenue.isEmpty
+                    ? culturalSearchPool.filter { e in e.endsAt >= Date() && culturalVenue.contains(e.venueName ?? "") }
+                        .sorted { $0.startsAt < $1.startsAt }
+                    : Self.culturalMatches(culturalSearchPool, ask: eventsAsk, center: searchCenter)
                 eventsLead = !searchedRAEvents.isEmpty || !searchedCulturalEvents.isEmpty
             } else if response.intent == "event" {
                 eventsLead = false
@@ -1889,6 +1896,12 @@ final class ExploreViewModel {
                 // even without asking what is on.
                 culturalSearchPool = await culturalTask
                 searchedCulturalEvents = Self.culturalTitleMatches(culturalSearchPool, query: cleanQuery)
+                // A query that names a venue shows what's on there too.
+                let raAll = await raEventsTask
+                let atVenue = Self.namedVenue(cleanQuery, in: raAll.map(\.venue.name))
+                searchedRAEvents = atVenue.isEmpty ? [] : raAll
+                    .filter { atVenue.contains($0.venue.name) }
+                    .sorted { ($0.date, $0.startTime ?? "") < ($1.date, $1.startTime ?? "") }
             }
 
             isRefining = false
@@ -2256,6 +2269,24 @@ final class ExploreViewModel {
         return q.lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .contains { words.contains($0) }
+    }
+
+    /// Venue names the query names in full ("nowadays", "public records").
+    /// Whole words only, and at least 5 letters, so "bar" or "the" never
+    /// matches every venue with that word in its name.
+    static func namedVenue(_ query: String, in venues: [String]) -> Set<String> {
+        func norm(_ s: String) -> String {
+            s.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { !$0.isEmpty && $0 != "the" }.joined(separator: " ")
+        }
+        let q = " " + norm(query) + " "
+        var out = Set<String>()
+        for v in Set(venues) {
+            let n = norm(v)
+            if n.count >= 5, q.contains(" " + n + " ") { out.insert(v) }
+        }
+        return out
     }
 
     static func eventMatchTerms(_ q: String) -> [String] {

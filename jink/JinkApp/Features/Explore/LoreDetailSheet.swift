@@ -6,6 +6,7 @@ import CoreLocation
 struct LoreDetailSheet: View {
     let item: LoreItem
     @Environment(AppState.self) private var appState
+    @State private var imageGallery: ViewerGallery? = nil
 
     private var storedLore: StoredLore {
         StoredLore(loreEventId: item.id, title: item.title, summary: item.summary,
@@ -52,11 +53,16 @@ struct LoreDetailSheet: View {
                     if !item.imageURLs.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
-                                ForEach(Array(item.imageURLs.prefix(3).enumerated()), id: \.offset) { _, imgURL in
+                                ForEach(Array(item.imageURLs.prefix(3).enumerated()), id: \.offset) { i, imgURL in
                                     CachedAsyncImage(url: imgURL, contentMode: .fill)
                                         .frame(width: 130, height: 100)
                                         .clipShape(Rectangle())
                                         .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            imageGallery = ViewerGallery(
+                                                images: item.imageURLs.prefix(3).map { .url($0) }, start: i)
+                                        }
                                 }
                             }
                         }
@@ -99,6 +105,7 @@ struct LoreDetailSheet: View {
         .ignoresSafeArea(edges: .top)
         .scrollContentBackground(.hidden)
         .dossierSheetBackground()
+        .imageViewer($imageGallery)
         // Feeds the entity-generalized taste profile: lore is an entity type
         // alongside buildings, and a view is the denominator its save rate is
         // measured against.

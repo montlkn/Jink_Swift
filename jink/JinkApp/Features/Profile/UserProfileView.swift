@@ -28,8 +28,14 @@ struct UserProfileView: View {
     /// Grabs the live orb's frame for Share profile.
     @State private var orbSnapshotter = OrbSnapshotter()
 
-    init(profileId: String) {
+    /// Opened from a shared sticker link: shows that cutout once the
+    /// collection loads.
+    var focusBin: String? = nil
+    @State private var focusedSticker: ScannedBuilding? = nil
+
+    init(profileId: String, focusBin: String? = nil) {
         self.profileId = profileId
+        self.focusBin = focusBin
         _vm = State(initialValue: OtherPassportViewModel(userId: profileId))
     }
 
@@ -54,6 +60,16 @@ struct UserProfileView: View {
                 isOwn: appState.currentUser?.id.uuidString.lowercased() == profileId.lowercased()
             )
             await vm.load()
+            if let focusBin, focusedSticker == nil {
+                let key = focusBin.replacingOccurrences(of: ".0", with: "")
+                focusedSticker = vm.scans?.first { $0.bin.replacingOccurrences(of: ".0", with: "") == key }
+            }
+        }
+        .sheet(item: $focusedSticker) { building in
+            SharedStickerSheet(building: building, owner: handle)
+                .environment(appState)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
         }
         .navigationDestination(item: $destination) { dest in
             destinationView(dest)
@@ -737,3 +753,48 @@ private struct ProfileLoadingGate<Content: View>: View {
         .task { await load() }
     }
 }
+
+/// The sticker a shared link pointed at, big, with the way into its building.
+private struct SharedStickerSheet: View {
+    let building: ScannedBuilding
+    let owner: String
+    @State private var openBuilding = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: DossierSheet.spacing) {
+                    DossierEyebrow(text: "\(owner) collected", color: AppColors.accent)
+                    StickerTile(building: building)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 360)
+                    DossierTitleBlock(title: building.name ?? building.address ?? "Building",
+                                      subtitle: building.name == nil ? nil : building.address)
+                    Button { openBuilding = true } label: {
+                        Text("OPEN BUILDING")
+                            .font(.appMonospacedCaption(size: 12, weight: .bold))
+                            .tracking(1.5)
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(AppColors.accent, in: Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .dossierSheetBody(hasHero: false)
+            }
+            .dossierSheetBackground()
+            .navigationDestination(isPresented: $openBuilding) {
+                BuildingInfoView(
+                    bin: building.bin,
+                    name: building.name ?? "",
+                    address: building.address ?? "",
+                    latitude: building.latitude,
+                    longitude: building.longitude,
+                    preloadedBuilding: BuildingCacheService.shared.cachedBuilding(for: building.bin)
+                )
+            }
+        }
+    }
+}
+

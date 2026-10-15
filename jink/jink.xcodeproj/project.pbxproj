@@ -171,6 +171,7 @@
 		D2992D19FCBDB07588CC3EDB /* FlowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9310BE7A1251AAB2E1ED1AD3 /* FlowLayout.swift */; };
 		D809FEB26EAEF19360D35D78 /* MapKitView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46895D82EC2ACD650B92DE7B /* MapKitView.swift */; };
 		D8212746CEC34CDAB9E99772 /* ArchivalPhotoSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50EAD2805FAAC1E77677FE7D /* ArchivalPhotoSection.swift */; };
+		D8D92E16CACD1E0D48EAA4A0 /* ImageViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D80552AEADA6EEC52C28AC0 /* ImageViewer.swift */; };
 		DASX0001DASX0001DASX0001 /* DossierActionStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = DASX0002DASX0002DASX0002 /* DossierActionStrip.swift */; };
 		DC62B66D7D372F4EDE721E90 /* WalkNavHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1B3598E0EC6F08C246B416E /* WalkNavHeader.swift */; };
 		DD002001AA002001AA002001 /* OnboardingVersion.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD002001BB002001BB002001 /* OnboardingVersion.swift */; };
@@ -355,6 +356,7 @@
 		9554ECCD1DF321DCC46D6D06 /* PostsFeedSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PostsFeedSheet.swift; sourceTree = "<group>"; };
 		960096019696DC4F40FA27C2 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		985FBFBC3C906DD60CE69BA1 /* RevealStage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RevealStage.swift; sourceTree = "<group>"; };
+		9D80552AEADA6EEC52C28AC0 /* ImageViewer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ImageViewer.swift; sourceTree = "<group>"; };
 		9F7B732A2957D92CF9083340 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		A0A20F0000000000000000B2 /* GeoProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoProjection.swift; sourceTree = "<group>"; };
 		A0A20F0000000000000000B6 /* ScanFootprintService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanFootprintService.swift; sourceTree = "<group>"; };
@@ -626,6 +628,7 @@
 				652E91486D144A3592AA7FEE /* JinkSwitch.swift */,
 				5F4A181E9FEF9104BD7F177D /* TypewriterText.swift */,
 				D9A38136F4DE71485DD40CD5 /* DossierSheetParts.swift */,
+				9D80552AEADA6EEC52C28AC0 /* ImageViewer.swift */,
 			);
 			path = DesignSystem;
 			sourceTree = "<group>";
@@ -1338,6 +1341,7 @@
 				74453B5D57D9A9ED1AAACFE8 /* CutoutService.swift in Sources */,
 				46A7A043EF2B8C91A5F30424 /* DossierSheetParts.swift in Sources */,
 				048487D6BE02A76771F8087B /* LensCamera.swift in Sources */,
+				D8D92E16CACD1E0D48EAA4A0 /* ImageViewer.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

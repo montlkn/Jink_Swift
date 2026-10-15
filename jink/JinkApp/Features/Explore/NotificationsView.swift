@@ -18,6 +18,8 @@ struct NotificationsList: View {
     @Environment(AppState.self) private var appState
     @State private var notifications: [AppNotification] = []
     @State private var actorNames: [String: String] = [:]
+    /// Each person's dominant archetype, for their orb.
+    @State private var actorArchetypes: [String: String] = [:]
     @State private var isLoading = false
     @State private var responding: String? = nil
 
@@ -37,6 +39,7 @@ struct NotificationsList: View {
                     NotificationCard(
                         notification: notif,
                         actorName: notif.actorId.flatMap { actorNames[$0] } ?? "Someone",
+                        actorArchetype: notif.actorId.flatMap { actorArchetypes[$0] },
                         isResponding: responding == notif.id,
                         onTap: { open(notif) },
                         onOpenProfile: {
@@ -89,6 +92,18 @@ struct NotificationsList: View {
         let actorIds = Set(fetched.compactMap { $0.actorId })
         if !actorIds.isEmpty {
             actorNames = (try? await CommunityPostService.shared.fetchCommenterProfiles(userIds: Array(actorIds))) ?? [:]
+            // Orbs fill in after the names; a row never waits on them.
+            Task {
+                let found = await withTaskGroup(of: (String, String?).self) { group in
+                    for id in actorIds.prefix(40) {
+                        group.addTask { @MainActor in (id, await SocialService.shared.orb(of: id)?.dominant?.name) }
+                    }
+                    var out: [String: String] = [:]
+                    for await (id, name) in group { if let name { out[id] = name } }
+                    return out
+                }
+                actorArchetypes = found
+            }
         }
         // Mark read both locally (instant badge clear, no round trip needed
         // for the count the user just saw) and remotely (so it stays clear
@@ -117,6 +132,7 @@ struct NotificationsList: View {
 private struct NotificationCard: View {
     let notification: AppNotification
     let actorName: String
+    let actorArchetype: String?
     let isResponding: Bool
     let onTap: () -> Void
     let onOpenProfile: () -> Void
@@ -151,11 +167,8 @@ private struct NotificationCard: View {
                     // opens the post (or the person, for follow events).
                     Button(action: onOpenProfile) {
                         HStack(spacing: 8) {
-                            Text(String(actorName.prefix(1)).uppercased())
-                                .font(.appCaptionBold)
-                                .foregroundStyle(.white)
-                                .frame(width: 28, height: 28)
-                                .background(AppColors.accent, in: Circle())
+                            // Their orb, the same read as their Passport.
+                            MiniOrb(archetype: actorArchetype, size: 28)
                             Text("@" + actorName)
                                 .font(.appSubheadlineSemi)
                                 .foregroundStyle(AppColors.ink.primary)

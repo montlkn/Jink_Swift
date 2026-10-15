@@ -5,6 +5,8 @@ import Supabase
 /// any author, commenter or Activity row can open one without its own sheet.
 struct ProfileRoute: Identifiable, Hashable {
     let id: String
+    /// A shared sticker link (/c/<user>/<bin>): open on that cutout.
+    var focusBin: String? = nil
 }
 
 // MARK: - Person row

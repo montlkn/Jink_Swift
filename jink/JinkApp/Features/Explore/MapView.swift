@@ -161,6 +161,9 @@ struct MapView: View {
     @State private var selectedLoreEvent: LoreEvent? = nil
     @State private var selectedLoreStack: LoreStackPresentation? = nil
     @State private var selectedPlaque: PlaqueMark? = nil
+    /// A saved (liked / want-to-see) item that isn't a building, opened on
+    /// its own page.
+    @State private var savedRefPage: SavedRefPage? = nil
     /// `UnifiedHit.id` of the currently-selected search pin. Drives both the
     /// selected pin's emphasis and the de-emphasis of every other one.
     @State private var selectedSearchHitID: String? = nil
@@ -324,6 +327,13 @@ struct MapView: View {
     /// Collapsed to a small STORY tab. Remembered, so someone who wants the
     /// plain map keeps it.
     @AppStorage("storyPeekCollapsed") private var storyPeekCollapsed = false
+    /// Story kinds the user switched off with the chips under the map
+    /// ("lore:crime", "wiki", "plaques", "lost", "places"). Kept across
+    /// launches; stored as hidden, so a new kind shows until switched off.
+    @AppStorage("storyHiddenKinds") private var storyHiddenRaw = ""
+    /// Stories chip state, separate from the layers, so hiding every kind
+    /// doesn't also turn the chip (and the kind chips) off.
+    @State private var storiesChipOn = false
     /// The map Key is open. It grows upward over where the story tab sits,
     /// so the story steps aside while it's open.
     @State private var legendExpanded = false
@@ -423,6 +433,10 @@ struct MapView: View {
                         else if let c = hit.coordinate { recenter(to: c, span: MKCoordinateSpan(latitudeDelta: 0.004, longitudeDelta: 0.004)) }
                     }
                 }
+            } else if let ref = savedRef(forHitID: hit.id) {
+                // Lore, plaques, venues, events: the same page the Passport
+                // opens for them, not just a pan of the map.
+                Task { savedRefPage = await SavedRefResolver.page(for: ref) }
             } else if let c = hit.coordinate {
                 recenter(to: c, span: MKCoordinateSpan(latitudeDelta: 0.004, longitudeDelta: 0.004))
             }
@@ -740,6 +754,14 @@ struct MapView: View {
             storyPeekLayer
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .zIndex(0.5)
+
+            if showStoryKindChips {
+                storyKindChips
+                    .padding(.bottom, 98)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(0.6)
+            }
 
             if !routePreviewActive {
                 VStack(spacing: 0) {
@@ -1675,9 +1697,17 @@ struct MapView: View {
         return out
     }
 
+    /// The liked / want-to-see row behind a saved pin ("saved:kind:refId").
+    private func savedRef(forHitID id: String) -> SavedRef? {
+        let key = id.replacingOccurrences(of: "saved:", with: "")
+        return (WishlistService.shared.wishlisted + LikesService.shared.liked)
+            .first { "\($0.kind.rawValue):\($0.refId)" == key }
+    }
+
     /// Saved on: hide the other layers (remembering them) and fit the map to
     /// your places. Off: put the layers back as they were.
     private func toggleSaved() {
+        selectedSearchHitID = nil
         if savedMode {
             savedMode = false
             if let prev = layersBeforeSaved {
@@ -1716,17 +1746,100 @@ struct MapView: View {
 
     /// The Stories chip: every layer that is a story about a place.
     private var storiesLayerOn: Bool {
-        vm.showLoreEvents || vm.showWikipedia || vm.showGhosts || vm.showPlaques || vm.showPlaces
+        storiesChipOn || vm.showLoreEvents || vm.showWikipedia || vm.showGhosts || vm.showPlaques || vm.showPlaces
+    }
+
+    // MARK: Story kind chips
+
+    private var storyHidden: Set<String> {
+        Set(storyHiddenRaw.split(separator: ",").map(String.init))
+    }
+
+    private var showStoryKindChips: Bool {
+        storiesLayerOn && !savedMode && !hasSearchResults && !routePreviewActive
+            && !vm.searchEditing && vm.selectedBuilding == nil
+    }
+
+    /// One chip per kind of story. Lore categories come from the lore loaded
+    /// here (plus any the user hid, so they can be switched back on); the
+    /// sources are always offered.
+    private struct StoryKindChip: Identifiable {
+        let key: String
+        let label: String
+        var id: String { key }
+    }
+
+    private var storyKinds: [StoryKindChip] {
+        let hidden = storyHidden
+        let present = Set(vm.loreEvents.map(\.category))
+        let cats = LoreEvent.Category.allCases.filter {
+            present.contains($0) || hidden.contains("lore:\($0.rawValue)")
+        }
+        let lore = cats.map { StoryKindChip(key: "lore:\($0.rawValue)", label: $0.label) }
+        let sources = [StoryKindChip(key: "lost", label: "Lost"),
+                       StoryKindChip(key: "wiki", label: "Wikipedia"),
+                       StoryKindChip(key: "plaques", label: "Plaques"),
+                       StoryKindChip(key: "places", label: "Parks")]
+        return lore + sources
+    }
+
+    private var storyKindChips: some View {
+        let hidden = storyHidden
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(storyKinds) { kind in
+                    mapChip(kind.label, on: !hidden.contains(kind.key)) { toggleStoryKind(kind.key) }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+        }
+        .mask(chipStripFade)
+    }
+
+    private func toggleStoryKind(_ key: String) {
+        var hidden = storyHidden
+        let turningOn = hidden.contains(key)
+        if turningOn { hidden.remove(key) } else { hidden.insert(key) }
+        storyHiddenRaw = hidden.sorted().joined(separator: ",")
+        MapFunnel.log(turningOn ? "story_kind_on" : "story_kind_off")
+        switch key {
+        case "wiki":
+            vm.showWikipedia = turningOn
+            if !turningOn { vm.loreItems = [] }
+        case "lost":
+            vm.showGhosts = turningOn
+            if !turningOn { vm.ghostLoreEvents = [] }
+        case "plaques":
+            vm.showPlaques = turningOn
+            if !turningOn { vm.plaques = [] }
+        case "places":
+            vm.showPlaces = turningOn
+            if turningOn { Task { await loadPlaces(near: region.center) } } else { places = [] }
+        default:
+            let cats = Set(LoreEvent.Category.allCases.filter { !hidden.contains("lore:\($0.rawValue)") })
+            vm.activeLoreCategories = cats
+            vm.showLoreEvents = !cats.isEmpty
+        }
+        if turningOn { Task { await vm.loadLoreItems(near: region.center, span: region.span) } }
+        recomputeLoreMapItems()
     }
 
     /// Turns the five story layers on or off together, with the same load and
-    /// clear each one did as its own toggle.
+    /// clear each one did as its own toggle. Kinds switched off with the
+    /// story chips stay off.
     private func setStoriesLayer(_ on: Bool) {
-        vm.showLoreEvents = on
-        vm.showWikipedia = on
-        vm.showGhosts = on
-        vm.showPlaques = on
-        vm.showPlaces = on
+        let hidden = storyHidden
+        let cats = Set(LoreEvent.Category.allCases.filter { !hidden.contains("lore:\($0.rawValue)") })
+        vm.activeLoreCategories = cats
+        vm.showLoreEvents = on && !cats.isEmpty
+        vm.showWikipedia = on && !hidden.contains("wiki")
+        vm.showGhosts = on && !hidden.contains("lost")
+        vm.showPlaques = on && !hidden.contains("plaques")
+        vm.showPlaces = on && !hidden.contains("places")
+        // Every kind hidden: Stories still reads as on, so the chips stay up
+        // and something can be switched back.
+        storiesChipOn = on
         if on {
             Task { await vm.loadLoreItems(near: region.center, span: region.span) }
             Task { await loadPlaces(near: region.center) }
@@ -2770,9 +2883,9 @@ struct MapView: View {
                     withAnimation(.easeOut(duration: 0.2)) { _ = storyPeekDismissed.insert(peek.bin) }
                 })
                 .padding(.horizontal, 20)
-                // Just above the orb's top edge. The Key, when open, draws
-                // over it.
-                .padding(.bottom, 98)
+                // Just above the orb's top edge, or above the story chips
+                // when they're up. The Key, when open, draws over it.
+                .padding(.bottom, showStoryKindChips ? 150 : 98)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -4498,6 +4611,7 @@ private struct ExploreSheetsModifier: ViewModifier {
                     }
                 }
             }
+            .savedRefSheet($savedRefPage)
             .sheet(item: $selectedPlaque) { plaque in
                 PlaqueSheet(plaque: plaque)
                     .environment(appState)

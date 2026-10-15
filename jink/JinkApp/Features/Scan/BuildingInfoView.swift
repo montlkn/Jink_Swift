@@ -82,6 +82,7 @@ struct BuildingInfoView: View {
     @State private var carouselHero: UIImage? = nil
     /// v1 redesign: a collected building leads with its die-cut sticker.
     @State private var heroSticker: UIImage? = nil
+    @State private var carouselGallery: ViewerGallery? = nil
     /// One-line story hook under the title: the saved narrative's first
     /// sentence, else Wikipedia's. Used when Kit's read has nothing to say,
     /// so the page never opens on a bare name.
@@ -509,6 +510,10 @@ struct BuildingInfoView: View {
         .indexViewStyle(.page(backgroundDisplayMode: .always))
         .frame(height: 340)
         .clipped()
+        // Tap a photo to open it full screen and zoom.
+        .contentShape(Rectangle())
+        .onTapGesture { openCarouselViewer() }
+        .imageViewer($carouselGallery)
         .task(id: vm.building?.bin) {
             await loadHeroSticker()
             await loadOnHere()
@@ -522,6 +527,10 @@ struct BuildingInfoView: View {
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: carouselHero) { _, _ in Task { await loadHeroSticker() } }
+        // The collection can finish loading after this page opened.
+        .onChange(of: BuildingCacheService.shared.scannedBuildings.count) { _, _ in
+            Task { await loadHeroSticker() }
+        }
     }
 
     private func loadHeadline() async {
@@ -582,11 +591,50 @@ struct BuildingInfoView: View {
         guard heroSticker == nil, isCollectedBuilding || fromScan else { return }
         let key = vm.building?.bin ?? bin
         if let cached = await CutoutService.shared.cached(bin: key) {
-            heroSticker = cached
+            showHeroSticker(cached)
             return
         }
-        guard let source = scanPhoto ?? carouselHero else { return }
-        heroSticker = await CutoutService.shared.cutout(bin: key, from: source)
+        // Your own scan photo before the carousel's: it's the picture your
+        // sticker book cut from, so the two stickers match.
+        let clean = key.replacingOccurrences(of: ".0", with: "")
+        let mine = BuildingCacheService.shared.scannedBuildings
+            .first { $0.bin.replacingOccurrences(of: ".0", with: "") == clean }?
+            .photoUrl.flatMap(URL.init(string:))
+        var source = scanPhoto
+        if source == nil, let mine { source = await RemoteImageCache.loadImage(from: mine) }
+        guard let source = source ?? carouselHero,
+              let sticker = await CutoutService.shared.cutout(bin: key, from: source) else { return }
+        showHeroSticker(sticker)
+    }
+
+    /// The sticker is the first card, and the carousel opens on it even when
+    /// it arrives after the photos.
+    private func showHeroSticker(_ sticker: UIImage) {
+        heroSticker = sticker
+        vm.carouselPage = 0
+    }
+
+    /// The carousel's pictures in card order, nil where a card has no
+    /// picture yet (a Look Around still that hasn't resolved).
+    private var carouselPictures: [ViewerImage?] {
+        var out: [ViewerImage?] = []
+        if let heroSticker { out.append(.image(heroSticker)) }
+        if let scanPhoto { out.append(.image(scanPhoto)) }
+        if !fromScan, let url = vm.userPhotoUrl.flatMap(URL.init(string:)) { out.append(.url(url)) }
+        out.append(carouselHero.map { .image($0) })
+        let contributionBin = vm.building?.bin ?? bin
+        for photo in CommunityContributionService.shared.photos(entityType: "building", entityId: contributionBin) {
+            out.append(URL(string: photo.imageUrl).map { .url($0) })
+        }
+        return out
+    }
+
+    private func openCarouselViewer() {
+        let all = carouselPictures
+        guard vm.carouselPage < all.count, all[vm.carouselPage] != nil else { return }
+        let images = all.compactMap { $0 }
+        let start = all[..<vm.carouselPage].compactMap { $0 }.count
+        carouselGallery = ViewerGallery(images: images, start: start)
     }
 
     private var carouselCards: [AnyView] {
@@ -1576,9 +1624,17 @@ struct BuildingInfoView: View {
             narrative: vm.kitNarrative,
             sticker: sticker
         )
+        // Your sticker links to your profile, open on that cutout; anything
+        // else links to the building.
+        let link: URL = {
+            if sticker != nil, let uid = appState.currentUser?.id.uuidString {
+                return JinkLink.cutout(userId: uid, bin: building.bin)
+            }
+            return JinkLink.building(bin: building.bin)
+        }()
         SharePresenter.present(
             image: ShareCardRenderer.image(card),
-            url: JinkLink.building(bin: building.bin)
+            url: link
         )
 
         if let userId = appState.currentUser?.id.uuidString {
