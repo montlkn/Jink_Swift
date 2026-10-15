@@ -586,6 +586,16 @@ struct MapView: View {
             .onChange(of: appState.requestComposeSpot) { _, _ in consumeComposeSpot() }
             .onChange(of: appState.pendingWalkRoute?.id) { _, _ in consumePendingWalkRoute() }
             .onChange(of: appState.focusPostId) { _, _ in consumeFocusPost() }
+            .onChange(of: appState.listRouteRequest) { _, request in
+                guard let request else { return }
+                appState.listRouteRequest = nil
+                guard discoveryWalkVM?.isWalkActive != true else {
+                    showKitBubble("Finish the walk you're on first.", duration: 4.0)
+                    return
+                }
+                enterRoutePreview()
+                if let note = request.note { showKitBubble(note, duration: 6.0) }
+            }
             .onChange(of: reveal.pendingNarration) { _, _ in refreshLensOffer() }
             .onChange(of: showQuiz) { _, isShowing in
                 // Played it — the offer is spent. Clear it rather than leaving

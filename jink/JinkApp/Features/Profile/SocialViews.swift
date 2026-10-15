@@ -405,6 +405,8 @@ struct PublicListDetailView: View {
                                     .foregroundStyle(AppColors.ink.secondary)
                                     .padding(.bottom, 4)
                             }
+                            RouteListButton(stops: items.compactMap(RouteStop.init(listItem:)))
+                                .padding(.bottom, 4)
                             ForEach(items) { item in
                                 VStack(alignment: .leading, spacing: 6) {
                                     Button { open(item) } label: {
