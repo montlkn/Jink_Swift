@@ -1,5 +1,5 @@
 {
-  "lastSha": "d14bcc9355dcc18cc0fb61fce870fbcd201dad23",
+  "lastSha": "ee38f515c9bc3c1f8d9911ca4ec616caa4cd9623",
   "commits": [
     {
       "sha": "9c95a3616166e96965e8c6e72a304bab8cad8f7d",
@@ -20,6 +20,11 @@
       "sha": "edd13a1e366685393876699c6080825d4c4e9bd9",
       "date": "2026-10-15",
       "subject": "Shared building links: give the top-level sheet LocationService and BuildingCacheService (missing environment object crashed the app on open)"
+    },
+    {
+      "sha": "7c70875058a038626a946f49ffd21aa419b59c81",
+      "date": "2026-10-15",
+      "subject": "Search rows: no photo means no thumb box (no book, glyph or placeholder tile); the text takes the row"
     }
   ]
 }
