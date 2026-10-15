@@ -1,5 +1,5 @@
 {
-  "lastSha": "d93004696c9986ab204403883f5a22b75a409803",
+  "lastSha": "d14bcc9355dcc18cc0fb61fce870fbcd201dad23",
   "commits": [
     {
       "sha": "9c95a3616166e96965e8c6e72a304bab8cad8f7d",
@@ -15,6 +15,11 @@
       "sha": "074bfe5697dde903ef90ca17e1b169e85a190430",
       "date": "2026-10-15",
       "subject": "MapView: attach the saved-pin sheet where savedRefPage is in scope"
+    },
+    {
+      "sha": "edd13a1e366685393876699c6080825d4c4e9bd9",
+      "date": "2026-10-15",
+      "subject": "Shared building links: give the top-level sheet LocationService and BuildingCacheService (missing environment object crashed the app on open)"
     }
   ]
 }
