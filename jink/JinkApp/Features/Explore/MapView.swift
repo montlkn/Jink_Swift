@@ -2954,7 +2954,14 @@ struct MapView: View {
             year: StickerRarity.year(from: b.yearBuilt),
             headline: hooks[bin] ?? "",
             place: b.address.map(StoryPeekItem.street(from:)) ?? b.displayName,
-            walkMinutes: max(1, Int((meters / 80).rounded()))
+            walkMinutes: max(1, Int((meters / 80).rounded())),
+            name: b.displayName,
+            address: b.address,
+            borough: b.borough,
+            architect: b.architect,
+            heroURL: b.heroImageUrl,
+            lat: lat,
+            lng: lng
         )
         withAnimation(.easeOut(duration: 0.25)) { storyPeek = item }
     }
@@ -4275,7 +4282,7 @@ struct CommunityPostDetailSheet: View {
                     // ── Composer ──────────────────────────────────────
                     HStack(spacing: 10) {
                         TextField("Add a comment…", text: $draftComment, axis: .vertical)
-                            .font(.appCaption)
+                            .font(.workSans(size: 16))
                             .foregroundStyle(AppColors.ink.primary)
                             .focused($composerFocused)
                             .padding(.horizontal, 12)
@@ -4411,7 +4418,7 @@ struct CommunityCommentRow: View {
                 HStack(spacing: 6) {
                     Button { onOpenProfile?() } label: {
                         Text(username)
-                            .font(.appCaption2Bold)
+                            .font(.appCaptionBold)
                             .foregroundStyle(AppColors.ink.primary)
                     }
                     .buttonStyle(.plain)
@@ -4431,7 +4438,7 @@ struct CommunityCommentRow: View {
                     }
                 }
                 Text(comment.body)
-                    .font(.appCaption)
+                    .font(.appSubheadline)
                     .foregroundStyle(AppColors.ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -4948,6 +4955,14 @@ struct StoryPeekItem: Equatable {
     let headline: String
     let place: String
     let walkMinutes: Int
+    // The building's photo, shown on the card's left.
+    let name: String
+    let address: String?
+    let borough: String?
+    let architect: String?
+    let heroURL: String?
+    let lat: Double
+    let lng: Double
 
     /// "142 Mulberry Street" -> "Mulberry St". The card names the street, not
     /// the door.
@@ -4996,6 +5011,13 @@ struct StoryPeekCard: View {
         } else {
             ZStack(alignment: .topTrailing) {
                 Button(action: onTap) {
+                    HStack(alignment: .center, spacing: 12) {
+                    LookAroundThumb(
+                        bin: item.bin, name: item.name, address: item.address, borough: item.borough,
+                        lat: item.lat, lng: item.lng, architect: item.architect, heroURL: item.heroURL
+                    )
+                    .frame(width: 64, height: 64)
+                    .clipped()
                     VStack(alignment: .leading, spacing: 4) {
                         // String(year): plain interpolation of an Int adds a
                         // thousands separator ("1,928").
@@ -5015,7 +5037,8 @@ struct StoryPeekCard: View {
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 18)
+                    }
+                    .padding(.leading, 12)
                     .padding(.trailing, 44)
                     .padding(.vertical, 14)
                     .background(Color.white, in: Rectangle())

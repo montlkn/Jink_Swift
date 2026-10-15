@@ -607,7 +607,7 @@ struct CommunityPostPage: View {
 
                         HStack(spacing: 10) {
                             TextField("Add a comment…", text: $draftComment, axis: .vertical)
-                                .font(.appCaption)
+                                .font(.workSans(size: 16))
                                 .foregroundStyle(AppColors.ink.primary)
                                 .focused($composerFocused)
                                 .padding(.horizontal, 12)
