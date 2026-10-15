@@ -1,5 +1,5 @@
 {
-  "lastSha": "cc1733b787772464b74c6b09b16bd38af2fa38ff",
+  "lastSha": "d93004696c9986ab204403883f5a22b75a409803",
   "commits": [
     {
       "sha": "9c95a3616166e96965e8c6e72a304bab8cad8f7d",
@@ -10,6 +10,11 @@
       "sha": "83fba3b041bcd0a657c68ac10d8c5b2666f70414",
       "date": "2026-10-15",
       "subject": "Map, search and sharing round: - Search: a query that names a venue shows that venue's nights (RA and Events listings), with or without 'events' in it - Stories: chips under the map for each kind (lore categories, Lost, Wikipedia, Plaques, Parks); choices kept across launches - Saved: liked is a heart, want is a star, collected is its sticker (pin only without one); tap greys the rest; every kind opens its page; pins no longer re-drop on each tap - Spots Activity: people show as their orb - Share links open in the app (applinks:jink.quest); a collected building shares as your profile open on that sticker - Building page: your sticker leads the photos, from your own scan photo, even when the collection loads late - Tap any building, story or lore photo to open it full screen; pinch or double-tap to zoom - Route builder: no force unwrap on an empty trimmed route"
+    },
+    {
+      "sha": "074bfe5697dde903ef90ca17e1b169e85a190430",
+      "date": "2026-10-15",
+      "subject": "MapView: attach the saved-pin sheet where savedRefPage is in scope"
     }
   ]
 }
