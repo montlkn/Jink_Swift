@@ -266,7 +266,7 @@ final class ListStorageService {
 
     /// Local list id → the id the cloud row uses. Identity for everything but
     /// the default Saved Lore list.
-    private func cloudListId(for listId: String) -> String? {
+    func cloudListId(for listId: String) -> String? {
         listId == Self.defaultLoreListId ? cloudDefaultLoreListId : listId
     }
 

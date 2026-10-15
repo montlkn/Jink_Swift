@@ -105,6 +105,8 @@ final class AppState {
             if let id = rows.first?.id { presentedProfile = ProfileRoute(id: id) }
         case .cutout(let userId, let bin):
             presentedProfile = ProfileRoute(id: userId, focusBin: bin)
+        case .list(let ownerId, let listId):
+            presentedProfile = ProfileRoute(id: ownerId, focusListId: listId)
         }
     }
     var passportVM = PassportViewModel()

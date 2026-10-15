@@ -33,9 +33,13 @@ struct UserProfileView: View {
     var focusBin: String? = nil
     @State private var focusedSticker: ScannedBuilding? = nil
 
-    init(profileId: String, focusBin: String? = nil) {
+    /// Opened from a shared list link: goes straight to that list.
+    var focusListId: String? = nil
+
+    init(profileId: String, focusBin: String? = nil, focusListId: String? = nil) {
         self.profileId = profileId
         self.focusBin = focusBin
+        self.focusListId = focusListId
         _vm = State(initialValue: OtherPassportViewModel(userId: profileId))
     }
 
@@ -64,6 +68,7 @@ struct UserProfileView: View {
                 let key = focusBin.replacingOccurrences(of: ".0", with: "")
                 focusedSticker = vm.scans?.first { $0.bin.replacingOccurrences(of: ".0", with: "") == key }
             }
+            if focusListId != nil, contentVisible, destination == nil { destination = .lists }
         }
         .sheet(item: $focusedSticker) { building in
             SharedStickerSheet(building: building, owner: handle)
@@ -467,7 +472,7 @@ struct UserProfileView: View {
                 MyContributionsView(profileFields: $0.fields ?? [], profileLore: $0.lore ?? [])
             }
         case .lists:
-            PublicListsView(ownerId: profileId, ownerHandle: handle)
+            PublicListsView(ownerId: profileId, ownerHandle: handle, focusListId: focusListId)
         case .followers:
             FollowListView(ownerId: profileId, mode: .followers)
         case .following:

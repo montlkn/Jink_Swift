@@ -90,7 +90,7 @@ struct RootView: View {
             set: { appState.presentedProfile = $0 }
         )) { route in
             NavigationStack {
-                UserProfileView(profileId: route.id, focusBin: route.focusBin)
+                UserProfileView(profileId: route.id, focusBin: route.focusBin, focusListId: route.focusListId)
             }
             .environment(appState)
             .environment(BuildingCacheService.shared)

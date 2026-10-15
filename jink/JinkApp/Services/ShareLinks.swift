@@ -38,6 +38,8 @@ enum JinkLink {
     static func profile(username: String) -> URL { make(path(profile: username)) }
     /// Someone's sticker of a building: opens their profile on that cutout.
     static func cutout(userId: String, bin: String) -> URL { make(path(cutout: userId, bin: bin)) }
+    /// A public list: opens its owner's profile on that list.
+    static func list(ownerId: String, listId: String) -> URL { make(path(list: ownerId, listId: listId)) }
 
     // Path components. The cards no longer print these — they exist so the
     // deep links are ready the moment `deepPagesLive` flips.
@@ -48,6 +50,7 @@ enum JinkLink {
     static func path(daily day: String) -> String    { "/d/\(day)" }
     static func path(profile username: String) -> String { "/u/\(username)" }
     static func path(cutout userId: String, bin: String) -> String { "/c/\(userId.lowercased())/\(clean(bin))" }
+    static func path(list ownerId: String, listId: String) -> String { "/li/\(ownerId.lowercased())/\(listId.lowercased())" }
 
     /// Routes a saved-reference kind to its URL. Lore, plaques and wiki entries
     /// all live under /l/ — they are one table upstream.
@@ -66,6 +69,7 @@ enum DeepLink: Equatable {
     case lore(id: String)
     case profile(username: String)
     case cutout(userId: String, bin: String)
+    case list(ownerId: String, listId: String)
 
     /// Nil for anything that isn't one of our share paths (the homepage, a
     /// legal page): those just open the app.
@@ -79,6 +83,7 @@ enum DeepLink: Equatable {
         case "l": return .lore(id: parts[1])
         case "u": return .profile(username: parts[1])
         case "c": return parts.count >= 3 ? .cutout(userId: parts[1], bin: parts[2]) : nil
+        case "li": return parts.count >= 3 ? .list(ownerId: parts[1], listId: parts[2]) : nil
         default:  return nil
         }
     }

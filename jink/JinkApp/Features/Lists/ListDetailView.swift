@@ -56,10 +56,24 @@ struct ListDetailView: View {
                 backAction: { dismiss() },
                 rightView: {
                     AnyView(
-                        Button(action: { showAddBuilding = true }) {
-                            Image(systemName: "plus.circle")
-                                .font(.appTitle3)
-                                .foregroundStyle(AppColors.accent)
+                        HStack(spacing: 14) {
+                            // Only public lists can be opened by someone else.
+                            if list.isPublic, let ownerId = appState.currentUser?.id.uuidString,
+                               let cloudId = ListStorageService.shared.cloudListId(for: list.id) {
+                                Button {
+                                    PostHogService.shared.capture("list_shared")
+                                    SharePresenter.present([JinkLink.list(ownerId: ownerId, listId: cloudId)])
+                                } label: {
+                                    Image(systemName: "square.and.arrow.up")
+                                        .font(.appTitle3)
+                                        .foregroundStyle(AppColors.accent)
+                                }
+                            }
+                            Button(action: { showAddBuilding = true }) {
+                                Image(systemName: "plus.circle")
+                                    .font(.appTitle3)
+                                    .foregroundStyle(AppColors.accent)
+                            }
                         }
                     )
                 }
