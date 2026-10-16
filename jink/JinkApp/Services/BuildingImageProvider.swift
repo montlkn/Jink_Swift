@@ -143,8 +143,28 @@ actor BuildingImageProvider {
     private var lookAroundHits = 0
     /// Scan photo URL -> the BIN it was first shown for. A wrong pick files
     /// one photo under two buildings, and both AR cards then showed it. A
-    /// photo can only stand for one building per session.
-    private var userPhotoOwner: [String: String] = [:]
+    /// photo can only stand for one building per session. Static, because
+    /// `resolve` is: it is shared state, so it lives behind its own lock.
+    private final class PhotoOwners: @unchecked Sendable {
+        private let lock = NSLock()
+        private var owner: [String: String] = [:]
+
+        /// False when another BIN already holds this photo.
+        func isFree(_ url: String, for bin: String) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            return owner[url].map { $0 == bin } ?? true
+        }
+
+        /// Claim the photo for `bin`. Check and set in one step, so two
+        /// buildings resolving at once can't both take it.
+        func claim(_ url: String, for bin: String) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            if let o = owner[url], o != bin { return false }
+            owner[url] = bin
+            return true
+        }
+    }
+    private static let photoOwners = PhotoOwners()
     private var aerialHits = 0
     private var unavailableCount = 0
 
@@ -374,10 +394,9 @@ actor BuildingImageProvider {
             let candidates = await ScanQueryService.shared.photoCandidates(bin: bin, limit: 5)
             for candidate in candidates {
                 guard let url = URL(string: candidate) else { continue }
-                if let owner = userPhotoOwner[candidate], owner != bin { continue }
+                guard photoOwners.isFree(candidate, for: bin) else { continue }
                 if let img = await RemoteImageCache.loadImage(from: url) {
-                    if let owner = userPhotoOwner[candidate], owner != bin { continue }
-                    userPhotoOwner[candidate] = bin
+                    guard photoOwners.claim(candidate, for: bin) else { continue }
                     print("[JINKDIAG] resolve bin=\(bin) userPhoto HIT")
                     return (.bytes(img), .userPhoto, nil)
                 }

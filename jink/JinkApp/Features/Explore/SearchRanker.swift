@@ -43,6 +43,10 @@ enum SearchRanker {
         let namedLead: Bool
     }
 
+    /// Main actor: it reads ExploreViewModel's Apple/place helpers, and every
+    /// caller is the view model. `nameScore` below stays nonisolated because
+    /// AppleSearchService (an actor) uses it.
+    @MainActor
     static func rank(
         backend: [UnifiedHit],
         apple: [UnifiedHit] = [],
