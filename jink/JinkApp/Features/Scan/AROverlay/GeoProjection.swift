@@ -244,7 +244,7 @@ enum GeoProjection {
         let pts = rings.flatMap { $0 }
         guard !pts.isEmpty else { return nil }
         // Fix inside the footprint: the user is standing at this building.
-        if rings.contains(where: { contains($0, (0, 0)) }) {
+        if rings.contains(where: { GeoProjection.contains($0, (0, 0)) }) {
             return (heading, 5, 0)
         }
         func rel(_ p: (east: Double, north: Double)) -> Double {
