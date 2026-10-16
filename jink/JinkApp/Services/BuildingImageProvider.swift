@@ -141,6 +141,10 @@ actor BuildingImageProvider {
     private var architectSiteHits = 0
     private var userPhotoHits = 0
     private var lookAroundHits = 0
+    /// Scan photo URL -> the BIN it was first shown for. A wrong pick files
+    /// one photo under two buildings, and both AR cards then showed it. A
+    /// photo can only stand for one building per session.
+    private var userPhotoOwner: [String: String] = [:]
     private var aerialHits = 0
     private var unavailableCount = 0
 
@@ -370,7 +374,10 @@ actor BuildingImageProvider {
             let candidates = await ScanQueryService.shared.photoCandidates(bin: bin, limit: 5)
             for candidate in candidates {
                 guard let url = URL(string: candidate) else { continue }
+                if let owner = userPhotoOwner[candidate], owner != bin { continue }
                 if let img = await RemoteImageCache.loadImage(from: url) {
+                    if let owner = userPhotoOwner[candidate], owner != bin { continue }
+                    userPhotoOwner[candidate] = bin
                     print("[JINKDIAG] resolve bin=\(bin) userPhoto HIT")
                     return (.bytes(img), .userPhoto, nil)
                 }
