@@ -1594,6 +1594,12 @@ struct MapView: View {
                     // the LAYERS control's left edge and never sits flush against
                     // the screen — in both collapsed and expanded states.
                     VStack(alignment: .leading, spacing: 8) {
+                        // Collapsed STORY tab, stacked above the Key.
+                        if let peek = visibleStoryPeek, storyPeekCollapsed {
+                            StoryPeekCard(item: peek, collapsed: $storyPeekCollapsed, onTap: {}, onDismiss: {})
+                                .fixedSize()
+                                .transition(.opacity)
+                        }
                         if showArchive && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
                             // Intrinsic width, leading-aligned in the shared
                             // column. The column's single .padding(.horizontal,16)
@@ -2882,12 +2888,20 @@ struct MapView: View {
 
     /// The featured story card / STORY tab. Sits in the map's own layer stack
     /// under the controls, so the open Key draws over it rather than under.
+    /// The story to show, if nothing outranks it right now.
+    private var visibleStoryPeek: StoryPeekItem? {
+        guard let peek = storyPeek, !routePreviewActive, !hasSearchResults,
+              kitBubbleText == nil, !vm.searchEditing,
+              vm.selectedBuilding == nil, !storyPeekDismissed.contains(peek.bin) else { return nil }
+        return peek
+    }
+
     @ViewBuilder
     private var storyPeekLayer: some View {
             // Kit's bubble wins while it's up; the card comes back after.
-            if let peek = storyPeek, !routePreviewActive, !hasSearchResults,
-               kitBubbleText == nil, !vm.searchEditing,
-               vm.selectedBuilding == nil, !storyPeekDismissed.contains(peek.bin) {
+            // Collapsed, the STORY tab lives in the Key's column instead
+            // (see the legend stack), so the two never overlap.
+            if let peek = visibleStoryPeek, !storyPeekCollapsed {
                 StoryPeekCard(item: peek, collapsed: $storyPeekCollapsed, onTap: {
                     MapFunnel.log("story_peek_opened")
                     openBuilding(forBin: peek.bin)
