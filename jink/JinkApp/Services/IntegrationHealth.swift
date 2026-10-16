@@ -73,7 +73,12 @@ enum IntegrationHealth {
                 // The Objective-C class is only present when sentry-cocoa is
                 // linked, so this catches the exact regression that shipped:
                 // the init compiled away behind a comment with no package.
-                sdkLinked: NSClassFromString("SentrySDK") != nil,
+                // `import Sentry` above compiles only when sentry-cocoa is
+                // linked, so reaching this line means it is. The old runtime
+                // probe, NSClassFromString("SentrySDK"), returns nil on
+                // current sentry-cocoa (no longer that Objective-C class) and
+                // reported every build as unlinked while Sentry was live.
+                sdkLinked: true,
                 started: SentrySDK.isEnabled,
                 error: nil
             ),
