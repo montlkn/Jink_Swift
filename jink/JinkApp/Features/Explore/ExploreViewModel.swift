@@ -1084,6 +1084,32 @@ final class ExploreViewModel {
         return keys.map { v[$0] ?? 0.0 }
     }
 
+    /// Someone tapped an Apple Maps place: our search had nothing for it.
+    /// Logged to MAIN `venue_requests`; the nightly index cron adds it to our
+    /// venues, joined to its building, so next time it is ours (with the
+    /// building's story) instead of a bare Apple card. Fire and forget.
+    func requestVenue(_ hit: UnifiedHit) {
+        guard hit.isApple, let c = hit.coordinate else { return }
+        struct Row: Encodable {
+            let name: String
+            let category: String?
+            let address: String?
+            let lat: Double
+            let lng: Double
+            let query: String?
+        }
+        // `why` is "Category · Address · Apple Maps".
+        let address = hit.why?.components(separatedBy: " · ")
+            .filter { $0 != "Apple Maps" && $0 != hit.category }
+            .first
+        let row = Row(name: String(hit.name.prefix(200)), category: hit.category.map { String($0.prefix(100)) },
+                      address: address.map { String($0.prefix(300)) }, lat: c.latitude, lng: c.longitude,
+                      query: lastQuery.isEmpty ? nil : String(lastQuery.prefix(200)))
+        Task {
+            _ = try? await SupabaseService.shared.client.from("venue_requests").insert(row).execute()
+        }
+    }
+
     /// Drop Apple results that do not answer the query.
     ///
     /// `MKLocalSearch` is region-biased and always returns *something*: asked

@@ -88,6 +88,7 @@ func handleUnifiedHitTap(
         surface: .search,
         chosenId: ChoiceEventService.searchKey(type: hit.type, id: hit.cleanBin ?? hit.id)
     )
+    vm.requestVenue(hit)
     onSelectPin?(hit)
     let building = hit.type == "building" ? hit.cleanBin.flatMap { vm.buildingsByBin[$0] } : nil
     let coordinate = hit.coordinate ?? building.flatMap { b in
