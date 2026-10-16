@@ -540,7 +540,7 @@ actor BuildingImageProvider {
         }
         guard let verdict = frameLooksArchitectural(snap.image) else { return true }
         if !verdict.pass {
-            print("[JINKDIAG] lookAround REJECT (\(label)) hueShare=\(String(format: "%.2f", verdict.dominantHueShare)) edge=\(String(format: "%.3f", verdict.edgeEnergy))")
+            print("[JINKDIAG] lookAround REJECT (\(label)) flat-or-hue hueShare=\(String(format: "%.2f", verdict.dominantHueShare)) edge=\(String(format: "%.3f", verdict.edgeEnergy))")
         }
         return verdict.pass
     }
@@ -601,9 +601,28 @@ actor BuildingImageProvider {
         }
         let edgeEnergy = edgeCount == 0 ? 0 : edgeSum / Double(edgeCount)
 
+        // Coarse contrast: luma spread across 8x8 blocks. Fine edges alone
+        // passed a close-up of a granite wall (the stone's speckle is all
+        // edge). A real facade shot has large light and dark areas, windows
+        // against piers, sky against roofline; a wall filling the lens has
+        // none, so its blocks all average to the same grey.
+        let block = side / 8
+        var blocks: [Double] = []
+        for by in 0..<8 {
+            for bx in 0..<8 {
+                var sum = 0.0
+                for y in (by * block)..<((by + 1) * block) {
+                    for x in (bx * block)..<((bx + 1) * block) { sum += luma[y * side + x] }
+                }
+                blocks.append(sum / Double(block * block))
+            }
+        }
+        let mean = blocks.reduce(0, +) / Double(blocks.count)
+        let coarseContrast = (blocks.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(blocks.count)).squareRoot()
+
         // Thresholds set to fire only on clear failures: a third of the frame
-        // in one saturated hue, or a nearly featureless frame.
-        let pass = dominantHueShare < 0.33 && edgeEnergy > 0.012
+        // in one saturated hue, a nearly featureless frame, or one flat surface.
+        let pass = dominantHueShare < 0.33 && edgeEnergy > 0.012 && coarseContrast > 0.045
         return (pass, dominantHueShare, edgeEnergy)
     }
 

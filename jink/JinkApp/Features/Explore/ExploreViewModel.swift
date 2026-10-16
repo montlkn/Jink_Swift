@@ -105,6 +105,8 @@ final class ExploreViewModel {
     private var currentToken: UUID = UUID()
     /// The most recent query string — used to re-search when a facet chip is removed.
     private(set) var lastQuery: String = ""
+    /// This search's top result is an Apple place the query named.
+    private var namedPlaceLeads = false
 
     // Client-side name index for instant suggestions
     private var hintIndex: [BuildingHint] = []
@@ -1117,6 +1119,39 @@ final class ExploreViewModel {
         return appleLeads ? fresh + backendHits : backendHits + fresh
     }
 
+    /// A place the query names outright: every content word of the query
+    /// starts a word of the name ("moonstruck diner" -> Moonstruck Diner,
+    /// "chess" -> Chess Forum). Question words and filler don't count.
+    static func namesPlace(_ name: String, query: String) -> Bool {
+        let filler: Set<String> = ["the", "where", "was", "what", "who", "which", "near", "best",
+                                   "old", "famous", "that", "with", "and", "for", "place", "spot",
+                                   "nyc", "new", "york", "manhattan"]
+        func words(_ s: String) -> [String] {
+            s.lowercased().folding(options: .diacriticInsensitive, locale: nil)
+                .replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "’", with: "")
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { $0.count >= 3 }
+        }
+        let terms = words(query).filter { !filler.contains($0) }
+        guard !terms.isEmpty else { return false }
+        let nameWords = words(name)
+        return terms.allSatisfy { t in nameWords.contains { $0.hasPrefix(t) } }
+    }
+
+    /// Our backend always returns a full page, matched loosely by meaning, so
+    /// a trailing Apple place was effectively invisible: "moonstruck diner"
+    /// showed 18 West Village buildings and the diner sat at #19. When Apple
+    /// has the place the query names and none of ours carries that name, the
+    /// named place leads.
+    static func promoteNamedPlaces(_ hits: [UnifiedHit], query: String) -> (hits: [UnifiedHit], promoted: Bool) {
+        let named = hits.filter { $0.type == UnifiedHit.appleType && namesPlace($0.name, query: query) }
+        guard !named.isEmpty else { return (hits, false) }
+        let oursNamed = hits.contains { $0.type != UnifiedHit.appleType && namesPlace($0.name, query: query) }
+        guard !oursNamed else { return (hits, false) }
+        let namedIds = Set(named.map(\.id))
+        return (Array(named.prefix(3)) + hits.filter { !namedIds.contains($0.id) }, true)
+    }
+
     /// Drop Apple results that do not answer the query.
     ///
     /// `MKLocalSearch` is region-biased and always returns *something*: asked
@@ -1533,6 +1568,7 @@ final class ExploreViewModel {
         // the whole refine window, silently stale.
         unifiedHits = []
         spotHits = []
+        namedPlaceLeads = false
         }
 
         let searchCenter = center ?? loadCenter ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
@@ -1711,8 +1747,10 @@ final class ExploreViewModel {
                 Self.relevantAppleHits(appleHits, query: cleanQuery, intent: response.intent),
                 into: rankedHits, intent: response.intent
             )
-            unifiedHits = merged.filter { $0.type != "venue" }
-                + (wantsPlaces ? merged.filter { $0.type == "venue" } : [])
+            let promotion = Self.promoteNamedPlaces(merged, query: cleanQuery)
+            namedPlaceLeads = promotion.promoted
+            unifiedHits = promotion.hits.filter { $0.type != "venue" }
+                + (wantsPlaces ? promotion.hits.filter { $0.type == "venue" } : [])
             searchHeader = response.header
             searchIntent = response.intent
             searchFacets = response.facets
@@ -1975,7 +2013,9 @@ final class ExploreViewModel {
                     token: token
                 )
             }
-        } else if Self.wantsTake(query: cleanQuery, intent: searchIntent) {
+        } else if namedPlaceLeads || Self.wantsTake(query: cleanQuery, intent: searchIntent) {
+            // A named place we only know from Apple still gets Kit's short
+            // take, grounded in the result rows like any topic search.
             // A topic search gets a short answer from Kit that names the
             // places in the results, each one tappable.
             startTopicTake(query: cleanQuery, hits: unifiedHits, token: token)
