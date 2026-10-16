@@ -82,6 +82,12 @@ func handleUnifiedHitTap(
     /// same pin that tapping the pin would.
     onSelectPin: ((UnifiedHit) -> Void)? = nil
 ) {
+    // The tap is the ranking label. Only the old fallback list recorded it,
+    // so app_events had zero search taps in two weeks of searches.
+    ChoiceEventService.shared.recordChoice(
+        surface: .search,
+        chosenId: ChoiceEventService.searchKey(type: hit.type, id: hit.cleanBin ?? hit.id)
+    )
     onSelectPin?(hit)
     let building = hit.type == "building" ? hit.cleanBin.flatMap { vm.buildingsByBin[$0] } : nil
     let coordinate = hit.coordinate ?? building.flatMap { b in
