@@ -134,6 +134,7 @@
 		B999FBD6BB896C912D94DCCF /* NotificationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD5D692E2B6342D7AE6C6F0B /* NotificationsView.swift */; };
 		BB001001BB001001BB001001 /* JourneyArcService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB001001CC001001CC001001 /* JourneyArcService.swift */; };
 		BB003001AA003001AA003001 /* ExploreViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB003001BB003001BB003001 /* ExploreViewModel.swift */; };
+		SRNK0001SRNK0001SRNK0001 /* SearchRanker.swift in Sources */ = {isa = PBXBuildFile; fileRef = SRNK0002SRNK0002SRNK0002 /* SearchRanker.swift */; };
 		BB003002AA003002AA003002 /* MapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB003002BB003002BB003002 /* MapView.swift */; };
 		BB11AA22CC33DD44EE550001 /* ScansView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB11AA22CC33DD44EE550002 /* ScansView.swift */; };
 		BB11AA22CC33DD44EE55A101 /* LikedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB11AA22CC33DD44EE55A102 /* LikedView.swift */; };
@@ -408,6 +409,7 @@
 		B87067BA19B54B16B37B128B /* MetalOrbView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalOrbView.swift; sourceTree = "<group>"; };
 		BB001001CC001001CC001001 /* JourneyArcService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JourneyArcService.swift; sourceTree = "<group>"; };
 		BB003001BB003001BB003001 /* ExploreViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExploreViewModel.swift; sourceTree = "<group>"; };
+		SRNK0002SRNK0002SRNK0002 /* SearchRanker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchRanker.swift; sourceTree = "<group>"; };
 		BB003002BB003002BB003002 /* MapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapView.swift; sourceTree = "<group>"; };
 		BB11AA22CC33DD44EE550002 /* ScansView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ScansView.swift; sourceTree = "<group>"; };
 		BB11AA22CC33DD44EE55A102 /* LikedView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LikedView.swift; sourceTree = "<group>"; };
@@ -939,6 +941,7 @@
 			isa = PBXGroup;
 			children = (
 				BB003001BB003001BB003001 /* ExploreViewModel.swift */,
+				SRNK0002SRNK0002SRNK0002 /* SearchRanker.swift */,
 				CC001001CC001001CC001001 /* ExploreSearchBar.swift */,
 				K1T0RB01BB01K1T0RB01BB01 /* KitOrbBadge.swift */,
 				BB003002BB003002BB003002 /* MapView.swift */,
@@ -1211,6 +1214,7 @@
 				AA002023AA002023AA002023 /* QuizResultsView.swift in Sources */,
 				15EDB6EAC352AD3DBCDCC97F /* WalkStopInsightsView.swift in Sources */,
 				BB003001AA003001AA003001 /* ExploreViewModel.swift in Sources */,
+				SRNK0001SRNK0001SRNK0001 /* SearchRanker.swift in Sources */,
 				CC001001AA001001AA001001 /* ExploreSearchBar.swift in Sources */,
 				K1T0RB01AA01K1T0RB01AA01 /* KitOrbBadge.swift in Sources */,
 				BB003002AA003002AA003002 /* MapView.swift in Sources */,

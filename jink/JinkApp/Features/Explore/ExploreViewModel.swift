@@ -1084,85 +1084,6 @@ final class ExploreViewModel {
         return keys.map { v[$0] ?? 0.0 }
     }
 
-    /// Merge Apple Maps hits into the backend's ranked list.
-    ///
-    /// Concatenation with a policy, NOT an interleave: Apple returns no score,
-    /// and its ordering is not comparable to RRF's on any scale, so pretending
-    /// the two lists can be sorted together would be dishonest ranking.
-    ///
-    /// The policy is about who is more likely to hold the answer:
-    ///   - `address` intent, or a thin backend result → Apple LEADS. If someone
-    ///     types a street address, Apple's geocoder is authoritative and our
-    ///     buildings table is the one with gaps.
-    ///   - otherwise → Apple TRAILS. Our own rows carry the lore, the archival
-    ///     photos and the venue provenance; a bare Apple POI is the fallback.
-    static func mergeAppleHits(
-        _ appleHits: [UnifiedHit],
-        into backendHits: [UnifiedHit],
-        intent: String?
-    ) -> [UnifiedHit] {
-        guard !appleHits.isEmpty else { return backendHits }
-        let fresh = appleHits.filter { !isDuplicate($0, of: backendHits) }
-        guard !fresh.isEmpty else { return backendHits }
-
-        // Apple only leads when we have NOTHING. The old threshold (`< 3`) let
-        // a bare POI outrank one or two of our own rows, which is backwards:
-        // a single hit of ours carries lore, archival photos and provenance,
-        // and a thin result set is not the same thing as a wrong one.
-        let haveAddress = fresh.contains { a in
-            guard let k = addressKey(a.name) else { return false }
-            return backendHits.contains { addressKey($0.name) == k }
-        }
-        // Ours always first. Apple leads only when we have nothing at all.
-        _ = haveAddress
-        let appleLeads = backendHits.isEmpty
-        return appleLeads ? fresh + backendHits : backendHits + fresh
-    }
-
-    /// How well a result's name answers a search that names a thing.
-    /// 2: the name is the query ("moonstruck diner" -> Moonstruck Diner).
-    /// 1: every content word of the query starts a word of the name
-    ///    ("chess" -> Chess Forum, "empire" -> Empire State Building).
-    /// 0: no match. Question words and filler don't count as content.
-    static func nameScore(_ name: String, query: String) -> Int {
-        let filler: Set<String> = ["the", "where", "was", "what", "who", "which", "near", "best",
-                                   "old", "famous", "that", "with", "and", "for", "place", "spot",
-                                   "nyc", "new", "york", "manhattan"]
-        func words(_ s: String) -> [String] {
-            s.lowercased().folding(options: .diacriticInsensitive, locale: nil)
-                .replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "’", with: "")
-                .components(separatedBy: CharacterSet.alphanumerics.inverted)
-                .filter { $0.count >= 3 }
-        }
-        let terms = words(query).filter { !filler.contains($0) }
-        guard !terms.isEmpty else { return 0 }
-        let nameWords = words(name).filter { !filler.contains($0) }
-        if Set(nameWords) == Set(terms) { return 2 }
-        return terms.allSatisfy { t in nameWords.contains { $0.hasPrefix(t) } } ? 1 : 0
-    }
-
-    /// One rule for every source. If any result's name answers the query,
-    /// the query names a THING: the closest name match leads, whoever holds
-    /// it (our building, our venue, Apple). Ties go to ours, in backend order.
-    /// If nothing's name answers it, the query describes a vibe and the
-    /// backend's ranking by meaning stands untouched.
-    ///
-    /// Needed because the backend always fills a page by meaning: "moonstruck
-    /// diner" got 18 loosely related buildings with the diner itself below
-    /// them (or, as a venue, filtered out entirely).
-    static func promoteNamedPlaces(_ hits: [UnifiedHit], query: String) -> (hits: [UnifiedHit], promoted: Bool) {
-        let scored = hits.enumerated().map { (i: $0.offset, hit: $0.element, score: nameScore($0.element.name, query: query)) }
-        guard let best = scored.map(\.score).max(), best > 0 else { return (hits, false) }
-        let leaders = scored.filter { $0.score == best }
-            .sorted { a, b in
-                let aOurs = a.hit.type != UnifiedHit.appleType, bOurs = b.hit.type != UnifiedHit.appleType
-                return aOurs != bOurs ? aOurs : a.i < b.i
-            }
-            .prefix(3)
-        let ids = Set(leaders.map { "\($0.hit.type):\($0.hit.id)" })
-        return (leaders.map(\.hit) + hits.filter { !ids.contains("\($0.type):\($0.id)") }, true)
-    }
-
     /// Drop Apple results that do not answer the query.
     ///
     /// `MKLocalSearch` is region-biased and always returns *something*: asked
@@ -1207,7 +1128,7 @@ final class ExploreViewModel {
     /// merging with no shared key produces false merges that silently hide our
     /// own rows (which carry the venue provenance the app is built on), and a
     /// visible duplicate is the cheaper failure.
-    private static func isDuplicate(_ apple: UnifiedHit, of hits: [UnifiedHit]) -> Bool {
+    static func isDuplicate(_ apple: UnifiedHit, of hits: [UnifiedHit]) -> Bool {
         guard let ac = apple.coordinate else { return false }
         let appleName = normalizedForDedupe(apple.name)
         guard !appleName.isEmpty else { return false }
@@ -1277,23 +1198,6 @@ final class ExploreViewModel {
             let match = terms.allSatisfy { t in words.contains { w in w == t || (w.count >= 4 && editDistance(w, t) <= 1) } }
             return match && seen.insert(b.bin.replacingOccurrences(of: ".0", with: "")).inserted
         }.dedupedByLot()
-    }
-
-    /// Architect matches first, in the backend's order where it had them,
-    /// then any it missed; everything else keeps its order behind them.
-    static func floatArchitectMatches(_ buildings: [Building], in hits: [UnifiedHit]) -> [UnifiedHit] {
-        let bins = Set(buildings.map { $0.bin.replacingOccurrences(of: ".0", with: "") })
-        let matched = hits.filter { $0.type == "building" && bins.contains($0.cleanBin ?? "") }
-        let present = Set(matched.compactMap(\.cleanBin))
-        let missing = buildings.compactMap { b -> UnifiedHit? in
-            let bin = b.bin.replacingOccurrences(of: ".0", with: "")
-            guard !present.contains(bin) else { return nil }
-            return UnifiedHit(type: "building", id: bin, score: 0, name: b.name ?? b.address ?? "Building",
-                              year: b.yearBuilt.flatMap { Int($0.prefix(4)) }, style: b.style,
-                              lat: b.latitude, lng: b.longitude, photoUrl: b.heroImageUrl, bin: bin, bbl: b.bbl)
-        }
-        let rest = hits.filter { !($0.type == "building" && bins.contains($0.cleanBin ?? "")) }
-        return matched + missing + rest
     }
 
     static func editDistance(_ a: String, _ b: String) -> Int {
@@ -1368,8 +1272,8 @@ final class ExploreViewModel {
     /// hits themselves. The status line keeps saying it is still working.
     private func showFirstPass(_ quick: UnifiedSearchResponse, center: CLLocationCoordinate2D,
                                isAreaSearch: Bool, query: String) {
-        let ranked = Self.rerankByHouseNumber(Self.orderForIntent(quick.hits, intent: quick.intent, query: query), query: query)
-        unifiedHits = isAreaSearch ? ranked : Self.nearbyFirst(ranked, center: center, intent: quick.intent)
+        unifiedHits = SearchRanker.rank(backend: quick.hits, query: query, intent: quick.intent,
+                                        center: center, isAreaSearch: isAreaSearch).hits
         var standIns: [String: Building] = [:]
         for hit in unifiedHits where hit.type == "building" {
             if let bin = hit.cleanBin, let b = hit.standInBuilding { standIns[bin] = b }
@@ -1443,104 +1347,6 @@ final class ExploreViewModel {
             text = String(text[..<r.upperBound])
         }
         return text.count >= 40 ? text : nil
-    }
-
-    /// Our own rows (buildings, venues) before everything derived from
-    /// elsewhere (lore, plaques, contributions). "st bartholomew" returned the
-    /// Wikipedia lore item for St. Bartholomew's above the building row itself,
-    /// so the result that opens the building page, with its photo and pin,
-    /// sat second. Stable within each tier so the backend's order survives.
-    /// Topic searches ("mob history in little italy") keep the backend's
-    /// order, where the stories lead: moving every building ahead of them
-    /// buried Murder Inc. and the Joe Gallo murder under police HQ. Name,
-    /// address and place searches still put our own rows first.
-    static func orderForIntent(_ hits: [UnifiedHit], intent: String?, query: String = "") -> [UnifiedHit] {
-        // A question ("who lived at the dakota") is answered by stories as
-        // much as by buildings: keep the backend's order, or Lennon's lore
-        // sinks under every apartment house that mentions the Dakota.
-        let questionWords: Set<String> = ["who", "whose", "what", "when", "where", "which", "why", "how"]
-        if let first = query.lowercased().split(separator: " ").first, questionWords.contains(String(first)) {
-            return hits
-        }
-        switch intent {
-        case "lore", "prose", "event", "architect", "style": return hits
-        default: return ourRowsFirst(hits)
-        }
-    }
-
-    static func ourRowsFirst(_ hits: [UnifiedHit]) -> [UnifiedHit] {
-        func tier(_ hit: UnifiedHit) -> Int {
-            hit.type == "building" || hit.type == "venue" ? 0 : 1
-        }
-        return hits.enumerated()
-            .sorted { a, b in
-                let ta = tier(a.element), tb = tier(b.element)
-                return ta != tb ? ta < tb : a.offset < b.offset
-            }
-            .map(\.element)
-    }
-
-    /// Neighbourhood first for browse-style queries ("irish bars", "spooky
-    /// spots"). The backend treats radius as a soft signal, so a query with
-    /// good matches farther out (Astoria, Midtown) can outrank the ones on
-    /// your own block. Hits within `nearMeters` of the user move ahead of the
-    /// rest, backend order kept inside each group. If nothing is near, the
-    /// list is untouched, which is the wider-radius fallback. A direct search
-    /// (a name or an address) skips this: the user asked for that place
-    /// wherever it is.
-    static let nearMeters: Double = 1_500
-
-    static func nearbyFirst(_ hits: [UnifiedHit], center: CLLocationCoordinate2D, intent: String?) -> [UnifiedHit] {
-        if intent == "name" || intent == "address" { return hits }
-        let here = CLLocation(latitude: center.latitude, longitude: center.longitude)
-        func isNear(_ hit: UnifiedHit) -> Bool {
-            guard let c = hit.coordinate else { return false }
-            return here.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude)) <= nearMeters
-        }
-        let near = hits.filter(isNear)
-        guard !near.isEmpty, near.count < hits.count else { return hits }
-        let far = hits.filter { !isNear($0) }
-        return near + far
-    }
-
-    static func rerankByHouseNumber(_ hits: [UnifiedHit], query: String) -> [UnifiedHit] {
-        guard let qn = leadingNumber(in: query) else { return hits }
-        func tier(_ hit: UnifiedHit) -> Int {
-            guard hit.type == "building", let (lo, hi) = addressNumberRange(hit.name) else { return 1 }
-            return (qn >= lo && qn <= hi) ? 0 : 1
-        }
-        return hits.enumerated()
-            .sorted { a, b in
-                let ta = tier(a.element), tb = tier(b.element)
-                return ta != tb ? ta < tb : a.offset < b.offset   // stable within tier
-            }
-            .map(\.element)
-    }
-
-    /// First run of digits anywhere in `s`, e.g. "469 broome" / "broome 469" -> 469.
-    private static func leadingNumber(in s: String) -> Int? {
-        let digits = s.drop(while: { !$0.isNumber }).prefix(while: { $0.isNumber })
-        return digits.isEmpty ? nil : Int(digits)
-    }
-
-    /// Leading house-number range of a building display name.
-    /// "469-475 Broome Street (Aka 55 Greene Street)" -> (469, 475);
-    /// "570 Broome Street" -> (570, 570); "Gunther Building" -> nil.
-    private static func addressNumberRange(_ name: String) -> (Int, Int)? {
-        let chars = Array(name)
-        var i = 0
-        func readInt() -> Int? {
-            var d = ""
-            while i < chars.count, chars[i].isNumber { d.append(chars[i]); i += 1 }
-            return d.isEmpty ? nil : Int(d)
-        }
-        while i < chars.count, !chars[i].isNumber { i += 1 }   // guard: skip any leading non-digits
-        guard let lo = readInt() else { return nil }
-        if i < chars.count, chars[i] == "-" {                  // optional hyphenated range
-            i += 1
-            if let hi = readInt() { return (min(lo, hi), max(lo, hi)) }
-        }
-        return (lo, lo)
     }
 
     /// - Parameter areaRadiusMeters: set by "search this area". Bounds every
@@ -1737,41 +1543,18 @@ final class ExploreViewModel {
 
         if let response {
             // (c) Unified hits landed — replace provisional with the real thing.
-            // Client-side house-number re-rank first: the backend scores
-            // "matched: name" fuzzily and lets fame dominate, so "469 broome"
-            // returns 570 Broome (a famous tower) at rank 1 and the exact
-            // 469-475 Broome at rank 21. When the query carries a street number
-            // we float the buildings whose address range contains it to the top,
-            // preserving backend order otherwise. No-op for non-numeric queries.
-            let ranked = Self.rerankByHouseNumber(Self.orderForIntent(response.hits, intent: response.intent, query: cleanQuery), query: cleanQuery)
-            // "Search this area" is already bounded to the viewport.
-            var rankedHits = isAreaSearch
-                ? ranked
-                : Self.nearbyFirst(ranked, center: searchCenter, intent: response.intent)
+            // Every ordering rule lives in SearchRanker; see its header.
             appleHits = appleNearby(intent: response.intent)
-            // Venues, Kit's way: only when you're asking for a place, always
-            // after the stories and buildings, and each one read through the
-            // building it's in (the backend's `why`). Not a restaurant
-            // finder; the place inside the building with the story.
-            let wantsPlaces = Self.isPlaceQuery(cleanQuery, intent: response.intent)
-            let merged = Self.mergeAppleHits(
-                Self.relevantAppleHits(appleHits, query: cleanQuery, intent: response.intent),
-                into: rankedHits, intent: response.intent
-            )
-            // The backend can send the same venue twice.
-            var seen = Set<String>()
-            let deduped = merged.filter { seen.insert("\($0.type):\($0.id)").inserted }
-            let promotion = Self.promoteNamedPlaces(deduped, query: cleanQuery)
-            namedPlaceLeads = promotion.promoted
-            // Venues used to be DROPPED unless the query had a food or drink
-            // word. The logs showed what that cost: "chess" got 7 venues back
-            // as its top results and the user saw none, "moonstruck diner"
-            // and "where was limelight" the same. Now a venue the query names
-            // leads (above), the backend's order stands for place queries,
-            // and otherwise venues trail the stories and buildings.
-            unifiedHits = (promotion.promoted || wantsPlaces)
-                ? promotion.hits
-                : promotion.hits.filter { $0.type != "venue" } + promotion.hits.filter { $0.type == "venue" }
+            let rankedApple = appleHits
+            func rerank(architect: [Building]) -> SearchRanker.Result {
+                SearchRanker.rank(backend: response.hits, apple: rankedApple, architectBuildings: architect,
+                                  query: cleanQuery, intent: response.intent,
+                                  center: searchCenter, isAreaSearch: isAreaSearch)
+            }
+            let first = rerank(architect: [])
+            unifiedHits = first.hits
+            namedPlaceLeads = first.namedLead
+            var rankedHits = first.hits
             searchHeader = response.header
             searchIntent = response.intent
             searchFacets = response.facets
@@ -1812,8 +1595,10 @@ final class ExploreViewModel {
             }
             guard currentToken == token else { return }
             if !architectHits.isEmpty {
-                unifiedHits = Self.floatArchitectMatches(architectHits, in: unifiedHits)
-                rankedHits = Self.floatArchitectMatches(architectHits, in: rankedHits)
+                let withArchitects = rerank(architect: architectHits)
+                unifiedHits = withArchitects.hits
+                namedPlaceLeads = withArchitects.namedLead
+                rankedHits = withArchitects.hits
             }
 
             let buildingBins = rankedHits.compactMap { $0.type == "building" ? $0.cleanBin : nil }
