@@ -590,6 +590,15 @@ struct BuildingInfoView: View {
     private func loadHeroSticker() async {
         guard heroSticker == nil, isCollectedBuilding || fromScan else { return }
         let key = vm.building?.bin ?? bin
+        // A fresh scan: the sticker is cut from YOUR photo. If it won't lift
+        // (a car or a person in front), show the photo itself rather than a
+        // sticker cut from someone else's picture.
+        if fromScan, let scanPhoto {
+            if let sticker = await CutoutService.shared.cutout(bin: key, from: scanPhoto, replacing: true) {
+                showHeroSticker(sticker)
+            }
+            return
+        }
         if let cached = await CutoutService.shared.cached(bin: key) {
             showHeroSticker(cached)
             return

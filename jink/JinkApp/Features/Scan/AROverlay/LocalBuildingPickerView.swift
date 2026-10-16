@@ -67,6 +67,10 @@ struct LocalBuildingPickerView: View {
     /// flickering and the map fighting your pan: MapKit was being told its
     /// contents had changed while you were dragging it.
     @State private var shown: [Ranked] = []
+    /// Every building in range, not just the shortlist. Drawn faintly and
+    /// tappable, so the right one is never unreachable when the compass
+    /// ranked it out of the top six.
+    @State private var nearby: [Ranked] = []
 
     private static let forwardSectorDegrees = 70.0
     private static let forwardCount = 6
@@ -124,6 +128,7 @@ struct LocalBuildingPickerView: View {
     }
 
     private func recomputeShown() {
+        nearby = ranked
         shown = computeShown()
     }
 
@@ -232,6 +237,13 @@ struct LocalBuildingPickerView: View {
         }) {
             return hit.candidate.bin
         }
+        // Off the shortlist: add it to the front so it gets a card.
+        if let hit = nearby.first(where: { item in
+            item.candidate.footprint.rings.contains { Self.ring($0, contains: coord) }
+        }) {
+            shown.insert(hit, at: 0)
+            return hit.candidate.bin
+        }
         return shown
             .map { ($0.candidate.bin, $0.candidate.footprint.centroid.distance(to: coord)) }
             .filter { $0.1 <= 25 }
@@ -257,6 +269,14 @@ struct LocalBuildingPickerView: View {
     private var mapContent: some View {
         Map(position: $camera, interactionModes: [.pan, .zoom]) {
             UserAnnotation()
+            let shownBins = Set(shown.map(\.id))
+            ForEach(nearby.filter { !shownBins.contains($0.id) }) { item in
+                ForEach(Array(item.candidate.footprint.rings.enumerated()), id: \.offset) { _, ring in
+                    MapPolygon(coordinates: ring)
+                        .foregroundStyle(AppColors.ink.primary.opacity(0.05))
+                        .stroke(AppColors.ink.primary.opacity(0.35), lineWidth: 1)
+                }
+            }
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
                 let isSelected = item.candidate.bin == selectedBin
                 let color = AppColors.archetypeColor(for: item.candidate.aesthetic ?? "")

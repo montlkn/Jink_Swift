@@ -45,7 +45,18 @@ actor CutoutService {
         return nil
     }
 
-    func cutout(bin: String, from image: UIImage) async -> UIImage? {
+    /// `replacing`: a fresh scan photo. Ignore what's cached for this BIN
+    /// (it may be cut from a stock photo) and keep this one if it lifts.
+    func cutout(bin: String, from image: UIImage, replacing: Bool = false) async -> UIImage? {
+        if replacing {
+            guard let result = lift(image) else { return nil }
+            memory[bin] = result
+            misses.remove(bin)
+            if let url = fileURL(for: bin), let png = result.pngData() {
+                try? png.write(to: url, options: .atomic)
+            }
+            return result
+        }
         if let hit = memory[bin] { return hit }
         if misses.contains(bin) { return nil }
         if let url = fileURL(for: bin),

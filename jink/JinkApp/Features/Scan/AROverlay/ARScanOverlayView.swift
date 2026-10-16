@@ -453,7 +453,11 @@ struct ARScanOverlayView: View {
             .map(\.0)
     }
 
-    /// Buildings in a ±25° cone ahead within 150 m, nearest first, max 5.
+    /// Buildings in a ±25° cone ahead within 150 m, max 5. Measured against
+    /// the footprint outline, not its centre: up close, a big building's
+    /// centre can sit 40° off while you are staring at its wall, and the old
+    /// centre test dropped it in favour of smaller ones down the block.
+    /// Buildings the view line actually hits come first, nearest first.
     /// A card already showing stays until it leaves ±35° or 170 m, so the
     /// carousel only changes when you really turn.
     private func computeCone() -> [String] {
@@ -461,21 +465,50 @@ struct ARScanOverlayView: View {
         let heading = (lens.usesAR ? controller.arHeadingDegrees : nil) ?? locationService.smoothedHeading
         let held = Set(coneBins)
         let picked = vm.candidates
-            .compactMap { c -> (String, Double)? in
-                let d = here.distance(to: c.footprint.centroid)
+            .compactMap { c -> (bin: String, hit: Bool, d: Double)? in
                 let isHeld = held.contains(c.bin)
-                guard d <= (isHeld ? 170 : 150) else { return nil }
-                var delta = abs(here.bearing(to: c.footprint.centroid) - heading)
-                if delta > 180 { delta = 360 - delta }
-                guard delta <= (isHeld ? 35 : 25) else { return nil }
-                return (c.bin, d)
+                guard let view = Self.view(of: c.footprint, from: here, heading: heading) else { return nil }
+                guard view.distance <= (isHeld ? 170 : 150),
+                      view.offAxis <= (isHeld ? 35 : 25) else { return nil }
+                return (c.bin, view.offAxis == 0, view.distance)
             }
-            .sorted { $0.1 < $1.1 }
+            .sorted { ($0.hit ? 0 : 1, $0.d) < ($1.hit ? 0 : 1, $1.d) }
             .prefix(5)
-            .map(\.0)
-        // Keep held cards in their old slots; newcomers go after them.
+            .map(\.bin)
+        // Keep held cards in their old slots; newcomers go after them. A new
+        // building the view line hits outranks held ones that it doesn't.
         let kept = coneBins.filter { picked.contains($0) }
-        return kept + picked.filter { !kept.contains($0) }
+        let fresh = picked.filter { !kept.contains($0) }
+        if let first = picked.first, !kept.contains(first) {
+            return [first] + kept + fresh.dropFirst()
+        }
+        return kept + fresh
+    }
+
+    /// Nearest-edge distance and how far off the view line the outline sits
+    /// (0 when the line passes through it).
+    private static func view(of fp: FootprintBuilding, from here: CLLocationCoordinate2D,
+                             heading: Double) -> (distance: Double, offAxis: Double)? {
+        let points = fp.rings.flatMap { $0 }
+        guard !points.isEmpty else {
+            var delta = abs(here.bearing(to: fp.centroid) - heading)
+            if delta > 180 { delta = 360 - delta }
+            return (here.distance(to: fp.centroid), delta)
+        }
+        var lo = Double.greatestFiniteMagnitude, hi = -Double.greatestFiniteMagnitude
+        var nearest = Double.greatestFiniteMagnitude
+        for p in points {
+            var rel = here.bearing(to: p) - heading
+            rel = rel.truncatingRemainder(dividingBy: 360)
+            if rel > 180 { rel -= 360 } else if rel <= -180 { rel += 360 }
+            lo = min(lo, rel); hi = max(hi, rel)
+            nearest = min(nearest, here.distance(to: p))
+        }
+        // A span over 180° is either a building straddling the line behind
+        // you, or one you are standing in or against.
+        if hi - lo >= 180 { return (nearest, nearest <= 15 ? 0 : 180) }
+        let offAxis: Double = lo <= 0 && hi >= 0 ? 0 : min(abs(lo), abs(hi))
+        return (nearest, offAxis)
     }
 
     private var coneCandidates: [OverlayCandidate] {
