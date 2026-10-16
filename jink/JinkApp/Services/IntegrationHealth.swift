@@ -70,9 +70,6 @@ enum IntegrationHealth {
                 // `isEnabled` still reads true. Require a real host.
                 keyPresent: hasInfoKey("SENTRY_DSN")
                     && URL(string: Bundle.main.infoDictionary?["SENTRY_DSN"] as? String ?? "")?.host != nil,
-                // The Objective-C class is only present when sentry-cocoa is
-                // linked, so this catches the exact regression that shipped:
-                // the init compiled away behind a comment with no package.
                 // `import Sentry` above compiles only when sentry-cocoa is
                 // linked, so reaching this line means it is. The old runtime
                 // probe, NSClassFromString("SentrySDK"), returns nil on
