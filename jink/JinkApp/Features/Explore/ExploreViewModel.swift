@@ -107,6 +107,11 @@ final class ExploreViewModel {
     private(set) var lastQuery: String = ""
     /// This search's top result is an Apple place the query named.
     private var namedPlaceLeads = false
+    /// The current search's ranking with its inputs bound, so anything that
+    /// arrives later (architect matches, web research) is placed by the same
+    /// SearchRanker call instead of being stuck on top.
+    private var rerankCurrent: ((_ architect: [Building], _ extraLeads: [UnifiedHit]) -> SearchRanker.Result)?
+    private var currentArchitects: [Building] = []
 
     // Client-side name index for instant suggestions
     private var hintIndex: [BuildingHint] = []
@@ -1410,6 +1415,8 @@ final class ExploreViewModel {
         unifiedHits = []
         spotHits = []
         namedPlaceLeads = false
+        rerankCurrent = nil
+        currentArchitects = []
         }
 
         let searchCenter = center ?? loadCenter ?? CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
@@ -1574,12 +1581,15 @@ final class ExploreViewModel {
             // Apple Maps. Capped at 2s so a slow lookup never holds results.
             let leadHits = await Self.resolveLeads(response.leads ?? [], center: searchCenter)
             guard currentToken == token else { return }
-            func rerank(architect: [Building]) -> SearchRanker.Result {
+            let rerankAll: ([Building], [UnifiedHit]) -> SearchRanker.Result = { architect, extra in
                 SearchRanker.rank(backend: response.hits, apple: rankedApple, architectBuildings: architect,
-                                  leads: leadHits,
+                                  leads: leadHits + extra,
                                   query: cleanQuery, intent: response.intent,
                                   center: searchCenter, isAreaSearch: isAreaSearch)
             }
+            rerankCurrent = rerankAll
+            currentArchitects = []
+            func rerank(architect: [Building]) -> SearchRanker.Result { rerankAll(architect, []) }
             let first = rerank(architect: [])
             unifiedHits = first.hits
             namedPlaceLeads = first.namedLead
@@ -1624,6 +1634,7 @@ final class ExploreViewModel {
             }
             guard currentToken == token else { return }
             if !architectHits.isEmpty {
+                currentArchitects = architectHits
                 let withArchitects = rerank(architect: architectHits)
                 unifiedHits = withArchitects.hits
                 namedPlaceLeads = withArchitects.namedLead
@@ -1904,10 +1915,18 @@ final class ExploreViewModel {
             let leads = await SearchService.shared.research(query: query)
             guard let self, self.currentToken == token, !leads.isEmpty else { return }
             let found = await Self.resolveLeads(leads, center: center)
-                .filter { !Self.isDuplicate($0, of: self.unifiedHits) }
             guard self.currentToken == token, !found.isEmpty else { return }
-            self.unifiedHits = found + self.unifiedHits
-            self.namedPlaceLeads = true
+            if let rerank = self.rerankCurrent {
+                // Same ranking as every other result: research finds are
+                // picks, so they lead on the name tier without being forced.
+                let ranked = rerank(self.currentArchitects, found)
+                self.unifiedHits = ranked.hits
+                self.namedPlaceLeads = ranked.namedLead
+            } else {
+                // The backend never answered: there is nothing else to rank.
+                self.unifiedHits = found + self.unifiedHits.filter { !Self.isDuplicate($0, of: found) }
+                self.namedPlaceLeads = true
+            }
             self.searchFoundNothing = false
             self.startTopicTake(query: query, hits: self.unifiedHits, token: token)
         }
