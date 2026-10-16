@@ -1144,9 +1144,13 @@ final class ExploreViewModel {
     /// has the place the query names and none of ours carries that name, the
     /// named place leads.
     static func promoteNamedPlaces(_ hits: [UnifiedHit], query: String) -> (hits: [UnifiedHit], promoted: Bool) {
-        let named = hits.filter { $0.type == UnifiedHit.appleType && namesPlace($0.name, query: query) }
+        let isPlace = { (h: UnifiedHit) in h.type == UnifiedHit.appleType || h.type == "venue" }
+        // Our own venues first, then Apple's, so a venue we hold a story for
+        // beats Apple's bare card for the same name.
+        let named = hits.filter { $0.type == "venue" && namesPlace($0.name, query: query) }
+            + hits.filter { $0.type == UnifiedHit.appleType && namesPlace($0.name, query: query) }
         guard !named.isEmpty else { return (hits, false) }
-        let oursNamed = hits.contains { $0.type != UnifiedHit.appleType && namesPlace($0.name, query: query) }
+        let oursNamed = hits.contains { !isPlace($0) && namesPlace($0.name, query: query) }
         guard !oursNamed else { return (hits, false) }
         let namedIds = Set(named.map(\.id))
         return (Array(named.prefix(3)) + hits.filter { !namedIds.contains($0.id) }, true)
@@ -1747,10 +1751,20 @@ final class ExploreViewModel {
                 Self.relevantAppleHits(appleHits, query: cleanQuery, intent: response.intent),
                 into: rankedHits, intent: response.intent
             )
-            let promotion = Self.promoteNamedPlaces(merged, query: cleanQuery)
+            // The backend can send the same venue twice.
+            var seen = Set<String>()
+            let deduped = merged.filter { seen.insert("\($0.type):\($0.id)").inserted }
+            let promotion = Self.promoteNamedPlaces(deduped, query: cleanQuery)
             namedPlaceLeads = promotion.promoted
-            unifiedHits = promotion.hits.filter { $0.type != "venue" }
-                + (wantsPlaces ? promotion.hits.filter { $0.type == "venue" } : [])
+            // Venues used to be DROPPED unless the query had a food or drink
+            // word. The logs showed what that cost: "chess" got 7 venues back
+            // as its top results and the user saw none, "moonstruck diner"
+            // and "where was limelight" the same. Now a venue the query names
+            // leads (above), the backend's order stands for place queries,
+            // and otherwise venues trail the stories and buildings.
+            unifiedHits = (promotion.promoted || wantsPlaces)
+                ? promotion.hits
+                : promotion.hits.filter { $0.type != "venue" } + promotion.hits.filter { $0.type == "venue" }
             searchHeader = response.header
             searchIntent = response.intent
             searchFacets = response.facets
@@ -1851,7 +1865,10 @@ final class ExploreViewModel {
             // wrong key would silently record every choice as rank-unknown.
             ChoiceEventService.shared.recordImpression(
                 surface: .search,
-                candidates: rankedHits.enumerated().map {
+                // What was actually on screen, not the backend's raw list: the
+                // two differed whenever venues were filtered, so the log said
+                // users were shown results they never saw.
+                candidates: unifiedHits.enumerated().map {
                     .init(id: ChoiceEventService.searchKey(type: $1.type, id: $1.cleanBin ?? $1.id), rank: $0)
                 },
                 query: cleanQuery,
@@ -1860,7 +1877,7 @@ final class ExploreViewModel {
             )
 
             // Venue hits, for VenueDetailSheet / venue rows.
-            venueHits = wantsPlaces ? rankedHits.filter { $0.type == "venue" }.map(VenueHit.init) : []
+            venueHits = unifiedHits.filter { $0.type == "venue" }.map(VenueHit.init)
 
             // Lore/plaque/contribution hits light up + narrow the matching map
             // layers (same mechanism as before, driven by the unified response
@@ -2305,7 +2322,8 @@ final class ExploreViewModel {
         let words: Set<String> = ["bar", "bars", "drink", "drinks", "cocktail", "cocktails",
             "wine", "beer", "pub", "dive", "dinner", "lunch", "brunch", "breakfast", "food",
             "eat", "restaurant", "restaurants", "coffee", "cafe", "café", "bakery", "pizza",
-            "date", "speakeasy", "club", "jazz"]
+            "date", "speakeasy", "club", "jazz", "diner", "deli", "shop", "store", "bookstore",
+            "market", "theater", "theatre", "cinema", "gallery", "museum", "venue"]
         return q.lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .contains { words.contains($0) }

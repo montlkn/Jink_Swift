@@ -132,8 +132,12 @@ struct KitResultsList: View {
                 }
             }
             if !vm.unifiedHits.isEmpty {
-                let stories = vm.unifiedHits.filter { $0.type != "venue" }
-                let places = vm.unifiedHits.filter { $0.type == "venue" }
+                // List order is the ranking. Only the venues trailing after
+                // the last story or building get the PLACES INSIDE block; a
+                // venue the query named leads, where the ranking put it.
+                let cut = (vm.unifiedHits.lastIndex { $0.type != "venue" }).map { $0 + 1 } ?? 0
+                let stories = Array(vm.unifiedHits[..<cut])
+                let places = Array(vm.unifiedHits[cut...])
                 ForEach(stories) { hit in
                     UnifiedHitRow(hit: hit, vm: vm, photosByBin: photosByBin) {
                         handleUnifiedHitTap(hit, vm: vm, onSelect: onSelect, onRecenter: onRecenter, onSelectPin: onSelectPin)
