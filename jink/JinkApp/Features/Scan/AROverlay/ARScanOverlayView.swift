@@ -524,7 +524,10 @@ struct ARScanOverlayView: View {
             HStack(alignment: .top, spacing: 12) {
                 ForEach(coneCandidates) { candidate in
                     Button { handleTap(candidate, method: "card") } label: {
-                        VStack(alignment: .leading, spacing: 0) {
+                        // Compact: the camera is the point of this screen, so
+                        // the card is a strip, not a poster. Photo left, name
+                        // and distance right, one line of story.
+                        HStack(alignment: .top, spacing: 10) {
                             LookAroundThumb(
                                 bin: candidate.bin,
                                 name: candidate.hasRealName ? candidate.displayName : nil,
@@ -533,35 +536,32 @@ struct ARScanOverlayView: View {
                                 lat: candidate.footprint.centroid.latitude,
                                 lng: candidate.footprint.centroid.longitude
                             )
-                            .frame(width: 196, height: 110)
+                            .frame(width: 56, height: 56)
                             .background(AppColors.paper.inset)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
 
-                            Text(candidate.displayName)
-                                .font(.syne(size: 18))
-                                .foregroundStyle(AppColors.ink.primary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                                .padding(.top, 12)
-                            Text(cardMeta(candidate))
-                                .font(.appMonospacedCaption(size: 12, weight: .regular))
-                                .foregroundStyle(AppColors.ink.tertiary)
-                                .lineLimit(1)
-                                .padding(.top, 6)
-                            if let hook = coneHooks[candidate.bin] ?? candidate.subtitleLine {
-                                Text(hook)
-                                    .font(.workSans(size: 13))
-                                    .foregroundStyle(AppColors.ink.secondary)
-                                    .lineLimit(3)
-                                    .multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.top, 8)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(candidate.displayName)
+                                    .font(.syne(size: 15))
+                                    .foregroundStyle(AppColors.ink.primary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                Text(cardMeta(candidate))
+                                    .font(.appMonospacedCaption(size: 10, weight: .regular))
+                                    .foregroundStyle(AppColors.ink.tertiary)
+                                    .lineLimit(1)
+                                if let hook = coneHooks[candidate.bin] ?? candidate.subtitleLine {
+                                    Text(hook)
+                                        .font(.workSans(size: 12))
+                                        .foregroundStyle(AppColors.ink.secondary)
+                                        .lineLimit(1)
+                                }
                             }
                         }
-                        .frame(width: 196, alignment: .leading)
-                        .padding(12)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
-                        .shadow(color: .black.opacity(0.18), radius: 10, y: 3)
+                        .frame(width: 224, alignment: .leading)
+                        .padding(10)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
+                        .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
                     }
                     .buttonStyle(.plain)
                     .transition(.opacity)

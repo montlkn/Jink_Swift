@@ -1119,10 +1119,12 @@ final class ExploreViewModel {
         return appleLeads ? fresh + backendHits : backendHits + fresh
     }
 
-    /// A place the query names outright: every content word of the query
-    /// starts a word of the name ("moonstruck diner" -> Moonstruck Diner,
-    /// "chess" -> Chess Forum). Question words and filler don't count.
-    static func namesPlace(_ name: String, query: String) -> Bool {
+    /// How well a result's name answers a search that names a thing.
+    /// 2: the name is the query ("moonstruck diner" -> Moonstruck Diner).
+    /// 1: every content word of the query starts a word of the name
+    ///    ("chess" -> Chess Forum, "empire" -> Empire State Building).
+    /// 0: no match. Question words and filler don't count as content.
+    static func nameScore(_ name: String, query: String) -> Int {
         let filler: Set<String> = ["the", "where", "was", "what", "who", "which", "near", "best",
                                    "old", "famous", "that", "with", "and", "for", "place", "spot",
                                    "nyc", "new", "york", "manhattan"]
@@ -1133,27 +1135,32 @@ final class ExploreViewModel {
                 .filter { $0.count >= 3 }
         }
         let terms = words(query).filter { !filler.contains($0) }
-        guard !terms.isEmpty else { return false }
-        let nameWords = words(name)
-        return terms.allSatisfy { t in nameWords.contains { $0.hasPrefix(t) } }
+        guard !terms.isEmpty else { return 0 }
+        let nameWords = words(name).filter { !filler.contains($0) }
+        if Set(nameWords) == Set(terms) { return 2 }
+        return terms.allSatisfy { t in nameWords.contains { $0.hasPrefix(t) } } ? 1 : 0
     }
 
-    /// Our backend always returns a full page, matched loosely by meaning, so
-    /// a trailing Apple place was effectively invisible: "moonstruck diner"
-    /// showed 18 West Village buildings and the diner sat at #19. When Apple
-    /// has the place the query names and none of ours carries that name, the
-    /// named place leads.
+    /// One rule for every source. If any result's name answers the query,
+    /// the query names a THING: the closest name match leads, whoever holds
+    /// it (our building, our venue, Apple). Ties go to ours, in backend order.
+    /// If nothing's name answers it, the query describes a vibe and the
+    /// backend's ranking by meaning stands untouched.
+    ///
+    /// Needed because the backend always fills a page by meaning: "moonstruck
+    /// diner" got 18 loosely related buildings with the diner itself below
+    /// them (or, as a venue, filtered out entirely).
     static func promoteNamedPlaces(_ hits: [UnifiedHit], query: String) -> (hits: [UnifiedHit], promoted: Bool) {
-        let isPlace = { (h: UnifiedHit) in h.type == UnifiedHit.appleType || h.type == "venue" }
-        // Our own venues first, then Apple's, so a venue we hold a story for
-        // beats Apple's bare card for the same name.
-        let named = hits.filter { $0.type == "venue" && namesPlace($0.name, query: query) }
-            + hits.filter { $0.type == UnifiedHit.appleType && namesPlace($0.name, query: query) }
-        guard !named.isEmpty else { return (hits, false) }
-        let oursNamed = hits.contains { !isPlace($0) && namesPlace($0.name, query: query) }
-        guard !oursNamed else { return (hits, false) }
-        let namedIds = Set(named.map(\.id))
-        return (Array(named.prefix(3)) + hits.filter { !namedIds.contains($0.id) }, true)
+        let scored = hits.enumerated().map { (i: $0.offset, hit: $0.element, score: nameScore($0.element.name, query: query)) }
+        guard let best = scored.map(\.score).max(), best > 0 else { return (hits, false) }
+        let leaders = scored.filter { $0.score == best }
+            .sorted { a, b in
+                let aOurs = a.hit.type != UnifiedHit.appleType, bOurs = b.hit.type != UnifiedHit.appleType
+                return aOurs != bOurs ? aOurs : a.i < b.i
+            }
+            .prefix(3)
+        let ids = Set(leaders.map { "\($0.hit.type):\($0.hit.id)" })
+        return (leaders.map(\.hit) + hits.filter { !ids.contains("\($0.type):\($0.id)") }, true)
     }
 
     /// Drop Apple results that do not answer the query.
