@@ -359,6 +359,31 @@ func distanceMeters(to building: Building, from center: CLLocationCoordinate2D?)
 /// dot+mono meta line, optional why-line, and trailing chevron that
 /// `DossierBuildingRow` uses, so the whole results list reads as one family
 /// regardless of hit type.
+/// Tells the row its thumb has no picture.
+struct NoThumbAction {
+    let run: () -> Void
+}
+
+private struct NoThumbKey: EnvironmentKey {
+    static let defaultValue = NoThumbAction {}
+}
+
+extension EnvironmentValues {
+    var noThumb: NoThumbAction {
+        get { self[NoThumbKey.self] }
+        set { self[NoThumbKey.self] = newValue }
+    }
+}
+
+/// What a row shows where a photo would be when there isn't one: nothing.
+/// It tells the row, which drops the thumb box so the text takes the width.
+struct NoThumb: View {
+    @Environment(\.noThumb) private var noThumb
+    var body: some View {
+        Color.clear.onAppear { noThumb.run() }
+    }
+}
+
 struct CompactHitRow<Thumb: View>: View {
     let title: String
     var metaDotColor: Color? = nil
@@ -369,13 +394,19 @@ struct CompactHitRow<Thumb: View>: View {
     var coordinate: CLLocationCoordinate2D? = nil
     @ViewBuilder let thumb: () -> Thumb
     let action: () -> Void
+    /// Set by a `NoThumb` inside the thumb: no picture, so no box either and
+    /// the text takes the row.
+    @State private var thumbGone = false
 
     var body: some View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 12) {
-                thumb()
-                    .frame(width: 72, height: 72)
-                    .clipShape(Rectangle())
+                if !thumbGone {
+                    thumb()
+                        .frame(width: 72, height: 72)
+                        .clipShape(Rectangle())
+                        .environment(\.noThumb, NoThumbAction { thumbGone = true })
+                }
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text(title)
@@ -439,10 +470,7 @@ struct UnifiedFallbackRow: View {
 
     var body: some View {
         CompactHitRow(title: hit.name, whyLine: hit.why, coordinate: hit.coordinate) {
-            ZStack {
-                Rectangle().fill(AppColors.paper.inset)
-                Image(systemName: "building.columns").font(.system(size: 22)).foregroundStyle(AppColors.accent.opacity(0.6))
-            }
+            NoThumb()
         } action: {
             action()
         }
@@ -500,7 +528,7 @@ struct VenueResultRow: View {
 
     private var buildingBorrowThumb: some View {
         LookAroundThumb(bin: hit.bin ?? "", name: hit.name, address: nil, borough: nil, lat: hit.lat, lng: hit.lng) {
-            VenueTilePlaceholder(category: hit.category, glyphSize: 22)
+            NoThumb()
         }
     }
 }
@@ -566,12 +594,8 @@ struct LoreHitRow: View {
         }
     }
 
-    private var glyphTile: some View {
-        ZStack {
-            Rectangle().fill(AppColors.paper.inset)
-            Image(systemName: glyph).font(.system(size: 20)).foregroundStyle(AppColors.accent.opacity(0.7))
-        }
-    }
+    /// No picture: no tile.
+    private var glyphTile: some View { NoThumb() }
 }
 
 // MARK: - Events layer row
@@ -600,12 +624,7 @@ struct CulturalEventResultRow: View {
         }
     }
 
-    private var glyph: some View {
-        ZStack {
-            Rectangle().fill(AppColors.paper.inset)
-            Image(systemName: event.kind.icon).font(.system(size: 20)).foregroundStyle(AppColors.accent.opacity(0.7))
-        }
-    }
+    private var glyph: some View { NoThumb() }
 }
 
 // MARK: - Directions
@@ -655,10 +674,7 @@ struct RAEventResultRow: View {
             accentLine: "RESIDENT ADVISOR",
             coordinate: event.coordinate
         ) {
-            ZStack {
-                Rectangle().fill(Color.black)
-                Image(systemName: "headphones").font(.system(size: 20)).foregroundStyle(.white)
-            }
+            NoThumb()
         } action: {
             action()
         }
