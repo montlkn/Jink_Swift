@@ -453,62 +453,51 @@ struct ARScanOverlayView: View {
             .map(\.0)
     }
 
-    /// Buildings in a ±25° cone ahead within 150 m, max 5. Measured against
-    /// the footprint outline, not its centre: up close, a big building's
-    /// centre can sit 40° off while you are staring at its wall, and the old
-    /// centre test dropped it in favour of smaller ones down the block.
-    /// Buildings the view line actually hits come first, nearest first.
+    /// Buildings you can actually see in a ±25° cone ahead within 150 m, max
+    /// 5. Same test as the AR labels: any visible part of the outline, with
+    /// nearer footprints blocking what's behind them, so the carousel no
+    /// longer offers a building down the block that the one in front hides.
+    /// The building the view centre is on comes first.
     /// A card already showing stays until it leaves ±35° or 170 m, so the
     /// carousel only changes when you really turn.
     private func computeCone() -> [String] {
         guard let here = bestLocation?.coordinate else { return [] }
         let heading = (lens.usesAR ? controller.arHeadingDegrees : nil) ?? locationService.smoothedHeading
         let held = Set(coneBins)
+        let occluders = GeoProjection.occluders(
+            from: vm.occluderFootprints.isEmpty ? vm.candidates.map(\.footprint) : vm.occluderFootprints,
+            user: here, maxDistanceM: 200
+        )
         let picked = vm.candidates
             .compactMap { c -> (bin: String, hit: Bool, d: Double)? in
                 let isHeld = held.contains(c.bin)
-                guard let view = Self.view(of: c.footprint, from: here, heading: heading) else { return nil }
-                guard view.distance <= (isHeld ? 170 : 150),
-                      view.offAxis <= (isHeld ? 35 : 25) else { return nil }
-                return (c.bin, view.offAxis == 0, view.distance)
+                let maxD = isHeld ? 170.0 : 150.0
+                let fov = isHeld ? 35.0 : 25.0
+                if c.footprint.rings.isEmpty {
+                    let d = here.distance(to: c.footprint.centroid)
+                    var delta = abs(here.bearing(to: c.footprint.centroid) - heading)
+                    if delta > 180 { delta = 360 - delta }
+                    guard d <= maxD, delta <= fov else { return nil }
+                    return (c.bin, false, d)
+                }
+                let rings = c.footprint.rings.map { $0.map { GeoProjection.enuOffset(from: here, to: $0) } }
+                guard let v = GeoProjection.visibility(
+                    rings: rings, selfBin: c.bin, heading: heading, halfFOV: fov,
+                    maxDistance: maxD, occluders: occluders
+                ) else { return nil }
+                return (c.bin, v.offAxis < 1, v.distance)
             }
             .sorted { ($0.hit ? 0 : 1, $0.d) < ($1.hit ? 0 : 1, $1.d) }
             .prefix(5)
             .map(\.bin)
         // Keep held cards in their old slots; newcomers go after them. A new
-        // building the view line hits outranks held ones that it doesn't.
+        // building the view centre is on outranks held ones.
         let kept = coneBins.filter { picked.contains($0) }
         let fresh = picked.filter { !kept.contains($0) }
         if let first = picked.first, !kept.contains(first) {
             return [first] + kept + fresh.dropFirst()
         }
         return kept + fresh
-    }
-
-    /// Nearest-edge distance and how far off the view line the outline sits
-    /// (0 when the line passes through it).
-    private static func view(of fp: FootprintBuilding, from here: CLLocationCoordinate2D,
-                             heading: Double) -> (distance: Double, offAxis: Double)? {
-        let points = fp.rings.flatMap { $0 }
-        guard !points.isEmpty else {
-            var delta = abs(here.bearing(to: fp.centroid) - heading)
-            if delta > 180 { delta = 360 - delta }
-            return (here.distance(to: fp.centroid), delta)
-        }
-        var lo = Double.greatestFiniteMagnitude, hi = -Double.greatestFiniteMagnitude
-        var nearest = Double.greatestFiniteMagnitude
-        for p in points {
-            var rel = here.bearing(to: p) - heading
-            rel = rel.truncatingRemainder(dividingBy: 360)
-            if rel > 180 { rel -= 360 } else if rel <= -180 { rel += 360 }
-            lo = min(lo, rel); hi = max(hi, rel)
-            nearest = min(nearest, here.distance(to: p))
-        }
-        // A span over 180° is either a building straddling the line behind
-        // you, or one you are standing in or against.
-        if hi - lo >= 180 { return (nearest, nearest <= 15 ? 0 : 180) }
-        let offAxis: Double = lo <= 0 && hi >= 0 ? 0 : min(abs(lo), abs(hi))
-        return (nearest, offAxis)
     }
 
     private var coneCandidates: [OverlayCandidate] {

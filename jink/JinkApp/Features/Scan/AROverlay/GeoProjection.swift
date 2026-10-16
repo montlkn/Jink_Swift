@@ -201,6 +201,92 @@ enum GeoProjection {
         let bin: String
         let facadeDistance: Double
         let rings: [[(east: Double, north: Double)]]
+        /// The user's (drifted) fix falls inside this footprint.
+        var containsOrigin: Bool { rings.contains { GeoProjection.contains($0, (0, 0)) } }
+    }
+
+    /// Even-odd point-in-polygon in ENU metres.
+    static func contains(_ ring: [(east: Double, north: Double)], _ p: (Double, Double)) -> Bool {
+        guard ring.count >= 3 else { return false }
+        var inside = false
+        var j = ring.count - 1
+        for i in 0..<ring.count {
+            let a = ring[i], b = ring[j]
+            if (a.north > p.1) != (b.north > p.1),
+               p.0 < (b.east - a.east) * (p.1 - a.north) / (b.north - a.north) + a.east {
+                inside.toggle()
+            }
+            j = i
+        }
+        return inside
+    }
+
+    /// Can the user see any part of this building inside the field of view?
+    ///
+    /// Casts sight lines across the part of the outline that falls inside the
+    /// view, nearest the centre first, and returns the first one that reaches
+    /// the building without crossing a nearer footprint. One point per
+    /// building (the old test) failed whenever GPS drift moved that point:
+    /// across the street, a few metres of error put it behind a neighbour or
+    /// out of view while most of the facade was plainly visible.
+    ///
+    /// `rings` are the target's outline in ENU around the user. Returns the
+    /// bearing of the winning sight line, the distance to the wall along it,
+    /// and how far off the view centre it is.
+    static func visibility(
+        rings: [[(east: Double, north: Double)]],
+        selfBin: String,
+        heading: Double,
+        halfFOV: Double,
+        maxDistance: Double,
+        occluders: [Occluder]
+    ) -> (bearing: Double, distance: Double, offAxis: Double)? {
+        let pts = rings.flatMap { $0 }
+        guard !pts.isEmpty else { return nil }
+        // Fix inside the footprint: the user is standing at this building.
+        if rings.contains(where: { contains($0, (0, 0)) }) {
+            return (heading, 5, 0)
+        }
+        func rel(_ p: (east: Double, north: Double)) -> Double {
+            var b = atan2(p.east, p.north) * 180 / .pi - heading
+            b = b.truncatingRemainder(dividingBy: 360)
+            if b > 180 { b -= 360 } else if b <= -180 { b += 360 }
+            return b
+        }
+        let rels = pts.map(rel)
+        guard let lo = rels.min(), let hi = rels.max(), hi - lo < 180 else { return nil }
+        let a = max(lo, -halfFOV), b = min(hi, halfFOV)
+        guard a <= b else { return nil }
+        // Samples across the visible span, the one nearest centre first.
+        let centre = min(max(0, a), b)
+        var samples = [centre, (a + b) / 2, a + (b - a) * 0.15, b - (b - a) * 0.15, a, b]
+        samples.sort { abs($0) < abs($1) }
+
+        for r in samples {
+            let bearing = heading + r
+            let rad = bearing * .pi / 180
+            let far = (sin(rad) * (maxDistance + 40), cos(rad) * (maxDistance + 40))
+            // First wall of the target along this line.
+            var hit: Double? = nil
+            for ring in rings where ring.count > 1 {
+                for i in 0..<ring.count {
+                    let p = ring[i], q = ring[(i + 1) % ring.count]
+                    if segmentsIntersect((0, 0), far, p, q),
+                       let t = intersectionParameter((0, 0), far, p, q) {
+                        let d = t * (maxDistance + 40)
+                        hit = min(hit ?? d, d)
+                    }
+                }
+            }
+            guard let d = hit, d <= maxDistance else { continue }
+            let end = (sin(rad) * d, cos(rad) * d)
+            if !isOccluded(target: end, targetDistance: d, selfBin: selfBin, occluders: occluders) {
+                var out = bearing.truncatingRemainder(dividingBy: 360)
+                if out < 0 { out += 360 }
+                return (out, d, abs(r))
+            }
+        }
+        return nil
     }
 
     /// Build the occluder set from footprints, projected relative to `user`.
@@ -238,6 +324,9 @@ enum GeoProjection {
         for occ in occluders where occ.bin != selfBin {
             // A wall already farther than the target can't stand in front of it.
             guard occ.facadeDistance < targetDistance + 10 else { continue }
+            // GPS drift often puts the user inside the building beside them.
+            // They are really on the street, so that one can't block the view.
+            if occ.containsOrigin { continue }
             for ring in occ.rings {
                 guard ring.count > 1 else { continue }
                 for i in 0..<(ring.count - 1) {
