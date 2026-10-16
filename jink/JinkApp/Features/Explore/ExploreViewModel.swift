@@ -1098,10 +1098,8 @@ final class ExploreViewModel {
             let lng: Double
             let query: String?
         }
-        // `why` is "Category · Address · Apple Maps".
-        let address = hit.why?.components(separatedBy: " · ")
-            .filter { $0 != "Apple Maps" && $0 != hit.category }
-            .first
+        // The snippet is the street address (a lead's `why` is Kit's note).
+        let address = hit.snippet
         let row = Row(name: String(hit.name.prefix(200)), category: hit.category.map { String($0.prefix(100)) },
                       address: address.map { String($0.prefix(300)) }, lat: c.latitude, lng: c.longitude,
                       query: lastQuery.isEmpty ? nil : String(lastQuery.prefix(200)))
@@ -1572,8 +1570,13 @@ final class ExploreViewModel {
             // Every ordering rule lives in SearchRanker; see its header.
             appleHits = appleNearby(intent: response.intent)
             let rankedApple = appleHits
+            // Places Kit named that the backend holds no row for, found in
+            // Apple Maps. Capped at 2s so a slow lookup never holds results.
+            let leadHits = await Self.resolveLeads(response.leads ?? [], center: searchCenter)
+            guard currentToken == token else { return }
             func rerank(architect: [Building]) -> SearchRanker.Result {
                 SearchRanker.rank(backend: response.hits, apple: rankedApple, architectBuildings: architect,
+                                  leads: leadHits,
                                   query: cleanQuery, intent: response.intent,
                                   center: searchCenter, isAreaSearch: isAreaSearch)
             }
@@ -1858,6 +1861,55 @@ final class ExploreViewModel {
             kitLiveText = ""
             kitLiveStreaming = false
             kitLivePlaces = []
+        }
+
+        // Dead end: nothing anywhere is named for the query (our rows, Kit's
+        // picks, Apple Maps) and the query reads as a lookup, or almost
+        // nothing came back. Ask the backend to research it on the web.
+        if !isAreaSearch, !namedPlaceLeads, searchIntent == "name" || thinResults {
+            researchDeadEnd(query: cleanQuery, center: searchCenter, token: token)
+        }
+    }
+
+    /// Resolve Kit's leads in Apple Maps, in Kit's order, all at once, giving
+    /// up after 2s.
+    static func resolveLeads(_ leads: [SearchLead], center: CLLocationCoordinate2D) async -> [UnifiedHit] {
+        guard !leads.isEmpty else { return [] }
+        return await withTaskGroup(of: [UnifiedHit]?.self) { group in
+            group.addTask {
+                await withTaskGroup(of: (Int, UnifiedHit?).self) { inner in
+                    for (i, lead) in leads.prefix(5).enumerated() {
+                        inner.addTask { (i, await AppleSearchService.shared.resolve(lead, center: center)) }
+                    }
+                    var found: [(Int, UnifiedHit)] = []
+                    for await (i, hit) in inner { if let hit { found.append((i, hit)) } }
+                    return found.sorted { $0.0 < $1.0 }.map(\.1)
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                return nil
+            }
+            let first = (await group.next() ?? nil) ?? []
+            group.cancelAll()
+            return first
+        }
+    }
+
+    /// Web research for a dead end (`/api/search/research`), resolved in Apple
+    /// Maps. What it finds leads the list, since nothing else was named for
+    /// the query, and Kit writes its grounded take on it.
+    private func researchDeadEnd(query: String, center: CLLocationCoordinate2D, token: UUID) {
+        Task { @MainActor [weak self] in
+            let leads = await SearchService.shared.research(query: query)
+            guard let self, self.currentToken == token, !leads.isEmpty else { return }
+            let found = await Self.resolveLeads(leads, center: center)
+                .filter { !Self.isDuplicate($0, of: self.unifiedHits) }
+            guard self.currentToken == token, !found.isEmpty else { return }
+            self.unifiedHits = found + self.unifiedHits
+            self.namedPlaceLeads = true
+            self.searchFoundNothing = false
+            self.startTopicTake(query: query, hits: self.unifiedHits, token: token)
         }
     }
 

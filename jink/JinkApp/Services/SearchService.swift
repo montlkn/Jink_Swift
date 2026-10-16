@@ -215,6 +215,17 @@ struct UnifiedSearchResponse: Decodable {
     let hits: [UnifiedHit]
     /// Present when the query asks what is on (tonight, a party, a genre).
     let events: SearchEventsAsk?
+    /// Places Kit named as the answer that the backend holds no row for. The
+    /// app confirms each in Apple Maps (`AppleSearchService.resolve`).
+    let leads: [SearchLead]?
+}
+
+/// A place Kit named: from the search rewrite's picks, or from `/research`
+/// (web results) when a search found nothing. A name, not yet a location.
+struct SearchLead: Decodable, Hashable {
+    let name: String
+    let hood: String?
+    let note: String?
 }
 
 struct SearchEventsAsk: Decodable {
@@ -530,7 +541,7 @@ final class SearchService {
             // to the direct buildings search, and the empty result is not
             // cached, so a cold or unindexed backend cannot pin a query to
             // "no results" for the cache lifetime.
-            if decoded.hits.isEmpty { return nil }
+            if decoded.hits.isEmpty && (decoded.leads ?? []).isEmpty { return nil }
             if resultCache.count >= resultCacheMax {
                 // Evict the oldest entry — the cache is small, a linear scan is fine.
                 if let oldest = resultCache.min(by: { $0.value.timestamp < $1.value.timestamp })?.key {
@@ -543,6 +554,24 @@ final class SearchService {
             print("[SearchService] unified request failed: \(error)")
             return nil
         }
+    }
+
+    /// The last resort for a search that found nothing named for it: the
+    /// backend runs two fixed web searches and Kit names up to three places
+    /// from the results only (names not in the results are dropped there).
+    /// Empty on any failure. Cached a day server-side.
+    func research(query: String) async -> [SearchLead] {
+        struct Response: Decodable { let leads: [SearchLead] }
+        let base = apiURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var comps = URLComponents(string: "\(base)/api/search/research")
+        comps?.queryItems = [URLQueryItem(name: "q", value: query)]
+        guard let url = comps?.url else { return [] }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let decoded = try? JSONDecoder().decode(Response.self, from: data) else { return [] }
+        return decoded.leads
     }
 
     /// Fire-and-forget warm-up ping. Call on search-field focus so the backend

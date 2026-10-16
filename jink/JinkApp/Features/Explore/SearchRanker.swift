@@ -14,7 +14,8 @@ import CoreLocation
 /// The backend's own order breaks every tie, so where no rule speaks the
 /// backend's ranking by meaning stands.
 ///
-///   1. Name. If a result's name answers the query, the query names a thing
+///   1. Name. Kit's picks (its named answers, ours or found in Apple Maps)
+///      count as name matches. If a result's name answers the query, the query names a thing
 ///      and the closest name wins, whoever holds it: exact name, then every
 ///      content word starting a word of the name, then everything else. A
 ///      building by an architect the query names counts as a name match
@@ -46,6 +47,10 @@ enum SearchRanker {
         backend: [UnifiedHit],
         apple: [UnifiedHit] = [],
         architectBuildings: [Building] = [],
+        /// Apple places Kit named (leads resolved in Apple Maps). Admitted
+        /// without the word-overlap test: Kit's answer to "the old chess shop
+        /// by washington square" need not share a word with it.
+        leads: [UnifiedHit] = [],
         query: String,
         intent: String?,
         center: CLLocationCoordinate2D,
@@ -65,6 +70,9 @@ enum SearchRanker {
             if seen.insert(key(hit)).inserted { pool.append(hit) }
         }
         let ours = pool
+        for l in leads where !ExploreViewModel.isDuplicate(l, of: ours) {
+            if seen.insert(key(l)).inserted { pool.append(l) }
+        }
         for a in ExploreViewModel.relevantAppleHits(apple, query: query, intent: intent)
         where !ExploreViewModel.isDuplicate(a, of: ours) {
             if seen.insert(key(a)).inserted { pool.append(a) }
@@ -86,6 +94,9 @@ enum SearchRanker {
             && nearCount > 0 && nearCount < pool.count
 
         func nameTier(_ h: UnifiedHit) -> Int {
+            // Kit's named answers (backend picks, resolved leads) count as a
+            // name match: they ARE what the query named, in other words.
+            if h.pick == true { return min(1, 2 - nameScore(h.name, query: query)) }
             if h.type == "building", let bin = h.cleanBin, architectBins.contains(bin) { return min(1, 2 - nameScore(h.name, query: query)) }
             return 2 - nameScore(h.name, query: query)
         }
