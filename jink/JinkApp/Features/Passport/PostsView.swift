@@ -333,6 +333,7 @@ struct CommunityPostPage: View {
     @State private var reported = false
     @State private var showLikers = false
     @State private var pendingLikerId: String? = nil
+    @State private var addingToList = false
     @FocusState private var composerFocused: Bool
 
     private let accent = AppColors.accent
@@ -444,6 +445,9 @@ struct CommunityPostPage: View {
                                 } label: {
                                     Label("Edit", systemImage: "pencil")
                                 }
+                                Button { addingToList = true } label: {
+                                    Label("Add to list", systemImage: "text.badge.plus")
+                                }
                                 Button(role: .destructive, action: onDeleteRequest) {
                                     Label("Delete", systemImage: "trash")
                                 }
@@ -461,6 +465,9 @@ struct CommunityPostPage: View {
                                     appState.presentedProfile = ProfileRoute(id: post.userId)
                                 } label: {
                                     Label("View profile", systemImage: "person.crop.circle")
+                                }
+                                Button { addingToList = true } label: {
+                                    Label("Add to list", systemImage: "text.badge.plus")
                                 }
                                 Button(role: .destructive) {
                                     confirmReport = true
@@ -646,6 +653,10 @@ struct CommunityPostPage: View {
                 }
                 .padding(.horizontal, 16)
             }
+        }
+        .sheet(isPresented: $addingToList) {
+            SaveToListSheet(item: .venue(StoredVenue(spot: post)))
+                .environment(appState)
         }
         .sheet(isPresented: $showLikers, onDismiss: {
             // Open the liker's page once the sheet is fully gone.

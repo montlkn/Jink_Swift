@@ -73,6 +73,22 @@ struct StoredVenue: Identifiable, Codable {
     }
 
     var isDescribed: Bool { !descriptors.isEmpty }
+
+    /// A spot someone posted, kept as a venue entry with the id
+    /// "spot:<post id>": the venue row already carries a name, place, photo,
+    /// descriptors and comment, so spots need no table of their own. Who may
+    /// see it on a public list is decided when the list is read
+    /// (profile_list_items checks the post's visibility then), so a spot made
+    /// private or deleted later drops off other people's view of the list.
+    init(spot post: CommunityPost) {
+        let name = post.caption.isEmpty ? (post.placeName ?? "Spot") : post.caption
+        self.init(venueId: "spot:\(post.id)", name: String(name.prefix(120)),
+                  category: SpotTag.label(for: post.tag).map { "Spot · \($0)" } ?? "Spot",
+                  latitude: post.latitude, longitude: post.longitude, photoURL: post.imageUrl)
+    }
+
+    /// The post id when this entry is a spot.
+    var spotPostId: String? { venueId.hasPrefix("spot:") ? String(venueId.dropFirst(5)) : nil }
 }
 
 /// The rules MAIN's `list_descriptors_ok` enforces, applied before sending so

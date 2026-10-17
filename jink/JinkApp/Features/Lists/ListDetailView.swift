@@ -98,7 +98,15 @@ struct ListDetailView: View {
                                           needsDescriptors: !venue.isDescribed,
                                           onDescribe: { describing = DescribeTarget(venue: venue) })
                                 .contentShape(Rectangle())
-                                .onTapGesture { openedVenue = venue }
+                                .onTapGesture {
+                                    // A spot opens its post on the map.
+                                    if let postId = venue.spotPostId {
+                                        appState.requestedTab = "map"
+                                        appState.focusPostId = postId
+                                    } else {
+                                        openedVenue = venue
+                                    }
+                                }
                                 .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)

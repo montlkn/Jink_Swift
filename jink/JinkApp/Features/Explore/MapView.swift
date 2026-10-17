@@ -4117,6 +4117,7 @@ struct CommunityPostDetailSheet: View {
     /// This is already a sheet, so a profile opened from it is presented
     /// here rather than from RootView.
     @State private var profileRoute: ProfileRoute? = nil
+    @State private var addingToList = false
     @State private var pendingLikerId: String? = nil
     @State private var showLikers = false
     @State private var showReportConfirm = false
@@ -4222,6 +4223,20 @@ struct CommunityPostDetailSheet: View {
                         .buttonStyle(.plain)
                         .accessibilityHint("Opens their Passport")
                     }
+
+                    // ── Add to one of your lists ─────────────────────────
+                    Button { addingToList = true } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "plus")
+                            Text("ADD TO LIST").tracking(1)
+                        }
+                        .font(.appMonospacedCaption(size: 11, weight: .bold))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .overlay(Rectangle().stroke(accent, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
 
                     // ── Lineup ────────────────────────────────────────
                     // One artist per row, the way it was entered — a lineup
@@ -4390,6 +4405,10 @@ struct CommunityPostDetailSheet: View {
             ExploreFullScreenImageViewer(url: encodedUrl, onDismiss: { imageExpanded = false })
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $addingToList) {
+            SaveToListSheet(item: .venue(StoredVenue(spot: post)))
+                .environment(appState)
         }
         .sheet(isPresented: $showLikers, onDismiss: {
             // Open the liker's page once the sheet is fully gone.

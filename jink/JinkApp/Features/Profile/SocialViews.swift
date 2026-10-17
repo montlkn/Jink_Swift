@@ -443,6 +443,13 @@ struct PublicListDetailView: View {
 
     /// Same routing as the Liked page: every kind opens its in-app sheet.
     private func open(_ item: ProfileListItem) {
+        // A spot opens its post on the map (closing this profile page).
+        if item.itemType == "spot" {
+            appState.presentedProfile = nil
+            appState.requestedTab = "map"
+            appState.focusPostId = item.refId
+            return
+        }
         let ref = item.savedRef
         guard loadingKey == nil else { return }
         loadingKey = ref.key

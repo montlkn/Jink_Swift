@@ -106,6 +106,7 @@ extension RouteStop {
         switch i.itemType {
         case "building": source = .building; id = "b:\(i.refId)"
         case "venue":    source = .venue;    id = "v:\(i.refId)"
+        case "spot":     source = .venue;    id = "v:spot:\(i.refId)"
         default:         source = .lore;     id = "l:\(i.refId)"
         }
         let bin = source == .building ? i.refId.replacingOccurrences(of: ".0", with: "") : nil
