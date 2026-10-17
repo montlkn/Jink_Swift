@@ -136,6 +136,17 @@ final class SocialService {
             .value) ?? []
     }
 
+    /// People to offer after "@": any length from 0 (people you follow
+    /// first, then everyone). Nil when the call failed (mention_candidates
+    /// not on MAIN yet), so the caller can fall back to `search`.
+    func mentionCandidates(_ query: String) async -> [PersonRow]? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try? await client
+            .rpc("mention_candidates", params: ["p_query": AnyJSON.string(trimmed)])
+            .execute()
+            .value
+    }
+
     /// Who liked a post, if you can see the post. Blocked people are left out.
     func likers(of postId: String) async -> [PersonRow] {
         (try? await client

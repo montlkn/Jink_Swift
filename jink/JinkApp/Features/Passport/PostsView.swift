@@ -818,8 +818,8 @@ struct MentionCaption: View {
 }
 
 /// People to @mention while typing, Instagram style: a list under the field
-/// with each person's orb and @username. "@" alone offers who you follow,
-/// "@ab" and on searches everyone. Tapping a person finishes the word as
+/// with each person's orb and @username. "@" alone offers everyone, people
+/// you follow first; each letter narrows it. Tapping a person finishes the word as
 /// "@username " and adds them to `confirmed`, which MentionTextView colours
 /// orange so you can see the mention took.
 struct MentionSuggestions: View {
@@ -875,6 +875,15 @@ struct MentionSuggestions: View {
         }
         .task(id: partial) {
             guard let partial else { people = []; return }
+            if !partial.isEmpty {
+                try? await Task.sleep(for: .milliseconds(200))  // typing debounce
+                guard !Task.isCancelled else { return }
+            }
+            if let found = await SocialService.shared.mentionCandidates(partial) {
+                people = found
+                return
+            }
+            // mention_candidates not on MAIN yet: the older two-step lookup.
             if partial.count < 2 {
                 if following == nil, let me = appState.currentUser?.id.uuidString {
                     following = await SocialService.shared.following(of: me)
