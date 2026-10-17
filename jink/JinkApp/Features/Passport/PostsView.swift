@@ -450,9 +450,6 @@ struct CommunityPostPage: View {
                                 } label: {
                                     Label("Edit", systemImage: "pencil")
                                 }
-                                Button { addingToList = true } label: {
-                                    Label("Add to list", systemImage: "text.badge.plus")
-                                }
                                 Button(role: .destructive, action: onDeleteRequest) {
                                     Label("Delete", systemImage: "trash")
                                 }
@@ -470,9 +467,6 @@ struct CommunityPostPage: View {
                                     appState.presentedProfile = ProfileRoute(id: post.userId)
                                 } label: {
                                     Label("View profile", systemImage: "person.crop.circle")
-                                }
-                                Button { addingToList = true } label: {
-                                    Label("Add to list", systemImage: "text.badge.plus")
                                 }
                                 Button(role: .destructive) {
                                     confirmReport = true
