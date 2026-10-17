@@ -331,24 +331,12 @@ struct SaveToListSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Button(action: { dismiss() }) {
-                    Image(systemName: "xmark")
-                        .font(.appHeadline.bold())
-                        .foregroundStyle(AppColors.accent)
-                        .frame(width: 32, height: 32, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close")
-                Text("ADD_TO_LIST")
-                    .font(.appMonospacedCaption(size: 14, weight: .bold))
-                    .foregroundStyle(AppColors.ink.primary)
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 20)
-            .padding(.bottom, 8)
+            TerminalHeader(
+                title: "Add to list",
+                count: vm.lists.count,
+                backAction: { dismiss() },
+                context: .sheet
+            )
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     newListRow

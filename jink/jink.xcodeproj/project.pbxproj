@@ -134,6 +134,7 @@
 		B999FBD6BB896C912D94DCCF /* NotificationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD5D692E2B6342D7AE6C6F0B /* NotificationsView.swift */; };
 		BB001001BB001001BB001001 /* JourneyArcService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB001001CC001001CC001001 /* JourneyArcService.swift */; };
 		BB003001AA003001AA003001 /* ExploreViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB003001BB003001BB003001 /* ExploreViewModel.swift */; };
+		SRNK0001SRNK0001SRNK0001 /* SearchRanker.swift in Sources */ = {isa = PBXBuildFile; fileRef = SRNK0002SRNK0002SRNK0002 /* SearchRanker.swift */; };
 		BB003002AA003002AA003002 /* MapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB003002BB003002BB003002 /* MapView.swift */; };
 		BB11AA22CC33DD44EE550001 /* ScansView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB11AA22CC33DD44EE550002 /* ScansView.swift */; };
 		BB11AA22CC33DD44EE55A101 /* LikedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB11AA22CC33DD44EE55A102 /* LikedView.swift */; };
@@ -226,6 +227,7 @@
 		RA003001AA003001AA003001 /* RAEventPin.swift in Sources */ = {isa = PBXBuildFile; fileRef = RA003001BB003001BB003001 /* RAEventPin.swift */; };
 		RA004001AA004001AA004001 /* RAEventSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = RA004001BB004001BB004001 /* RAEventSheet.swift */; };
 		SHRL0001SHRL0001SHRL0001 /* ShareLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = SHRL0002SHRL0002SHRL0002 /* ShareLinks.swift */; };
+		LRTS0001LRTS0001LRTS0001 /* ListRouteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LRTS0002LRTS0002LRTS0002 /* ListRouteService.swift */; };
 		SREF0001SREF0001SREF0001 /* SavedRef.swift in Sources */ = {isa = PBXBuildFile; fileRef = SREF0002SREF0002SREF0002 /* SavedRef.swift */; };
 		SVRS0001SVRS0001SVRS0001 /* SavedRouteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = SVRS0002SVRS0002SVRS0002 /* SavedRouteService.swift */; };
 		SVRT0001SVRT0001SVRT0001 /* SavedRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = SVRT0002SVRT0002SVRT0002 /* SavedRoute.swift */; };
@@ -407,6 +409,7 @@
 		B87067BA19B54B16B37B128B /* MetalOrbView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalOrbView.swift; sourceTree = "<group>"; };
 		BB001001CC001001CC001001 /* JourneyArcService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JourneyArcService.swift; sourceTree = "<group>"; };
 		BB003001BB003001BB003001 /* ExploreViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExploreViewModel.swift; sourceTree = "<group>"; };
+		SRNK0002SRNK0002SRNK0002 /* SearchRanker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchRanker.swift; sourceTree = "<group>"; };
 		BB003002BB003002BB003002 /* MapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapView.swift; sourceTree = "<group>"; };
 		BB11AA22CC33DD44EE550002 /* ScansView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ScansView.swift; sourceTree = "<group>"; };
 		BB11AA22CC33DD44EE55A102 /* LikedView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LikedView.swift; sourceTree = "<group>"; };
@@ -494,6 +497,7 @@
 		RA003001BB003001BB003001 /* RAEventPin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RAEventPin.swift; sourceTree = "<group>"; };
 		RA004001BB004001BB004001 /* RAEventSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RAEventSheet.swift; sourceTree = "<group>"; };
 		SHRL0002SHRL0002SHRL0002 /* ShareLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareLinks.swift; sourceTree = "<group>"; };
+		LRTS0002LRTS0002LRTS0002 /* ListRouteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListRouteService.swift; sourceTree = "<group>"; };
 		SREF0002SREF0002SREF0002 /* SavedRef.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRef.swift; sourceTree = "<group>"; };
 		SVRS0002SVRS0002SVRS0002 /* SavedRouteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRouteService.swift; sourceTree = "<group>"; };
 		SVRT0002SVRT0002SVRT0002 /* SavedRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedRoute.swift; sourceTree = "<group>"; };
@@ -779,6 +783,7 @@
 				PH001002PH001002PH001002 /* PostHogService.swift */,
 				AA001003BB001003BB001003 /* ListStorageService.swift */,
 				SHRL0002SHRL0002SHRL0002 /* ShareLinks.swift */,
+				LRTS0002LRTS0002LRTS0002 /* ListRouteService.swift */,
 				AE398129521FE1E061166289 /* GPSGridCacheService.swift */,
 				AA002003BB002003BB002003 /* WalkLiveActivityService.swift */,
 				671D22F6EDD07978EDAFC71B /* GPSGridCacheService.swift */,
@@ -936,6 +941,7 @@
 			isa = PBXGroup;
 			children = (
 				BB003001BB003001BB003001 /* ExploreViewModel.swift */,
+				SRNK0002SRNK0002SRNK0002 /* SearchRanker.swift */,
 				CC001001CC001001CC001001 /* ExploreSearchBar.swift */,
 				K1T0RB01BB01K1T0RB01BB01 /* KitOrbBadge.swift */,
 				BB003002BB003002BB003002 /* MapView.swift */,
@@ -1188,6 +1194,7 @@
 				AA001001AA001001AA001001 /* PassportContent.swift in Sources */,
 				AA001003AA001003AA001003 /* ListStorageService.swift in Sources */,
 				SHRL0001SHRL0001SHRL0001 /* ShareLinks.swift in Sources */,
+				LRTS0001LRTS0001LRTS0001 /* ListRouteService.swift in Sources */,
 				AA001011AA001011AA001011 /* StampsViewModel.swift in Sources */,
 				AA001031AA001031AA001031 /* ListsViewModel.swift in Sources */,
 				6E79F2237A1BB8A29A63B656 /* CuratorLists.swift in Sources */,
@@ -1207,6 +1214,7 @@
 				AA002023AA002023AA002023 /* QuizResultsView.swift in Sources */,
 				15EDB6EAC352AD3DBCDCC97F /* WalkStopInsightsView.swift in Sources */,
 				BB003001AA003001AA003001 /* ExploreViewModel.swift in Sources */,
+				SRNK0001SRNK0001SRNK0001 /* SearchRanker.swift in Sources */,
 				CC001001AA001001AA001001 /* ExploreSearchBar.swift in Sources */,
 				K1T0RB01AA01K1T0RB01AA01 /* KitOrbBadge.swift in Sources */,
 				BB003002AA003002AA003002 /* MapView.swift in Sources */,

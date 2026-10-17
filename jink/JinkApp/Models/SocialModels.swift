@@ -160,7 +160,7 @@ struct ProfileListItem: Decodable, Identifiable, Hashable {
         let kind: SavedRef.Kind
         switch itemType {
         case "building": kind = .building
-        case "venue":    kind = .venue
+        case "venue", "spot": kind = .venue
         default:         kind = .lore
         }
         return SavedRef(kind: kind, refId: refId, title: title ?? "",

@@ -174,7 +174,7 @@ struct ScansView: View {
                                             Button {
                                                 selectedBuilding = building
                                             } label: {
-                                                StickerTile(building: building)
+                                                StickerTile(building: building, isOwn: profileBuildings == nil)
                                             }
                                             .buttonStyle(.plain)
                                         }
@@ -219,6 +219,8 @@ struct ScansView: View {
 /// lifting finds no clean building, and to a glyph when there is no photo.
 struct StickerTile: View {
     let building: ScannedBuilding
+    /// False on someone else's profile: "only you" would be about them.
+    var isOwn: Bool = true
 
     private var rarity: StampRarity {
         StickerRarity.of(
@@ -283,7 +285,7 @@ struct StickerTile: View {
             // "ONLY 3 HAVE THIS": scarcity from real collectors, shown only
             // when it is actually scarce.
             if let n = CollectionStatsService.shared.collectors[CollectionStatsService.clean(building.bin)], n <= 10 {
-                Text(n <= 1 ? "ONLY YOU HAVE THIS" : "ONLY \(n) HAVE THIS")
+                Text(n > 1 ? "ONLY \(n) HAVE THIS" : isOwn ? "ONLY YOU HAVE THIS" : "ONE OF A KIND")
                     .font(.appMonospacedCaption(size: 8, weight: .bold))
                     .tracking(0.8)
                     .foregroundStyle(AppColors.accent)
@@ -354,7 +356,7 @@ struct CollectedStrip: View {
                                     GridItem(.flexible(), spacing: 12)],
                           spacing: 14) {
                     ForEach(Array(buildings.prefix(6))) { building in
-                        Button(action: onAll) { StickerTile(building: building) }
+                        Button(action: onAll) { StickerTile(building: building, isOwn: profileBuildings == nil) }
                             .buttonStyle(.plain)
                     }
                 }

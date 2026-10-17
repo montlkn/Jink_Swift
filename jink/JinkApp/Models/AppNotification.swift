@@ -7,7 +7,8 @@ import Supabase
 struct AppNotification: Identifiable, Decodable {
     let id: String
     let actorId: String?
-    /// "like" | "comment" | "follow" | "follow_request" | "follow_accepted".
+    /// "like" | "comment" | "follow" | "follow_request" | "follow_accepted"
+    /// | "mention" (an @name in a spot's caption; notify_mention on MAIN).
     /// Var so an accepted request can become "follow" locally, as it does
     /// on the server.
     var type: String

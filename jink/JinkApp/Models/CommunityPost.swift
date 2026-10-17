@@ -64,6 +64,16 @@ struct CommunityPost: Identifiable, Decodable {
         return expiresAt < Date()
     }
 
+    /// An event someone posted that is on tonight: not over, and starting
+    /// before 6am tomorrow (a party at 1am is still tonight's). These show
+    /// under the map's Tonight chip as well as under Spots.
+    var isTonight: Bool {
+        guard let startsAt, !isPastEvent else { return false }
+        let cal = Calendar.current
+        guard let tomorrow = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: Date())) else { return false }
+        return startsAt < tomorrow.addingTimeInterval(6 * 3600)
+    }
+
     /// Feed ranking for the Posts sheet: brand-new posts always lead (nothing
     /// beats "just posted" for a live map to feel alive), then posts older
     /// than the recency window resurface by likes rather than staying buried
@@ -260,7 +270,24 @@ class CommunityPostService {
     /// engagement re-sorts. Done client-side over a single ranked page rather
     /// than a DB view — the row count here (community feed, not the buildings
     /// table) is small enough that a `hot_score` column would be premature.
-    func fetchGlobalFeed(before: Date? = nil, limit: Int = 30) async throws -> [CommunityPost] {
+    /// One page of a feed. `hasMore` and `cursor` come from the rows the
+    /// database returned, BEFORE ended events are dropped: deciding from the
+    /// filtered list hid "Load more" whenever an ended event was on the page
+    /// (30 fetched, 26 shown, and "26 < 30" read as "that's all").
+    struct FeedPage {
+        let posts: [CommunityPost]
+        let hasMore: Bool
+        /// The oldest created_at fetched: where the next page starts.
+        let cursor: Date?
+    }
+
+    private static func page(_ raw: [CommunityPost], limit: Int) -> FeedPage {
+        FeedPage(posts: raw.filter { !$0.isPastEvent },
+                 hasMore: raw.count >= limit,
+                 cursor: raw.compactMap(\.createdAt).min())
+    }
+
+    func fetchGlobalFeed(before: Date? = nil, limit: Int = 30) async throws -> FeedPage {
         var query = SupabaseService.shared.client
             .from("community_posts")
             .select(Self.postColumns)
@@ -272,10 +299,11 @@ class CommunityPostService {
             .limit(limit)
             .execute()
             .value
-        return posts.filter { !$0.isPastEvent }
+        return Self.page(posts, limit: limit)
     }
 
-    func fetchUserPosts(userId: String, limit: Int = 20) async throws -> [CommunityPost] {
+    /// 200, not 20: the Passport's "YOUR SPOTS · 20" was the cap, not the count.
+    func fetchUserPosts(userId: String, limit: Int = 200) async throws -> [CommunityPost] {
         let posts: [CommunityPost] = try await SupabaseService.shared.client
             .from("community_posts")
             .select(Self.postColumns)
@@ -290,7 +318,7 @@ class CommunityPostService {
     /// Posts from the caller and everyone they follow (accepted only), newest
     /// first. `following_feed` is SECURITY INVOKER, so community_posts RLS still
     /// filters every row: private, blocked and flagged posts never come back.
-    func fetchFollowingFeed(before: Date? = nil, limit: Int = 30) async throws -> [CommunityPost] {
+    func fetchFollowingFeed(before: Date? = nil, limit: Int = 30) async throws -> FeedPage {
         let params: [String: AnyJSON] = [
             "p_before": before.map { .string(Self.timestampFormatter.string(from: $0)) } ?? .null,
             "p_limit": .integer(limit)
@@ -299,7 +327,7 @@ class CommunityPostService {
             .rpc("following_feed", params: params)
             .execute()
             .value
-        return posts.filter { !$0.isPastEvent }
+        return Self.page(posts, limit: limit)
     }
 
     func deletePost(id: String) async throws {

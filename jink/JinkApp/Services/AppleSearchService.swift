@@ -129,6 +129,27 @@ actor AppleSearchService {
         return result
     }
 
+    /// Find the place Kit named in Apple Maps. Searches "name hood" near
+    /// `center` and keeps the first result whose name carries every word of
+    /// the lead's name, so a lead never resolves to a lookalike next door.
+    /// The hit's line is Kit's note, and it is marked as a pick.
+    func resolve(_ lead: SearchLead, center: CLLocationCoordinate2D?) async -> UnifiedHit? {
+        let q = [lead.name, lead.hood ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
+        let hits = await search(query: q, center: center, limit: 5)
+        guard let match = hits.first(where: { SearchRanker.nameScore($0.name, query: lead.name) >= 1 }) else {
+            return nil
+        }
+        let note = (lead.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var hit = UnifiedHit(
+            type: match.type, id: match.id, score: 0, name: match.name,
+            why: note.isEmpty ? match.why : note, category: match.category,
+            lat: match.lat, lng: match.lng, distM: match.distM,
+            snippet: match.snippet, appleId: match.appleId
+        )
+        hit.pick = true
+        return hit
+    }
+
     private func cacheKey(_ query: String, _ center: CLLocationCoordinate2D?) -> String {
         // Coarse coordinate bucket (~1km) so panning slightly still hits cache.
         guard let center else { return query.lowercased() }

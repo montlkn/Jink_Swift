@@ -7,6 +7,8 @@ struct ProfileRoute: Identifiable, Hashable {
     let id: String
     /// A shared sticker link (/c/<user>/<bin>): open on that cutout.
     var focusBin: String? = nil
+    /// A shared list link (/li/<user>/<list>): open on that list.
+    var focusListId: String? = nil
 }
 
 // MARK: - Person row
@@ -286,6 +288,8 @@ struct FollowListView: View {
 struct PublicListsView: View {
     let ownerId: String
     let ownerHandle: String
+    /// Opened from a shared list link: pushes that list once loaded.
+    var focusListId: String? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var lists: [ProfileListSummary] = []
@@ -332,6 +336,9 @@ struct PublicListsView: View {
         .task {
             lists = await SocialService.shared.lists(of: ownerId)
             loading = false
+            if let focusListId, selected == nil {
+                selected = lists.first { $0.id.lowercased() == focusListId.lowercased() }
+            }
         }
     }
 
@@ -398,6 +405,8 @@ struct PublicListDetailView: View {
                                     .foregroundStyle(AppColors.ink.secondary)
                                     .padding(.bottom, 4)
                             }
+                            RouteListButton(stops: items.compactMap(RouteStop.init(listItem:)))
+                                .padding(.bottom, 4)
                             ForEach(items) { item in
                                 VStack(alignment: .leading, spacing: 6) {
                                     Button { open(item) } label: {
@@ -434,6 +443,13 @@ struct PublicListDetailView: View {
 
     /// Same routing as the Liked page: every kind opens its in-app sheet.
     private func open(_ item: ProfileListItem) {
+        // A spot opens its post on the map (closing this profile page).
+        if item.itemType == "spot" {
+            appState.presentedProfile = nil
+            appState.requestedTab = "map"
+            appState.focusPostId = item.refId
+            return
+        }
         let ref = item.savedRef
         guard loadingKey == nil else { return }
         loadingKey = ref.key

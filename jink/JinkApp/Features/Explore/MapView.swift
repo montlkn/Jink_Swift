@@ -586,6 +586,16 @@ struct MapView: View {
             .onChange(of: appState.requestComposeSpot) { _, _ in consumeComposeSpot() }
             .onChange(of: appState.pendingWalkRoute?.id) { _, _ in consumePendingWalkRoute() }
             .onChange(of: appState.focusPostId) { _, _ in consumeFocusPost() }
+            .onChange(of: appState.listRouteRequest) { _, request in
+                guard let request else { return }
+                appState.listRouteRequest = nil
+                guard discoveryWalkVM?.isWalkActive != true else {
+                    showKitBubble("Finish the walk you're on first.", duration: 4.0)
+                    return
+                }
+                enterRoutePreview()
+                if let note = request.note { showKitBubble(note, duration: 6.0) }
+            }
             .onChange(of: reveal.pendingNarration) { _, _ in refreshLensOffer() }
             .onChange(of: showQuiz) { _, isShowing in
                 // Played it — the offer is spent. Clear it rather than leaving
@@ -756,14 +766,6 @@ struct MapView: View {
             storyPeekLayer
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .zIndex(0.5)
-
-            if showStoryKindChips {
-                storyKindChips
-                    .padding(.bottom, 98)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .zIndex(0.6)
-            }
 
             if !routePreviewActive {
                 VStack(spacing: 0) {
@@ -1184,7 +1186,10 @@ struct MapView: View {
             // loadPlaces drops it.
             places: (vm.showPlaces && vm.searchResults.isEmpty) ? places : [],
             communityPosts: !vm.showCommunityPosts
-                ? []
+                // Tonight also shows events people posted for tonight, beside
+                // RA and the listings, even with Spots off.
+                ? ((vm.showResidentAdvisor && vm.searchResults.isEmpty)
+                    ? communityPosts.filter(\.isTonight) : [])
                 : vm.layerSearchActive
                     ? communityPosts.filter { vm.matchedContributionIds.contains($0.id) }
                     // Lens mode still shows the user's OWN posts — same rule as
@@ -1578,32 +1583,50 @@ struct MapView: View {
         // Bottom inset clears the collapsed Kit sheet (~132pt peek).
         VStack(spacing: 8) {
             if !hasResults {
-                HStack(alignment: .bottom) {
-                    // Legend + LAYERS share ONE leading-aligned column with ONE
-                    // horizontal margin, so the Key/legend always lines up with
-                    // the LAYERS control's left edge and never sits flush against
-                    // the screen — in both collapsed and expanded states.
-                    VStack(alignment: .leading, spacing: 8) {
-                        if showArchive && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
-                            // Intrinsic width, leading-aligned in the shared
-                            // column. The column's single .padding(.horizontal,16)
-                            // keeps both the collapsed "Key" pill and the
-                            // expanded card flush with the LAYERS left edge.
-                            //
-                            // Available at EVERY zoom: archetype color is the
-                            // map's whole language, and it was previously keyed
-                            // only at block zoom, leaving the city-zoom map a
-                            // set of colors with no way to decode them. The
-                            // TIERS half still waits for the tiers it describes.
-                            MapLegend(entries: legendEntries, showsTiers: isTierKeyZoom, expanded: $legendExpanded)
-                                .frame(maxWidth: 240, alignment: .leading)
-                                .transition(.opacity)
+                // One stack, bottom up: the + / locate controls, the story
+                // chips, then the STORY tab and Key. The chips used to sit at
+                // a fixed offset on their own layer, so whatever stacked above
+                // the controls (the collapsed STORY tab) slid under them.
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .bottom) {
+                        // Legend + LAYERS share ONE leading-aligned margin, so
+                        // the Key/legend always lines up with the controls'
+                        // left edge and never sits flush against the screen.
+                        VStack(alignment: .leading, spacing: 8) {
+                            // Collapsed STORY tab, stacked above the Key.
+                            if let peek = visibleStoryPeek, storyPeekCollapsed {
+                                StoryPeekCard(item: peek, collapsed: $storyPeekCollapsed, onTap: {}, onDismiss: {})
+                                    .fixedSize()
+                                    .transition(.opacity)
+                            }
+                            if showArchive && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
+                                // Available at EVERY zoom: archetype color is the
+                                // map's whole language. The TIERS half still
+                                // waits for the tiers it describes.
+                                MapLegend(entries: legendEntries, showsTiers: isTierKeyZoom, expanded: $legendExpanded)
+                                    .frame(maxWidth: 240, alignment: .leading)
+                                    .transition(.opacity)
+                            }
                         }
-                        layerControlsToolbar
+                        Spacer()
                     }
-                    Spacer()
+                    .padding(.horizontal, 16)
+
+                    // Full width; carries its own 16pt inset and edge fade.
+                    // 14 + the stack's 8 keeps the row where it always sat,
+                    // 22pt above the controls, clear of the orb.
+                    if showStoryKindChips {
+                        storyKindChips
+                            .padding(.bottom, 14)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    HStack {
+                        layerControlsToolbar
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
@@ -2872,12 +2895,20 @@ struct MapView: View {
 
     /// The featured story card / STORY tab. Sits in the map's own layer stack
     /// under the controls, so the open Key draws over it rather than under.
+    /// The story to show, if nothing outranks it right now.
+    private var visibleStoryPeek: StoryPeekItem? {
+        guard let peek = storyPeek, !routePreviewActive, !hasSearchResults,
+              kitBubbleText == nil, !vm.searchEditing,
+              vm.selectedBuilding == nil, !storyPeekDismissed.contains(peek.bin) else { return nil }
+        return peek
+    }
+
     @ViewBuilder
     private var storyPeekLayer: some View {
             // Kit's bubble wins while it's up; the card comes back after.
-            if let peek = storyPeek, !routePreviewActive, !hasSearchResults,
-               kitBubbleText == nil, !vm.searchEditing,
-               vm.selectedBuilding == nil, !storyPeekDismissed.contains(peek.bin) {
+            // Collapsed, the STORY tab lives in the Key's column instead
+            // (see the legend stack), so the two never overlap.
+            if let peek = visibleStoryPeek, !storyPeekCollapsed {
                 StoryPeekCard(item: peek, collapsed: $storyPeekCollapsed, onTap: {
                     MapFunnel.log("story_peek_opened")
                     openBuilding(forBin: peek.bin)
@@ -2944,7 +2975,14 @@ struct MapView: View {
             year: StickerRarity.year(from: b.yearBuilt),
             headline: hooks[bin] ?? "",
             place: b.address.map(StoryPeekItem.street(from:)) ?? b.displayName,
-            walkMinutes: max(1, Int((meters / 80).rounded()))
+            walkMinutes: max(1, Int((meters / 80).rounded())),
+            name: b.displayName,
+            address: b.address,
+            borough: b.borough,
+            architect: b.architect,
+            heroURL: b.heroImageUrl,
+            lat: lat,
+            lng: lng
         )
         withAnimation(.easeOut(duration: 0.25)) { storyPeek = item }
     }
@@ -3988,15 +4026,44 @@ private extension Array {
 struct CommunityPostPin: View {
     let post: CommunityPost
 
-    /// Events wear the same shape as posts in a different colour, so the map
-    /// reads as one family rather than two unrelated pin systems. The flyer is
-    /// already the image, so nothing else has to say "event".
     private var accent: Color { Self.accent(for: post) }
 
-    /// Edge colour. Shared with the map's cluster composition bar.
-    static func accent(for post: CommunityPost) -> Color { post.isEvent ? AppColors.accent : .yellow }
+    /// Edge colour, and the post's colour in the map's cluster composition
+    /// bar. Events are red, matching their pill.
+    static func accent(for post: CommunityPost) -> Color { post.isEvent ? .red : .yellow }
+
+    /// An event's pin: its name in white on red, the flyer beside it, so a
+    /// posted event reads as an event on Spots and on Tonight alike.
+    static func eventLabel(for post: CommunityPost) -> String {
+        let name = post.caption.isEmpty ? (post.placeName ?? "Event") : post.caption
+        return shortMapLabel(name)
+    }
 
     var body: some View {
+        if post.isEvent { eventPill } else { photoPin }
+    }
+
+    private var eventPill: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 5) {
+                CachedAsyncImage(url: URL(string: post.imageUrl), contentMode: .fill)
+                    .frame(width: 18, height: 18)
+                    .clipShape(Rectangle())
+                Text(Self.eventLabel(for: post))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            .padding(.leading, 3)
+            .padding(.trailing, 7)
+            .padding(.vertical, 3)
+            .background(Color.red, in: Rectangle())
+            .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
+            Triangle().fill(Color.red).frame(width: 8, height: 6)
+        }
+    }
+
+    private var photoPin: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
                 CachedAsyncImage(url: URL(string: post.imageUrl), contentMode: .fill)
@@ -4050,6 +4117,7 @@ struct CommunityPostDetailSheet: View {
     /// This is already a sheet, so a profile opened from it is presented
     /// here rather than from RootView.
     @State private var profileRoute: ProfileRoute? = nil
+    @State private var addingToList = false
     @State private var pendingLikerId: String? = nil
     @State private var showLikers = false
     @State private var showReportConfirm = false
@@ -4064,7 +4132,7 @@ struct CommunityPostDetailSheet: View {
     @State private var commentsLoaded = false
     @State private var draftComment = ""
     @State private var isPostingComment = false
-    @FocusState private var composerFocused: Bool
+    @State private var commentMentions: Set<String> = []
 
     private let accent = AppColors.accent
 
@@ -4118,6 +4186,28 @@ struct CommunityPostDetailSheet: View {
                         title: post.caption.isEmpty ? (post.placeName ?? "A spot") : post.caption,
                         subtitle: post.caption.isEmpty ? nil : post.placeName
                     )
+
+                    // ── People mentioned in the caption ─────────────────
+                    let mentioned = Mentions.usernames(in: post.caption)
+                    if !mentioned.isEmpty {
+                        FlowLayout(spacing: 8) {
+                            Text("WITH")
+                                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                                .tracking(1)
+                                .foregroundStyle(AppColors.ink.tertiary)
+                            ForEach(mentioned, id: \.self) { name in
+                                Button {
+                                    Task { await appState.open(.profile(username: name)) }
+                                } label: {
+                                    Text("@" + name.uppercased())
+                                        .font(.appMonospacedCaption(size: 11, weight: .bold))
+                                        .tracking(1)
+                                        .foregroundStyle(accent)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
 
                     // ── Author ───────────────────────────────────────────
                     if let authorName {
@@ -4201,6 +4291,20 @@ struct CommunityPostDetailSheet: View {
                                 .foregroundStyle(AppColors.ink.secondary)
                         }
 
+                        // Add this spot to one of your lists.
+                        Button { addingToList = true } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "text.badge.plus")
+                                    .foregroundStyle(AppColors.ink.secondary)
+                                Text("List")
+                                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                    .foregroundStyle(AppColors.ink.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Add to list")
+                        .buttonStyle(.plain)
+
                         if post.latitude != nil, post.longitude != nil {
                             Button(action: openDirections) {
                                 HStack(spacing: 6) {
@@ -4264,10 +4368,8 @@ struct CommunityPostDetailSheet: View {
 
                     // ── Composer ──────────────────────────────────────
                     HStack(spacing: 10) {
-                        TextField("Add a comment…", text: $draftComment, axis: .vertical)
-                            .font(.appCaption)
-                            .foregroundStyle(AppColors.ink.primary)
-                            .focused($composerFocused)
+                        MentionTextView(text: $draftComment, confirmed: commentMentions,
+                                        placeholder: "Add a comment…")
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
                             .background(AppColors.paper.inset, in: Rectangle())
@@ -4286,6 +4388,7 @@ struct CommunityPostDetailSheet: View {
                         .disabled(draftComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isPostingComment)
                     }
                     .padding(.top, 4)
+                    MentionSuggestions(text: $draftComment, confirmed: $commentMentions)
 
                 }
                 .dossierSheetBody()
@@ -4301,6 +4404,10 @@ struct CommunityPostDetailSheet: View {
             ExploreFullScreenImageViewer(url: encodedUrl, onDismiss: { imageExpanded = false })
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $addingToList) {
+            SaveToListSheet(item: .venue(StoredVenue(spot: post)))
+                .environment(appState)
         }
         .sheet(isPresented: $showLikers, onDismiss: {
             // Open the liker's page once the sheet is fully gone.
@@ -4356,7 +4463,7 @@ struct CommunityPostDetailSheet: View {
         guard !trimmed.isEmpty, let userId = appState.currentUser?.id.uuidString, !isPostingComment else { return }
         isPostingComment = true
         draftComment = ""
-        composerFocused = false
+        endEditingEverywhere()
         Task {
             if let comment = try? await CommunityPostService.shared.addComment(postId: post.id, userId: userId, body: trimmed) {
                 comments.append(comment)
@@ -4401,7 +4508,7 @@ struct CommunityCommentRow: View {
                 HStack(spacing: 6) {
                     Button { onOpenProfile?() } label: {
                         Text(username)
-                            .font(.appCaption2Bold)
+                            .font(.appCaptionBold)
                             .foregroundStyle(AppColors.ink.primary)
                     }
                     .buttonStyle(.plain)
@@ -4420,10 +4527,8 @@ struct CommunityCommentRow: View {
                         }
                     }
                 }
-                Text(comment.body)
-                    .font(.appCaption)
-                    .foregroundStyle(AppColors.ink.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                // @names in a comment open that profile, as in captions.
+                MentionCaption(text: comment.body, font: .appSubheadline, color: AppColors.ink.secondary)
             }
         }
     }
@@ -4938,6 +5043,14 @@ struct StoryPeekItem: Equatable {
     let headline: String
     let place: String
     let walkMinutes: Int
+    // The building's photo, shown on the card's left.
+    let name: String
+    let address: String?
+    let borough: String?
+    let architect: String?
+    let heroURL: String?
+    let lat: Double
+    let lng: Double
 
     /// "142 Mulberry Street" -> "Mulberry St". The card names the street, not
     /// the door.
@@ -4986,6 +5099,13 @@ struct StoryPeekCard: View {
         } else {
             ZStack(alignment: .topTrailing) {
                 Button(action: onTap) {
+                    HStack(alignment: .center, spacing: 12) {
+                    LookAroundThumb(
+                        bin: item.bin, name: item.name, address: item.address, borough: item.borough,
+                        lat: item.lat, lng: item.lng, architect: item.architect, heroURL: item.heroURL
+                    )
+                    .frame(width: 64, height: 64)
+                    .clipped()
                     VStack(alignment: .leading, spacing: 4) {
                         // String(year): plain interpolation of an Int adds a
                         // thousands separator ("1,928").
@@ -5005,7 +5125,8 @@ struct StoryPeekCard: View {
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 18)
+                    }
+                    .padding(.leading, 12)
                     .padding(.trailing, 44)
                     .padding(.vertical, 14)
                     .background(Color.white, in: Rectangle())

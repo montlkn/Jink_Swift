@@ -141,6 +141,30 @@ actor BuildingImageProvider {
     private var architectSiteHits = 0
     private var userPhotoHits = 0
     private var lookAroundHits = 0
+    /// Scan photo URL -> the BIN it was first shown for. A wrong pick files
+    /// one photo under two buildings, and both AR cards then showed it. A
+    /// photo can only stand for one building per session. Static, because
+    /// `resolve` is: it is shared state, so it lives behind its own lock.
+    private final class PhotoOwners: @unchecked Sendable {
+        private let lock = NSLock()
+        private var owner: [String: String] = [:]
+
+        /// False when another BIN already holds this photo.
+        func isFree(_ url: String, for bin: String) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            return owner[url].map { $0 == bin } ?? true
+        }
+
+        /// Claim the photo for `bin`. Check and set in one step, so two
+        /// buildings resolving at once can't both take it.
+        func claim(_ url: String, for bin: String) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            if let o = owner[url], o != bin { return false }
+            owner[url] = bin
+            return true
+        }
+    }
+    private static let photoOwners = PhotoOwners()
     private var aerialHits = 0
     private var unavailableCount = 0
 
@@ -370,7 +394,9 @@ actor BuildingImageProvider {
             let candidates = await ScanQueryService.shared.photoCandidates(bin: bin, limit: 5)
             for candidate in candidates {
                 guard let url = URL(string: candidate) else { continue }
+                guard photoOwners.isFree(candidate, for: bin) else { continue }
                 if let img = await RemoteImageCache.loadImage(from: url) {
+                    guard photoOwners.claim(candidate, for: bin) else { continue }
                     print("[JINKDIAG] resolve bin=\(bin) userPhoto HIT")
                     return (.bytes(img), .userPhoto, nil)
                 }
@@ -533,7 +559,7 @@ actor BuildingImageProvider {
         }
         guard let verdict = frameLooksArchitectural(snap.image) else { return true }
         if !verdict.pass {
-            print("[JINKDIAG] lookAround REJECT (\(label)) hueShare=\(String(format: "%.2f", verdict.dominantHueShare)) edge=\(String(format: "%.3f", verdict.edgeEnergy))")
+            print("[JINKDIAG] lookAround REJECT (\(label)) flat-or-hue hueShare=\(String(format: "%.2f", verdict.dominantHueShare)) edge=\(String(format: "%.3f", verdict.edgeEnergy))")
         }
         return verdict.pass
     }
@@ -594,9 +620,28 @@ actor BuildingImageProvider {
         }
         let edgeEnergy = edgeCount == 0 ? 0 : edgeSum / Double(edgeCount)
 
+        // Coarse contrast: luma spread across 8x8 blocks. Fine edges alone
+        // passed a close-up of a granite wall (the stone's speckle is all
+        // edge). A real facade shot has large light and dark areas, windows
+        // against piers, sky against roofline; a wall filling the lens has
+        // none, so its blocks all average to the same grey.
+        let block = side / 8
+        var blocks: [Double] = []
+        for by in 0..<8 {
+            for bx in 0..<8 {
+                var sum = 0.0
+                for y in (by * block)..<((by + 1) * block) {
+                    for x in (bx * block)..<((bx + 1) * block) { sum += luma[y * side + x] }
+                }
+                blocks.append(sum / Double(block * block))
+            }
+        }
+        let mean = blocks.reduce(0, +) / Double(blocks.count)
+        let coarseContrast = (blocks.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(blocks.count)).squareRoot()
+
         // Thresholds set to fire only on clear failures: a third of the frame
-        // in one saturated hue, or a nearly featureless frame.
-        let pass = dominantHueShare < 0.33 && edgeEnergy > 0.012
+        // in one saturated hue, a nearly featureless frame, or one flat surface.
+        let pass = dominantHueShare < 0.33 && edgeEnergy > 0.012 && coarseContrast > 0.045
         return (pass, dominantHueShare, edgeEnergy)
     }
 

@@ -56,10 +56,24 @@ struct ListDetailView: View {
                 backAction: { dismiss() },
                 rightView: {
                     AnyView(
-                        Button(action: { showAddBuilding = true }) {
-                            Image(systemName: "plus.circle")
-                                .font(.appTitle3)
-                                .foregroundStyle(AppColors.accent)
+                        HStack(spacing: 14) {
+                            // Only public lists can be opened by someone else.
+                            if list.isPublic, let ownerId = appState.currentUser?.id.uuidString,
+                               let cloudId = ListStorageService.shared.cloudListId(for: list.id) {
+                                Button {
+                                    PostHogService.shared.capture("list_shared")
+                                    SharePresenter.present([JinkLink.list(ownerId: ownerId, listId: cloudId)])
+                                } label: {
+                                    Image(systemName: "square.and.arrow.up")
+                                        .font(.appTitle3)
+                                        .foregroundStyle(AppColors.accent)
+                                }
+                            }
+                            Button(action: { showAddBuilding = true }) {
+                                Image(systemName: "plus.circle")
+                                    .font(.appTitle3)
+                                    .foregroundStyle(AppColors.accent)
+                            }
                         }
                     )
                 }
@@ -84,7 +98,15 @@ struct ListDetailView: View {
                                           needsDescriptors: !venue.isDescribed,
                                           onDescribe: { describing = DescribeTarget(venue: venue) })
                                 .contentShape(Rectangle())
-                                .onTapGesture { openedVenue = venue }
+                                .onTapGesture {
+                                    // A spot opens its post on the map.
+                                    if let postId = venue.spotPostId {
+                                        appState.requestedTab = "map"
+                                        appState.focusPostId = postId
+                                    } else {
+                                        openedVenue = venue
+                                    }
+                                }
                                 .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 12, trailing: 20))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)
@@ -231,6 +253,7 @@ struct ListDetailView: View {
                     .fill(AppColors.ink.hairline.opacity(0.45))
                     .frame(height: 1)
                 ListPublishControl(list: list, vm: vm, onChanged: { refreshTick += 1 }) { describing = $0 }
+                RouteListButton(stops: RouteStop.stops(for: list))
             }
         }
         .padding(.vertical, 16)
@@ -924,5 +947,51 @@ struct ListSearchAddSheet: View {
         default:
             return hit.type.uppercased()
         }
+    }
+}
+
+
+// MARK: - Route this list
+
+/// Builds a walk from a list's entries and hands it to the map. Shared by
+/// your own lists and other people's public ones.
+struct RouteListButton: View {
+    let stops: [RouteStop]
+    @Environment(AppState.self) private var appState
+    @State private var failure: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: route) {
+                Text("ROUTE THIS LIST")
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .tracking(1.5)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(AppColors.accent)
+            }
+            .buttonStyle(.plain)
+            .disabled(stops.isEmpty)
+            .opacity(stops.isEmpty ? 0.4 : 1)
+            if let failure {
+                Text(failure)
+                    .font(.appCaption)
+                    .foregroundStyle(AppColors.ink.secondary)
+            }
+        }
+    }
+
+    private func route() {
+        // Last known fix is enough to pick an anchor; no need to wait on GPS.
+        let user = CLLocationManager().location?.coordinate
+        guard let result = ListRouteService.build(stops: stops, from: user) else {
+            failure = "Nothing on this list has a location yet."
+            return
+        }
+        PostHogService.shared.capture("list_route_started", properties: [
+            "stops": result.route.stops.count, "left_out": result.leftOut
+        ])
+        appState.startListRoute(result)
     }
 }

@@ -453,29 +453,51 @@ struct ARScanOverlayView: View {
             .map(\.0)
     }
 
-    /// Buildings in a ±25° cone ahead within 150 m, nearest first, max 5.
+    /// Buildings you can actually see in a ±25° cone ahead within 150 m, max
+    /// 5. Same test as the AR labels: any visible part of the outline, with
+    /// nearer footprints blocking what's behind them, so the carousel no
+    /// longer offers a building down the block that the one in front hides.
+    /// The building the view centre is on comes first.
     /// A card already showing stays until it leaves ±35° or 170 m, so the
     /// carousel only changes when you really turn.
     private func computeCone() -> [String] {
         guard let here = bestLocation?.coordinate else { return [] }
         let heading = (lens.usesAR ? controller.arHeadingDegrees : nil) ?? locationService.smoothedHeading
         let held = Set(coneBins)
+        let occluders = GeoProjection.occluders(
+            from: vm.occluderFootprints.isEmpty ? vm.candidates.map(\.footprint) : vm.occluderFootprints,
+            user: here, maxDistanceM: 200
+        )
         let picked = vm.candidates
-            .compactMap { c -> (String, Double)? in
-                let d = here.distance(to: c.footprint.centroid)
+            .compactMap { c -> (bin: String, hit: Bool, d: Double)? in
                 let isHeld = held.contains(c.bin)
-                guard d <= (isHeld ? 170 : 150) else { return nil }
-                var delta = abs(here.bearing(to: c.footprint.centroid) - heading)
-                if delta > 180 { delta = 360 - delta }
-                guard delta <= (isHeld ? 35 : 25) else { return nil }
-                return (c.bin, d)
+                let maxD = isHeld ? 170.0 : 150.0
+                let fov = isHeld ? 35.0 : 25.0
+                if c.footprint.rings.isEmpty {
+                    let d = here.distance(to: c.footprint.centroid)
+                    var delta = abs(here.bearing(to: c.footprint.centroid) - heading)
+                    if delta > 180 { delta = 360 - delta }
+                    guard d <= maxD, delta <= fov else { return nil }
+                    return (c.bin, false, d)
+                }
+                let rings = c.footprint.rings.map { $0.map { GeoProjection.enuOffset(from: here, to: $0) } }
+                guard let v = GeoProjection.visibility(
+                    rings: rings, selfBin: c.bin, heading: heading, halfFOV: fov,
+                    maxDistance: maxD, occluders: occluders
+                ) else { return nil }
+                return (c.bin, v.offAxis < 1, v.distance)
             }
-            .sorted { $0.1 < $1.1 }
+            .sorted { ($0.hit ? 0 : 1, $0.d) < ($1.hit ? 0 : 1, $1.d) }
             .prefix(5)
-            .map(\.0)
-        // Keep held cards in their old slots; newcomers go after them.
+            .map(\.bin)
+        // Keep held cards in their old slots; newcomers go after them. A new
+        // building the view centre is on outranks held ones.
         let kept = coneBins.filter { picked.contains($0) }
-        return kept + picked.filter { !kept.contains($0) }
+        let fresh = picked.filter { !kept.contains($0) }
+        if let first = picked.first, !kept.contains(first) {
+            return [first] + kept + fresh.dropFirst()
+        }
+        return kept + fresh
     }
 
     private var coneCandidates: [OverlayCandidate] {
@@ -502,7 +524,10 @@ struct ARScanOverlayView: View {
             HStack(alignment: .top, spacing: 12) {
                 ForEach(coneCandidates) { candidate in
                     Button { handleTap(candidate, method: "card") } label: {
-                        VStack(alignment: .leading, spacing: 0) {
+                        // Compact: the camera is the point of this screen, so
+                        // the card is a strip, not a poster. Photo left, name
+                        // and distance right, one line of story.
+                        HStack(alignment: .top, spacing: 10) {
                             LookAroundThumb(
                                 bin: candidate.bin,
                                 name: candidate.hasRealName ? candidate.displayName : nil,
@@ -511,35 +536,32 @@ struct ARScanOverlayView: View {
                                 lat: candidate.footprint.centroid.latitude,
                                 lng: candidate.footprint.centroid.longitude
                             )
-                            .frame(width: 196, height: 110)
+                            .frame(width: 56, height: 56)
                             .background(AppColors.paper.inset)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
 
-                            Text(candidate.displayName)
-                                .font(.syne(size: 18))
-                                .foregroundStyle(AppColors.ink.primary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                                .padding(.top, 12)
-                            Text(cardMeta(candidate))
-                                .font(.appMonospacedCaption(size: 12, weight: .regular))
-                                .foregroundStyle(AppColors.ink.tertiary)
-                                .lineLimit(1)
-                                .padding(.top, 6)
-                            if let hook = coneHooks[candidate.bin] ?? candidate.subtitleLine {
-                                Text(hook)
-                                    .font(.workSans(size: 13))
-                                    .foregroundStyle(AppColors.ink.secondary)
-                                    .lineLimit(3)
-                                    .multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.top, 8)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(candidate.displayName)
+                                    .font(.syne(size: 15))
+                                    .foregroundStyle(AppColors.ink.primary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                Text(cardMeta(candidate))
+                                    .font(.appMonospacedCaption(size: 10, weight: .regular))
+                                    .foregroundStyle(AppColors.ink.tertiary)
+                                    .lineLimit(1)
+                                if let hook = coneHooks[candidate.bin] ?? candidate.subtitleLine {
+                                    Text(hook)
+                                        .font(.workSans(size: 12))
+                                        .foregroundStyle(AppColors.ink.secondary)
+                                        .lineLimit(1)
+                                }
                             }
                         }
-                        .frame(width: 196, alignment: .leading)
-                        .padding(12)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
-                        .shadow(color: .black.opacity(0.18), radius: 10, y: 3)
+                        .frame(width: 224, alignment: .leading)
+                        .padding(10)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
+                        .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
                     }
                     .buttonStyle(.plain)
                     .transition(.opacity)

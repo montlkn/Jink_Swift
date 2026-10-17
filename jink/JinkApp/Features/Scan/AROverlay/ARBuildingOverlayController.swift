@@ -208,10 +208,6 @@ final class ARBuildingOverlayController: NSObject {
     /// Min bearing separation between two shown labels — the larger cards span
     /// ~12° of FOV, so 13° keeps them from overlapping.
     private let minLabelSeparationDegrees = 13.0
-    /// Cull buildings we're looking at the back of: when the facade we'd label
-    /// faces more than this far away from the user's sightline, it's a rear
-    /// wall hidden behind the building's own bulk.
-    private let maxFacadeAwayDegrees = 75.0
     private let reAnchorThresholdM = 8.0
     /// ARKit needs a beat after `run` for `.gravityAndHeading` to settle its
     /// north. Until tracking has been `.normal` for this long we stay in
@@ -708,58 +704,45 @@ final class ARBuildingOverlayController: NSObject {
         )
 
         for c in candidates {
-            // Distance/bearing are measured to the facade point so the number
-            // matches the wall the user sees and FOV gating is honest.
-            let facade = cachedFacades[c.bin]
-            let target = facade?.coordinate ?? c.footprint.centroid
-            let (e, n) = GeoProjection.enuOffset(from: anchor.coordinate, to: target)
-            let dist = (e * e + n * n).squareRoot()
-
-            guard dist <= maxLabelDistanceM, dist > 5 else { continue }
-            var bearing = atan2(e, n) * 180 / .pi
-            if bearing < 0 { bearing += 360 }
-            var diff = abs(bearing - camHeading)
-            if diff > 180 { diff = 360 - diff }
-            guard diff <= halfFOVDegrees else { continue }
-
-            // Back-face cull: if the facade we'd label points away from the
-            // user's sightline, we're looking at the building's far wall —
-            // it's hidden behind the building's own bulk.
-            if let outward = facade?.outwardBearing {
-                // The user looks toward the building along `bearing`; the wall
-                // should face roughly back at the user (outward ≈ bearing+180).
-                var faceAway = abs(outward - bearing)
-                if faceAway > 180 { faceAway = 360 - faceAway }
-                // faceAway ≈ 180 means the wall faces the user (good);
-                // ≈ 0 means it faces the same way we look (rear wall).
-                if (180 - faceAway) > maxFacadeAwayDegrees { continue }
+            // Ring-less candidates (centroid fallback) keep the one-point test.
+            if c.footprint.rings.isEmpty {
+                let (e, n) = GeoProjection.enuOffset(from: anchor.coordinate, to: c.footprint.centroid)
+                let dist = (e * e + n * n).squareRoot()
+                guard dist <= maxLabelDistanceM else { continue }
+                var bearing = atan2(e, n) * 180 / .pi
+                if bearing < 0 { bearing += 360 }
+                let diff = bearingDelta(bearing, camHeading)
+                guard diff <= halfFOVDegrees else { continue }
+                inRange.append(Placed(candidate: c, east: e, north: n, distance: dist, bearing: bearing, bearingOff: diff))
+                continue
             }
-
-            inRange.append(Placed(candidate: c, east: e, north: n, distance: dist, bearing: bearing, bearingOff: diff))
+            // Any visible part of the outline counts, not just the nearest
+            // wall point. Replaces the FOV gate, the back-face cull (which cut
+            // every building seen at a slant, i.e. your own side of the
+            // street) and the single-ray occlusion test.
+            let rings = c.footprint.rings.map { ring in
+                ring.map { GeoProjection.enuOffset(from: anchor.coordinate, to: $0) }
+            }
+            guard let v = GeoProjection.visibility(
+                rings: rings, selfBin: c.bin, heading: camHeading, halfFOV: halfFOVDegrees,
+                maxDistance: maxLabelDistanceM, occluders: occluders
+            ) else { continue }
+            let rad = v.bearing * .pi / 180
+            inRange.append(Placed(candidate: c, east: sin(rad) * v.distance, north: cos(rad) * v.distance,
+                                  distance: v.distance, bearing: v.bearing, bearingOff: v.offAxis))
         }
 
-        // Occlusion: a candidate is hidden when ANOTHER, nearer footprint
-        // crosses the user→facade sightline. Shared with the map picker so
-        // both agree on "what's in front". No-op in the ring-less fallback
-        // (occluders empty) — honesty is enforced upstream by the trust gate.
-        func isOccluded(_ p: Placed) -> Bool {
-            GeoProjection.isOccluded(
-                target: (p.east, p.north),
-                targetDistance: p.distance,
-                selfBin: p.candidate.bin,
-                occluders: occluders
-            )
-        }
-
-        // Priority: named buildings, then nearest; angular declutter; cap.
-        let prioritized = inRange
-            .filter { !isOccluded($0) }
-            .sorted {
-                if $0.candidate.hasRealName != $1.candidate.hasRealName {
-                    return $0.candidate.hasRealName
-                }
-                return $0.distance < $1.distance
+        // Visibility already accounts for occlusion. Order: what the view
+        // centre is on first, then named, then nearest. Name-first let a far
+        // named building push out the nearer one you were aiming at.
+        let prioritized = inRange.sorted {
+            let aHit = $0.bearingOff < 1, bHit = $1.bearingOff < 1
+            if aHit != bHit { return aHit }
+            if $0.candidate.hasRealName != $1.candidate.hasRealName {
+                return $0.candidate.hasRealName
             }
+            return $0.distance < $1.distance
+        }
 
         // Dominant-target pass: when the user is clearly pointed at ONE
         // building — the nearest is well-centred and much closer than the next
@@ -1251,7 +1234,7 @@ final class ARBuildingOverlayController: NSObject {
     private let geoCardRefreshM = 10.0
     /// While VPS is still locking on, show nothing for this long, then fall
     /// back to approximate GPS/compass pins.
-    private let geoApproxAfterSeconds: TimeInterval = 10.0
+    private let geoApproxAfterSeconds: TimeInterval = 6.0
 
     /// Analytics for scan events: did VPS lock, how long it took, and where
     /// the session ended up.
@@ -1506,9 +1489,14 @@ final class ARBuildingOverlayController: NSObject {
             guard dist <= geoPinRadiusM + (placed ? 25 : 0) else { continue }
             // Standing inside or against it: the pin would sit on the lens.
             guard dist > 3 else { continue }
-            if !placed, GeoProjection.isOccluded(
-                target: (e, n), targetDistance: dist, selfBin: c.bin, occluders: occluders
-            ) { continue }
+            // Hidden only when NO part of it is visible from here; a single
+            // line to the nearest wall hid buildings you could half see.
+            if !placed, !c.footprint.rings.isEmpty, GeoProjection.visibility(
+                rings: c.footprint.rings.map { $0.map { GeoProjection.enuOffset(from: user, to: $0) } },
+                // Centred on the building so its span never wraps past ±180.
+                selfBin: c.bin, heading: atan2(e, n) * 180 / .pi, halfFOV: 179,
+                maxDistance: geoPinRadiusM, occluders: occluders
+            ) == nil { continue }
             picks.append((c, facade.coordinate, dist))
         }
         // Named first so near walk-ups can't crowd a landmark out of the cap.

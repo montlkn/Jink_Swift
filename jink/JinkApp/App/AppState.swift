@@ -74,6 +74,17 @@ final class AppState {
     /// qualifying app-open. Lives here so the greeting survives tab switches.
     /// Serving a new area's route replaces it — the old one is gone forever.
     var discoveryRoute: DiscoveryRoute? = nil
+    /// Set by "Route this list". The map opens its route preview on it and
+    /// shows the note ("6 of 14 stops...") as Kit's line.
+    var listRouteRequest: ListRouteRequest? = nil
+
+    /// Closes whatever page the list was on and hands the route to the map.
+    func startListRoute(_ result: ListRouteService.Result) {
+        discoveryRoute = result.route
+        presentedProfile = nil
+        listRouteRequest = ListRouteRequest(note: result.note)
+        requestedTab = "map"
+    }
 
     /// A saved route the Passport asked the map to walk. The walk engine lives
     /// on the map tab, so the Passport hands the route over and switches tabs
@@ -100,11 +111,18 @@ final class AppState {
         case .profile(let username):
             struct Row: Decodable { let id: String }
             let rows: [Row] = (try? await SupabaseService.shared.client
-                .from("profiles").select("id").eq("username", value: username).limit(1)
+                // Case-insensitive (usernames are unique by lower()), with _
+                // escaped: in ILIKE it is a wildcard, and "a_b" must not
+                // open "axb". A caption's "@Lucien" is the same person.
+                .from("profiles").select("id")
+                .ilike("username", pattern: username.replacingOccurrences(of: "_", with: "\\_"))
+                .limit(1)
                 .execute().value) ?? []
             if let id = rows.first?.id { presentedProfile = ProfileRoute(id: id) }
         case .cutout(let userId, let bin):
             presentedProfile = ProfileRoute(id: userId, focusBin: bin)
+        case .list(let ownerId, let listId):
+            presentedProfile = ProfileRoute(id: ownerId, focusListId: listId)
         }
     }
     var passportVM = PassportViewModel()

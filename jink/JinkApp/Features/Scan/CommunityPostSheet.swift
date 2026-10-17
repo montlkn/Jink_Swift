@@ -144,6 +144,8 @@ struct CommunityPostSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var resolvedBin: String? = nil
     @State private var caption: String = ""
+    /// Names picked from the mention list, shown orange in the caption box.
+    @State private var captionMentions: Set<String> = []
     @State private var placeName: String = ""
     @State private var linkUrl: String = ""
     @State private var mode: ComposeMode = .post
@@ -224,20 +226,21 @@ struct CommunityPostSheet: View {
                             .contentShape(Rectangle())
                             .onTapGesture { imageExpanded = true }
 
-                        TextField(
-                            mode == .event ? "What's it called?" : "Best bench for sunset, nobody bothers you after 9",
+                        MentionTextView(
                             text: $caption,
-                            axis: .vertical
+                            confirmed: captionMentions,
+                            placeholder: mode == .event ? "What's it called?" : "Best bench for sunset, nobody bothers you after 9"
                         )
-                        .font(.workSans(size: 16))
-                        .lineLimit(3...4)
-                        .focused($focusedField, equals: .caption)
                         .padding(14)
                         .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
                         .background(Color.white, in: Rectangle())
                         .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
                     }
                     .padding(.top, 16)
+                    // "@" in the caption offers people to mention; a mention
+                    // notifies them (notify_mention trigger on MAIN).
+                    MentionSuggestions(text: $caption, confirmed: $captionMentions)
+                        .padding(.top, 8)
 
                     if FeatureFlags.shared.spotsV11 {
                         sectionLabel("TAG").padding(.top, 22)
