@@ -1,5 +1,5 @@
 {
-  "lastSha": "5a803e3ec6e760c4b372e3dcec89dbf1de32941f",
+  "lastSha": "eb3e4a6b47e3d601ee897bdca3539cc2f43f1faf",
   "commits": [
     {
       "sha": "9c95a3616166e96965e8c6e72a304bab8cad8f7d",
@@ -195,6 +195,11 @@
       "sha": "5a803e3ec6e760c4b372e3dcec89dbf1de32941f",
       "date": "2026-10-17",
       "subject": "Comments: delete your own (the trash never showed), two-tap confirm, verified delete"
+    },
+    {
+      "sha": "eecb6aa3645bba332778fbd2f038f9595a9183f9",
+      "date": "2026-10-17",
+      "subject": "Comments: edit your own, with the mention box, an edited marker and new-name notifications"
     }
   ]
 }
