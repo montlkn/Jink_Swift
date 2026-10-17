@@ -1,5 +1,5 @@
 {
-  "lastSha": "ccfe837788cdf457f57eaf119e633845b0811217",
+  "lastSha": "5a803e3ec6e760c4b372e3dcec89dbf1de32941f",
   "commits": [
     {
       "sha": "9c95a3616166e96965e8c6e72a304bab8cad8f7d",
@@ -190,6 +190,11 @@
       "sha": "967375b11df6dc32677ca136fbbf3f1e0cc75858",
       "date": "2026-10-17",
       "subject": "Spots: tag label on every grid tile, including other people's profiles"
+    },
+    {
+      "sha": "5a803e3ec6e760c4b372e3dcec89dbf1de32941f",
+      "date": "2026-10-17",
+      "subject": "Comments: delete your own (the trash never showed), two-tap confirm, verified delete"
     }
   ]
 }
