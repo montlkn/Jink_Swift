@@ -1,5 +1,5 @@
 {
-  "lastSha": "ae34d01ba3121e89a1c152bee1526213b2c7a1ba",
+  "lastSha": "ccfe837788cdf457f57eaf119e633845b0811217",
   "commits": [
     {
       "sha": "9c95a3616166e96965e8c6e72a304bab8cad8f7d",
@@ -185,6 +185,11 @@
       "sha": "2ad2e04508dab3987b7d44289fc3fa4e1c7b3be1",
       "date": "2026-10-17",
       "subject": "Spots: drop 'Add to list' from the post's ••• menu; the List button by Comment does it"
+    },
+    {
+      "sha": "967375b11df6dc32677ca136fbbf3f1e0cc75858",
+      "date": "2026-10-17",
+      "subject": "Spots: tag label on every grid tile, including other people's profiles"
     }
   ]
 }
