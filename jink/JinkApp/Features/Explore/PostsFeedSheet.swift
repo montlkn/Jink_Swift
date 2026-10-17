@@ -25,6 +25,12 @@ private struct PostsFeedContent: View {
     @State private var tab: FeedTab = .following
     @State private var followingPosts: [CommunityPost] = []
     @State private var everyonePosts: [CommunityPost] = []
+    /// Per tab: whether the last page was full, and where the next one starts.
+    @State private var followingMore: (hasMore: Bool, cursor: Date?) = (false, nil)
+    @State private var everyoneMore: (hasMore: Bool, cursor: Date?) = (false, nil)
+    private var currentMore: (hasMore: Bool, cursor: Date?) {
+        tab == .following ? followingMore : everyoneMore
+    }
     @State private var authorNames: [String: String] = [:]
     @State private var isLoading = false
     @State private var unreadCount = 0
@@ -245,7 +251,7 @@ private struct PostsFeedContent: View {
                         .background(AppColors.ink.hairline.opacity(0.3))
                         .padding(.horizontal, 16)
                 }
-                if posts.count >= 30 {
+                if currentMore.hasMore {
                     Button {
                         Task { await loadMore() }
                     } label: {
@@ -341,14 +347,18 @@ private struct PostsFeedContent: View {
         defer { if first { isLoading = false } }
 
         if loading == .following {
-            guard let fetched = try? await CommunityPostService.shared.fetchFollowingFeed() else { return }
+            guard let page = try? await CommunityPostService.shared.fetchFollowingFeed() else { return }
+            let fetched = page.posts
+            followingMore = (page.hasMore, page.cursor)
             if fetched.map(\.id) != followingPosts.map(\.id)
                 || fetched.map(\.likeCount) != followingPosts.map(\.likeCount) {
                 followingPosts = fetched
             }
             await loadAuthorNames(for: fetched)
         } else {
-            guard let fetched = try? await CommunityPostService.shared.fetchGlobalFeed() else { return }
+            guard let page = try? await CommunityPostService.shared.fetchGlobalFeed() else { return }
+            let fetched = page.posts
+            everyoneMore = (page.hasMore, page.cursor)
             let sorted = CommunityPost.feedSorted(fetched)
             if sorted.map(\.id) != everyonePosts.map(\.id)
                 || sorted.map(\.likeCount) != everyonePosts.map(\.likeCount) {
@@ -361,17 +371,23 @@ private struct PostsFeedContent: View {
     private func loadMore() async {
         // Page by creation time. Everyone's order is not chronological, so the
         // cursor is the oldest post fetched, not the last row shown.
-        guard let oldest = posts.compactMap(\.createdAt).min() else { return }
+        // The cursor is the oldest row the database returned, including
+        // ended events the list never shows.
+        guard let oldest = currentMore.cursor ?? posts.compactMap(\.createdAt).min() else { return }
         isLoading = true
         defer { isLoading = false }
         if tab == .following {
-            guard let more = try? await CommunityPostService.shared.fetchFollowingFeed(before: oldest) else { return }
-            followingPosts += more
-            await loadAuthorNames(for: more)
+            guard let page = try? await CommunityPostService.shared.fetchFollowingFeed(before: oldest) else { return }
+            followingMore = (page.hasMore, page.cursor ?? oldest)
+            let have = Set(followingPosts.map(\.id))
+            followingPosts += page.posts.filter { !have.contains($0.id) }
+            await loadAuthorNames(for: page.posts)
         } else {
-            guard let more = try? await CommunityPostService.shared.fetchGlobalFeed(before: oldest) else { return }
-            everyonePosts = CommunityPost.feedSorted(everyonePosts + more)
-            await loadAuthorNames(for: more)
+            guard let page = try? await CommunityPostService.shared.fetchGlobalFeed(before: oldest) else { return }
+            everyoneMore = (page.hasMore, page.cursor ?? oldest)
+            let have = Set(everyonePosts.map(\.id))
+            everyonePosts = CommunityPost.feedSorted(everyonePosts + page.posts.filter { !have.contains($0.id) })
+            await loadAuthorNames(for: page.posts)
         }
     }
 

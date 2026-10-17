@@ -620,7 +620,7 @@ final class OtherPassportViewModel {
                 // Count from the same list the Buildings page shows (scans of
                 // buildings the DB doesn't know are dropped there, as on your
                 // own Passport), so the number and the list always agree.
-                async let postsTask = CommunityPostService.shared.fetchUserPosts(userId: userId, limit: 60)
+                async let postsTask = CommunityPostService.shared.fetchUserPosts(userId: userId)
                 async let scansTask = BuildingCacheService.shared.fetchScannedBuildings(forUser: userId)
                 posts = (try? await postsTask) ?? []
                 let loadedScans = await scansTask

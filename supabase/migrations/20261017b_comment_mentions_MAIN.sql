@@ -1,79 +1,31 @@
--- MAIN (gzzvhmmywaaxljpmoacm). Run in the SQL editor, after
--- 20261017_post_mentions_MAIN.sql (which added the 'mention' type).
---
--- @mentions in a comment notify the people mentioned, by the same rules as
--- caption mentions (notify_mention): only someone who can read the post the
--- comment is on (not flagged, not blocked with the commenter or the post's
--- owner, the owner's private account followed, the post's visibility), at
--- most 10 names, once per comment. The post's owner is skipped: the comment
--- already notifies them ('comment' from notify_engagement).
---
--- No `SELECT ... INTO` anywhere, on purpose: the Supabase SQL editor reads it
--- as a table being created, injects "ALTER TABLE <var> ENABLE ROW LEVEL
--- SECURITY" lines into the function body, and the run fails with
--- "unterminated dollar-quoted string". Values are assigned with := instead.
---
--- Columns checked live on 2026-10-17: community_post_comments(id, post_id,
--- user_id, body, created_at, is_flagged); notifications.comment_id exists.
-
-CREATE OR REPLACE FUNCTION public.notify_comment_mention()
- RETURNS trigger
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'pg_catalog'
-AS $function$
-declare
-  v_owner uuid;
-  v_visibility text;
-  v_flagged boolean;
-  v_private boolean;
-  v_name text;
-  v_target uuid;
-  v_follows boolean;
-  v_id uuid;
+-- MAIN. Run after 20261017_post_mentions_MAIN.sql. @mentions in comments
+-- notify people who can read the post (same rules as caption mentions); the
+-- post owner is skipped (the comment already notifies them). Kept to one
+-- query with no SELECT ... INTO and no blank lines: the Supabase editor
+-- mangled longer versions (injected RLS lines, truncated the body).
+create or replace function public.notify_comment_mention() returns trigger language plpgsql security definer set search_path to 'public', 'pg_catalog' as $fn$
+declare v_id uuid;
 begin
-  if coalesce(new.is_flagged, false) or new.body is null or position('@' in new.body) = 0 then
-    return new;
-  end if;
-
-  v_owner      := (select cp.user_id from public.community_posts cp where cp.id = new.post_id);
-  v_visibility := (select coalesce(cp.visibility, 'public') from public.community_posts cp where cp.id = new.post_id);
-  v_flagged    := (select cp.is_flagged from public.community_posts cp where cp.id = new.post_id);
-  if v_owner is null or coalesce(v_flagged, false) or v_visibility = 'private' then
-    return new;
-  end if;
-  v_private := coalesce((select pr.is_private from public.profiles pr where pr.id = v_owner), false);
-
-  for v_name in
-    select distinct lower(m[1])
-      from regexp_matches(new.body, '@([A-Za-z0-9_]{3,20})', 'g') as m
-     limit 10
-  loop
-    v_target := (select pr.id from public.profiles pr where lower(pr.username) = v_name);
-    continue when v_target is null or v_target = new.user_id or v_target = v_owner;
-    continue when public._is_blocked_between(new.user_id, v_target)
-               or public._is_blocked_between(v_owner, v_target);
-
-    v_follows := exists (select 1 from public.follows f
-                          where f.follower_id = v_target and f.followee_id = v_owner
-                            and f.status = 'accepted');
-    continue when v_visibility = 'friends' and not v_follows;
-    continue when v_private and not v_follows;
-
+  if coalesce(new.is_flagged, false) or position('@' in coalesce(new.body, '')) = 0 then return new; end if;
+  for v_id in
     insert into public.notifications (user_id, actor_id, type, post_id, comment_id)
-    values (v_target, new.user_id, 'mention', new.post_id, new.id)
-    returning id into v_id;
+    select distinct pr.id, new.user_id, 'mention', new.post_id, new.id
+    from public.community_posts cp
+    join lateral (select lower(m[1]) as name from regexp_matches(new.body, '@([A-Za-z0-9_]{3,20})', 'g') m limit 10) n on true
+    join public.profiles pr on lower(pr.username) = n.name
+    left join public.profiles own on own.id = cp.user_id
+    where cp.id = new.post_id and not cp.is_flagged and coalesce(cp.visibility, 'public') <> 'private'
+      and pr.id <> new.user_id and pr.id <> cp.user_id
+      and not public._is_blocked_between(new.user_id, pr.id)
+      and not public._is_blocked_between(cp.user_id, pr.id)
+      and ((coalesce(cp.visibility, 'public') = 'public' and not coalesce(own.is_private, false))
+           or exists (select 1 from public.follows f where f.follower_id = pr.id and f.followee_id = cp.user_id and f.status = 'accepted'))
+    returning id
+  loop
     perform public._push_notification(v_id);
   end loop;
-
   return new;
-end;
-$function$;
-
--- Only the trigger calls it. Revoke from BOTH PUBLIC and anon (CLAUDE.md).
-REVOKE EXECUTE ON FUNCTION public.notify_comment_mention() FROM PUBLIC, anon, authenticated;
-
-DROP TRIGGER IF EXISTS community_post_comments_notify_mention ON public.community_post_comments;
-CREATE TRIGGER community_post_comments_notify_mention
-    AFTER INSERT ON public.community_post_comments
-    FOR EACH ROW EXECUTE FUNCTION public.notify_comment_mention();
+end $fn$;
+revoke execute on function public.notify_comment_mention() from public, anon, authenticated;
+drop trigger if exists community_post_comments_notify_mention on public.community_post_comments;
+create trigger community_post_comments_notify_mention after insert on public.community_post_comments for each row execute function public.notify_comment_mention();
