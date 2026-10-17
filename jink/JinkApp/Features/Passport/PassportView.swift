@@ -987,5 +987,9 @@ struct PostCard: View {
                     .padding(6)
                 }
             }
+            // Tag and who-sees-it ("SMOKE SPOT · FRIENDS"), on every grid:
+            // it used to be added only by the Passport's own grid, so other
+            // people's profiles never showed tags.
+            .overlay(alignment: .topLeading) { SpotBadge(post: post) }
     }
 }
