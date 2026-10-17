@@ -4510,14 +4510,87 @@ struct CommunityCommentRow: View {
     var onEdit: (@MainActor (String) async -> Bool)? = nil
     /// Opens the commenter's Passport. Nil leaves the name as plain text.
     var onOpenProfile: (() -> Void)? = nil
-    /// First tap on the trash arms it; a second within 3s deletes.
-    @State private var confirmingDelete = false
+    /// Swipe left on your own comment to show the delete button, as on
+    /// Instagram. `swipe` is the live offset; `revealed` is the resting state.
+    @State private var swipe: CGFloat = 0
+    @State private var revealed = false
+    private let deleteWidth: CGFloat = 64
     @State private var editing = false
     @State private var draft = ""
     @State private var draftMentions: Set<String> = []
     @State private var saving = false
 
     var body: some View {
+        row
+            .contentShape(Rectangle())
+            .offset(x: swipe)
+            // Sits behind the row at its resting frame; the row slides off it.
+            .background(alignment: .trailing) {
+                if canDelete { deleteButton.opacity(min(1, -swipe / deleteWidth)) }
+            }
+            // While open, a tap anywhere on the row closes it instead of
+            // opening a profile or a name.
+            .overlay {
+                if revealed {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .padding(.trailing, deleteWidth)
+                        .onTapGesture { close() }
+                }
+            }
+            .clipped()
+            .simultaneousGesture(swipeGesture, including: canDelete && !editing ? .all : .subviews)
+            // VoiceOver can't swipe; it gets the delete as an action.
+            .accessibilityActions {
+                if canDelete { Button("Delete comment", action: onDelete) }
+            }
+    }
+
+    private var deleteButton: some View {
+        Button {
+            close()
+            onDelete()
+        } label: {
+            Image(systemName: "trash")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: deleteWidth)
+                .frame(maxHeight: .infinity)
+                .background(AppColors.error, in: Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Delete comment")
+    }
+
+    /// Horizontal drags only, so the page still scrolls under a vertical one.
+    private var swipeGesture: some Gesture {
+        DragGesture(minimumDistance: 16)
+            .onChanged { v in
+                guard abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
+                let base: CGFloat = revealed ? -deleteWidth : 0
+                // Rubber-band past the button, never right of rest.
+                let raw = min(0, base + v.translation.width)
+                swipe = raw < -deleteWidth ? -deleteWidth + (raw + deleteWidth) / 3 : raw
+            }
+            .onEnded { v in
+                let base: CGFloat = revealed ? -deleteWidth : 0
+                let horizontal = abs(v.translation.width) > abs(v.translation.height) * 1.5
+                let end = horizontal ? base + v.predictedEndTranslation.width : base
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                    revealed = end < -deleteWidth / 2
+                    swipe = revealed ? -deleteWidth : 0
+                }
+            }
+    }
+
+    private func close() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+            revealed = false
+            swipe = 0
+        }
+    }
+
+    private var row: some View {
         HStack(alignment: .top, spacing: 10) {
             Button { onOpenProfile?() } label: {
                 Text(String(username.prefix(1)).uppercased())
@@ -4563,40 +4636,6 @@ struct CommunityCommentRow: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Edit comment")
-                    }
-                    if canDelete, !editing {
-                        // Two taps: the trash turns into DELETE? for a few
-                        // seconds, so a stray tap never removes a comment.
-                        Button {
-                            if confirmingDelete {
-                                confirmingDelete = false
-                                onDelete()
-                            } else {
-                                confirmingDelete = true
-                                Task {
-                                    try? await Task.sleep(for: .seconds(3))
-                                    confirmingDelete = false
-                                }
-                            }
-                        } label: {
-                            if confirmingDelete {
-                                Text("DELETE?")
-                                    .font(.appMonospacedCaption(size: 10, weight: .bold))
-                                    .tracking(1)
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3)
-                                    .background(AppColors.accent, in: Rectangle())
-                            } else {
-                                Image(systemName: "trash")
-                                    .font(.appCaption)
-                                    .foregroundStyle(AppColors.ink.secondary)
-                                    .frame(width: 28, height: 22)
-                                    .contentShape(Rectangle())
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(confirmingDelete ? "Confirm delete comment" : "Delete comment")
                     }
                 }
                 if editing {
