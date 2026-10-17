@@ -1,5 +1,5 @@
 {
-  "lastSha": "340c372b9166b1f33129489d40130136320cb7ef",
+  "lastSha": "ae34d01ba3121e89a1c152bee1526213b2c7a1ba",
   "commits": [
     {
       "sha": "9c95a3616166e96965e8c6e72a304bab8cad8f7d",
@@ -30,6 +30,161 @@
       "sha": "484233dcb1d2d6512d863dc39a0f8c3f3a8fd226",
       "date": "2026-10-15",
       "subject": "Share cards: no picture means no placeholder plate, just a hairline under the header"
+    },
+    {
+      "sha": "fdd23f2132a443bec510dca3e8b258193653d42e",
+      "date": "2026-10-15",
+      "subject": "Share public lists: /li/<owner>/<list> link opens the owner's profile on that list"
+    },
+    {
+      "sha": "673dfcaa8fce93be78d3322932b46a58c2e5f211",
+      "date": "2026-10-15",
+      "subject": "Route a list: closest stops within 1.5 km (max 10, 90 min) open in the map's route preview"
+    },
+    {
+      "sha": "e98e87ed9684077b32b8cbfa7e434620ed43626b",
+      "date": "2026-10-15",
+      "subject": "Spots: bigger comment text and composer. Story card: building photo on the left"
+    },
+    {
+      "sha": "167125aca49685ddc927c70f023b253083354f5a",
+      "date": "2026-10-16",
+      "subject": "Map: collapsed STORY tab stacks above the Key instead of overlapping it"
+    },
+    {
+      "sha": "060e199496ddaf4a8e1bb2b764a1556db4f9207f",
+      "date": "2026-10-16",
+      "subject": "Other people's stickers no longer say ONLY YOU HAVE THIS; Add to list uses TerminalHeader"
+    },
+    {
+      "sha": "0c3d060b3b28b54392d124a000ff22aa82b1f6c5",
+      "date": "2026-10-16",
+      "subject": "Scan fixes: AR cone uses footprint outlines; scans cut stickers from your photo; picker shows and accepts every nearby outline"
+    },
+    {
+      "sha": "e3bc5b505590ca118d3a30255a2d525506d45346",
+      "date": "2026-10-16",
+      "subject": "Image provider: one scan photo can stand for only one building per session"
+    },
+    {
+      "sha": "b6d4d149eecde4f2c3ae1c3618845b397ecabd1b",
+      "date": "2026-10-16",
+      "subject": "AR audit: see buildings by their whole outline, not one wall point"
+    },
+    {
+      "sha": "ce18c9c0cd68f801a291047483dcf2e79eb802d1",
+      "date": "2026-10-16",
+      "subject": "GeoProjection: qualify contains to avoid Array.contains ambiguity"
+    },
+    {
+      "sha": "8c3d39c3bff89844aa00d70bfbd51424ef554e87",
+      "date": "2026-10-16",
+      "subject": "Search: a place the query names leads, even from Apple; Look Around rejects flat walls"
+    },
+    {
+      "sha": "d0850fbed76296543e0e98b2f70a6b409ff940d7",
+      "date": "2026-10-16",
+      "subject": "Search: stop dropping venue results; named venues lead; log what is shown"
+    },
+    {
+      "sha": "2ab1f3fdc953da8c809c57029b5e63e9d29f9308",
+      "date": "2026-10-16",
+      "subject": "Search: record taps on unified results (none were logged)"
+    },
+    {
+      "sha": "f710b96dd7a90a08e43737ab727ea61b0765b511",
+      "date": "2026-10-16",
+      "subject": "Search: one rule for named things; AR cards compact"
+    },
+    {
+      "sha": "72ecb38f10e84d2fe7d6bf19b360f80bee5a616b",
+      "date": "2026-10-16",
+      "subject": "Search: one ranking function replaces nine reordering passes"
+    },
+    {
+      "sha": "002a16e7137c667f67b11c95b4394d3a60dc26a3",
+      "date": "2026-10-16",
+      "subject": "Search: log Apple results people tap so the nightly cron adds them to our venues"
+    },
+    {
+      "sha": "b4bd0931cd41114e78a8437eb14190b35360f41d",
+      "date": "2026-10-16",
+      "subject": "Search: show Kit's named answers we do not hold, via Apple Maps; research dead ends"
+    },
+    {
+      "sha": "fb193301d618f7db5380fcf6ba8305f77baa4d0f",
+      "date": "2026-10-16",
+      "subject": "Search: web research results go through SearchRanker like everything else"
+    },
+    {
+      "sha": "82e39a24c7739186d0afb46e3c93f2d08865159d",
+      "date": "2026-10-16",
+      "subject": "Fix build: photo ownership is static state behind a lock; SearchRanker.rank on the main actor"
+    },
+    {
+      "sha": "0cc160271321a4be0147f473556692b7362e15f2",
+      "date": "2026-10-16",
+      "subject": "IntegrationHealth: Sentry sdk_linked reported false while Sentry was live"
+    },
+    {
+      "sha": "d7904a3842fd2e9344b705e52bc7c7d4aa983c67",
+      "date": "2026-10-16",
+      "subject": "IntegrationHealth: drop the stale comment on the old Sentry probe"
+    },
+    {
+      "sha": "4b9d48627a3abd8d22ad62e4ebbd31bcf92ba782",
+      "date": "2026-10-17",
+      "subject": "Spots: tag always shown on the post; @mentions in captions, with suggestions and notifications"
+    },
+    {
+      "sha": "4f41f31943dc39ea01f6d8e3acf9ee5b117d0b37",
+      "date": "2026-10-17",
+      "subject": "Tonight: events people post show there too, as red pills with white text"
+    },
+    {
+      "sha": "3976cc3fc5982811b15a41783a8a0ca1105b396b",
+      "date": "2026-10-17",
+      "subject": "Map: story chips join the bottom stack, so the STORY tab and Key sit above them"
+    },
+    {
+      "sha": "65990378a191867b7e4344cba59d26798fe56a76",
+      "date": "2026-10-17",
+      "subject": "Lists: add spots to your lists"
+    },
+    {
+      "sha": "c03c87891b4d3f25342a7e84ff4fe212cd77f6cf",
+      "date": "2026-10-17",
+      "subject": "Mentions: suggestions now load; @names in comments link and notify"
+    },
+    {
+      "sha": "edd7b84b2e68e34a139bbd23e2a9a3781ce1eb9f",
+      "date": "2026-10-17",
+      "subject": "Comment mentions SQL: no SELECT ... INTO, which the Supabase editor misreads"
+    },
+    {
+      "sha": "fa21b9d9e7e73daef14dc1f0bfea4179e4c6a6d9",
+      "date": "2026-10-17",
+      "subject": "Spots counts: feed pages by what the database returned; profile shows all spots; shorter comment-mention SQL"
+    },
+    {
+      "sha": "9eb777928e22614a66280697cb897048d9fb9d1a",
+      "date": "2026-10-17",
+      "subject": "Mentions, Instagram style: a people list under the box, picked names orange in the text"
+    },
+    {
+      "sha": "7eaa1f8b34bc6e055994e66afe20a61cf0dd8e18",
+      "date": "2026-10-17",
+      "subject": "Mentions: '@' alone lists everyone, people you follow first"
+    },
+    {
+      "sha": "f920d0b2fd9f193db9dc40e5968cf0faffc6fc5b",
+      "date": "2026-10-17",
+      "subject": "Spots: 'List' button next to Comment on a post (post page and map sheet)"
+    },
+    {
+      "sha": "2ad2e04508dab3987b7d44289fc3fa4e1c7b3be1",
+      "date": "2026-10-17",
+      "subject": "Spots: drop 'Add to list' from the post's ••• menu; the List button by Comment does it"
     }
   ]
 }
