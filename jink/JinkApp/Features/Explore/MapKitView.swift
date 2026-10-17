@@ -897,7 +897,14 @@ struct MapKitView: UIViewRepresentable {
             switch ann.payload {
             case .community(let post):
                 kind = .photo; priority = 90; headliner = true
-                footprint = MarkFootprint(width: 30, height: 36)
+                // An event is a labelled pill, as wide as its name.
+                if post.isEvent {
+                    let label = CommunityPostPin.eventLabel(for: post)
+                    footprint = MarkFootprint(width: 33 + MapPillLabel.width(of: label, font: .systemFont(ofSize: 11, weight: .bold)),
+                                              height: 30)
+                } else {
+                    footprint = MarkFootprint(width: 30, height: 36)
+                }
                 tint = UIColor(CommunityPostPin.accent(for: post))
             case .place(let pl):
                 kind = .place; priority = 80; headliner = true

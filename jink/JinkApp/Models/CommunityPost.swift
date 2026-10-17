@@ -64,6 +64,16 @@ struct CommunityPost: Identifiable, Decodable {
         return expiresAt < Date()
     }
 
+    /// An event someone posted that is on tonight: not over, and starting
+    /// before 6am tomorrow (a party at 1am is still tonight's). These show
+    /// under the map's Tonight chip as well as under Spots.
+    var isTonight: Bool {
+        guard let startsAt, !isPastEvent else { return false }
+        let cal = Calendar.current
+        guard let tomorrow = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: Date())) else { return false }
+        return startsAt < tomorrow.addingTimeInterval(6 * 3600)
+    }
+
     /// Feed ranking for the Posts sheet: brand-new posts always lead (nothing
     /// beats "just posted" for a live map to feel alive), then posts older
     /// than the recency window resurface by likes rather than staying buried

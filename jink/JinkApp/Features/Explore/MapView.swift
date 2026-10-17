@@ -1194,7 +1194,10 @@ struct MapView: View {
             // loadPlaces drops it.
             places: (vm.showPlaces && vm.searchResults.isEmpty) ? places : [],
             communityPosts: !vm.showCommunityPosts
-                ? []
+                // Tonight also shows events people posted for tonight, beside
+                // RA and the listings, even with Spots off.
+                ? ((vm.showResidentAdvisor && vm.searchResults.isEmpty)
+                    ? communityPosts.filter(\.isTonight) : [])
                 : vm.layerSearchActive
                     ? communityPosts.filter { vm.matchedContributionIds.contains($0.id) }
                     // Lens mode still shows the user's OWN posts — same rule as
@@ -4019,15 +4022,44 @@ private extension Array {
 struct CommunityPostPin: View {
     let post: CommunityPost
 
-    /// Events wear the same shape as posts in a different colour, so the map
-    /// reads as one family rather than two unrelated pin systems. The flyer is
-    /// already the image, so nothing else has to say "event".
     private var accent: Color { Self.accent(for: post) }
 
-    /// Edge colour. Shared with the map's cluster composition bar.
-    static func accent(for post: CommunityPost) -> Color { post.isEvent ? AppColors.accent : .yellow }
+    /// Edge colour, and the post's colour in the map's cluster composition
+    /// bar. Events are red, matching their pill.
+    static func accent(for post: CommunityPost) -> Color { post.isEvent ? .red : .yellow }
+
+    /// An event's pin: its name in white on red, the flyer beside it, so a
+    /// posted event reads as an event on Spots and on Tonight alike.
+    static func eventLabel(for post: CommunityPost) -> String {
+        let name = post.caption.isEmpty ? (post.placeName ?? "Event") : post.caption
+        return shortMapLabel(name)
+    }
 
     var body: some View {
+        if post.isEvent { eventPill } else { photoPin }
+    }
+
+    private var eventPill: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 5) {
+                CachedAsyncImage(url: URL(string: post.imageUrl), contentMode: .fill)
+                    .frame(width: 18, height: 18)
+                    .clipShape(Rectangle())
+                Text(Self.eventLabel(for: post))
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            .padding(.leading, 3)
+            .padding(.trailing, 7)
+            .padding(.vertical, 3)
+            .background(Color.red, in: Rectangle())
+            .shadow(color: .black.opacity(0.22), radius: 3, x: 0, y: 1)
+            Triangle().fill(Color.red).frame(width: 8, height: 6)
+        }
+    }
+
+    private var photoPin: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
                 CachedAsyncImage(url: URL(string: post.imageUrl), contentMode: .fill)
