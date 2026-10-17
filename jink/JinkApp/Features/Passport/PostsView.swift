@@ -81,7 +81,6 @@ struct PostsSection: View {
                                 ForEach(Array(vm.posts.enumerated()), id: \.element.id) { index, post in
                                     Button { onOpenFeed(index) } label: {
                                         PostCard(post: post)
-                                            .overlay(alignment: .topLeading) { spotBadge(post) }
                                     }
                                     .buttonStyle(.plain)
                                     .contextMenu {
@@ -119,9 +118,13 @@ func spotTagLine(_ post: CommunityPost) -> String? {
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
 }
 
-@ViewBuilder
-private func spotBadge(_ post: CommunityPost) -> some View {
-    if let line = spotTagLine(post) {
+/// The tag line as a label on a spot's grid tile (PostCard).
+struct SpotBadge: View {
+    let post: CommunityPost
+    var body: some View {
+        if let line = spotTagLine(post) { label(line) }
+    }
+    private func label(_ line: String) -> some View {
         Text(line)
             .font(.appMonospacedCaption(size: 9, weight: .bold))
             .tracking(0.6)
