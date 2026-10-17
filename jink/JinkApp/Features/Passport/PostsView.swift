@@ -595,6 +595,19 @@ struct CommunityPostPage: View {
                             .contentShape(Rectangle())
                         }
 
+                        // Add this spot to one of your lists.
+                        Button { addingToList = true } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "text.badge.plus")
+                                    .foregroundStyle(AppColors.ink.secondary)
+                                Text("List")
+                                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                    .foregroundStyle(AppColors.ink.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Add to list")
+
                         Spacer()
                     }
                     .buttonStyle(.plain)

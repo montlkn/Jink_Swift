@@ -4224,20 +4224,6 @@ struct CommunityPostDetailSheet: View {
                         .accessibilityHint("Opens their Passport")
                     }
 
-                    // ── Add to one of your lists ─────────────────────────
-                    Button { addingToList = true } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "plus")
-                            Text("ADD TO LIST").tracking(1)
-                        }
-                        .font(.appMonospacedCaption(size: 11, weight: .bold))
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .overlay(Rectangle().stroke(accent, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-
                     // ── Lineup ────────────────────────────────────────
                     // One artist per row, the way it was entered — a lineup
                     // reads as a bill, not as a sentence.
@@ -4304,6 +4290,20 @@ struct CommunityPostDetailSheet: View {
                                 .font(.appMonospacedCaption(size: 12, weight: .semibold))
                                 .foregroundStyle(AppColors.ink.secondary)
                         }
+
+                        // Add this spot to one of your lists.
+                        Button { addingToList = true } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "text.badge.plus")
+                                    .foregroundStyle(AppColors.ink.secondary)
+                                Text("List")
+                                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                    .foregroundStyle(AppColors.ink.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Add to list")
+                        .buttonStyle(.plain)
 
                         if post.latitude != nil, post.longitude != nil {
                             Button(action: openDirections) {
