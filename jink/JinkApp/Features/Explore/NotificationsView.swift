@@ -145,6 +145,7 @@ private struct NotificationCard: View {
         case "follow_request":  return "person.crop.circle.badge.questionmark"
         case "follow_accepted": return "person.crop.circle.badge.checkmark"
         case "mention":         return "at"
+        case "comment_thread":  return "bubble.left.and.bubble.right.fill"
         default:                return "person.crop.circle.badge.plus"
         }
     }
@@ -157,6 +158,7 @@ private struct NotificationCard: View {
         case "follow_request":  return "wants to follow you"
         case "follow_accepted": return "accepted your follow request"
         case "mention":         return "mentioned you on a spot"
+        case "comment_thread":  return "also commented on a spot you commented on"
         default:                return "started following you"
         }
     }

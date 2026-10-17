@@ -117,6 +117,7 @@ function messageFor(type: string, actorName: string): string | null {
     case "follow_request": return `${actorName} wants to follow you`;
     case "follow_accepted": return `${actorName} accepted your follow request`;
     case "mention": return `${actorName} mentioned you on a spot`;
+    case "comment_thread": return `${actorName} also commented on a spot you commented on`;
     default: return null;
   }
 }
