@@ -4132,7 +4132,7 @@ struct CommunityPostDetailSheet: View {
     @State private var commentsLoaded = false
     @State private var draftComment = ""
     @State private var isPostingComment = false
-    @FocusState private var composerFocused: Bool
+    @State private var commentMentions: Set<String> = []
 
     private let accent = AppColors.accent
 
@@ -4368,10 +4368,8 @@ struct CommunityPostDetailSheet: View {
 
                     // ── Composer ──────────────────────────────────────
                     HStack(spacing: 10) {
-                        TextField("Add a comment…", text: $draftComment, axis: .vertical)
-                            .font(.workSans(size: 16))
-                            .foregroundStyle(AppColors.ink.primary)
-                            .focused($composerFocused)
+                        MentionTextView(text: $draftComment, confirmed: commentMentions,
+                                        placeholder: "Add a comment…")
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
                             .background(AppColors.paper.inset, in: Rectangle())
@@ -4390,7 +4388,7 @@ struct CommunityPostDetailSheet: View {
                         .disabled(draftComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isPostingComment)
                     }
                     .padding(.top, 4)
-                    MentionSuggestions(text: $draftComment)
+                    MentionSuggestions(text: $draftComment, confirmed: $commentMentions)
 
                 }
                 .dossierSheetBody()
@@ -4465,7 +4463,7 @@ struct CommunityPostDetailSheet: View {
         guard !trimmed.isEmpty, let userId = appState.currentUser?.id.uuidString, !isPostingComment else { return }
         isPostingComment = true
         draftComment = ""
-        composerFocused = false
+        endEditingEverywhere()
         Task {
             if let comment = try? await CommunityPostService.shared.addComment(postId: post.id, userId: userId, body: trimmed) {
                 comments.append(comment)

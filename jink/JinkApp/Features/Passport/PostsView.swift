@@ -334,7 +334,9 @@ struct CommunityPostPage: View {
     @State private var showLikers = false
     @State private var pendingLikerId: String? = nil
     @State private var addingToList = false
-    @FocusState private var composerFocused: Bool
+    /// Names picked from the mention list, coloured in the boxes below.
+    @State private var commentMentions: Set<String> = []
+    @State private var captionMentions: Set<String> = []
 
     private let accent = AppColors.accent
     private var vm: PassportViewModel { appState.passportVM }
@@ -378,11 +380,12 @@ struct CommunityPostPage: View {
                     TextField("Place name", text: $editPlaceName)
                         .font(.appFootnoteBold)
                         .textFieldStyle(.roundedBorder)
-                    TextField("Caption", text: $editCaption, axis: .vertical)
-                        .font(.appBody)
-                        .lineLimit(2...6)
-                        .textFieldStyle(.roundedBorder)
-                    MentionSuggestions(text: $editCaption)
+                    MentionTextView(text: $editCaption, confirmed: captionMentions,
+                                    placeholder: "Caption", fontSize: 17, maxLines: 6)
+                        .padding(8)
+                        .background(Color.white, in: Rectangle())
+                        .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
+                    MentionSuggestions(text: $editCaption, confirmed: $captionMentions)
                     TextField("Link (optional)", text: $editLinkUrl)
                         .font(.appBody)
                         .keyboardType(.URL)
@@ -439,6 +442,8 @@ struct CommunityPostPage: View {
                             Menu {
                                 Button {
                                     editCaption = post.caption
+                                    // Names already in the caption show orange.
+                                    captionMentions = Set(Mentions.usernames(in: post.caption).map { $0.lowercased() })
                                     editPlaceName = post.placeName ?? ""
                                     editLinkUrl = post.linkUrl ?? ""
                                     isEditing = true
@@ -627,10 +632,8 @@ struct CommunityPostPage: View {
                         }
 
                         HStack(spacing: 10) {
-                            TextField("Add a comment…", text: $draftComment, axis: .vertical)
-                                .font(.workSans(size: 16))
-                                .foregroundStyle(AppColors.ink.primary)
-                                .focused($composerFocused)
+                            MentionTextView(text: $draftComment, confirmed: commentMentions,
+                                            placeholder: "Add a comment…")
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 9)
                                 .background(AppColors.paper.inset, in: Rectangle())
@@ -649,7 +652,7 @@ struct CommunityPostPage: View {
                             .disabled(draftComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isPostingComment)
                         }
                         .padding(.top, 4)
-                        MentionSuggestions(text: $draftComment)
+                        MentionSuggestions(text: $draftComment, confirmed: $commentMentions)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -737,7 +740,7 @@ struct CommunityPostPage: View {
         guard let userId = appState.currentUser?.id.uuidString, !isPostingComment else { return }
         isPostingComment = true
         draftComment = ""
-        composerFocused = false
+        endEditingEverywhere()
         Task {
             if let comment = try? await CommunityPostService.shared.addComment(postId: post.id, userId: userId, body: trimmed) {
                 comments.append(comment)
@@ -814,11 +817,14 @@ struct MentionCaption: View {
     }
 }
 
-/// People to @mention while typing a caption. Watches the word being typed:
-/// "@" alone offers who you follow, "@ab" and on searches everyone. Tapping a
-/// person finishes the word as "@username ".
+/// People to @mention while typing, Instagram style: a list under the field
+/// with each person's orb and @username. "@" alone offers who you follow,
+/// "@ab" and on searches everyone. Tapping a person finishes the word as
+/// "@username " and adds them to `confirmed`, which MentionTextView colours
+/// orange so you can see the mention took.
 struct MentionSuggestions: View {
     @Binding var text: String
+    var confirmed: Binding<Set<String>>? = nil
     @Environment(AppState.self) private var appState
     @State private var people: [PersonRow] = []
     @State private var following: [PersonRow]? = nil
@@ -837,26 +843,34 @@ struct MentionSuggestions: View {
         // Always in the hierarchy. It used to be a Group that drew nothing
         // until people had loaded, and a view that draws nothing never runs
         // its .task, so the people never loaded: the list could not start.
-        ZStack(alignment: .leading) {
+        VStack(spacing: 0) {
             Color.clear.frame(height: 0)
             if partial != nil, !people.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(people.prefix(8)) { person in
-                            if let name = person.username {
-                                Button { complete(with: name) } label: {
+                VStack(spacing: 0) {
+                    ForEach(people.prefix(5)) { person in
+                        if let name = person.username {
+                            Button { complete(with: name) } label: {
+                                HStack(spacing: 10) {
+                                    MiniOrb(archetype: person.primaryArchetype, size: 28)
                                     Text("@" + name)
-                                        .font(.appMonospacedCaption(size: 12, weight: .bold))
-                                        .foregroundStyle(AppColors.accent)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 7)
-                                        .overlay(Rectangle().stroke(AppColors.accent, lineWidth: 1))
+                                        .font(.appSubheadlineSemi)
+                                        .foregroundStyle(AppColors.ink.primary)
+                                    Spacer()
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            if person.id != people.prefix(5).last?.id {
+                                Rectangle().fill(AppColors.ink.hairline.opacity(0.4)).frame(height: 1)
                             }
                         }
                     }
                 }
+                .background(Color.white, in: Rectangle())
+                .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
+                .padding(.top, 6)
             }
         }
         .task(id: partial) {
@@ -878,6 +892,117 @@ struct MentionSuggestions: View {
     private func complete(with username: String) {
         guard let at = text.lastIndex(of: "@") else { return }
         text = String(text[..<at]) + "@" + username + " "
+        confirmed?.wrappedValue.insert(username.lowercased())
         people = []
     }
+}
+
+/// A multi-line text box that shows picked @mentions in orange as you type.
+/// SwiftUI's TextField cannot colour part of its text, so this is a
+/// UITextView. A name only turns orange once it is in `confirmed` (picked from
+/// the list), so a typo stays plain and you can tell it did not link.
+struct MentionTextView: UIViewRepresentable {
+    @Binding var text: String
+    var confirmed: Set<String>
+    var placeholder: String
+    var fontSize: CGFloat = 16
+    var maxLines: Int = 4
+
+    private var baseFont: UIFont {
+        UIFont(name: "AtkinsonHyperlegible-Regular", size: fontSize) ?? .systemFont(ofSize: fontSize)
+    }
+    private var mentionFont: UIFont {
+        UIFont(name: "AtkinsonHyperlegible-Bold", size: fontSize) ?? .boldSystemFont(ofSize: fontSize)
+    }
+    private var baseAttributes: [NSAttributedString.Key: Any] {
+        [.font: baseFont, .foregroundColor: UIColor(AppColors.ink.primary)]
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let v = UITextView()
+        v.delegate = context.coordinator
+        v.backgroundColor = .clear
+        v.isScrollEnabled = false
+        v.textContainerInset = .zero
+        v.textContainer.lineFragmentPadding = 0
+        v.typingAttributes = baseAttributes
+        v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let ph = UILabel()
+        ph.text = placeholder
+        ph.font = baseFont
+        ph.textColor = .placeholderText
+        ph.numberOfLines = 0
+        ph.translatesAutoresizingMaskIntoConstraints = false
+        v.addSubview(ph)
+        NSLayoutConstraint.activate([
+            ph.leadingAnchor.constraint(equalTo: v.leadingAnchor),
+            ph.topAnchor.constraint(equalTo: v.topAnchor),
+            ph.widthAnchor.constraint(equalTo: v.widthAnchor),
+        ])
+        context.coordinator.placeholder = ph
+        style(v)
+        return v
+    }
+
+    func updateUIView(_ v: UITextView, context: Context) {
+        context.coordinator.parent = self
+        // Restyle when the text changed from outside (a picked name, a send
+        // that cleared it) or the confirmed set grew.
+        if v.text != text || context.coordinator.styledConfirmed != confirmed {
+            style(v)
+            context.coordinator.styledConfirmed = confirmed
+        }
+        context.coordinator.placeholder?.isHidden = !text.isEmpty
+    }
+
+    /// Re-applies colours, keeping the caret where it was.
+    func style(_ v: UITextView) {
+        guard v.markedTextRange == nil else { return }  // mid-composition (IME)
+        // Changed from outside (a picked name, a cleared box): caret to the end.
+        let external = v.text != text
+        let selected = v.selectedRange
+        let out = NSMutableAttributedString(string: text, attributes: baseAttributes)
+        let ns = text as NSString
+        for m in Mentions.pattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let name = ns.substring(with: m.range(at: 1)).lowercased()
+            guard confirmed.contains(name) else { continue }
+            out.addAttributes([.foregroundColor: UIColor(AppColors.accent), .font: mentionFont], range: m.range)
+        }
+        v.attributedText = out
+        let loc = external ? ns.length : min(selected.location, ns.length)
+        v.selectedRange = NSRange(location: loc, length: external ? 0 : min(selected.length, ns.length - loc))
+        v.typingAttributes = baseAttributes  // typing after a mention is plain
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? 280
+        let fit = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        let cap = baseFont.lineHeight * CGFloat(maxLines)
+        let scrolls = fit.height > cap
+        if uiView.isScrollEnabled != scrolls { uiView.isScrollEnabled = scrolls }
+        return CGSize(width: width, height: max(baseFont.lineHeight, min(fit.height, cap)))
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: MentionTextView
+        var styledConfirmed: Set<String> = []
+        weak var placeholder: UILabel?
+        init(_ parent: MentionTextView) { self.parent = parent }
+
+        func textViewDidChange(_ textView: UITextView) {
+            parent.text = textView.text
+            placeholder?.isHidden = !textView.text.isEmpty
+            parent.style(textView)
+        }
+    }
+}
+
+/// Close the keyboard from anywhere (MentionTextView is a UIKit view, so
+/// SwiftUI's @FocusState cannot reach it).
+@MainActor
+func endEditingEverywhere() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }
