@@ -639,6 +639,7 @@ struct CommunityPostPage: View {
                                             }
                                         }
                                     },
+                                    onEdit: commentEditor(for: comment),
                                     onOpenProfile: {
                                         appState.presentedProfile = ProfileRoute(id: comment.userId)
                                     }
@@ -747,6 +748,16 @@ struct CommunityPostPage: View {
         comments = fetched
         commentsLoaded = true
         commenterNames = (try? await CommunityPostService.shared.fetchCommenterProfiles(userIds: fetched.map { $0.userId })) ?? [:]
+    }
+
+    /// The save action for editing a comment, only for your own.
+    private func commentEditor(for comment: CommunityPostComment) -> (@MainActor (String) async -> Bool)? {
+        guard comment.userId.lowercased() == appState.currentUser?.id.uuidString.lowercased() else { return nil }
+        return { newBody in
+            guard let updated = await CommunityPostService.shared.updateComment(id: comment.id, body: newBody) else { return false }
+            if let i = comments.firstIndex(where: { $0.id == comment.id }) { comments[i] = updated }
+            return true
+        }
     }
 
     private func postComment() {

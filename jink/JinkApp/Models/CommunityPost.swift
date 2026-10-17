@@ -482,7 +482,7 @@ class CommunityPostService {
     func fetchComments(postId: String) async throws -> [CommunityPostComment] {
         let rows: [CommunityPostComment] = try await SupabaseService.shared.client
             .from("community_post_comments")
-            .select("id, post_id, user_id, body, created_at")
+            .select("*")
             .eq("post_id", value: postId)
             .order("created_at", ascending: true)
             .execute()
@@ -514,13 +514,29 @@ class CommunityPostService {
         let rows: [CommunityPostComment] = try await SupabaseService.shared.client
             .from("community_post_comments")
             .insert(payload)
-            .select("id, post_id, user_id, body, created_at")
+            .select("*")
             .execute()
             .value
         guard let comment = rows.first else {
             throw NSError(domain: "CommunityPostService", code: 1, userInfo: [NSLocalizedDescriptionKey: "No comment returned"])
         }
         return comment
+    }
+
+    /// Change your own comment's text. Nil when nothing was updated (not
+    /// yours, the edit SQL not applied, a failed call, or over 500 characters).
+    /// Only `body` is sent: the edit grant covers that column alone.
+    func updateComment(id: String, body: String) async -> CommunityPostComment? {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...500).contains(trimmed.count) else { return nil }
+        let rows: [CommunityPostComment]? = try? await SupabaseService.shared.client
+            .from("community_post_comments")
+            .update(["body": AnyJSON.string(trimmed)])
+            .eq("id", value: id)
+            .select("*")
+            .execute()
+            .value
+        return rows?.first
     }
 
     /// True only when a row was actually deleted. RLS lets you delete only
@@ -544,8 +560,12 @@ struct CommunityPostComment: Identifiable, Decodable {
     let id: String
     let postId: String
     let userId: String
-    let body: String
+    var body: String
     let createdAt: Date?
+    /// Set by MAIN when the author changes the text (mark_comment_edited).
+    /// Optional, and comments are fetched with "*", so they still load before
+    /// 20261017d_comment_edit_MAIN.sql adds the column.
+    var editedAt: Date? = nil
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -553,5 +573,6 @@ struct CommunityPostComment: Identifiable, Decodable {
         case userId = "user_id"
         case body
         case createdAt = "created_at"
+        case editedAt = "edited_at"
     }
 }

@@ -4364,6 +4364,7 @@ struct CommunityPostDetailSheet: View {
                                         }
                                     }
                                 },
+                                onEdit: commentEditor(for: comment),
                                 onOpenProfile: {
                                     profileRoute = ProfileRoute(id: comment.userId)
                                 }
@@ -4463,6 +4464,16 @@ struct CommunityPostDetailSheet: View {
         commenterNames = names
     }
 
+    /// The save action for editing a comment, only for your own.
+    private func commentEditor(for comment: CommunityPostComment) -> (@MainActor (String) async -> Bool)? {
+        guard comment.userId.lowercased() == appState.currentUser?.id.uuidString.lowercased() else { return nil }
+        return { newBody in
+            guard let updated = await CommunityPostService.shared.updateComment(id: comment.id, body: newBody) else { return false }
+            if let i = comments.firstIndex(where: { $0.id == comment.id }) { comments[i] = updated }
+            return true
+        }
+    }
+
     private func postComment() {
         let trimmed = draftComment.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let userId = appState.currentUser?.id.uuidString, !isPostingComment else { return }
@@ -4494,10 +4505,17 @@ struct CommunityCommentRow: View {
     let accent: Color
     let canDelete: Bool
     let onDelete: () -> Void
+    /// Saves an edit of your own comment; true once the database took it.
+    /// Nil means no editing (someone else's comment).
+    var onEdit: (@MainActor (String) async -> Bool)? = nil
     /// Opens the commenter's Passport. Nil leaves the name as plain text.
     var onOpenProfile: (() -> Void)? = nil
     /// First tap on the trash arms it; a second within 3s deletes.
     @State private var confirmingDelete = false
+    @State private var editing = false
+    @State private var draft = ""
+    @State private var draftMentions: Set<String> = []
+    @State private var saving = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -4525,8 +4543,28 @@ struct CommunityCommentRow: View {
                             .font(.appMonospacedCaption(size: 10, weight: .medium))
                             .foregroundStyle(AppColors.ink.tertiary)
                     }
+                    if comment.editedAt != nil {
+                        Text("· edited")
+                            .font(.appMonospacedCaption(size: 10, weight: .medium))
+                            .foregroundStyle(AppColors.ink.tertiary)
+                    }
                     Spacer()
-                    if canDelete {
+                    if onEdit != nil, !editing {
+                        Button {
+                            draft = comment.body
+                            draftMentions = Set(Mentions.usernames(in: comment.body).map { $0.lowercased() })
+                            editing = true
+                        } label: {
+                            Image(systemName: "pencil")
+                                .font(.appCaption)
+                                .foregroundStyle(AppColors.ink.secondary)
+                                .frame(width: 28, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Edit comment")
+                    }
+                    if canDelete, !editing {
                         // Two taps: the trash turns into DELETE? for a few
                         // seconds, so a stray tap never removes a comment.
                         Button {
@@ -4561,9 +4599,48 @@ struct CommunityCommentRow: View {
                         .accessibilityLabel(confirmingDelete ? "Confirm delete comment" : "Delete comment")
                     }
                 }
-                // @names in a comment open that profile, as in captions.
-                MentionCaption(text: comment.body, font: .appSubheadline, color: AppColors.ink.secondary)
+                if editing {
+                    editor
+                } else {
+                    // @names in a comment open that profile, as in captions.
+                    MentionCaption(text: comment.body, font: .appSubheadline, color: AppColors.ink.secondary)
+                }
             }
+        }
+    }
+
+    /// Inline editor: same box, people list and orange names as the composer.
+    private var editor: some View {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let valid = (1...500).contains(trimmed.count) && trimmed != comment.body
+        return VStack(alignment: .leading, spacing: 6) {
+            MentionTextView(text: $draft, confirmed: draftMentions, placeholder: "Edit your comment", fontSize: 15)
+                .padding(8)
+                .background(AppColors.paper.inset, in: Rectangle())
+                .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
+            MentionSuggestions(text: $draft, confirmed: $draftMentions)
+            HStack(spacing: 14) {
+                Button("CANCEL") { editing = false }
+                    .font(.appMonospacedCaption(size: 11, weight: .bold))
+                    .foregroundStyle(AppColors.ink.secondary)
+                Button(saving ? "SAVING…" : "SAVE") {
+                    guard let onEdit, valid, !saving else { return }
+                    saving = true
+                    Task {
+                        let ok = await onEdit(trimmed)
+                        saving = false
+                        if ok { editing = false; endEditingEverywhere() }
+                    }
+                }
+                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                .foregroundStyle(valid ? AppColors.accent : AppColors.ink.tertiary)
+                .disabled(!valid || saving)
+                Spacer()
+                Text("\(trimmed.count)/500")
+                    .font(.appMonospacedCaption(size: 10, weight: .medium))
+                    .foregroundStyle(trimmed.count > 500 ? AppColors.accent : AppColors.ink.tertiary)
+            }
+            .buttonStyle(.plain)
         }
     }
 }
