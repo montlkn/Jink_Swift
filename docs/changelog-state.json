@@ -1,5 +1,5 @@
 {
-  "lastSha": "fb159a166048c8d25953e447ea8d6981cf21206b",
+  "lastSha": "30824615a8302e8ea1a24c077cbd5ac0f5e9797c",
   "commits": [
     {
       "sha": "9c95a3616166e96965e8c6e72a304bab8cad8f7d",
@@ -205,6 +205,11 @@
       "sha": "477cffb3a7b5acbc09988fe7a22b9953e9b1bb95",
       "date": "2026-10-17",
       "subject": "Comments: swipe left on your own to show the delete button"
+    },
+    {
+      "sha": "30824615a8302e8ea1a24c077cbd5ac0f5e9797c",
+      "date": "2026-10-17",
+      "subject": "Notify people who commented on a spot when someone else comments on it"
     }
   ]
 }
