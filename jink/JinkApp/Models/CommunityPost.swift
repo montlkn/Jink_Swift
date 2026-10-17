@@ -523,12 +523,19 @@ class CommunityPostService {
         return comment
     }
 
-    func deleteComment(id: String) async throws {
-        try await SupabaseService.shared.client
+    /// True only when a row was actually deleted. RLS lets you delete only
+    /// your own comment, and a blocked delete is not an error, just zero rows,
+    /// so the deleted row is asked back to tell the two apart.
+    func deleteComment(id: String) async -> Bool {
+        struct Row: Decodable { let id: String }
+        let rows: [Row]? = try? await SupabaseService.shared.client
             .from("community_post_comments")
             .delete()
             .eq("id", value: id)
+            .select("id")
             .execute()
+            .value
+        return !(rows ?? []).isEmpty
     }
 }
 

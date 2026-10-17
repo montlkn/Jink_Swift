@@ -4352,11 +4352,16 @@ struct CommunityPostDetailSheet: View {
                                 comment: comment,
                                 username: commenterNames[comment.userId] ?? "Explorer",
                                 accent: accent,
-                                canDelete: comment.userId == appState.currentUser?.id.uuidString,
+                                // Lowercased on both sides: Swift's uuidString is
+                                // uppercase and the database's is not, so the plain
+                                // == never matched and the trash never showed.
+                                canDelete: comment.userId.lowercased() == appState.currentUser?.id.uuidString.lowercased(),
                                 onDelete: {
                                     Task {
-                                        try? await CommunityPostService.shared.deleteComment(id: comment.id)
-                                        comments.removeAll { $0.id == comment.id }
+                                        // Gone from the list only once the row is gone.
+                                        if await CommunityPostService.shared.deleteComment(id: comment.id) {
+                                            comments.removeAll { $0.id == comment.id }
+                                        }
                                     }
                                 },
                                 onOpenProfile: {
@@ -4491,6 +4496,8 @@ struct CommunityCommentRow: View {
     let onDelete: () -> Void
     /// Opens the commenter's Passport. Nil leaves the name as plain text.
     var onOpenProfile: (() -> Void)? = nil
+    /// First tap on the trash arms it; a second within 3s deletes.
+    @State private var confirmingDelete = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -4520,11 +4527,38 @@ struct CommunityCommentRow: View {
                     }
                     Spacer()
                     if canDelete {
-                        Button(action: onDelete) {
-                            Image(systemName: "trash")
-                                .font(.appCaption2)
-                                .foregroundStyle(AppColors.ink.tertiary)
+                        // Two taps: the trash turns into DELETE? for a few
+                        // seconds, so a stray tap never removes a comment.
+                        Button {
+                            if confirmingDelete {
+                                confirmingDelete = false
+                                onDelete()
+                            } else {
+                                confirmingDelete = true
+                                Task {
+                                    try? await Task.sleep(for: .seconds(3))
+                                    confirmingDelete = false
+                                }
+                            }
+                        } label: {
+                            if confirmingDelete {
+                                Text("DELETE?")
+                                    .font(.appMonospacedCaption(size: 10, weight: .bold))
+                                    .tracking(1)
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(AppColors.accent, in: Rectangle())
+                            } else {
+                                Image(systemName: "trash")
+                                    .font(.appCaption)
+                                    .foregroundStyle(AppColors.ink.secondary)
+                                    .frame(width: 28, height: 22)
+                                    .contentShape(Rectangle())
+                            }
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(confirmingDelete ? "Confirm delete comment" : "Delete comment")
                     }
                 }
                 // @names in a comment open that profile, as in captions.

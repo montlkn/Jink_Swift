@@ -627,11 +627,16 @@ struct CommunityPostPage: View {
                                     comment: comment,
                                     username: commenterNames[comment.userId] ?? "Explorer",
                                     accent: accent,
-                                    canDelete: comment.userId == appState.currentUser?.id.uuidString,
+                                    // Lowercased on both sides: Swift's uuidString is
+                                    // uppercase and the database's is not, so the plain
+                                    // == never matched and the trash never showed.
+                                    canDelete: comment.userId.lowercased() == appState.currentUser?.id.uuidString.lowercased(),
                                     onDelete: {
                                         Task {
-                                            try? await CommunityPostService.shared.deleteComment(id: comment.id)
-                                            comments.removeAll { $0.id == comment.id }
+                                            // Gone from the list only once the row is gone.
+                                            if await CommunityPostService.shared.deleteComment(id: comment.id) {
+                                                comments.removeAll { $0.id == comment.id }
+                                            }
                                         }
                                     },
                                     onOpenProfile: {
