@@ -4390,6 +4390,7 @@ struct CommunityPostDetailSheet: View {
                         .disabled(draftComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isPostingComment)
                     }
                     .padding(.top, 4)
+                    MentionSuggestions(text: $draftComment)
 
                 }
                 .dossierSheetBody()
@@ -4528,10 +4529,8 @@ struct CommunityCommentRow: View {
                         }
                     }
                 }
-                Text(comment.body)
-                    .font(.appSubheadline)
-                    .foregroundStyle(AppColors.ink.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                // @names in a comment open that profile, as in captions.
+                MentionCaption(text: comment.body, font: .appSubheadline, color: AppColors.ink.secondary)
             }
         }
     }

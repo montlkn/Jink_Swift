@@ -156,7 +156,7 @@ private struct NotificationCard: View {
         case "comment":         return "commented on your post"
         case "follow_request":  return "wants to follow you"
         case "follow_accepted": return "accepted your follow request"
-        case "mention":         return "mentioned you in a spot"
+        case "mention":         return "mentioned you on a spot"
         default:                return "started following you"
         }
     }

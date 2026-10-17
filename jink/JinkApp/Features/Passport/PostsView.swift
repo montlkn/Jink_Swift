@@ -649,6 +649,7 @@ struct CommunityPostPage: View {
                             .disabled(draftComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isPostingComment)
                         }
                         .padding(.top, 4)
+                        MentionSuggestions(text: $draftComment)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -796,12 +797,13 @@ enum Mentions {
 struct MentionCaption: View {
     let text: String
     var font: Font = .appTitle5
+    var color: Color = AppColors.ink.primary
     @Environment(AppState.self) private var appState
 
     var body: some View {
         Text(Mentions.attributed(text))
             .font(font)
-            .foregroundStyle(AppColors.ink.primary)
+            .foregroundStyle(color)
             .tint(AppColors.accent)
             .fixedSize(horizontal: false, vertical: true)
             .environment(\.openURL, OpenURLAction { url in
@@ -832,7 +834,11 @@ struct MentionSuggestions: View {
     }
 
     var body: some View {
-        Group {
+        // Always in the hierarchy. It used to be a Group that drew nothing
+        // until people had loaded, and a view that draws nothing never runs
+        // its .task, so the people never loaded: the list could not start.
+        ZStack(alignment: .leading) {
+            Color.clear.frame(height: 0)
             if partial != nil, !people.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
