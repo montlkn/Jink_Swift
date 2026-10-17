@@ -767,14 +767,6 @@ struct MapView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .zIndex(0.5)
 
-            if showStoryKindChips {
-                storyKindChips
-                    .padding(.bottom, 98)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .zIndex(0.6)
-            }
-
             if !routePreviewActive {
                 VStack(spacing: 0) {
                     // ASK KIT is pinned here, inside the safe area, above the
@@ -1591,38 +1583,50 @@ struct MapView: View {
         // Bottom inset clears the collapsed Kit sheet (~132pt peek).
         VStack(spacing: 8) {
             if !hasResults {
-                HStack(alignment: .bottom) {
-                    // Legend + LAYERS share ONE leading-aligned column with ONE
-                    // horizontal margin, so the Key/legend always lines up with
-                    // the LAYERS control's left edge and never sits flush against
-                    // the screen — in both collapsed and expanded states.
-                    VStack(alignment: .leading, spacing: 8) {
-                        // Collapsed STORY tab, stacked above the Key.
-                        if let peek = visibleStoryPeek, storyPeekCollapsed {
-                            StoryPeekCard(item: peek, collapsed: $storyPeekCollapsed, onTap: {}, onDismiss: {})
-                                .fixedSize()
-                                .transition(.opacity)
+                // One stack, bottom up: the + / locate controls, the story
+                // chips, then the STORY tab and Key. The chips used to sit at
+                // a fixed offset on their own layer, so whatever stacked above
+                // the controls (the collapsed STORY tab) slid under them.
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .bottom) {
+                        // Legend + LAYERS share ONE leading-aligned margin, so
+                        // the Key/legend always lines up with the controls'
+                        // left edge and never sits flush against the screen.
+                        VStack(alignment: .leading, spacing: 8) {
+                            // Collapsed STORY tab, stacked above the Key.
+                            if let peek = visibleStoryPeek, storyPeekCollapsed {
+                                StoryPeekCard(item: peek, collapsed: $storyPeekCollapsed, onTap: {}, onDismiss: {})
+                                    .fixedSize()
+                                    .transition(.opacity)
+                            }
+                            if showArchive && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
+                                // Available at EVERY zoom: archetype color is the
+                                // map's whole language. The TIERS half still
+                                // waits for the tiers it describes.
+                                MapLegend(entries: legendEntries, showsTiers: isTierKeyZoom, expanded: $legendExpanded)
+                                    .frame(maxWidth: 240, alignment: .leading)
+                                    .transition(.opacity)
+                            }
                         }
-                        if showArchive && vm.searchResults.isEmpty && vm.poiOnlyItems.isEmpty {
-                            // Intrinsic width, leading-aligned in the shared
-                            // column. The column's single .padding(.horizontal,16)
-                            // keeps both the collapsed "Key" pill and the
-                            // expanded card flush with the LAYERS left edge.
-                            //
-                            // Available at EVERY zoom: archetype color is the
-                            // map's whole language, and it was previously keyed
-                            // only at block zoom, leaving the city-zoom map a
-                            // set of colors with no way to decode them. The
-                            // TIERS half still waits for the tiers it describes.
-                            MapLegend(entries: legendEntries, showsTiers: isTierKeyZoom, expanded: $legendExpanded)
-                                .frame(maxWidth: 240, alignment: .leading)
-                                .transition(.opacity)
-                        }
-                        layerControlsToolbar
+                        Spacer()
                     }
-                    Spacer()
+                    .padding(.horizontal, 16)
+
+                    // Full width; carries its own 16pt inset and edge fade.
+                    // 14 + the stack's 8 keeps the row where it always sat,
+                    // 22pt above the controls, clear of the orb.
+                    if showStoryKindChips {
+                        storyKindChips
+                            .padding(.bottom, 14)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    HStack {
+                        layerControlsToolbar
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
