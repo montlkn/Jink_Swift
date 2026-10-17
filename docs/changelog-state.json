@@ -1,5 +1,5 @@
 {
-  "lastSha": "eb3e4a6b47e3d601ee897bdca3539cc2f43f1faf",
+  "lastSha": "fb159a166048c8d25953e447ea8d6981cf21206b",
   "commits": [
     {
       "sha": "9c95a3616166e96965e8c6e72a304bab8cad8f7d",
@@ -200,6 +200,11 @@
       "sha": "eecb6aa3645bba332778fbd2f038f9595a9183f9",
       "date": "2026-10-17",
       "subject": "Comments: edit your own, with the mention box, an edited marker and new-name notifications"
+    },
+    {
+      "sha": "477cffb3a7b5acbc09988fe7a22b9953e9b1bb95",
+      "date": "2026-10-17",
+      "subject": "Comments: swipe left on your own to show the delete button"
     }
   ]
 }
