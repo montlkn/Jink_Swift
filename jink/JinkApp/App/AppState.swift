@@ -111,7 +111,12 @@ final class AppState {
         case .profile(let username):
             struct Row: Decodable { let id: String }
             let rows: [Row] = (try? await SupabaseService.shared.client
-                .from("profiles").select("id").eq("username", value: username).limit(1)
+                // Case-insensitive (usernames are unique by lower()), with _
+                // escaped: in ILIKE it is a wildcard, and "a_b" must not
+                // open "axb". A caption's "@Lucien" is the same person.
+                .from("profiles").select("id")
+                .ilike("username", pattern: username.replacingOccurrences(of: "_", with: "\\_"))
+                .limit(1)
                 .execute().value) ?? []
             if let id = rows.first?.id { presentedProfile = ProfileRoute(id: id) }
         case .cutout(let userId, let bin):

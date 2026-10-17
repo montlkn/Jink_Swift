@@ -104,8 +104,9 @@ struct PostsSection: View {
 
 /// Tag and who-sees-it on a spot tile (v1.1). Nothing for older posts, which
 /// carry neither and read as public.
-@ViewBuilder
-private func spotBadge(_ post: CommunityPost) -> some View {
+/// "SUNSET · FRIENDS": the spot's tag and who sees it. Nil when neither is
+/// set. Shared by the grid tile and the post page so they always agree.
+func spotTagLine(_ post: CommunityPost) -> String? {
     let tag = SpotTag.label(for: post.tag)
     let who: String? = {
         switch post.visibility.flatMap(SpotVisibility.init(rawValue:)) {
@@ -115,8 +116,13 @@ private func spotBadge(_ post: CommunityPost) -> some View {
         }
     }()
     let parts = [tag?.uppercased(), who].compactMap { $0 }
-    if !parts.isEmpty {
-        Text(parts.joined(separator: " · "))
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
+}
+
+@ViewBuilder
+private func spotBadge(_ post: CommunityPost) -> some View {
+    if let line = spotTagLine(post) {
+        Text(line)
             .font(.appMonospacedCaption(size: 9, weight: .bold))
             .tracking(0.6)
             .foregroundStyle(AppColors.ink.primary)
@@ -375,6 +381,7 @@ struct CommunityPostPage: View {
                         .font(.appBody)
                         .lineLimit(2...6)
                         .textFieldStyle(.roundedBorder)
+                    MentionSuggestions(text: $editCaption)
                     TextField("Link (optional)", text: $editLinkUrl)
                         .font(.appBody)
                         .keyboardType(.URL)
@@ -472,12 +479,19 @@ struct CommunityPostPage: View {
                         }
                     }
 
-                    // ── Caption as title ─────────────────────────────
+                    // ── Tag, always shown when the spot has one ──────
+                    // The grid tile showed it; the post itself did not, so
+                    // the tag vanished the moment you opened the post.
+                    if let tagLine = spotTagLine(post) {
+                        Text(tagLine)
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            .tracking(1)
+                            .foregroundStyle(AppColors.accent)
+                    }
+
+                    // ── Caption as title; @names open profiles ───────
                     if !post.caption.isEmpty {
-                        Text(post.caption)
-                            .font(.appTitle5)
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        MentionCaption(text: post.caption)
                     }
 
                     // ── Place name / link ─────────────────────────────
@@ -721,5 +735,132 @@ struct CommunityPostPage: View {
             }
             isPostingComment = false
         }
+    }
+}
+
+// MARK: - Mentions
+
+/// @usernames in a caption. Same shape as profiles.username
+/// (^[a-zA-Z0-9_]{3,20}$) and as the notify_mention trigger on MAIN, so
+/// what is drawn as a mention is exactly what notified someone.
+enum Mentions {
+    static let pattern = try! NSRegularExpression(pattern: "@([A-Za-z0-9_]{3,20})")
+
+    /// Distinct usernames, in order of appearance.
+    static func usernames(in text: String) -> [String] {
+        let ns = text as NSString
+        var seen = Set<String>(), out: [String] = []
+        for m in pattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let name = ns.substring(with: m.range(at: 1))
+            if seen.insert(name.lowercased()).inserted { out.append(name) }
+        }
+        return out
+    }
+
+    /// The caption with each @name as a link the view intercepts
+    /// (`jink-mention:<name>`), bold and in the accent colour.
+    static func attributed(_ text: String) -> AttributedString {
+        var out = AttributedString(text)
+        let ns = text as NSString
+        for m in pattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            guard let r = Range(m.range, in: text),
+                  let lo = AttributedString.Index(r.lowerBound, within: out),
+                  let hi = AttributedString.Index(r.upperBound, within: out) else { continue }
+            let name = ns.substring(with: m.range(at: 1))
+            out[lo..<hi].link = URL(string: "jink-mention:\(name)")
+            out[lo..<hi].swiftUI.foregroundColor = AppColors.accent
+        }
+        return out
+    }
+
+    /// The username a tapped mention link carries, if it is one.
+    static func username(from url: URL) -> String? {
+        guard url.scheme == "jink-mention" else { return nil }
+        let name = String(url.absoluteString.dropFirst("jink-mention:".count))
+        return name.isEmpty ? nil : name
+    }
+}
+
+/// A caption whose @names open that person's profile.
+struct MentionCaption: View {
+    let text: String
+    var font: Font = .appTitle5
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        Text(Mentions.attributed(text))
+            .font(font)
+            .foregroundStyle(AppColors.ink.primary)
+            .tint(AppColors.accent)
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(\.openURL, OpenURLAction { url in
+                guard let name = Mentions.username(from: url) else { return .systemAction }
+                Task { await appState.open(.profile(username: name)) }
+                return .handled
+            })
+    }
+}
+
+/// People to @mention while typing a caption. Watches the word being typed:
+/// "@" alone offers who you follow, "@ab" and on searches everyone. Tapping a
+/// person finishes the word as "@username ".
+struct MentionSuggestions: View {
+    @Binding var text: String
+    @Environment(AppState.self) private var appState
+    @State private var people: [PersonRow] = []
+    @State private var following: [PersonRow]? = nil
+
+    /// The "@partial" at the end of the text, without the @, or nil.
+    private var partial: String? {
+        guard let at = text.lastIndex(of: "@") else { return nil }
+        let word = text[text.index(after: at)...]
+        guard word.count <= 20, word.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) else { return nil }
+        // "@" must start a word, so an email address is not a mention.
+        if at > text.startIndex, !text[text.index(before: at)].isWhitespace { return nil }
+        return String(word)
+    }
+
+    var body: some View {
+        Group {
+            if partial != nil, !people.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(people.prefix(8)) { person in
+                            if let name = person.username {
+                                Button { complete(with: name) } label: {
+                                    Text("@" + name)
+                                        .font(.appMonospacedCaption(size: 12, weight: .bold))
+                                        .foregroundStyle(AppColors.accent)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 7)
+                                        .overlay(Rectangle().stroke(AppColors.accent, lineWidth: 1))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .task(id: partial) {
+            guard let partial else { people = []; return }
+            if partial.count < 2 {
+                if following == nil, let me = appState.currentUser?.id.uuidString {
+                    following = await SocialService.shared.following(of: me)
+                }
+                let p = partial.lowercased()
+                people = (following ?? []).filter { ($0.username ?? "").lowercased().hasPrefix(p) }
+            } else {
+                try? await Task.sleep(for: .milliseconds(250))  // typing debounce
+                guard !Task.isCancelled else { return }
+                people = await SocialService.shared.search(partial)
+            }
+        }
+    }
+
+    private func complete(with username: String) {
+        guard let at = text.lastIndex(of: "@") else { return }
+        text = String(text[..<at]) + "@" + username + " "
+        people = []
     }
 }

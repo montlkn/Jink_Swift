@@ -4150,6 +4150,28 @@ struct CommunityPostDetailSheet: View {
                         subtitle: post.caption.isEmpty ? nil : post.placeName
                     )
 
+                    // ── People mentioned in the caption ─────────────────
+                    let mentioned = Mentions.usernames(in: post.caption)
+                    if !mentioned.isEmpty {
+                        FlowLayout(spacing: 8) {
+                            Text("WITH")
+                                .font(.appMonospacedCaption(size: 11, weight: .bold))
+                                .tracking(1)
+                                .foregroundStyle(AppColors.ink.tertiary)
+                            ForEach(mentioned, id: \.self) { name in
+                                Button {
+                                    Task { await appState.open(.profile(username: name)) }
+                                } label: {
+                                    Text("@" + name.uppercased())
+                                        .font(.appMonospacedCaption(size: 11, weight: .bold))
+                                        .tracking(1)
+                                        .foregroundStyle(accent)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
                     // ── Author ───────────────────────────────────────────
                     if let authorName {
                         Button {

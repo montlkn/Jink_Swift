@@ -238,6 +238,10 @@ struct CommunityPostSheet: View {
                         .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
                     }
                     .padding(.top, 16)
+                    // "@" in the caption offers people to mention; a mention
+                    // notifies them (notify_mention trigger on MAIN).
+                    MentionSuggestions(text: $caption)
+                        .padding(.top, 8)
 
                     if FeatureFlags.shared.spotsV11 {
                         sectionLabel("TAG").padding(.top, 22)
