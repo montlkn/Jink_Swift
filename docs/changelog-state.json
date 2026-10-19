@@ -1,5 +1,5 @@
 {
-  "lastSha": "30824615a8302e8ea1a24c077cbd5ac0f5e9797c",
+  "lastSha": "d2d200aebe0b277a285c5d18a8d68b8155c64fca",
   "commits": [
     {
       "sha": "9c95a3616166e96965e8c6e72a304bab8cad8f7d",
@@ -210,6 +210,16 @@
       "sha": "30824615a8302e8ea1a24c077cbd5ac0f5e9797c",
       "date": "2026-10-17",
       "subject": "Notify people who commented on a spot when someone else comments on it"
+    },
+    {
+      "sha": "54abe469c075dbfb9f54fba3c95d47e3992a1d86",
+      "date": "2026-10-19",
+      "subject": "Fix sign-in button doing nothing on guest Passport gate"
+    },
+    {
+      "sha": "d2d200aebe0b277a285c5d18a8d68b8155c64fca",
+      "date": "2026-10-19",
+      "subject": "Present sign-in from the topmost controller so every requireAccount call works under covers"
     }
   ]
 }
