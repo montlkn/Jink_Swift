@@ -38,7 +38,29 @@ final class AppState {
         authPromptReason = kept.isEmpty
             ? "Create an account to \(action)."
             : "Create an account to \(action). The \(kept.joined(separator: " and ")) will come with you."
+        presentAuth()
         return false
+    }
+
+    private weak var authController: UIViewController?
+
+    /// Raised from the topmost view controller, not from a SwiftUI `.sheet` on
+    /// RootView: that sheet cannot rise while a full-screen cover or another
+    /// sheet is up, which left sign-in buttons dead under them.
+    private func presentAuth() {
+        guard authController == nil,
+              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              var top = scene.windows.first(where: \.isKeyWindow)?.rootViewController else { return }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        let host = UIHostingController(rootView: AuthView(reason: authPromptReason ?? "").environment(self))
+        authController = host
+        top.present(host, animated: true)
+    }
+
+    func dismissAuth() {
+        authPromptReason = nil
+        authController?.dismiss(animated: true)
+        authController = nil
     }
     var aestheticProfile: AestheticProfile? = nil
 

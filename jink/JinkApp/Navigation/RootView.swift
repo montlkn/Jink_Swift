@@ -72,15 +72,8 @@ struct RootView: View {
         // appState.requireAccount(toDo:), so no screen needs its own sign-in
         // sheet and the reason travels with the prompt. Dismisses itself once
         // the account exists — AppState migrates the guest's work at that point.
-        .sheet(isPresented: Binding(
-            get: { appState.authPromptReason != nil && !appState.isLoggedIn },
-            set: { if !$0 { appState.authPromptReason = nil } }
-        )) {
-            AuthView(reason: appState.authPromptReason ?? "")
-                .environment(appState)
-        }
         .onChange(of: appState.isLoggedIn) { _, loggedIn in
-            if loggedIn { appState.authPromptReason = nil }
+            if loggedIn { appState.dismissAuth() }
         }
         // Someone's Passport, opened from a post author, a commenter, an
         // Activity row or a follow push. A full page, not a sheet, so the
@@ -211,7 +204,6 @@ private extension View {
 private struct GuestPassportGate: View {
     @Environment(AppState.self) private var appState
     var onClose: (() -> Void)? = nil
-    @State private var showAuth = false
 
     private var foundCount: Int { GuestActivityStore.shared.distinctBuildingCount }
 
@@ -234,7 +226,7 @@ private struct GuestPassportGate: View {
                         .tracking(1)
                         .foregroundStyle(AppColors.accent)
                 }
-                Button(action: { showAuth = true }) {
+                Button(action: { appState.requireAccount(toDo: "keep your passport") }) {
                     Text("SIGN IN OR CREATE ACCOUNT")
                         .font(.appSubheadlineSemi)
                         .foregroundStyle(.white)
@@ -247,14 +239,5 @@ private struct GuestPassportGate: View {
             Spacer()
         }
         .background(AppColors.paper.background.ignoresSafeArea())
-        // Presented here, not from RootView: RootView's sheet cannot rise
-        // while this full-screen cover is up, so the button did nothing.
-        .sheet(isPresented: $showAuth) {
-            AuthView(reason: "Create an account to keep your passport.")
-                .environment(appState)
-        }
-        .onChange(of: appState.isLoggedIn) { _, loggedIn in
-            if loggedIn { showAuth = false }
-        }
     }
 }
