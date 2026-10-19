@@ -4,6 +4,7 @@ import Foundation
 import UIKit
 import Supabase
 import GoogleSignIn
+import SwiftUI
 
 @Observable
 final class AppState {
