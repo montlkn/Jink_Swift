@@ -211,6 +211,7 @@ private extension View {
 private struct GuestPassportGate: View {
     @Environment(AppState.self) private var appState
     var onClose: (() -> Void)? = nil
+    @State private var showAuth = false
 
     private var foundCount: Int { GuestActivityStore.shared.distinctBuildingCount }
 
@@ -233,7 +234,7 @@ private struct GuestPassportGate: View {
                         .tracking(1)
                         .foregroundStyle(AppColors.accent)
                 }
-                Button(action: { appState.requireAccount(toDo: "keep your passport") }) {
+                Button(action: { showAuth = true }) {
                     Text("SIGN IN OR CREATE ACCOUNT")
                         .font(.appSubheadlineSemi)
                         .foregroundStyle(.white)
@@ -246,5 +247,14 @@ private struct GuestPassportGate: View {
             Spacer()
         }
         .background(AppColors.paper.background.ignoresSafeArea())
+        // Presented here, not from RootView: RootView's sheet cannot rise
+        // while this full-screen cover is up, so the button did nothing.
+        .sheet(isPresented: $showAuth) {
+            AuthView(reason: "Create an account to keep your passport.")
+                .environment(appState)
+        }
+        .onChange(of: appState.isLoggedIn) { _, loggedIn in
+            if loggedIn { showAuth = false }
+        }
     }
 }
