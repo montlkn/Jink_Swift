@@ -1,5 +1,5 @@
 {
-  "lastSha": "d2d200aebe0b277a285c5d18a8d68b8155c64fca",
+  "lastSha": "4f3092884267ae2b114838fd62d38c7a68640415",
   "commits": [
     {
       "sha": "9c95a3616166e96965e8c6e72a304bab8cad8f7d",
@@ -220,6 +220,11 @@
       "sha": "d2d200aebe0b277a285c5d18a8d68b8155c64fca",
       "date": "2026-10-19",
       "subject": "Present sign-in from the topmost controller so every requireAccount call works under covers"
+    },
+    {
+      "sha": "4f3092884267ae2b114838fd62d38c7a68640415",
+      "date": "2026-10-19",
+      "subject": "Import SwiftUI in AppState for UIHostingController"
     }
   ]
 }
