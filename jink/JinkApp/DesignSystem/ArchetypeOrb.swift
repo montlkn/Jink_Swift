@@ -237,3 +237,35 @@ extension Color {
         return (0.299 * r + 0.587 * g + 0.114 * b) > 0.62
     }
 }
+
+/// Someone's orb by user id, for rows that only know who wrote them
+/// (comments). Each person is looked up once per launch and shared by every
+/// row, so a thread of twenty comments from three people costs three calls.
+@MainActor
+@Observable
+final class UserOrbCache {
+    static let shared = UserOrbCache()
+    private(set) var archetypes: [String: String] = [:]
+    private var requested: Set<String> = []
+
+    func archetype(for userId: String) -> String? { archetypes[userId.lowercased()] }
+
+    func load(_ userId: String) async {
+        let key = userId.lowercased()
+        guard requested.insert(key).inserted else { return }
+        if let name = await SocialService.shared.orb(of: key)?.dominant?.name {
+            archetypes[key] = name
+        }
+    }
+}
+
+/// A person's orb in place of a letter avatar. Neutral until it loads.
+struct UserOrb: View {
+    let userId: String
+    var size: CGFloat = 24
+
+    var body: some View {
+        MiniOrb(archetype: UserOrbCache.shared.archetype(for: userId), size: size)
+            .task(id: userId) { await UserOrbCache.shared.load(userId) }
+    }
+}

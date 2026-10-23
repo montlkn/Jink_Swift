@@ -4551,11 +4551,8 @@ struct CommunityCommentRow: View {
     private var row: some View {
         HStack(alignment: .top, spacing: 10) {
             Button { onOpenProfile?() } label: {
-                Text(String(username.prefix(1)).uppercased())
-                    .font(.appMonospacedCaption(size: 11, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 24, height: 24)
-                    .background(accent, in: Circle())
+                // Their orb, as everywhere else a person appears.
+                UserOrb(userId: comment.userId, size: 24)
             }
             .buttonStyle(.plain)
             .disabled(onOpenProfile == nil)
