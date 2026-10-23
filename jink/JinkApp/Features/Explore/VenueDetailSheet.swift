@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreLocation
+import MapKit
 import UIKit
 import Auth
 
@@ -91,6 +92,14 @@ struct VenueDetailSheet: View {
                 title: venue.name,
                 subtitle: venue.snippet.flatMap { $0.isEmpty || $0 == venue.name ? nil : $0 }
             )
+
+            // Where it is, exactly: answers "is this the one I mean?" when
+            // the photo can't. Beside the photo, never instead of it.
+            if let lat = venue.lat, let lng = venue.lng {
+                VenueWhereStrip(name: venue.name,
+                                coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+                                accent: accentColor)
+            }
 
             // Metadata ledger
             let facts = ledgerFacts
@@ -285,5 +294,35 @@ struct VenueDetailSheet: View {
     private func call(_ phone: String) {
         let digits = phone.filter { $0.isNumber || $0 == "+" }
         if let url = URL(string: "tel://\(digits)") { UIApplication.shared.open(url) }
+    }
+}
+
+
+/// A small still map of the venue's exact spot, its hours, and the spots
+/// people posted there. Not interactive: tapping opens walking directions.
+private struct VenueWhereStrip: View {
+    let name: String
+    let coordinate: CLLocationCoordinate2D
+    let accent: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Map(initialPosition: .region(MKCoordinateRegion(center: coordinate, latitudinalMeters: 260, longitudinalMeters: 260)),
+                interactionModes: []) {
+                Annotation("", coordinate: coordinate) {
+                    Rectangle().fill(accent).frame(width: 12, height: 12)
+                        .overlay(Rectangle().stroke(.white, lineWidth: 2))
+                }
+            }
+            .mapStyle(.standard(pointsOfInterest: .excludingAll))
+            .frame(height: 110)
+            .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
+            .contentShape(Rectangle())
+            .onTapGesture { openWalkingDirections(to: coordinate) }
+            .accessibilityLabel("Map of \(name). Tap for walking directions.")
+
+            VenueHoursLine(name: name, coordinate: coordinate)
+            SpotsNearStrip(coordinate: coordinate)
+        }
     }
 }

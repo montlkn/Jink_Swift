@@ -276,3 +276,55 @@ struct SpotBuildingFixSheet: View {
         }
     }
 }
+
+// MARK: - Spots near a search result
+
+/// The spots the map has loaded, for search rows to ask "who posted here?".
+/// MapView keeps it current; rows read it and never fetch.
+@MainActor
+@Observable
+final class NearbySpots {
+    static let shared = NearbySpots()
+    private(set) var posts: [CommunityPost] = []
+
+    func update(_ posts: [CommunityPost]) {
+        self.posts = posts.filter { !$0.isFlagged && !$0.isPastEvent && $0.latitude != nil && $0.longitude != nil }
+    }
+
+    /// Newest first, within `radiusM` of the place.
+    func near(_ c: CLLocationCoordinate2D, radiusM: Double = 60) -> [CommunityPost] {
+        let here = CLLocation(latitude: c.latitude, longitude: c.longitude)
+        return posts
+            .filter { here.distance(from: CLLocation(latitude: $0.latitude!, longitude: $0.longitude!)) <= radiusM }
+            .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+    }
+}
+
+/// "3 SPOTS HERE" with the newest few as small squares, under a result.
+/// Nothing at all when nobody has posted there. Spots you haven't walked to
+/// yet stay blurred here too, as their map pins are.
+struct SpotsNearStrip: View {
+    let coordinate: CLLocationCoordinate2D
+
+    var body: some View {
+        let spots = NearbySpots.shared.near(coordinate)
+        if !spots.isEmpty {
+            HStack(spacing: 6) {
+                HStack(spacing: 3) {
+                    ForEach(spots.prefix(3)) { post in
+                        CachedAsyncImage(url: URL(string: post.imageUrl))
+                            .frame(width: 22, height: 22)
+                            .blur(radius: SpotReveal.shared.lockedIds.contains(post.id) ? 5 : 0)
+                            .clipped()
+                    }
+                }
+                Text("\(spots.count) SPOT\(spots.count == 1 ? "" : "S") HERE")
+                    .font(.appMonospacedCaption(size: 9, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundStyle(AppColors.accent)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(spots.count) spots posted here")
+        }
+    }
+}

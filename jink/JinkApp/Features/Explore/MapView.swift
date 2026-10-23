@@ -954,6 +954,8 @@ struct MapView: View {
         }
         .onChange(of: communityPosts.map(\.id)) { _, _ in
             SpotReveal.shared.recompute(posts: communityPosts, userId: appState.currentUser?.id.uuidString, location: locationService.location)
+            // Search rows show the spots posted at each result.
+            NearbySpots.shared.update(communityPosts)
         }
         // Back from the walk cover. A QUIT (walk no longer active, route
         // still pending) re-offers the route — it's cached, not gone.

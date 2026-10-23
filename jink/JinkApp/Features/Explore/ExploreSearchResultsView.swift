@@ -246,16 +246,21 @@ struct UnifiedHitRow: View {
         case "building":
             if let bin = hit.cleanBin, let building = vm.buildingsByBin[bin] {
                 Button(action: action) {
-                    DossierBuildingRow(
-                        building: building,
-                        whyLine: vm.writeupTeaserByBin[bin] ?? hit.why,
-                        distanceM: hit.distM,
-                        badgePct: hit.matchPct,
-                        badgeLabel: "MATCH",
-                        userPhotoUrl: photosByBin[bin],
-                        prominent: true,
-                        onDirections: buildingDirections(building)
-                    )
+                    VStack(alignment: .leading, spacing: 6) {
+                        DossierBuildingRow(
+                            building: building,
+                            whyLine: vm.writeupTeaserByBin[bin] ?? hit.why,
+                            distanceM: hit.distM,
+                            badgePct: hit.matchPct,
+                            badgeLabel: "MATCH",
+                            userPhotoUrl: photosByBin[bin],
+                            prominent: true,
+                            onDirections: buildingDirections(building)
+                        )
+                        if let lat = building.latitude, let lng = building.longitude {
+                            SpotsNearStrip(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng))
+                        }
+                    }
                     .padding(8)
                     .background(AppColors.paper.card, in: Rectangle())
             .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.55), lineWidth: 1))
@@ -392,6 +397,8 @@ struct CompactHitRow<Thumb: View>: View {
     var whyLine: String? = nil
     /// Shows a directions button beside the title when set.
     var coordinate: CLLocationCoordinate2D? = nil
+    /// A live line under the text ("OPEN · CLOSES 11PM").
+    var footer: AnyView? = nil
     @ViewBuilder let thumb: () -> Thumb
     let action: () -> Void
     /// Set by a `NoThumb` inside the thumb: no picture, so no box either and
@@ -443,6 +450,8 @@ struct CompactHitRow<Thumb: View>: View {
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if let footer { footer }
+                    if let coordinate { SpotsNearStrip(coordinate: coordinate).padding(.top, 2) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let coordinate {
@@ -509,7 +518,8 @@ struct VenueResultRow: View {
             // 1958 international style"), never a repeat of the year, so it
             // is shown whenever it is non-empty.
             whyLine: hit.why,
-            coordinate: hit.coordinate
+            coordinate: hit.coordinate,
+            footer: hit.coordinate.map { AnyView(VenueHoursLine(name: hit.name, coordinate: $0, appleId: hit.appleId)) }
         ) {
             venueThumb
         } action: {
@@ -787,10 +797,60 @@ struct SpotResultRow: View {
 /// Studios on the corner. Apple Maps knows the business itself; its Look
 /// Around scene for that place is aimed at the shop front, which is what the
 /// Apple-sourced rows already showed and why they looked better.
-/// One storefront lookup per venue per launch, hit or miss. Outside the view:
-/// a generic type can't hold a static.
-@MainActor enum StorefrontCache {
-    static var images: [String: UIImage?] = [:]
+/// What Apple Maps knows about one venue: its storefront still, its place id
+/// and, through that id, its hours. One lookup per venue per launch, hit or
+/// miss, shared by the row's photo and its "open till" line.
+@MainActor
+@Observable
+final class VenuePlaceStore {
+    static let shared = VenuePlaceStore()
+    private(set) var images: [String: UIImage?] = [:]
+    private(set) var appleIds: [String: String] = [:]
+    private(set) var hours: [String: VenueHoursService.Hours] = [:]
+    private var hoursAsked: Set<String> = []
+
+    static func key(_ name: String, _ c: CLLocationCoordinate2D) -> String {
+        "\(name.lowercased())|\(Int(c.latitude * 1e4))|\(Int(c.longitude * 1e4))"
+    }
+
+    func setStorefront(_ key: String, image: UIImage?, appleId: String?) {
+        images[key] = image
+        if let appleId { appleIds[key] = appleId }
+    }
+
+    /// Hours for a place, once its Apple id is known. Silent when Apple has
+    /// none: nil means "say nothing", never "closed".
+    func loadHours(_ key: String, appleId: String?) async {
+        guard let id = appleId ?? appleIds[key], hoursAsked.insert(key).inserted else { return }
+        if let h = await VenueHoursService.shared.hours(forAppleIds: [id])[id] { hours[key] = h }
+    }
+}
+
+/// "OPEN · CLOSES 11PM" under a venue result, from Apple's hours. Nothing when
+/// Apple doesn't know them.
+struct VenueHoursLine: View {
+    let name: String
+    let coordinate: CLLocationCoordinate2D
+    var appleId: String? = nil
+
+    private var key: String { VenuePlaceStore.key(name, coordinate) }
+
+    var body: some View {
+        let store = VenuePlaceStore.shared
+        Group {
+            if let h = store.hours[key], let open = h.openNow {
+                Text(([open ? "OPEN" : "CLOSED"] + [h.phrase?.uppercased()].compactMap { $0 }).joined(separator: " · "))
+                    .font(.appMonospacedCaption(size: 10, weight: .bold))
+                    .tracking(0.5)
+                    .foregroundStyle(open ? AppColors.ink.secondary : AppColors.ink.tertiary)
+                    .lineLimit(1)
+            }
+        }
+        // Waits for the storefront lookup to find the Apple id, then asks once.
+        .task(id: "\(key)|\(store.appleIds[key] ?? appleId ?? "")") {
+            await store.loadHours(key, appleId: appleId)
+        }
+    }
 }
 
 struct VenueStorefrontThumb<Fallback: View>: View {
@@ -801,7 +861,7 @@ struct VenueStorefrontThumb<Fallback: View>: View {
     @State private var image: UIImage?
     @State private var failed = false
 
-    private var key: String { "\(name.lowercased())|\(Int(coordinate.latitude * 1e4))|\(Int(coordinate.longitude * 1e4))" }
+    private var key: String { VenuePlaceStore.key(name, coordinate) }
 
     var body: some View {
         Group {
@@ -817,33 +877,35 @@ struct VenueStorefrontThumb<Fallback: View>: View {
     }
 
     private func load() async {
-        if let hit = StorefrontCache.images[key] {
+        if let hit = VenuePlaceStore.shared.images[key] {
             if let hit { image = hit } else { failed = true }
             return
         }
         let found = await Self.storefront(name: name, near: coordinate)
-        StorefrontCache.images[key] = found
-        if let found { image = found } else { failed = true }
+        VenuePlaceStore.shared.setStorefront(key, image: found.image, appleId: found.appleId)
+        if let img = found.image { image = img } else { failed = true }
     }
 
     /// The Apple Maps place with this name within 150 m, and its Look Around
     /// still. Nil when Apple doesn't know it or has no imagery there.
-    private static func storefront(name: String, near c: CLLocationCoordinate2D) async -> UIImage? {
+    private static func storefront(name: String, near c: CLLocationCoordinate2D) async -> (image: UIImage?, appleId: String?) {
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = name
         request.resultTypes = .pointOfInterest
         request.region = MKCoordinateRegion(center: c, latitudinalMeters: 600, longitudinalMeters: 600)
-        guard let items = try? await MKLocalSearch(request: request).start().mapItems else { return nil }
+        guard let items = try? await MKLocalSearch(request: request).start().mapItems else { return (nil, nil) }
         let here = CLLocation(latitude: c.latitude, longitude: c.longitude)
         let target = name.lowercased()
         guard let item = items
             .filter({ ($0.name ?? "").lowercased().contains(target) || target.contains(($0.name ?? "").lowercased()) })
             .map({ ($0, $0.placemark.location?.distance(from: here) ?? .infinity) })
             .filter({ $0.1 <= 150 })
-            .min(by: { $0.1 < $1.1 })?.0,
-              let scene = try? await MKLookAroundSceneRequest(mapItem: item).scene else { return nil }
+            .min(by: { $0.1 < $1.1 })?.0 else { return (nil, nil) }
+        var appleId: String? = nil
+        if #available(iOS 18.0, *) { appleId = item.identifier?.rawValue }
+        guard let scene = try? await MKLookAroundSceneRequest(mapItem: item).scene else { return (nil, appleId) }
         let opts = MKLookAroundSnapshotter.Options()
         opts.size = CGSize(width: 400, height: 400)
-        return try? await MKLookAroundSnapshotter(scene: scene, options: opts).snapshot.image
+        return (try? await MKLookAroundSnapshotter(scene: scene, options: opts).snapshot.image, appleId)
     }
 }
