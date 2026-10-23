@@ -1941,8 +1941,12 @@ final class ExploreViewModel {
     /// is a lookup the list already answers. Kit makes the final call (it can
     /// answer NONE), this only keeps it from being asked every time.
     static func wantsTake(query: String, intent: String?) -> Bool {
-        if ["address", "poi"].contains(intent ?? "") { return false }
+        if intent == "address" { return false }
         let words = query.lowercased().split(separator: " ").map(String.init)
+        // A kind of place plus a vibe ("twin peaks diner", "art deco bar")
+        // asks for a reading the list can't give. Two words ("irish bars",
+        // "pizza williamsburg") is a plain lookup and stays list-only.
+        if intent == "poi" { return words.count >= 3 }
         let questionWords: Set<String> = ["who", "what", "when", "where", "why", "how", "which", "whose"]
         if let first = words.first, questionWords.contains(first) { return true }
         if query.hasSuffix("?") { return true }
