@@ -34,10 +34,13 @@ struct LocalBuildingPickerView: View {
     /// AR overlay itself refused to trust, so leading with it here would
     /// reintroduce the 180°-off mislabel this whole fallback exists to avoid.
     @State private var showAllDirections: Bool
-    /// Last step of NONE OF THESE: search by name. Before this the button
-    /// flipped between FACING ONLY and NONE OF THESE forever, and in a park
-    /// (nothing within 160 m) both lists were empty.
-    @State private var searching = false
+    /// Last step of NONE OF THESE: pan the map anywhere and load the
+    /// buildings there. Before this the button flipped between FACING ONLY
+    /// and NONE OF THESE forever, and in a park (nothing within 160 m) both
+    /// lists were empty. Seeing the San Remo across the lake now works.
+    @State private var areaMode = false
+    @State private var areaCenter: CLLocationCoordinate2D?
+    @State private var areaLoading = false
 
     init(
         candidates: [OverlayCandidate],
@@ -87,24 +90,6 @@ struct LocalBuildingPickerView: View {
     private static let maxDistanceM = 160.0
 
     var body: some View {
-        NavigationStack {
-            pickerBody
-                .toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(isPresented: $searching) {
-                    ManualBuildingSearchView(
-                        scanId: nil,
-                        originalBin: "",
-                        onSelect: { match in
-                            dismiss()
-                            onSearchPick?(match)
-                        },
-                        onNoneOfThese: { dismiss() }
-                    )
-                }
-        }
-    }
-
-    private var pickerBody: some View {
         VStack(spacing: 0) {
             TerminalHeader(
                 title: "ARCHIVE // PICK YOUR BUILDING",
@@ -123,7 +108,8 @@ struct LocalBuildingPickerView: View {
                         VStack(spacing: 6) {
                             Text("NO BUILDINGS WITHIN \(Int(Self.maxDistanceM * 3.28084 / 50) * 50) FT")
                                 .font(.appMonospacedCaption(size: 12, weight: .bold))
-                            Text("Search by name to open one further away.")
+                            Text(areaMode ? "Pan to the building, then search this area."
+                                          : "Search this area to reach one further away.")
                                 .font(.appCaption)
                                 .foregroundStyle(.secondary)
                         }
@@ -147,6 +133,7 @@ struct LocalBuildingPickerView: View {
             fitCamera()
         }
         .onChange(of: showAllDirections) {
+            guard !areaMode else { return }
             recomputeShown()
             selectedBin = shown.first?.candidate.bin
             fitCamera()
@@ -245,6 +232,7 @@ struct LocalBuildingPickerView: View {
     }
 
     private var statusText: String {
+        if areaMode { return areaLoading ? "LOADING" : "THIS AREA" }
         if let heading = frozenHeading, !showAllDirections {
             return "FACING \(cardinal(heading))"
         }
@@ -344,6 +332,7 @@ struct LocalBuildingPickerView: View {
             }
         }
         .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+        .onMapCameraChange(frequency: .onEnd) { areaCenter = $0.region.center }
     }
 
     private func fitCamera() {
@@ -484,25 +473,71 @@ struct LocalBuildingPickerView: View {
         .padding(.vertical, 12)
     }
 
-    /// Facing sector, then everything nearby, then search. Never loops back.
+    /// Facing sector, then everything nearby, then any area you pan to.
+    /// Never loops back.
     private var noneLabel: String {
-        if onSearchPick != nil, showAllDirections || frozenHeading == nil || shown.isEmpty {
-            return "SEARCH BY NAME"
+        if onSearchPick != nil, areaMode || showAllDirections || frozenHeading == nil || shown.isEmpty {
+            return "SEARCH THIS AREA"
         }
         return "NONE OF THESE"
     }
 
     private func noneOfThese() {
-        if noneLabel == "SEARCH BY NAME" {
-            searching = true
+        if noneLabel == "SEARCH THIS AREA" {
+            Task { await searchArea() }
         } else {
             withAnimation { showAllDirections = true }
         }
     }
 
+    /// The buildings around the map's centre, nearest the centre first.
+    private func searchArea() async {
+        guard let center = areaCenter ?? frozenUser, !areaLoading else { return }
+        areaMode = true
+        areaLoading = true
+        defer { areaLoading = false }
+        let footprints = await ScanFootprintService.shared.buildings(around: center)
+            .map { ($0, $0.centroid.distance(to: center)) }
+            .filter { $0.1 <= Self.maxDistanceM }
+            .sorted { $0.1 < $1.1 }
+        let unknown = footprints.prefix(Self.allCount).map(\.0.bin)
+            .filter { BuildingCacheService.shared.cachedBuilding(for: $0) == nil && GPSGridCacheService.shared.findByBIN($0) == nil }
+        let fetched = unknown.isEmpty ? [:] : await SearchService.shared.hydrateBuildings(bins: unknown)
+        let ranked = footprints.map { fp, d -> Ranked in
+            let row = BuildingCacheService.shared.cachedBuilding(for: fp.bin)
+                ?? GPSGridCacheService.shared.findByBIN(fp.bin) ?? fetched[fp.bin]
+            let name = row?.name.flatMap { $0.isEmpty ? nil : $0 } ?? fp.name
+            let c = OverlayCandidate(
+                footprint: fp,
+                displayName: name ?? row?.address ?? "Unnamed building",
+                hasRealName: name != nil,
+                aesthetic: row?.primaryAesthetic,
+                address: row?.address
+            )
+            return Ranked(candidate: c, distanceM: d, bearing: 0, offFacing: nil, occluded: false)
+        }
+        nearby = ranked
+        // Named buildings first: from far away you are after a landmark.
+        shown = Array(ranked.prefix(Self.allCount).sorted {
+            if $0.candidate.hasRealName != $1.candidate.hasRealName { return $0.candidate.hasRealName }
+            return $0.distanceM < $1.distanceM
+        })
+        selectedBin = shown.first?.candidate.bin
+    }
+
     private func confirm() {
         guard let bin = selectedBin,
               let pick = shown.first(where: { $0.candidate.bin == bin }) else { return }
+        // Picked from a panned area: open it, but it is not a scan.
+        if areaMode, let onSearchPick {
+            let c = pick.candidate
+            dismiss()
+            onSearchPick(ScanMatch(
+                bin: c.bin, name: c.hasRealName ? c.displayName : nil, address: c.address,
+                latitude: c.footprint.centroid.latitude, longitude: c.footprint.centroid.longitude
+            ))
+            return
+        }
         onPick(pick.candidate)
     }
 
