@@ -218,6 +218,9 @@ struct UnifiedSearchResponse: Decodable {
     /// Places Kit named as the answer that the backend holds no row for. The
     /// app confirms each in Apple Maps (`AppleSearchService.resolve`).
     let leads: [SearchLead]?
+    /// The words alone found nothing direct and the backend used the model's
+    /// reading of the query. Kit writes its take on these.
+    let semantic: Bool?
 }
 
 /// A place Kit named: from the search rewrite's picks, or from `/research`

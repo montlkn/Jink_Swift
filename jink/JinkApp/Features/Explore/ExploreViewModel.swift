@@ -284,6 +284,8 @@ final class ExploreViewModel {
     var searchHeader: String? = nil
     /// How the backend parsed the query ("name" | "address" | "poi" | ...).
     var searchIntent: String? = nil
+    /// The backend read this search for its meaning (see `semantic`).
+    var searchSemantic = false
     /// Hydrated `Building` rows for unifiedHits where type == "building", keyed
     /// by clean BIN. Non-building hits render from the UnifiedHit itself.
     var buildingsByBin: [String: Building] = [:]
@@ -1408,6 +1410,7 @@ final class ExploreViewModel {
         searchFacets = []
         searchHeader = nil
         searchIntent = nil
+        searchSemantic = false
         // Clear the PREVIOUS query's hits now, not just on the new query's
         // arrival — otherwise a second search shows the old building set
         // (with the old query's KitSearchSurface still mounted) throughout
@@ -1596,6 +1599,7 @@ final class ExploreViewModel {
             var rankedHits = first.hits
             searchHeader = response.header
             searchIntent = response.intent
+            searchSemantic = response.semantic == true
             searchFacets = response.facets
 
             // RA events only depend on `searchCenter` (known up-front) and
@@ -1798,6 +1802,7 @@ final class ExploreViewModel {
             unifiedHits = []
             searchHeader = nil
             searchIntent = nil
+            searchSemantic = false
             var fallback = await SearchService.shared.fallbackSearch(query: cleanQuery) ?? []
             guard currentToken == token else { return }
             // The ILIKE path is city-wide. "Search this area" promised the
@@ -1862,7 +1867,7 @@ final class ExploreViewModel {
                     token: token
                 )
             }
-        } else if namedPlaceLeads || Self.wantsTake(query: cleanQuery, intent: searchIntent) {
+        } else if namedPlaceLeads || Self.wantsTake(query: cleanQuery, intent: searchIntent, semantic: searchSemantic) {
             // A named place we only know from Apple still gets Kit's short
             // take, grounded in the result rows like any topic search.
             // A topic search gets a short answer from Kit that names the
@@ -1940,13 +1945,14 @@ final class ExploreViewModel {
     /// are; a name, an address, an architect's buildings or a kind of place
     /// is a lookup the list already answers. Kit makes the final call (it can
     /// answer NONE), this only keeps it from being asked every time.
-    static func wantsTake(query: String, intent: String?) -> Bool {
+    static func wantsTake(query: String, intent: String?, semantic: Bool = false) -> Bool {
         if intent == "address" { return false }
+        // The backend needed the model to read the query ("twin peaks
+        // diner", "spooky spots"): the list alone can't explain it, so Kit
+        // says what it took the search to mean. Its call, not a word count.
+        if semantic { return true }
+        if intent == "poi" { return false }
         let words = query.lowercased().split(separator: " ").map(String.init)
-        // A kind of place plus a vibe ("twin peaks diner", "art deco bar")
-        // asks for a reading the list can't give. Two words ("irish bars",
-        // "pizza williamsburg") is a plain lookup and stays list-only.
-        if intent == "poi" { return words.count >= 3 }
         let questionWords: Set<String> = ["who", "what", "when", "where", "why", "how", "which", "whose"]
         if let first = words.first, questionWords.contains(first) { return true }
         if query.hasSuffix("?") { return true }
@@ -2413,6 +2419,7 @@ final class ExploreViewModel {
         spotHits = []
         searchHeader = nil
         searchIntent = nil
+        searchSemantic = false
         buildingsByBin = [:]
         searchFacets = []
         activeFilters = .empty
