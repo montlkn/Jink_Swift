@@ -157,17 +157,14 @@ struct SpotPlaceSection: View {
         if bin?.isEmpty != false, let spot {
             bin = await SpotAimResolver.bin(for: .init(coordinate: spot))
         }
-        if let bin, !bin.isEmpty {
-            building = BuildingCacheService.shared.cachedBuilding(for: bin)
-            if building == nil {
-                building = await SearchService.shared.hydrateBuildings(bins: [bin])[bin]
-            }
+        if let bin, !bin.isEmpty, let spot {
+            building = await SpotAimResolver.displayBuilding(bin: bin, near: spot)
         }
         // Last resort, for spots posted before buildings were linked: the
         // archive's nearest building to the spot (150 m), the lookup posting
         // itself used. Shot from across an avenue, the 40 m wall test above
         // finds nothing; Alwyn Court from the far side of 7th Ave did not.
-        if building == nil, post.buildingBin?.isEmpty != false, let spot {
+        if building == nil, let spot {
             building = await ExploreViewModel().nearestBuilding(lat: spot.latitude, lng: spot.longitude)
         }
         print("[SpotPlace] post \(post.id) bin=\(post.buildingBin ?? "nil") resolved=\(building?.bin ?? "none")")
@@ -263,9 +260,17 @@ struct SpotBuildingFixSheet: View {
         guard let lat = post.latitude, let lng = post.longitude else { return }
         let aim = SpotAimResolver.Aim(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng))
         let bins = await SpotAimResolver.bins(for: aim, limit: 12, withinM: 120)
-        let unknown = bins.filter { BuildingCacheService.shared.cachedBuilding(for: $0) == nil }
-        let fetched = unknown.isEmpty ? [:] : await SearchService.shared.hydrateBuildings(bins: unknown)
-        options = bins.compactMap { BuildingCacheService.shared.cachedBuilding(for: $0) ?? fetched[$0] }
+        // Every building in reach, archive or not: an ordinary building
+        // with no archive row is still a valid answer.
+        let found = await withTaskGroup(of: (Int, Building?).self) { group in
+            for (i, bin) in bins.enumerated() {
+                group.addTask { (i, await SpotAimResolver.displayBuilding(bin: bin, near: aim.coordinate)) }
+            }
+            var out: [(Int, Building)] = []
+            for await (i, b) in group { if let b { out.append((i, b)) } }
+            return out.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        options = found
     }
 
     private func pick(_ b: Building?) {

@@ -51,8 +51,28 @@ enum SpotAimResolver {
     /// nearest wall within 40 m; past that, nothing (a lake is not a building).
     static func building(for aim: Aim) async -> Building? {
         guard let bin = await bin(for: aim) else { return nil }
+        return await displayBuilding(bin: bin, near: aim.coordinate)
+    }
+
+    /// A building to show for any BIN. The archive row when there is one;
+    /// otherwise a plain card from its footprint (name if it has one, else
+    /// its street address). Footprints cover every building in the city and
+    /// the archive does not, so camera spots linked to an ordinary building
+    /// showed nothing at all.
+    static func displayBuilding(bin rawBin: String, near: CLLocationCoordinate2D) async -> Building? {
+        let bin = rawBin.replacingOccurrences(of: ".0", with: "")
+        guard !bin.isEmpty else { return nil }
         if let cached = BuildingCacheService.shared.cachedBuilding(for: bin) { return cached }
-        return await SearchService.shared.hydrateBuildings(bins: [bin])[bin]
+        if let row = await SearchService.shared.hydrateBuildings(bins: [bin])[bin] { return row }
+        let fp = await ScanFootprintService.shared.buildings(around: near).first { $0.bin == bin }
+        let address = await BinAddressService.shared.address(bin: bin, near: fp?.centroid ?? near)
+        let name = fp?.name.flatMap { $0.isEmpty ? nil : $0 } ?? address
+        guard let name else { return nil }
+        return Building.placeholder(
+            bin: bin, name: name, address: address ?? "",
+            latitude: fp?.centroid.latitude ?? near.latitude,
+            longitude: fp?.centroid.longitude ?? near.longitude
+        )
     }
 
     static func bin(for aim: Aim) async -> String? {
