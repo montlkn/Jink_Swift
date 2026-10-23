@@ -129,6 +129,7 @@
 		A0A2AA00000000000000A004 /* SpotPlaceSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A2AA00000000000000A003 /* SpotPlaceSection.swift */; };
 		AF42A3A314EBFCCCA5BB7680 /* PostsFeedSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9554ECCD1DF321DCC46D6D06 /* PostsFeedSheet.swift */; };
 		B1P00001B1P00001B1P00001 /* BuildingImageProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1R00001B1R00001B1R00001 /* BuildingImageProvider.swift */; };
+		A0A2AA00000000000000A006 /* HeadingArrow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A2AA00000000000000A005 /* HeadingArrow.swift */; };
 		B1P00002B1P00002B1P00002 /* LookAroundThumb.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1R00002B1R00002B1R00002 /* LookAroundThumb.swift */; };
 		B40AFDFB0A5042678971EFA8 /* SearchSuggestionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ACA4FB6D4AF4190BE0C0B98 /* SearchSuggestionsView.swift */; };
 		B7CF1DAC9CB327CC3F7BBA92 /* PlaceNarrativeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DC1CD75BC78BE87B4ADD240 /* PlaceNarrativeService.swift */; };
@@ -401,6 +402,7 @@
 		B069AD7BA1A83B505B2523D9 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		B1B3598E0EC6F08C246B416E /* WalkNavHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WalkNavHeader.swift; sourceTree = "<group>"; };
 		B1R00001B1R00001B1R00001 /* BuildingImageProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuildingImageProvider.swift; sourceTree = "<group>"; };
+		A0A2AA00000000000000A005 /* HeadingArrow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeadingArrow.swift; sourceTree = "<group>"; };
 		B1R00002B1R00002B1R00002 /* LookAroundThumb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookAroundThumb.swift; sourceTree = "<group>"; };
 		B280D821E2A236A39CD93B33 /* SocialViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SocialViews.swift; sourceTree = "<group>"; };
 		B2C3D4E5F6A1B2C3D4E5F6A1 /* ShareSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareSheet.swift; sourceTree = "<group>"; };
@@ -618,6 +620,7 @@
 				D35939A30DA94527A2A1234C /* ArchetypeOrb.swift */,
 				NS001002NS001002NS001002 /* NarrativeSources.swift */,
 				B1R00002B1R00002B1R00002 /* LookAroundThumb.swift */,
+				A0A2AA00000000000000A005 /* HeadingArrow.swift */,
 				B87067BA19B54B16B37B128B /* MetalOrbView.swift */,
 				9310BE7A1251AAB2E1ED1AD3 /* FlowLayout.swift */,
 				14B368B2F574E69799F0CE89 /* ArchetypeCards.swift */,
@@ -1197,6 +1200,7 @@
 				F8D079DCF29E4B1181E89E4C /* ArchetypeOrb.swift in Sources */,
 				NS001001NS001001NS001001 /* NarrativeSources.swift in Sources */,
 				B1P00002B1P00002B1P00002 /* LookAroundThumb.swift in Sources */,
+				A0A2AA00000000000000A006 /* HeadingArrow.swift in Sources */,
 				7026D44E55D24C24A5B13764 /* MetalOrbView.swift in Sources */,
 				BD66930E4F9240649EF480C5 /* ProfileDetailView.swift in Sources */,
 				AA001001AA001001AA001001 /* PassportContent.swift in Sources */,

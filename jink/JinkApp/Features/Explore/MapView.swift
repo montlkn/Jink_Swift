@@ -1143,6 +1143,7 @@ struct MapView: View {
             // heat like every other layer instead of a carpet of pins.
             declutterLayers: contentLayerOn || !archiveHeatPoints.isEmpty,
             hideBaseBuildings: contentLayerOn && !showArchive && vm.searchResults.isEmpty,
+            locationService: locationService,
             archiveHeat: archiveHeatPoints,
             archiveHidden: archiveHiddenPoints,
             // Chrome edges for the HUD mask. Nil while the route-preview

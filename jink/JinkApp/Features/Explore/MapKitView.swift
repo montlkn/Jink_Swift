@@ -124,6 +124,10 @@ struct MapKitView: UIViewRepresentable {
     /// Hide base building pins so only the chosen layers show. The selected
     /// building, search results, a sonar ping and the user's own marks stay.
     var hideBaseBuildings: Bool = false
+    /// Read by the coordinator's own timer for the location arrow's heading.
+    /// A reference, not a value: passing the heading itself would re-run
+    /// updateUIView (and every annotation diff) on each turn of the phone.
+    var locationService: LocationService? = nil
     /// Archive layer points (every era-filtered base building, uncapped by the
     /// per-cell thinning `buildingItems` went through). Non-empty only while
     /// the archive is on. At city tier these feed the density field and the
@@ -216,6 +220,7 @@ struct MapKitView: UIViewRepresentable {
         map.overrideUserInterfaceStyle = .light
 
         map.showsUserLocation = true
+        context.coordinator.startArrowUpdates(map)
         map.showsCompass = false
         map.showsScale = false
         // MapKit positions the Apple logo and Legal link against the map's
@@ -311,6 +316,33 @@ struct MapKitView: UIViewRepresentable {
         private var programmaticMoveID = 0
 
         init(_ parent: MapKitView) { self.parent = parent }
+
+        private weak var arrowMap: MKMapView?
+        private var arrowTimer: Timer?
+        private var lastArrowRotation: Double = .nan
+
+        /// Points the location arrow where the phone faces, net of the map's
+        /// own rotation. A light poll: it touches one layer, never SwiftUI.
+        func startArrowUpdates(_ map: MKMapView) {
+            arrowMap = map
+            guard arrowTimer == nil else { return }
+            arrowTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateArrow() }
+            }
+        }
+
+        func updateArrow() {
+            guard let map = arrowMap,
+                  let view = map.view(for: map.userLocation) as? HeadingArrowAnnotationView,
+                  let heading = parent.locationService?.smoothedHeading else { return }
+            var r = (heading - map.camera.heading).truncatingRemainder(dividingBy: 360)
+            if r < 0 { r += 360 }
+            guard lastArrowRotation.isNaN || abs(r - lastArrowRotation) > 1 else { return }
+            lastArrowRotation = r
+            view.setRotation(r)
+        }
+
+        deinit { arrowTimer?.invalidate() }
 
         /// Arm the programmatic-move flag with a timeout self-heal. If
         /// `regionDidChangeAnimated` never fires (MKMapView occasionally drops
@@ -1284,7 +1316,16 @@ struct MapKitView: UIViewRepresentable {
         // MARK: Annotation views
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
-            if annotation is MKUserLocation { return nil }
+            if annotation is MKUserLocation {
+                // An arrow that shows which way you face, not the blue dot.
+                let v = mapView.dequeueReusableAnnotationView(withIdentifier: HeadingArrowAnnotationView.reuseID)
+                    as? HeadingArrowAnnotationView
+                    ?? HeadingArrowAnnotationView(annotation: annotation, reuseIdentifier: HeadingArrowAnnotationView.reuseID)
+                v.annotation = annotation
+                lastArrowRotation = .nan
+                DispatchQueue.main.async { [weak self] in self?.updateArrow() }
+                return v
+            }
 
             if let cluster = annotation as? MapClusterAnnotation {
                 let v = mapView.dequeueReusableAnnotationView(withIdentifier: MapClusterAnnotationView.reuseID, for: cluster) as! MapClusterAnnotationView

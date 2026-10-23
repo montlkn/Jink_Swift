@@ -228,6 +228,7 @@ final class LocationService: NSObject {
                 startAccelerometerIfNeeded()
             } else {
                 locationManager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+                startBrowseHeading()
             }
         }
     }
@@ -261,6 +262,7 @@ final class LocationService: NSObject {
         locationManager.startUpdatingLocation()
 
         guard !isBackgrounded else { return }
+        locationManager.headingFilter = 1
         locationManager.startUpdatingHeading()
         startAccelerometerIfNeeded()
     }
@@ -273,8 +275,17 @@ final class LocationService: NSObject {
         isUpdating = true
         isHighPower = false
         locationManager.startUpdatingLocation()
-        locationManager.stopUpdatingHeading()
         motionManager.stopAccelerometerUpdates()
+        guard !isBackgrounded else { return }
+        startBrowseHeading()
+    }
+
+    /// The map's location arrow points where you face, so browse keeps the
+    /// compass on. Coarse on purpose: a 5° filter wakes it only when you
+    /// turn, which costs little next to GPS. Scan mode sets it back to 1°.
+    private func startBrowseHeading() {
+        locationManager.headingFilter = 5
+        locationManager.startUpdatingHeading()
     }
 
     private func startAccelerometerIfNeeded() {

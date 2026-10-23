@@ -304,6 +304,7 @@ private struct VenueWhereStrip: View {
     let name: String
     let coordinate: CLLocationCoordinate2D
     let accent: Color
+    @Environment(LocationService.self) private var locationService: LocationService?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -312,6 +313,13 @@ private struct VenueWhereStrip: View {
                 Annotation("", coordinate: coordinate) {
                     Rectangle().fill(accent).frame(width: 12, height: 12)
                         .overlay(Rectangle().stroke(.white, lineWidth: 2))
+                }
+                // You, facing where you face, when you're close enough to be
+                // on it. The map is north-up, so the heading is the rotation.
+                if let me = locationService?.location?.coordinate {
+                    Annotation("", coordinate: me) {
+                        HeadingArrow(rotation: locationService?.smoothedHeading ?? 0, size: 18)
+                    }
                 }
             }
             .mapStyle(.standard(pointsOfInterest: .excludingAll))
