@@ -467,28 +467,31 @@ struct AskMoreSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Drag indicator
-            Capsule()
-                .fill(Color(.systemGray4))
+            // Drag indicator: the flat bar the other sheets use.
+            Rectangle()
+                .fill(AppColors.ink.hairline)
                 .frame(width: 36, height: 4)
                 .padding(.top, 10)
                 .padding(.bottom, 12)
 
             // Header
-            VStack(alignment: .leading, spacing: 3) {
-                Text(context.title)
-                    .font(.appTitle2)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+            // Orange mono eyebrow over the title, as on the results sheet.
+            VStack(alignment: .leading, spacing: 4) {
                 Text(context.subtitle)
                     .font(.appMonospacedCaption(size: 11, weight: .bold))
-                    .foregroundStyle(.secondary)
+                    .tracking(1.5)
+                    .foregroundStyle(AppColors.accent)
+                    .lineLimit(1)
+                Text(context.title)
+                    .font(.appTitle2)
+                    .foregroundStyle(AppColors.ink.primary)
+                    .lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)
             .padding(.bottom, 14)
 
-            Divider()
+            Rectangle().fill(AppColors.ink.hairline.opacity(0.6)).frame(height: 1)
 
             // Message thread
             ScrollView {
@@ -569,7 +572,7 @@ struct AskMoreSheet: View {
                 .padding(.top, 4)
             }
 
-            Divider()
+            Rectangle().fill(AppColors.ink.hairline.opacity(0.6)).frame(height: 1)
 
             // Input area
             if sessionComplete {
@@ -587,10 +590,11 @@ struct AskMoreSheet: View {
                         .disabled(isStreaming || !isReady)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 13))
+                        // Same box as the comment composer.
+                        .background(AppColors.paper.inset, in: Rectangle())
                         .overlay(
-                            RoundedRectangle(cornerRadius: 13)
-                                .stroke(Color(.systemGray5), lineWidth: 1)
+                            Rectangle()
+                                .stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1)
                         )
 
                     Button(action: send) {
@@ -608,7 +612,7 @@ struct AskMoreSheet: View {
                         .frame(width: 36, height: 36)
                         .background(
                             isStreaming || input.trimmingCharacters(in: .whitespaces).isEmpty
-                                ? Color(.systemGray4)
+                                ? AppColors.ink.hairline
                                 : AppColors.accent,
                             in: Circle()
                         )
@@ -620,6 +624,7 @@ struct AskMoreSheet: View {
                 .padding(.vertical, 12)
             }
         }
+        .background(AppColors.paper.background)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.hidden) // we draw our own
         .task {
@@ -840,7 +845,8 @@ private struct StreamingBubble: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 13))
+            .background(AppColors.paper.card, in: Rectangle())
+            .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
             Spacer(minLength: 48)
         }
         .padding(.horizontal, 20)
@@ -868,7 +874,7 @@ private struct MessageBubble: View {
                         .foregroundStyle(AppColors.accent)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(AppColors.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
+                        .background(AppColors.accent.opacity(0.12), in: Rectangle())
                 } else {
                     VStack(alignment: .leading, spacing: 10) {
                         FormattedResponse(text: message.text)
@@ -888,7 +894,8 @@ private struct MessageBubble: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
-                    .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 13))
+                    .background(AppColors.paper.card, in: Rectangle())
+                    .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1))
                 }
 
                 if message.role == .assistant { Spacer(minLength: 48) }
@@ -1152,11 +1159,10 @@ private struct SuggestedPromptsGrid: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .background(AppColors.accent.opacity(0.08),
-                                    in: RoundedRectangle(cornerRadius: 11))
+                        .background(AppColors.paper.card, in: Rectangle())
                         .overlay(
-                            RoundedRectangle(cornerRadius: 11)
-                                .stroke(AppColors.accent.opacity(0.20), lineWidth: 1)
+                            Rectangle()
+                                .stroke(AppColors.ink.hairline.opacity(0.45), lineWidth: 1)
                         )
                 }
                 .buttonStyle(.plain)
