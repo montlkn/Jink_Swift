@@ -19,8 +19,8 @@ struct LocalBuildingPickerView: View {
     /// overlay does. Empty in the centroid-only fallback (no occlusion).
     var occluderFootprints: [FootprintBuilding] = []
     let onPick: (OverlayCandidate) -> Void
-    /// A building found by name instead. Opens its page without counting as
-    /// a scan: it may be far away, which is the point of searching.
+    /// A building picked from the wider ring or a panned area. Opens its
+    /// page without counting as a scan: you are not standing at it.
     var onSearchPick: ((ScanMatch) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
@@ -34,13 +34,19 @@ struct LocalBuildingPickerView: View {
     /// AR overlay itself refused to trust, so leading with it here would
     /// reintroduce the 180°-off mislabel this whole fallback exists to avoid.
     @State private var showAllDirections: Bool
-    /// Last step of NONE OF THESE: pan the map anywhere and load the
-    /// buildings there. Before this the button flipped between FACING ONLY
-    /// and NONE OF THESE forever, and in a park (nothing within 160 m) both
-    /// lists were empty. Seeing the San Remo across the lake now works.
-    @State private var areaMode = false
+    /// NONE OF THESE climbs a ladder: the nearby list, then a wider ring
+    /// around you, then a free map you pan and SEARCH THIS AREA on, as on
+    /// the main map. It used to flip between FACING ONLY and NONE OF THESE
+    /// forever, and in a park (nothing within 160 m) both were empty.
+    /// Seeing the San Remo across the lake now works.
+    @State private var step: Step = .nearby
     @State private var areaCenter: CLLocationCoordinate2D?
+    /// Where the last area search ran; the pill shows once you pan away.
+    @State private var searchedCenter: CLLocationCoordinate2D?
     @State private var areaLoading = false
+    private enum Step { case nearby, wide, pan }
+    private var areaMode: Bool { step != .nearby }
+    private static let wideRadiusM = 400.0
 
     init(
         candidates: [OverlayCandidate],
@@ -104,12 +110,12 @@ struct LocalBuildingPickerView: View {
             map
                 .frame(maxHeight: .infinity)
                 .overlay {
-                    if shown.isEmpty && didFreeze {
+                    if shown.isEmpty && didFreeze && !areaLoading {
                         VStack(spacing: 6) {
                             Text("NO BUILDINGS WITHIN \(Int(Self.maxDistanceM * 3.28084 / 50) * 50) FT")
                                 .font(.appMonospacedCaption(size: 12, weight: .bold))
-                            Text(areaMode ? "Pan to the building, then search this area."
-                                          : "Search this area to reach one further away.")
+                            Text(step == .pan ? "Pan to the building, then search this area."
+                                              : "Tap NONE OF THESE to look further.")
                                 .font(.appCaption)
                                 .foregroundStyle(.secondary)
                         }
@@ -232,7 +238,9 @@ struct LocalBuildingPickerView: View {
     }
 
     private var statusText: String {
-        if areaMode { return areaLoading ? "LOADING" : "THIS AREA" }
+        if areaLoading { return "LOADING" }
+        if step == .wide { return "WITHIN \(Int(Self.wideRadiusM * 3.28084 / 100) * 100) FT" }
+        if step == .pan { return "THIS AREA" }
         if let heading = frozenHeading, !showAllDirections {
             return "FACING \(cardinal(heading))"
         }
@@ -333,6 +341,27 @@ struct LocalBuildingPickerView: View {
         }
         .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
         .onMapCameraChange(frequency: .onEnd) { areaCenter = $0.region.center }
+        .overlay(alignment: .top) {
+            if step == .pan, pannedAway {
+                Button { Task { await searchArea(radius: Self.maxDistanceM) } } label: {
+                    Text("SEARCH THIS AREA")
+                        .font(.appMonospacedCaption(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 11)
+                        .background(Capsule().fill(AppColors.accent))
+                }
+                .padding(.top, 12)
+                .transition(.opacity)
+            }
+        }
+    }
+
+    /// The map has moved off the last searched spot by more than a block.
+    private var pannedAway: Bool {
+        guard let areaCenter else { return false }
+        guard let searchedCenter else { return true }
+        return areaCenter.distance(to: searchedCenter) > 60
     }
 
     private func fitCamera() {
@@ -450,13 +479,15 @@ struct LocalBuildingPickerView: View {
 
     private var actionRow: some View {
         HStack(spacing: 12) {
-            Button(action: noneOfThese) {
-                Text(noneLabel)
-                    .font(.appMonospacedCaption(size: 12, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 15)
-                    .background(Capsule().fill(Color.primary.opacity(0.08)))
+            if step != .pan {
+                Button(action: noneOfThese) {
+                    Text("NONE OF THESE")
+                        .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 15)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
             }
             Button(action: confirm) {
                 Text("CONFIRM")
@@ -473,32 +504,26 @@ struct LocalBuildingPickerView: View {
         .padding(.vertical, 12)
     }
 
-    /// Facing sector, then everything nearby, then any area you pan to.
-    /// Never loops back.
-    private var noneLabel: String {
-        if onSearchPick != nil, areaMode || showAllDirections || frozenHeading == nil || shown.isEmpty {
-            return "SEARCH THIS AREA"
-        }
-        return "NONE OF THESE"
-    }
-
     private func noneOfThese() {
-        if noneLabel == "SEARCH THIS AREA" {
-            Task { await searchArea() }
-        } else {
-            withAnimation { showAllDirections = true }
+        switch step {
+        case .nearby:
+            step = .wide
+            Task { await searchArea(radius: Self.wideRadiusM, around: frozenUser) }
+        case .wide, .pan:
+            withAnimation { step = .pan }
+            searchedCenter = areaCenter
         }
     }
 
     /// The buildings around the map's centre, nearest the centre first.
-    private func searchArea() async {
-        guard let center = areaCenter ?? frozenUser, !areaLoading else { return }
-        areaMode = true
+    private func searchArea(radius: Double, around: CLLocationCoordinate2D? = nil) async {
+        guard let center = around ?? areaCenter ?? frozenUser, !areaLoading else { return }
+        searchedCenter = center
         areaLoading = true
         defer { areaLoading = false }
         let footprints = await ScanFootprintService.shared.buildings(around: center)
             .map { ($0, $0.centroid.distance(to: center)) }
-            .filter { $0.1 <= Self.maxDistanceM }
+            .filter { $0.1 <= radius }
             .sorted { $0.1 < $1.1 }
         let unknown = footprints.prefix(Self.allCount).map(\.0.bin)
             .filter { BuildingCacheService.shared.cachedBuilding(for: $0) == nil && GPSGridCacheService.shared.findByBIN($0) == nil }
@@ -523,6 +548,7 @@ struct LocalBuildingPickerView: View {
             return $0.distanceM < $1.distanceM
         })
         selectedBin = shown.first?.candidate.bin
+        if step == .wide { fitCamera() }
     }
 
     private func confirm() {
