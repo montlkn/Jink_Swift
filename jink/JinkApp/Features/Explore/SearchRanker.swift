@@ -133,7 +133,13 @@ enum SearchRanker {
         return Result(hits: sorted.map(\.hit), namedLead: lead)
     }
 
-    private static func key(_ h: UnifiedHit) -> String { "\(h.type):\(h.cleanBin ?? h.id)" }
+    /// Buildings by BIN (the backend can send one twice under different ids);
+    /// everything else by its own id. Venues keyed by BIN collapsed every
+    /// tenant of a building into one: Brooklyn Bridge Bistro hid Brooklyn
+    /// Bridge Cafe next door.
+    private static func key(_ h: UnifiedHit) -> String {
+        h.type == "building" ? "building:\(h.cleanBin ?? h.id)" : "\(h.type):\(h.id)"
+    }
 
     // MARK: - Name match
 
