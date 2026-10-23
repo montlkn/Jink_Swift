@@ -163,6 +163,14 @@ struct SpotPlaceSection: View {
                 building = await SearchService.shared.hydrateBuildings(bins: [bin])[bin]
             }
         }
+        // Last resort, for spots posted before buildings were linked: the
+        // archive's nearest building to the spot (150 m), the lookup posting
+        // itself used. Shot from across an avenue, the 40 m wall test above
+        // finds nothing; Alwyn Court from the far side of 7th Ave did not.
+        if building == nil, post.buildingBin?.isEmpty != false, let spot {
+            building = await ExploreViewModel().nearestBuilding(lat: spot.latitude, lng: spot.longitude)
+        }
+        print("[SpotPlace] post \(post.id) bin=\(post.buildingBin ?? "nil") resolved=\(building?.bin ?? "none")")
         await loadLore()
     }
 

@@ -667,9 +667,16 @@ struct ARScanOverlayView: View {
                 if pinchBase == nil { pinchBase = current }
                 let next = min(max(base * scale, 0.5), lensCamera.maxDisplayZoom)
                 pinchTarget = next
-                if case .zoom = lens, next >= Self.zoomFloor {
+                switch lens {
+                case .zoom where next >= Self.zoomFloor:
                     lens = .zoom(next)
                     lensCamera.setZoom(next)
+                case .ar where next >= Self.zoomFloor:
+                    // Hand over to the zoom camera mid-pinch, so the picture
+                    // grows under the fingers instead of jumping on release.
+                    setLens(.zoom(next))
+                default:
+                    break
                 }
             }
             .onEnded { _ in
