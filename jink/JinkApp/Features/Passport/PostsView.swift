@@ -168,9 +168,10 @@ private struct ComposeFlow: ViewModifier {
             Task { @MainActor in
                 guard let picked = await SpotPhotoLoader.load(item) else { return }
                 pickedCoord = picked.location
-                if let location = picked.location {
+                // Which way the photo faced, not just the nearest building.
+                if let aim = picked.aim {
                     Task {
-                        resolvedBuilding = await ExploreViewModel().nearestBuilding(lat: location.latitude, lng: location.longitude)
+                        resolvedBuilding = await SpotAimResolver.building(for: aim)
                     }
                 }
                 // Let the photo picker finish closing first.
@@ -770,8 +771,12 @@ struct CommunityPostPage: View {
         Task {
             if let comment = try? await CommunityPostService.shared.addComment(postId: post.id, userId: userId, body: trimmed) {
                 comments.append(comment)
-                if commenterNames[userId] == nil {
-                    commenterNames[userId] = "You"
+                // Keyed by the row's id: the database's is lowercase and
+                // uuidString is not, so keying by userId never matched and
+                // the row read "Explorer" until the next reload.
+                if commenterNames[comment.userId] == nil,
+                   let names = try? await CommunityPostService.shared.fetchCommenterProfiles(userIds: [comment.userId]) {
+                    commenterNames.merge(names) { old, _ in old }
                 }
             }
             isPostingComment = false

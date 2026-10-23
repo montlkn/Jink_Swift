@@ -200,7 +200,8 @@ struct WrongBuildingPickerView: View {
 
 // MARK: - Manual Building Search
 
-private struct ManualBuildingSearchView: View {
+/// Also reached from the scan's map picker when nothing nearby fits.
+struct ManualBuildingSearchView: View {
     let scanId: String?
     let originalBin: String
     var onSelect: (ScanMatch) -> Void

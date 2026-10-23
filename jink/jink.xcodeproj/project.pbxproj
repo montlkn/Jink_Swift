@@ -89,6 +89,7 @@
 		982149DBD05544B348433220 /* SimilarBuildingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93F5CF53DDAE765A86EEEAC7 /* SimilarBuildingsView.swift */; };
 		9B08ED470BC23C905905F81F /* GPSGridCacheService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE398129521FE1E061166289 /* GPSGridCacheService.swift */; };
 		A0A20F0000000000000000B3 /* GeoProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000B2 /* GeoProjection.swift */; };
+		A0A2AA00000000000000A002 /* SpotAimResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A2AA00000000000000A001 /* SpotAimResolver.swift */; };
 		A0A20F0000000000000000B7 /* ScanFootprintService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000B6 /* ScanFootprintService.swift */; };
 		A0A20F0000000000000000B9 /* ARBuildingLabelNode.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000B8 /* ARBuildingLabelNode.swift */; };
 		A0A20F0000000000000000BB /* ARBuildingOverlayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A20F0000000000000000BA /* ARBuildingOverlayController.swift */; };
@@ -125,6 +126,7 @@
 		AA11BB22CC33DD44EE55FF66 /* AskMoreSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11BB22CC33DD44EE55FF67 /* AskMoreSheet.swift */; };
 		ADFE21282E19D1B658CBE11D /* WorkSans-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C2AC7B214B16AD9FDBC3201D /* WorkSans-Regular.ttf */; };
 		AE6C28446BB861F93DFCCC49 /* AppFonts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57150843F40A3A7EAAD085D4 /* AppFonts.swift */; };
+		A0A2AA00000000000000A004 /* SpotPlaceSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0A2AA00000000000000A003 /* SpotPlaceSection.swift */; };
 		AF42A3A314EBFCCCA5BB7680 /* PostsFeedSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9554ECCD1DF321DCC46D6D06 /* PostsFeedSheet.swift */; };
 		B1P00001B1P00001B1P00001 /* BuildingImageProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1R00001B1R00001B1R00001 /* BuildingImageProvider.swift */; };
 		B1P00002B1P00002B1P00002 /* LookAroundThumb.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1R00002B1R00002B1R00002 /* LookAroundThumb.swift */; };
@@ -355,12 +357,14 @@
 		93F5CF53DDAE765A86EEEAC7 /* SimilarBuildingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SimilarBuildingsView.swift; sourceTree = "<group>"; };
 		9431DD771F591F3738AA5B1C /* TimeContext.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TimeContext.swift; sourceTree = "<group>"; };
 		9474831631295B336492E563 /* PlacesService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlacesService.swift; sourceTree = "<group>"; };
+		A0A2AA00000000000000A003 /* SpotPlaceSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotPlaceSection.swift; sourceTree = "<group>"; };
 		9554ECCD1DF321DCC46D6D06 /* PostsFeedSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PostsFeedSheet.swift; sourceTree = "<group>"; };
 		960096019696DC4F40FA27C2 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		985FBFBC3C906DD60CE69BA1 /* RevealStage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RevealStage.swift; sourceTree = "<group>"; };
 		9D80552AEADA6EEC52C28AC0 /* ImageViewer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ImageViewer.swift; sourceTree = "<group>"; };
 		9F7B732A2957D92CF9083340 /* GPSGridCacheService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GPSGridCacheService.swift; sourceTree = "<group>"; };
 		A0A20F0000000000000000B2 /* GeoProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeoProjection.swift; sourceTree = "<group>"; };
+		A0A2AA00000000000000A001 /* SpotAimResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotAimResolver.swift; sourceTree = "<group>"; };
 		A0A20F0000000000000000B6 /* ScanFootprintService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanFootprintService.swift; sourceTree = "<group>"; };
 		A0A20F0000000000000000B8 /* ARBuildingLabelNode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARBuildingLabelNode.swift; sourceTree = "<group>"; };
 		A0A20F0000000000000000BA /* ARBuildingOverlayController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARBuildingOverlayController.swift; sourceTree = "<group>"; };
@@ -765,6 +769,7 @@
 				DF97CE1946B049F7B06A2640 /* BuildingCacheService.swift */,
 				B1R00001B1R00001B1R00001 /* BuildingImageProvider.swift */,
 				A0A20F0000000000000000B6 /* ScanFootprintService.swift */,
+				A0A2AA00000000000000A001 /* SpotAimResolver.swift */,
 				A0A20F0000000000000000BE /* ScanRecordService.swift */,
 				A0A20F00000000000000ED02 /* AnomalyBandService.swift */,
 				C011EC7100000000000000F1 /* CollectionStatsService.swift */,
@@ -972,6 +977,7 @@
 				CE003001BBCE003001BBCE003001 /* CulturalEventViews.swift */,
 				80A61FB62FE66256C17C2F1E /* SearchHitPin.swift */,
 				9554ECCD1DF321DCC46D6D06 /* PostsFeedSheet.swift */,
+				A0A2AA00000000000000A003 /* SpotPlaceSection.swift */,
 				FD5D692E2B6342D7AE6C6F0B /* NotificationsView.swift */,
 			);
 			path = Explore;
@@ -1140,6 +1146,7 @@
 			files = (
 				5592A82B2F4D4ADF006AD44E /* AuthView.swift in Sources */,
 				AF42A3A314EBFCCCA5BB7680 /* PostsFeedSheet.swift in Sources */,
+				A0A2AA00000000000000A004 /* SpotPlaceSection.swift in Sources */,
 				B999FBD6BB896C912D94DCCF /* NotificationsView.swift in Sources */,
 				F21711682DBD539366614EE0 /* AppNotification.swift in Sources */,
 				0822841470875104A6C77661 /* PushNotificationService.swift in Sources */,
@@ -1173,6 +1180,7 @@
 				103F19B1C4C240D79B649675 /* BuildingCacheService.swift in Sources */,
 				B1P00001B1P00001B1P00001 /* BuildingImageProvider.swift in Sources */,
 				A0A20F0000000000000000B7 /* ScanFootprintService.swift in Sources */,
+				A0A2AA00000000000000A002 /* SpotAimResolver.swift in Sources */,
 				A0A20F0000000000000000BF /* ScanRecordService.swift in Sources */,
 				A0A20F00000000000000ED01 /* AnomalyBandService.swift in Sources */,
 				C011EC7100000000000000B1 /* CollectionStatsService.swift in Sources */,

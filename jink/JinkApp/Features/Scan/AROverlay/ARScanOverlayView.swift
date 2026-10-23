@@ -27,6 +27,7 @@ struct ARScanOverlayView: View {
     @State private var vm = ScanOverlayViewModel()
     @State private var controller = ARBuildingOverlayController()
     @State private var selected: OverlayCandidate? = nil
+    @State private var searchedBuilding: ScanMatch? = nil
     /// Tapped-but-not-confirmed candidate — drives the confirm card. The scan
     /// row is only written on CONFIRM; dismissing costs nothing.
     @State private var pendingCandidate: OverlayCandidate? = nil
@@ -227,9 +228,24 @@ struct ARScanOverlayView: View {
                         showPicker = false
                         // Same confirm gate as an AR-label tap.
                         handleTap(candidate, method: "map_picker")
-                    }
+                    },
+                    onSearchPick: { match in searchedBuilding = match }
                 )
+                .environment(appState)
+                .environment(locationService)
                 .presentationDetents([.large])
+            }
+            // Found by name from the picker: just the building page, no scan.
+            .navigationDestination(item: $searchedBuilding) { match in
+                BuildingInfoView(
+                    bin: match.bin,
+                    name: match.name ?? match.address ?? "",
+                    address: match.address ?? "",
+                    latitude: match.latitude,
+                    longitude: match.longitude,
+                    preloadedBuilding: BuildingCacheService.shared.cachedBuilding(for: match.bin),
+                    showsCloseButton: true
+                )
             }
             .navigationDestination(item: $selected) { candidate in
                 BuildingInfoView(
@@ -639,12 +655,45 @@ struct ARScanOverlayView: View {
             .transition(.opacity)
     }
 
+    /// The building a post links to: the one in the middle of the frame, as
+    /// the scan would label it. Nearest-to-the-phone linked the building
+    /// behind you, or across the street from what you shot. Zoomed in, the
+    /// cone narrows and reaches further, so a zoomed shot of a facade down
+    /// the block still links. Nil when nothing is in the frame (a park view).
+    private func aimPostBuilding() {
+        communityPhotoBin = nil
+        communityPhotoAddress = nil
+        guard let here = bestLocation?.coordinate else { return }
+        let heading = (lens.usesAR ? controller.arHeadingDegrees : nil) ?? locationService.smoothedHeading
+        var aim = SpotAimResolver.Aim(coordinate: here, heading: heading)
+        switch lens {
+        case .zoom(let z):
+            aim.halfFOV = 30 / max(1, z)
+            aim.maxDistanceM = min(400, 150 * max(1, z))
+        case .ultraWide:
+            aim.halfFOV = 45
+        case .ar:
+            aim.halfFOV = 25
+        }
+        let byBin = Dictionary(vm.pickerCandidates.map { ($0.bin, $0) }, uniquingKeysWith: { a, _ in a })
+        // The cone the carousel already shows answers instantly; the
+        // resolver covers zoom and buildings outside the labelled set.
+        if !lens.isPostMode, let first = computeCone().first, let c = byBin[first] {
+            communityPhotoBin = c.bin
+            communityPhotoAddress = c.address
+            return
+        }
+        Task {
+            guard let bin = await SpotAimResolver.bin(for: aim) else { return }
+            communityPhotoBin = bin
+            communityPhotoAddress = byBin[bin]?.address
+                ?? BuildingCacheService.shared.cachedBuilding(for: bin)?.address
+        }
+    }
+
     private func takeLensPost() {
         guard appState.requireAccount(toDo: "post what you find") else { return }
-        // Zoomed in, the nearest building is a guess; let the composer ask.
-        let nearest = lens.isPostMode ? nil : distanceRankedCandidates().first
-        communityPhotoBin = nearest?.bin
-        communityPhotoAddress = nearest?.address
+        aimPostBuilding()
         Task {
             if let photo = await lensCamera.capturePhoto() { communityDraft = SpotDraft(image: photo) }
         }
@@ -1038,9 +1087,7 @@ struct ARScanOverlayView: View {
             // Nearest labelable candidate at the moment of the tap — the same
             // implicit prediction distanceRankedCandidates() uses for scan
             // confirmation. Best-effort: nil just means no bin on the post.
-            let nearest = distanceRankedCandidates().first
-            communityPhotoBin = nearest?.bin
-            communityPhotoAddress = nearest?.address
+            aimPostBuilding()
             Task {
                 if let photo = await controller.renderPhoto(from: buffer) { communityDraft = SpotDraft(image: photo) }
             }

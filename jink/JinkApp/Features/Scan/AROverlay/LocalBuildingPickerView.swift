@@ -19,6 +19,9 @@ struct LocalBuildingPickerView: View {
     /// overlay does. Empty in the centroid-only fallback (no occlusion).
     var occluderFootprints: [FootprintBuilding] = []
     let onPick: (OverlayCandidate) -> Void
+    /// A building found by name instead. Opens its page without counting as
+    /// a scan: it may be far away, which is the point of searching.
+    var onSearchPick: ((ScanMatch) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     /// Selection is keyed by the stable building id (BIN), not a list index —
@@ -31,6 +34,10 @@ struct LocalBuildingPickerView: View {
     /// AR overlay itself refused to trust, so leading with it here would
     /// reintroduce the 180°-off mislabel this whole fallback exists to avoid.
     @State private var showAllDirections: Bool
+    /// Last step of NONE OF THESE: search by name. Before this the button
+    /// flipped between FACING ONLY and NONE OF THESE forever, and in a park
+    /// (nothing within 160 m) both lists were empty.
+    @State private var searching = false
 
     init(
         candidates: [OverlayCandidate],
@@ -38,8 +45,10 @@ struct LocalBuildingPickerView: View {
         headingDegrees: Double?,
         occluderFootprints: [FootprintBuilding] = [],
         headingTrusted: Bool = true,
-        onPick: @escaping (OverlayCandidate) -> Void
+        onPick: @escaping (OverlayCandidate) -> Void,
+        onSearchPick: ((ScanMatch) -> Void)? = nil
     ) {
+        self.onSearchPick = onSearchPick
         self.candidates = candidates
         self.userLocation = userLocation
         self.headingDegrees = headingDegrees
@@ -78,6 +87,24 @@ struct LocalBuildingPickerView: View {
     private static let maxDistanceM = 160.0
 
     var body: some View {
+        NavigationStack {
+            pickerBody
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(isPresented: $searching) {
+                    ManualBuildingSearchView(
+                        scanId: nil,
+                        originalBin: "",
+                        onSelect: { match in
+                            dismiss()
+                            onSearchPick?(match)
+                        },
+                        onNoneOfThese: { dismiss() }
+                    )
+                }
+        }
+    }
+
+    private var pickerBody: some View {
         VStack(spacing: 0) {
             TerminalHeader(
                 title: "ARCHIVE // PICK YOUR BUILDING",
@@ -91,6 +118,19 @@ struct LocalBuildingPickerView: View {
 
             map
                 .frame(maxHeight: .infinity)
+                .overlay {
+                    if shown.isEmpty && didFreeze {
+                        VStack(spacing: 6) {
+                            Text("NO BUILDINGS WITHIN \(Int(Self.maxDistanceM * 3.28084 / 50) * 50) FT")
+                                .font(.appMonospacedCaption(size: 12, weight: .bold))
+                            Text("Search by name to open one further away.")
+                                .font(.appCaption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(14)
+                        .background(Color(uiColor: .systemBackground).opacity(0.92), in: Rectangle())
+                    }
+                }
 
             cards
             actionRow
@@ -421,8 +461,8 @@ struct LocalBuildingPickerView: View {
 
     private var actionRow: some View {
         HStack(spacing: 12) {
-            Button(action: { withAnimation { showAllDirections.toggle() } }) {
-                Text(showAllDirections ? "FACING ONLY" : "NONE OF THESE")
+            Button(action: noneOfThese) {
+                Text(noneLabel)
                     .font(.appMonospacedCaption(size: 12, weight: .semibold))
                     .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity)
@@ -442,6 +482,22 @@ struct LocalBuildingPickerView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+    }
+
+    /// Facing sector, then everything nearby, then search. Never loops back.
+    private var noneLabel: String {
+        if onSearchPick != nil, showAllDirections || frozenHeading == nil || shown.isEmpty {
+            return "SEARCH BY NAME"
+        }
+        return "NONE OF THESE"
+    }
+
+    private func noneOfThese() {
+        if noneLabel == "SEARCH BY NAME" {
+            searching = true
+        } else {
+            withAnimation { showAllDirections = true }
+        }
     }
 
     private func confirm() {

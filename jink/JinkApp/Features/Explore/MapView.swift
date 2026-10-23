@@ -522,9 +522,9 @@ struct MapView: View {
                 Task { @MainActor in
                     guard let picked = await SpotPhotoLoader.load(item) else { return }
                     contributeImageCoord = picked.location
-                    if let location = picked.location {
+                    if let aim = picked.aim {
                         Task {
-                            contributeResolvedBuilding = await ExploreViewModel().nearestBuilding(lat: location.latitude, lng: location.longitude)
+                            contributeResolvedBuilding = await SpotAimResolver.building(for: aim)
                         }
                     }
                     // Let the photo picker finish dismissing first; presenting
@@ -4240,11 +4240,14 @@ struct CommunityPostDetailSheet: View {
                         .dossierPlate()
                     }
 
+                    // ── In this spot: the building and its stories ───
+                    SpotPlaceSection(post: post, accent: accent)
+
                     // ── Divider ───────────────────────────────────────
                     DossierRule()
 
                     // ── Like / Comment count / Report row ────────────
-                    HStack(spacing: 18) {
+                    HStack(spacing: 14) {
                         Button {
                             guard !isTogglingLike, let userId = appState.currentUser?.id.uuidString else { return }
                             isTogglingLike = true
@@ -4262,6 +4265,8 @@ struct CommunityPostDetailSheet: View {
                                 if likeCount == 0 {
                                     Text("Like")
                                         .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize()
                                         .foregroundStyle(AppColors.ink.secondary)
                                 }
                             }
@@ -4273,6 +4278,8 @@ struct CommunityPostDetailSheet: View {
                             Button { showLikers = true } label: {
                                 Text("\(likeCount) \(likeCount == 1 ? "like" : "likes")")
                                     .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize()
                                     .foregroundStyle(isLiked ? Color.red : AppColors.ink.secondary)
                                     .underline()
                                     .padding(.vertical, 8)
@@ -4288,6 +4295,8 @@ struct CommunityPostDetailSheet: View {
                                 .foregroundStyle(AppColors.ink.secondary)
                             Text(comments.isEmpty ? "Comment" : "\(comments.count)")
                                 .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize()
                                 .foregroundStyle(AppColors.ink.secondary)
                         }
 
@@ -4298,6 +4307,8 @@ struct CommunityPostDetailSheet: View {
                                     .foregroundStyle(AppColors.ink.secondary)
                                 Text("List")
                                     .font(.appMonospacedCaption(size: 12, weight: .semibold))
+                                    .lineLimit(1)
+                                    .fixedSize()
                                     .foregroundStyle(AppColors.ink.secondary)
                             }
                             .contentShape(Rectangle())
@@ -4308,13 +4319,12 @@ struct CommunityPostDetailSheet: View {
                         if post.latitude != nil, post.longitude != nil {
                             Button(action: openDirections) {
                                 HStack(spacing: 6) {
+                                    // Icon only: with a label the row wrapped mid-word.
                                     Image(systemName: "arrow.triangle.turn.up.right.circle")
-                                        .foregroundStyle(AppColors.ink.secondary)
-                                    Text("Directions")
-                                        .font(.appMonospacedCaption(size: 12, weight: .semibold))
                                         .foregroundStyle(AppColors.ink.secondary)
                                 }
                             }
+                            .accessibilityLabel("Directions")
                         }
 
                         Spacer()
@@ -4483,8 +4493,12 @@ struct CommunityPostDetailSheet: View {
         Task {
             if let comment = try? await CommunityPostService.shared.addComment(postId: post.id, userId: userId, body: trimmed) {
                 comments.append(comment)
-                if commenterNames[userId] == nil {
-                    commenterNames[userId] = "You"
+                // Keyed by the row's id: the database's is lowercase and
+                // uuidString is not, so keying by userId never matched and
+                // the row read "Explorer" until the next reload.
+                if commenterNames[comment.userId] == nil,
+                   let names = try? await CommunityPostService.shared.fetchCommenterProfiles(userIds: [comment.userId]) {
+                    commenterNames.merge(names) { old, _ in old }
                 }
             }
             isPostingComment = false
@@ -4510,11 +4524,9 @@ struct CommunityCommentRow: View {
     var onEdit: (@MainActor (String) async -> Bool)? = nil
     /// Opens the commenter's Passport. Nil leaves the name as plain text.
     var onOpenProfile: (() -> Void)? = nil
-    /// Swipe left on your own comment to show the delete button, as on
-    /// Instagram. `swipe` is the live offset; `revealed` is the resting state.
-    @State private var swipe: CGFloat = 0
-    @State private var revealed = false
-    private let deleteWidth: CGFloat = 64
+    /// Long-press your own comment to delete it. A sideways swipe here
+    /// also changed the feed tab, so delete moved off the swipe.
+    @State private var confirmDelete = false
     @State private var editing = false
     @State private var draft = ""
     @State private var draftMentions: Set<String> = []
@@ -4523,71 +4535,17 @@ struct CommunityCommentRow: View {
     var body: some View {
         row
             .contentShape(Rectangle())
-            .offset(x: swipe)
-            // Sits behind the row at its resting frame; the row slides off it.
-            .background(alignment: .trailing) {
-                if canDelete { deleteButton.opacity(min(1, -swipe / deleteWidth)) }
+            .onLongPressGesture(minimumDuration: 0.5) {
+                guard canDelete, !editing else { return }
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                confirmDelete = true
             }
-            // While open, a tap anywhere on the row closes it instead of
-            // opening a profile or a name.
-            .overlay {
-                if revealed {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .padding(.trailing, deleteWidth)
-                        .onTapGesture { close() }
-                }
+            .confirmationDialog("Delete this comment?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete", role: .destructive, action: onDelete)
             }
-            .clipped()
-            .simultaneousGesture(swipeGesture, including: canDelete && !editing ? .all : .subviews)
-            // VoiceOver can't swipe; it gets the delete as an action.
             .accessibilityActions {
                 if canDelete { Button("Delete comment", action: onDelete) }
             }
-    }
-
-    private var deleteButton: some View {
-        Button {
-            close()
-            onDelete()
-        } label: {
-            Image(systemName: "trash")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: deleteWidth)
-                .frame(maxHeight: .infinity)
-                .background(AppColors.error, in: Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Delete comment")
-    }
-
-    /// Horizontal drags only, so the page still scrolls under a vertical one.
-    private var swipeGesture: some Gesture {
-        DragGesture(minimumDistance: 16)
-            .onChanged { v in
-                guard abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
-                let base: CGFloat = revealed ? -deleteWidth : 0
-                // Rubber-band past the button, never right of rest.
-                let raw = min(0, base + v.translation.width)
-                swipe = raw < -deleteWidth ? -deleteWidth + (raw + deleteWidth) / 3 : raw
-            }
-            .onEnded { v in
-                let base: CGFloat = revealed ? -deleteWidth : 0
-                let horizontal = abs(v.translation.width) > abs(v.translation.height) * 1.5
-                let end = horizontal ? base + v.predictedEndTranslation.width : base
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                    revealed = end < -deleteWidth / 2
-                    swipe = revealed ? -deleteWidth : 0
-                }
-            }
-    }
-
-    private func close() {
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-            revealed = false
-            swipe = 0
-        }
     }
 
     private var row: some View {
@@ -4903,7 +4861,9 @@ private struct ExploreSheetsModifier: ViewModifier {
 /// One file read feeds both the EXIF location and a downsampled decode
 /// (2048 px, above the 1920 px upload), same as the old PHPicker path.
 enum SpotPhotoLoader {
-    static func load(_ item: PhotosPickerItem) async -> (image: UIImage, location: CLLocationCoordinate2D?)? {
+    typealias Picked = (image: UIImage, location: CLLocationCoordinate2D?, aim: SpotAimResolver.Aim?)
+
+    static func load(_ item: PhotosPickerItem) async -> Picked? {
         guard let data = try? await item.loadTransferable(type: Data.self),
               let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
@@ -4914,9 +4874,13 @@ enum SpotPhotoLoader {
             kCGImageSourceThumbnailMaxPixelSize: 2048,
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return UIImage(data: data).map { ($0, location(from: properties)) }
+            return UIImage(data: data).map { ($0, location(from: properties), aim(properties)) }
         }
-        return (UIImage(cgImage: cg), location(from: properties))
+        return (UIImage(cgImage: cg), location(from: properties), aim(properties))
+    }
+
+    private static func aim(_ properties: [String: Any]?) -> SpotAimResolver.Aim? {
+        SpotAimResolver.aim(from: properties, location: location(from: properties))
     }
 
     static func location(from properties: [String: Any]?) -> CLLocationCoordinate2D? {

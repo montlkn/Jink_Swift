@@ -82,6 +82,27 @@ enum SearchRanker {
             if seen.insert(key(a)).inserted { pool.append(a) }
         }
 
+        // Apple is right about where a named business is. "brooklyn diner"
+        // got two of our venue rows called Brooklyn Diner pinned to the
+        // wrong buildings (a 1972 office, a 1950 apartment) above the real
+        // one at 212 W 57th. When Apple holds an exact-name match, our
+        // same-named venues must sit near one of its pins, and only one
+        // per spot is kept.
+        let appleExact = pool.filter { $0.type == UnifiedHit.appleType && nameScore($0.name, query: query) == 2 }
+            .compactMap(\.coordinate).map { CLLocation(latitude: $0.latitude, longitude: $0.longitude) }
+        if !appleExact.isEmpty {
+            var keptSpots: [CLLocation] = []
+            pool = pool.filter { h in
+                guard h.type == "venue", nameScore(h.name, query: query) == 2 else { return true }
+                guard let c = h.coordinate else { return false }
+                let loc = CLLocation(latitude: c.latitude, longitude: c.longitude)
+                guard appleExact.contains(where: { $0.distance(from: loc) <= 150 }),
+                      !keptSpots.contains(where: { $0.distance(from: loc) <= 150 }) else { return false }
+                keptSpots.append(loc)
+                return true
+            }
+        }
+
         let houseNumber = leadingNumber(in: query)
         let placeQuery = ExploreViewModel.isPlaceQuery(query, intent: intent)
         let questionWords: Set<String> = ["who", "whose", "what", "when", "where", "which", "why", "how"]
