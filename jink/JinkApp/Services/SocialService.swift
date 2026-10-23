@@ -111,6 +111,47 @@ final class SocialService {
         (try? await client.rpc("profile_lists", params: owner(userId)).execute().value) ?? []
     }
 
+    // MARK: Saved lists (someone else's public list, kept in yours)
+
+    /// Lists you saved, newest first, with their owners.
+    func savedLists() async -> [ProfileListSummary] {
+        (try? await client.rpc("my_saved_lists").execute().value) ?? []
+    }
+
+    /// True once saved. Fails on your own, private or hidden lists.
+    func saveList(_ listId: String) async -> Bool {
+        do {
+            try await client.rpc("save_list", params: ["p_list_id": AnyJSON.string(listId)]).execute()
+            return true
+        } catch {
+            print("[SocialService] save list failed: \(error)")
+            return false
+        }
+    }
+
+    func unsaveList(_ listId: String, userId: String) async -> Bool {
+        do {
+            try await client.from("list_saves").delete()
+                .eq("user_id", value: userId).eq("list_id", value: listId).execute()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func isListSaved(_ listId: String, userId: String) async -> Bool {
+        struct Row: Decodable { let list_id: String }
+        let rows: [Row] = (try? await client.from("list_saves").select("list_id")
+            .eq("user_id", value: userId).eq("list_id", value: listId).limit(1)
+            .execute().value) ?? []
+        return !rows.isEmpty
+    }
+
+    /// How many people saved your list. Nil for anyone but the owner.
+    func listSaveCount(_ listId: String) async -> Int? {
+        try? await client.rpc("list_save_count", params: ["p_list_id": AnyJSON.string(listId)]).execute().value
+    }
+
     func listItems(listId: String) async -> [ProfileListItem] {
         (try? await client
             .rpc("profile_list_items", params: ["p_list_id": AnyJSON.string(listId)])

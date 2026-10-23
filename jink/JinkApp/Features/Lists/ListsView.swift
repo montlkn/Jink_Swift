@@ -4,6 +4,9 @@ import Auth
 struct ListsView: View {
     @State private var vm = ListsViewModel()
     @State private var selectedList: DisplayList? = nil
+    /// Other people's public lists you added. Live: their edits show here.
+    @State private var savedLists: [ProfileListSummary] = []
+    @State private var selectedSaved: ProfileListSummary? = nil
     @State private var editMode = false
     @State private var showRoutes = false
     @State private var routeStore = SavedRouteService.shared
@@ -89,6 +92,16 @@ struct ListsView: View {
                                 }
                             }
                         }
+
+                        if !savedLists.isEmpty {
+                            VStack(alignment: .leading, spacing: 12) {
+                                sectionHeader("SAVED FROM OTHERS", note: "Their lists, kept live. Edits they make show here.")
+                                ForEach(savedLists) { list in
+                                    Button { selectedSaved = list } label: { savedRow(list) }
+                                        .buttonStyle(.plain)
+                                }
+                            }
+                        }
                     }
                     .padding(16)
                     .padding(.bottom, 24)
@@ -113,6 +126,15 @@ struct ListsView: View {
         }
         .navigationDestination(item: $selectedList) { list in
             ListDetailView(listId: list.id, vm: vm)
+        }
+        .navigationDestination(item: $selectedSaved) { list in
+            PublicListDetailView(list: list, ownerId: list.ownerId, ownerHandle: list.ownerUsername) {
+                if let id = list.ownerId { appState.presentedProfile = ProfileRoute(id: id) }
+            }
+        }
+        // Again on return, so an unsave on the list page drops it here.
+        .task(id: selectedSaved == nil) {
+            if selectedSaved == nil { savedLists = await SocialService.shared.savedLists() }
         }
         .onAppear { vm.load() }
         // The folder's count reads the live store; load it in case the
@@ -411,5 +433,33 @@ struct TacticalField: View {
             }
         }
         .padding(.horizontal, 16)
+    }
+}
+
+extension ListsView {
+    fileprivate func savedRow(_ list: ProfileListSummary) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(list.name)
+                    .font(.appBodyBold)
+                    .foregroundStyle(AppColors.ink.primary)
+                    .lineLimit(1)
+                Text(([list.ownerUsername.map { "BY @" + $0.uppercased() }, "\(list.itemCount) PLACES"]
+                        .compactMap { $0 }).joined(separator: " · "))
+                    .font(.appMonospacedCaption(size: 10, weight: .bold))
+                    .tracking(0.5)
+                    .foregroundStyle(AppColors.ink.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(AppColors.ink.tertiary)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppColors.paper.card, in: Rectangle())
+        .overlay(Rectangle().stroke(AppColors.ink.hairline.opacity(0.55), lineWidth: 1))
+        .contentShape(Rectangle())
     }
 }

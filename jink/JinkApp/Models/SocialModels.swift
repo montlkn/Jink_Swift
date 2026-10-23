@@ -121,12 +121,17 @@ struct ProfileListSummary: Decodable, Identifiable, Hashable {
     let buildingCount: Int
     let loreCount: Int
     let venueCount: Int
+    /// Set only on lists you saved from someone else (`my_saved_lists`).
+    var ownerId: String? = nil
+    var ownerUsername: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, tagline, mood
         case buildingCount = "building_count"
         case loreCount = "lore_count"
         case venueCount = "venue_count"
+        case ownerId = "owner_id"
+        case ownerUsername = "owner_username"
     }
 
     var itemCount: Int { buildingCount + loreCount + venueCount }

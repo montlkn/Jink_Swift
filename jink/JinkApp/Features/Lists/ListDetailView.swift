@@ -26,6 +26,7 @@ struct ListDetailView: View {
     @Bindable var vm: ListsViewModel
 
     private var list: DisplayList? { vm.lists.first { $0.id == listId } }
+    @State private var saveCount: Int? = nil
     @State private var showAddBuilding = false
     @State private var isEditing = false
     @State private var presentedDetail: SavedDetail? = nil
@@ -52,7 +53,8 @@ struct ListDetailView: View {
             TerminalHeader(
                 title: list.name,
                 count: list.entryCount,
-                status: "SYNCED",
+                // Your public list, kept by others: how many. Never who.
+                status: (saveCount ?? 0) > 0 ? "SAVED BY \(saveCount!)" : "SYNCED",
                 backAction: { dismiss() },
                 rightView: {
                     AnyView(
@@ -200,6 +202,10 @@ struct ListDetailView: View {
             editName = list.name
             editTagline = list.tagline
             editMood = list.mood
+        }
+        .task(id: list.isPublic) {
+            guard list.isPublic, let cloudId = ListStorageService.shared.cloudListId(for: list.id) else { return }
+            saveCount = await SocialService.shared.listSaveCount(cloudId)
         }
         } // if let list
     }

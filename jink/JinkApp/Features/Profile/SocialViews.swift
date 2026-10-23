@@ -331,7 +331,11 @@ struct PublicListsView: View {
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
         .navigationDestination(item: $selected) { list in
-            PublicListDetailView(list: list)
+            PublicListDetailView(list: list, ownerId: ownerId, ownerHandle: ownerHandle) {
+                // Back to their profile: pop the list, then their Lists page.
+                selected = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { dismiss() }
+            }
         }
         .task {
             lists = await SocialService.shared.lists(of: ownerId)
@@ -372,6 +376,12 @@ struct PublicListsView: View {
 
 struct PublicListDetailView: View {
     let list: ProfileListSummary
+    /// Whose list it is: the byline, and whether ADD TO MY LISTS shows.
+    var ownerId: String? = nil
+    var ownerHandle: String? = nil
+    /// Opens the owner's profile. The caller knows how to get there (back
+    /// out of their profile's Lists, or present it from your saved lists).
+    var onOpenOwner: (() -> Void)? = nil
 
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
@@ -379,6 +389,13 @@ struct PublicListDetailView: View {
     @State private var loading = true
     @State private var presentedPage: SavedRefPage? = nil
     @State private var loadingKey: String? = nil
+    @State private var saved = false
+    @State private var saving = false
+
+    private var isMine: Bool {
+        guard let ownerId else { return false }
+        return ownerId.lowercased() == appState.currentUser?.id.uuidString.lowercased()
+    }
 
     var body: some View {
         ZStack {
@@ -386,6 +403,7 @@ struct PublicListDetailView: View {
 
             VStack(spacing: 0) {
                 TerminalHeader(title: list.name, count: loading ? nil : items.count, backAction: { dismiss() })
+                listBar
 
                 if loading {
                     ProgressView()
@@ -435,10 +453,64 @@ struct PublicListDetailView: View {
         .navigationBarHidden(true)
         .terminalHeaderScreenChrome()
         .task {
-            items = await SocialService.shared.listItems(listId: list.id)
+            async let fetched = SocialService.shared.listItems(listId: list.id)
+            if let me = appState.currentUser?.id.uuidString, !isMine {
+                saved = await SocialService.shared.isListSaved(list.id, userId: me)
+            }
+            items = await fetched
             loading = false
         }
         .savedRefSheet($presentedPage)
+    }
+
+    /// "BY @HANDLE" (opens their profile) and ADD TO MY LISTS.
+    @ViewBuilder private var listBar: some View {
+        if ownerHandle != nil || (ownerId != nil && !isMine) {
+            HStack(spacing: 12) {
+                if let ownerHandle {
+                    Button { onOpenOwner?() } label: {
+                        Text("BY @" + ownerHandle.trimmingCharacters(in: CharacterSet(charactersIn: "@")).uppercased())
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            .tracking(1)
+                            .foregroundStyle(AppColors.ink.primary)
+                            .underline()
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(onOpenOwner == nil)
+                    .accessibilityHint("Opens their profile")
+                }
+                Spacer(minLength: 8)
+                if ownerId != nil, !isMine {
+                    Button(action: toggleSave) {
+                        Text(saved ? "✓ IN YOUR LISTS" : "+ ADD TO MY LISTS")
+                            .font(.appMonospacedCaption(size: 11, weight: .bold))
+                            .tracking(1)
+                            .foregroundStyle(saved ? AppColors.ink.secondary : AppColors.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .overlay(Rectangle().stroke(saved ? AppColors.ink.hairline : AppColors.accent, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(saving)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func toggleSave() {
+        guard appState.requireAccount(toDo: "save lists"),
+              let me = appState.currentUser?.id.uuidString else { return }
+        saving = true
+        Task {
+            let ok = saved
+                ? await SocialService.shared.unsaveList(list.id, userId: me)
+                : await SocialService.shared.saveList(list.id)
+            if ok { saved.toggle() }
+            saving = false
+        }
     }
 
     /// Same routing as the Liked page: every kind opens its in-app sheet.
