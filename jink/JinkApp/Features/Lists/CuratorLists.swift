@@ -1,5 +1,6 @@
 import SwiftUI
 import Supabase
+import CoreLocation
 
 // Curator lists: anything you can search for, on lists, with a public toggle.
 // Design: nyc_scan/backend/docs/VIBE_SEARCH.md, "Curator lists".
@@ -473,9 +474,12 @@ struct ListEntryThumb: View {
     }
 
     @ViewBuilder private var lookAround: some View {
-        if lat != nil, lng != nil {
-            // No BIN: the provider keys these by coordinates.
-            LookAroundThumb(bin: "", name: name, lat: lat, lng: lng)
+        if let lat, let lng {
+            // The place's storefront, or the plain tile: a shot of the
+            // coordinate alone was often a park or the wrong shopfront.
+            VenueStorefrontThumb(name: name, coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng)) {
+                AppColors.paper.inset
+            }
         } else {
             AppColors.paper.inset
         }

@@ -69,17 +69,15 @@ struct VenueDetailSheet: View {
         .clipped()
     }
 
-    private var borrowHero: some View {
-        LookAroundThumb(
-            bin: venue.bin ?? "",
-            name: venue.name,
-            address: nil,
-            borough: nil,
-            lat: venue.lat,
-            lng: venue.lng,
-            contentMode: .fill,
-            snapshotSize: CGSize(width: 1200, height: 760)
-        ) {
+    /// The venue's own storefront, else its category tile. Never the
+    /// building it was joined to or a shot of the coordinate: those showed
+    /// the wrong place.
+    @ViewBuilder private var borrowHero: some View {
+        if let lat = venue.lat, let lng = venue.lng {
+            VenueStorefrontThumb(name: venue.name, coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng)) {
+                VenueTilePlaceholder(category: venue.category, glyphSize: 44)
+            }
+        } else {
             VenueTilePlaceholder(category: venue.category, glyphSize: 44)
         }
     }

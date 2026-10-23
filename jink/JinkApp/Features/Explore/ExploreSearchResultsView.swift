@@ -519,19 +519,17 @@ struct VenueResultRow: View {
 
     @ViewBuilder
     private var venueThumb: some View {
+        // The place's own storefront or nothing. A street-level shot of the
+        // coordinate, or of the building the venue was joined to, showed a
+        // park, a street or the building next door, and a wrong picture is
+        // worse than none: the card then reads as a different place.
         if let photo = hit.photoUrl, let url = URL(string: photo) {
-            CachedFirstAvailableImage(urls: [url], contentMode: .fill) { buildingBorrowThumb }
-        } else if !hit.isApple, let lat = hit.lat, let lng = hit.lng {
+            CachedFirstAvailableImage(urls: [url], contentMode: .fill) { NoThumb() }
+        } else if let lat = hit.lat, let lng = hit.lng {
             VenueStorefrontThumb(name: hit.name, coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng)) {
-                buildingBorrowThumb
+                NoThumb()
             }
         } else {
-            buildingBorrowThumb
-        }
-    }
-
-    private var buildingBorrowThumb: some View {
-        LookAroundThumb(bin: hit.bin ?? "", name: hit.name, address: nil, borough: nil, lat: hit.lat, lng: hit.lng) {
             NoThumb()
         }
     }
