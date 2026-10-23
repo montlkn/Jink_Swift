@@ -56,10 +56,16 @@ enum SpotAimResolver {
     }
 
     static func bin(for aim: Aim) async -> String? {
+        await bins(for: aim, limit: 1).first
+    }
+
+    /// Everything the aim can see, the frame's centre first, then nearest.
+    /// `withinM` is the reach when the aim has no heading.
+    static func bins(for aim: Aim, limit: Int, withinM: Double = 40) async -> [String] {
         let here = aim.coordinate
         let footprints = await ScanFootprintService.shared.buildings(around: here)
             .filter { !$0.rings.isEmpty }
-        guard !footprints.isEmpty else { return nil }
+        guard !footprints.isEmpty else { return [] }
 
         guard let heading = aim.heading else {
             let ranked = footprints
@@ -69,9 +75,9 @@ enum SpotAimResolver {
                     let wall = GeoProjection.nearestFacade(rings: fp.rings, centroid: fp.centroid, from: here).coordinate
                     return (fp.bin, here.distance(to: wall))
                 }
-                .filter { $0.1 <= 40 }
+                .filter { $0.1 <= withinM }
                 .sorted { $0.1 < $1.1 }
-            return ranked.first?.0
+            return Array(ranked.prefix(limit).map(\.0))
         }
 
         let occluders = GeoProjection.occluders(from: footprints, user: here, maxDistanceM: aim.maxDistanceM + 30)
@@ -84,6 +90,7 @@ enum SpotAimResolver {
             return (fp.bin, v.offAxis, v.distance)
         }
         // The building on the centre of the frame wins, then the nearest.
-        return hits.sorted { ($0.off < 1 ? 0 : 1, $0.d) < ($1.off < 1 ? 0 : 1, $1.d) }.first?.bin
+        return Array(hits.sorted { ($0.off < 1 ? 0 : 1, $0.d) < ($1.off < 1 ? 0 : 1, $1.d) }
+            .prefix(limit).map(\.bin))
     }
 }

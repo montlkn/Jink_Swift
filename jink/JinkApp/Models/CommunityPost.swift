@@ -351,6 +351,41 @@ class CommunityPostService {
             .execute()
     }
 
+    /// Relink your own spot to another building, or to none (`bin` nil).
+    /// Needs `building_bin`/`building_bbl` in the column grant on MAIN
+    /// (20261023_spot_building_fix_MAIN.sql).
+    func setPostBuilding(id: String, bin: String?, bbl: String?) async -> Bool {
+        let payload: [String: AnyJSON] = [
+            "building_bin": bin.map { .string($0) } ?? .null,
+            "building_bbl": bbl.map { .string($0) } ?? .null,
+        ]
+        do {
+            try await SupabaseService.shared.client
+                .from("community_posts").update(payload).eq("id", value: id).execute()
+            return true
+        } catch {
+            print("[CommunityPostService] relink failed: \(error)")
+            return false
+        }
+    }
+
+    /// Someone else's spot is linked to the wrong building: tell us, with the
+    /// one they think it is (nil = no building at all).
+    func reportPostBuilding(id: String, suggestedBin: String?) async -> Bool {
+        do {
+            try await SupabaseService.shared.client
+                .rpc("report_spot_building", params: [
+                    "p_post_id": AnyJSON.string(id),
+                    "p_suggested_bin": suggestedBin.map { .string($0) } ?? .null,
+                ])
+                .execute()
+            return true
+        } catch {
+            print("[CommunityPostService] building report failed: \(error)")
+            return false
+        }
+    }
+
     /// Via a definer RPC: the own-row update policy blocks flagging anyone
     /// else's post, and owners can't write is_flagged directly.
     func flagPost(id: String) async throws {

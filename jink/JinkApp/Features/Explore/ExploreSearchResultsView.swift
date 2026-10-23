@@ -521,6 +521,10 @@ struct VenueResultRow: View {
     private var venueThumb: some View {
         if let photo = hit.photoUrl, let url = URL(string: photo) {
             CachedFirstAvailableImage(urls: [url], contentMode: .fill) { buildingBorrowThumb }
+        } else if !hit.isApple, let lat = hit.lat, let lng = hit.lng {
+            VenueStorefrontThumb(name: hit.name, coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng)) {
+                buildingBorrowThumb
+            }
         } else {
             buildingBorrowThumb
         }
@@ -775,5 +779,73 @@ struct SpotResultRow: View {
             .overlay(Rectangle().stroke(AppColors.ink.hairline, lineWidth: 1))
         }
         .buttonStyle(.plain)
+    }
+}
+
+
+/// The venue's own storefront, not its building's portrait. Venue rows used
+/// to borrow the photo of the building they were joined to, and that join is
+/// a nearest-footprint guess: Brooklyn Diner (212 W 57th) showed the Rodin
+/// Studios on the corner. Apple Maps knows the business itself; its Look
+/// Around scene for that place is aimed at the shop front, which is what the
+/// Apple-sourced rows already showed and why they looked better.
+/// One storefront lookup per venue per launch, hit or miss. Outside the view:
+/// a generic type can't hold a static.
+@MainActor enum StorefrontCache {
+    static var images: [String: UIImage?] = [:]
+}
+
+struct VenueStorefrontThumb<Fallback: View>: View {
+    let name: String
+    let coordinate: CLLocationCoordinate2D
+    @ViewBuilder var fallback: () -> Fallback
+
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    private var key: String { "\(name.lowercased())|\(Int(coordinate.latitude * 1e4))|\(Int(coordinate.longitude * 1e4))" }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
+            } else if failed {
+                fallback()
+            } else {
+                Color(.systemGray6)
+            }
+        }
+        .task(id: key) { await load() }
+    }
+
+    private func load() async {
+        if let hit = StorefrontCache.images[key] {
+            if let hit { image = hit } else { failed = true }
+            return
+        }
+        let found = await Self.storefront(name: name, near: coordinate)
+        StorefrontCache.images[key] = found
+        if let found { image = found } else { failed = true }
+    }
+
+    /// The Apple Maps place with this name within 150 m, and its Look Around
+    /// still. Nil when Apple doesn't know it or has no imagery there.
+    private static func storefront(name: String, near c: CLLocationCoordinate2D) async -> UIImage? {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = name
+        request.resultTypes = .pointOfInterest
+        request.region = MKCoordinateRegion(center: c, latitudinalMeters: 600, longitudinalMeters: 600)
+        guard let items = try? await MKLocalSearch(request: request).start().mapItems else { return nil }
+        let here = CLLocation(latitude: c.latitude, longitude: c.longitude)
+        let target = name.lowercased()
+        guard let item = items
+            .filter({ ($0.name ?? "").lowercased().contains(target) || target.contains(($0.name ?? "").lowercased()) })
+            .map({ ($0, $0.placemark.location?.distance(from: here) ?? .infinity) })
+            .filter({ $0.1 <= 150 })
+            .min(by: { $0.1 < $1.1 })?.0,
+              let scene = try? await MKLookAroundSceneRequest(mapItem: item).scene else { return nil }
+        let opts = MKLookAroundSnapshotter.Options()
+        opts.size = CGSize(width: 400, height: 400)
+        return try? await MKLookAroundSnapshotter(scene: scene, options: opts).snapshot.image
     }
 }

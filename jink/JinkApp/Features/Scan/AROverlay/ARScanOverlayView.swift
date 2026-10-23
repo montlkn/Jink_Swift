@@ -48,6 +48,14 @@ struct ARScanOverlayView: View {
     @State private var lens: ScanLens = .ar
     @State private var lensCamera = LensCamera()
     @State private var pinchBase: Double? = nil
+    /// Where a pinch would land, shown while pinching. Lens switches that
+    /// change camera (AR, 0.5, zoom) happen when the pinch ends; zooming
+    /// within the zoom camera follows the fingers.
+    @State private var pinchTarget: Double? = nil
+    /// Zoomed in, AR can't label (it runs at 1× only), so the frame is
+    /// worked out from compass, zoom and footprints instead: what is in the
+    /// middle of the shot, up to 400 m away.
+    @State private var zoomSuggestions: [ScanMatch] = []
     /// bin -> headline from the `building_hooks` job, for the card text.
     @State private var coneHooks: [String: String] = [:]
     /// Scan-funnel instrumentation. The core loop had no success event at all —
@@ -114,8 +122,16 @@ struct ARScanOverlayView: View {
                 if !lens.usesAR {
                     LensCameraPreview(session: lensCamera.session)
                         .ignoresSafeArea()
-                        .gesture(zoomPinch)
                         .transition(.identity)
+                }
+                if let target = pinchTarget {
+                    Text(Self.zoomLabel(target))
+                        .font(.appMonospacedCaption(size: 15, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(.black.opacity(0.55)))
+                        .allowsHitTesting(false)
                 }
 
                 VStack {
@@ -145,6 +161,7 @@ struct ARScanOverlayView: View {
                         // Works from GPS + heading alone, so it stays useful
                         // when the AR pins drop out.
                         if lens.isPostMode {
+                            zoomSuggestionStrip
                             postModeLabel
                         } else if !coneCandidates.isEmpty {
                             candidateCards
@@ -215,7 +232,14 @@ struct ARScanOverlayView: View {
                 }
 
             }
-            .onAppear {
+            // On the whole screen, simultaneous, so label taps still land.
+            .simultaneousGesture(zoomPinch)
+            .task(id: lens.isPostMode) {
+                guard lens.isPostMode else { zoomSuggestions = []; return }
+                while !Task.isCancelled, lens.isPostMode {
+                    await refreshZoomSuggestions()
+                    try? await Task.sleep(for: .seconds(1))
+                }
             }
             .sheet(isPresented: $showPicker) {
                 LocalBuildingPickerView(
@@ -627,21 +651,91 @@ struct ARScanOverlayView: View {
         }
     }
 
-    /// Pinch to zoom in post mode. Pinching back under ~1× returns to AR.
+    /// Pinch to zoom from any lens, like the Camera app: out past 1× goes
+    /// to the zoom camera, in below 1× to 0.5. Was zoom-mode only, so
+    /// getting there meant tapping the lens buttons.
     private var zoomPinch: some Gesture {
         MagnificationGesture()
             .onChanged { scale in
-                guard case .zoom(let z) = lens else { return }
-                let base = pinchBase ?? z
-                if pinchBase == nil { pinchBase = z }
-                let next = min(max(base * scale, 1), lensCamera.maxDisplayZoom)
-                lens = .zoom(next)
-                lensCamera.setZoom(next)
+                let current: Double
+                switch lens {
+                case .ultraWide: current = 0.5
+                case .ar: current = 1
+                case .zoom(let z): current = z
+                }
+                let base = pinchBase ?? current
+                if pinchBase == nil { pinchBase = current }
+                let next = min(max(base * scale, 0.5), lensCamera.maxDisplayZoom)
+                pinchTarget = next
+                if case .zoom = lens, next >= Self.zoomFloor {
+                    lens = .zoom(next)
+                    lensCamera.setZoom(next)
+                }
             }
             .onEnded { _ in
+                let target = pinchTarget ?? 1
                 pinchBase = nil
-                if case .zoom(let z) = lens, z < 1.1 { setLens(.ar) }
+                pinchTarget = nil
+                if target < 0.75 {
+                    setLens(.ultraWide)
+                } else if target < Self.zoomFloor {
+                    setLens(.ar)
+                } else if !lens.isPostMode {
+                    setLens(.zoom(target))
+                }
             }
+    }
+
+    /// Below this a pinch lands back on AR at 1×.
+    private static let zoomFloor = 1.15
+
+    private static func zoomLabel(_ z: Double) -> String {
+        z < 0.75 ? "0.5×" : String(format: z < 10 ? "%.1f×" : "%.0f×", z)
+    }
+
+    private var zoomSuggestionStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(zoomSuggestions) { match in
+                    Button { searchedBuilding = match } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("IN FRAME")
+                                .font(.appMonospacedCaption(size: 9, weight: .bold))
+                                .foregroundStyle(AppColors.accent)
+                            Text(match.name ?? match.address ?? "Building")
+                                .font(.appCaptionBold)
+                                .foregroundStyle(AppColors.ink.primary)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 24)
+        }
+        .padding(.bottom, 6)
+        .animation(.easeInOut(duration: 0.25), value: zoomSuggestions.map(\.bin))
+    }
+
+    private func refreshZoomSuggestions() async {
+        guard case .zoom(let z) = lens, let here = bestLocation?.coordinate else { return }
+        var aim = SpotAimResolver.Aim(coordinate: here, heading: locationService.smoothedHeading)
+        aim.halfFOV = 30 / max(1, z)
+        aim.maxDistanceM = min(400, 150 * max(1, z))
+        let bins = await SpotAimResolver.bins(for: aim, limit: 3)
+        let unknown = bins.filter { BuildingCacheService.shared.cachedBuilding(for: $0) == nil && GPSGridCacheService.shared.findByBIN($0) == nil }
+        let fetched = unknown.isEmpty ? [:] : await SearchService.shared.hydrateBuildings(bins: unknown)
+        let matches = bins.compactMap { bin -> ScanMatch? in
+            guard let b = BuildingCacheService.shared.cachedBuilding(for: bin)
+                    ?? GPSGridCacheService.shared.findByBIN(bin) ?? fetched[bin] else { return nil }
+            // Unnamed buildings make poor suggestions from far away.
+            guard let name = b.name, !name.isEmpty else { return nil }
+            return ScanMatch(bin: bin, name: name, address: b.address, latitude: b.latitude, longitude: b.longitude)
+        }
+        if matches.map(\.bin) != zoomSuggestions.map(\.bin) { zoomSuggestions = matches }
     }
 
     /// Post mode has no shutter of its own: MAKE A POST lights up instead.

@@ -16,6 +16,12 @@ struct SpotPlaceSection: View {
     @State private var lore: [LoreEvent] = []
     @State private var openBuilding: Building? = nil
     @State private var openLore: LoreEvent? = nil
+    @State private var fixing = false
+    @State private var reported = false
+
+    private var isMine: Bool {
+        post.userId.lowercased() == appState.currentUser?.id.uuidString.lowercased()
+    }
 
     /// Stories this close to the building count as its own.
     private static let loreRadiusM = 60.0
@@ -28,6 +34,7 @@ struct SpotPlaceSection: View {
                     if let building {
                         Button { openBuilding = building } label: { buildingCard(building) }
                             .buttonStyle(.plain)
+                        fixButton
                     }
                     ForEach(lore) { event in
                         Button { openLore = event } label: { loreCard(event) }
@@ -50,11 +57,40 @@ struct SpotPlaceSection: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $fixing) {
+            SpotBuildingFixSheet(post: post, current: building, isMine: isMine) { picked in
+                if isMine {
+                    building = picked
+                    lore = []
+                    Task { await loadLore() }
+                } else {
+                    reported = true
+                }
+            }
+            .environment(appState)
+            .presentationDetents([.medium, .large])
+        }
         .sheet(item: $openLore) { event in
             LoreEventSheet(event: event)
                 .environment(appState)
                 .presentationDetents([.medium, .large])
         }
+    }
+
+    /// Owners fix the link; anyone else reports it.
+    private var fixButton: some View {
+        Button {
+            guard appState.requireAccount(toDo: "fix a spot's building") else { return }
+            fixing = true
+        } label: {
+            Text(reported ? "THANKS, WE'LL CHECK IT" : (isMine ? "WRONG BUILDING? CHANGE IT" : "WRONG BUILDING?"))
+                .font(.appMonospacedCaption(size: 10, weight: .bold))
+                .foregroundStyle(AppColors.ink.tertiary)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(reported)
     }
 
     private func buildingCard(_ b: Building) -> some View {
@@ -126,6 +162,11 @@ struct SpotPlaceSection: View {
                 building = await SearchService.shared.hydrateBuildings(bins: [bin])[bin]
             }
         }
+        await loadLore()
+    }
+
+    private func loadLore() async {
+        let spot = post.latitude.flatMap { lat in post.longitude.map { CLLocationCoordinate2D(latitude: lat, longitude: $0) } }
         // Stories at the building, or at the spot when there is none.
         let anchor = building.flatMap { b in
             b.latitude.flatMap { lat in b.longitude.map { CLLocationCoordinate2D(latitude: lat, longitude: $0) } }
@@ -141,5 +182,97 @@ struct SpotPlaceSection: View {
             .sorted { $0.1 < $1.1 }
             .prefix(3)
             .map(\.0)
+    }
+}
+
+
+/// The buildings around a spot, to fix its link. The owner's pick saves; anyone
+/// else's is sent as a report.
+struct SpotBuildingFixSheet: View {
+    let post: CommunityPost
+    let current: Building?
+    let isMine: Bool
+    let onDone: (Building?) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var options: [Building] = []
+    @State private var loading = true
+    @State private var saving = false
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TerminalHeader(
+                title: isMine ? "SPOT // CHANGE BUILDING" : "SPOT // WRONG BUILDING",
+                count: options.count,
+                status: loading ? "LOADING" : "NEARBY",
+                backAction: { dismiss() },
+                context: .sheet
+            )
+            Text(isMine ? "Pick the building this spot shows."
+                        : "Which building is it? We'll check and fix it.")
+                .font(.appCaption)
+                .foregroundStyle(AppColors.ink.secondary)
+            if failed {
+                Text("Couldn't save. Try again in a moment.")
+                    .font(.appCaption)
+                    .foregroundStyle(AppColors.error)
+            }
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(options) { b in
+                        Button { pick(b) } label: { row(b.displayName, sub: b.address, selected: b.bin == current?.bin) }
+                            .buttonStyle(.plain)
+                    }
+                    Button { pick(nil) } label: { row("No building", sub: "A park, the water, the sky", selected: false) }
+                        .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(16)
+        .background(AppColors.paper.background)
+        .disabled(saving)
+        .task { await load() }
+    }
+
+    private func row(_ title: String, sub: String?, selected: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.appSubheadlineSemi).foregroundStyle(AppColors.ink.primary).lineLimit(1)
+            if let sub, sub != title {
+                Text(sub).font(.appCaption).foregroundStyle(AppColors.ink.tertiary).lineLimit(1)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppColors.paper.card, in: Rectangle())
+        .overlay(Rectangle().stroke(selected ? AppColors.accent : AppColors.ink.hairline.opacity(0.45), lineWidth: selected ? 2 : 1))
+        .contentShape(Rectangle())
+    }
+
+    private func load() async {
+        defer { loading = false }
+        guard let lat = post.latitude, let lng = post.longitude else { return }
+        let aim = SpotAimResolver.Aim(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng))
+        let bins = await SpotAimResolver.bins(for: aim, limit: 12, withinM: 120)
+        let unknown = bins.filter { BuildingCacheService.shared.cachedBuilding(for: $0) == nil }
+        let fetched = unknown.isEmpty ? [:] : await SearchService.shared.hydrateBuildings(bins: unknown)
+        options = bins.compactMap { BuildingCacheService.shared.cachedBuilding(for: $0) ?? fetched[$0] }
+    }
+
+    private func pick(_ b: Building?) {
+        saving = true
+        failed = false
+        Task {
+            let ok = isMine
+                ? await CommunityPostService.shared.setPostBuilding(id: post.id, bin: b?.bin, bbl: b?.bbl)
+                : await CommunityPostService.shared.reportPostBuilding(id: post.id, suggestedBin: b?.bin)
+            saving = false
+            if ok {
+                onDone(b)
+                dismiss()
+            } else {
+                failed = true
+            }
+        }
     }
 }
