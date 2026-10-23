@@ -28,7 +28,9 @@ struct SpotPlaceSection: View {
     private static let loreRadiusM = 60.0
 
     var body: some View {
-        Group {
+        // A VStack, not a Group: with nothing loaded yet a Group is an empty
+        // view, and SwiftUI never runs .task on it, so nothing ever loaded.
+        VStack(alignment: .leading, spacing: 0) {
             if building != nil || !lore.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     DossierEyebrow(text: "In this spot", color: accent)
