@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreLocation
+import Auth
 
 /// Ties a spot to real space: the building it shows, and the stories that
 /// happened there, each a card that opens its own page.
