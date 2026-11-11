@@ -152,6 +152,23 @@ final class ARBuildingOverlayController: NSObject {
     /// The bin currently held by the dominant-target pass, for its hysteresis.
     private var lastDominantBin: String? = nil
 
+    // MARK: Aim (what the view centre is on)
+    //
+    // The building the camera's centre line lands on, from a ray cast against
+    // every nearby footprint (labelable or not). Published raw for the cards;
+    // the debounced `focusedCandidate` rides on top of it.
+    private(set) var aimedBin: String? = nil
+    /// The aim sweeps this far either side before it lets go of the building
+    /// it holds, so hand shake at a party wall doesn't flip neighbours.
+    private let aimHoldDegrees = 3.0
+    private let aimMaxDistanceM = 150.0
+    /// Footprints projected around the aim origin. Rebuilt only after the
+    /// origin moves `aimOccluderMoveM`, never per refresh.
+    private var aimOccluders: [GeoProjection.Occluder] = []
+    private var aimOccluderOrigin: CLLocationCoordinate2D? = nil
+    private var aimOccluderSourceCount = -1
+    private let aimOccluderMoveM = 1.5
+
     // MARK: Steady focus (reference strip)
     //
     // The pins carry no image, so "am I pointed at the right building?" has no
@@ -166,7 +183,9 @@ final class ARBuildingOverlayController: NSObject {
     private var focusPendingBin: String? = nil
     private var focusPendingSince: TimeInterval = 0
     private var focusLastSeen: TimeInterval = 0
-    private let focusDwellSeconds: TimeInterval = 0.9
+    // 0.4s, not 0.9: with the aim ray choosing the building, the dwell only
+    // has to ride out a pan, and 0.9s read as the app being slow to answer.
+    private let focusDwellSeconds: TimeInterval = 0.4
     /// A label within this many degrees of the crosshair counts as what the
     /// user is pointed at, for the photo strip.
     private let focusMaxOffDegrees = 12.0
@@ -213,7 +232,12 @@ final class ARBuildingOverlayController: NSObject {
     /// north. Until tracking has been `.normal` for this long we stay in
     /// `.calibrating` and show no labels.
     private let headingSettleSeconds: TimeInterval = 0.8
-    private let refreshInterval: TimeInterval = 0.5
+    /// On VPS a refresh is a ray-cast plus projecting <=40 pins, so it runs
+    /// at 5Hz and the aimed building follows the phone. The GPS/compass
+    /// engine re-tests every candidate's outline, so it stays at 2Hz.
+    private var refreshInterval: TimeInterval {
+        geoModeEnabled && (geoLocalized || everLocalized) ? 0.2 : 0.5
+    }
     private var lastRefreshTime: TimeInterval = 0
     /// Timestamp tracking is first continuously `.normal`; nil whenever we're
     /// not in normal tracking. Drives the settling window.
@@ -278,7 +302,9 @@ final class ARBuildingOverlayController: NSObject {
     /// Heading to record with a scan. On VPS the session's own heading is
     /// already true north; the compass correction would only add error.
     var bestHeading: Double? {
-        geoModeEnabled && everLocalized ? arHeadingDegrees : correctedARHeading
+        geoModeEnabled && everLocalized
+            ? arHeadingDegrees.map { normalizeDeg($0 + geoNorthOffsetDeg) }
+            : correctedARHeading
     }
 
     private func normalizeDeg(_ a: Double) -> Double {
@@ -372,16 +398,26 @@ final class ARBuildingOverlayController: NSObject {
         // Geo (VPS) is the default and we retry it on every entry; a prior
         // session may have fallen back to world tracking, so re-arm geo here.
         // `startGeoSession` auto-falls-back when VPS is unsupported/unavailable.
+        // Back within `warmResumeSeconds` of leaving a locked session (a lens
+        // switch, a glance at the dossier): resume it. Resetting tracking
+        // here threw the VPS lock away and cost a full re-localize each time.
+        let warm = stoppedLocalizedAt.map { CACurrentMediaTime() - $0 < warmResumeSeconds } ?? false
+        stoppedLocalizedAt = nil
+        warmResumed = warm
         geoModeEnabled = true
         geoLocalized = false
         everLocalized = false
         msToLocalize = nil
         vpsFix = nil
+        vpsFixCam = nil
+        vpsNorthProbe = nil
+        if !warm { geoNorthOffsetDeg = 0 }
+        geoForcedBin = nil
         geoRefreshStartedAt = nil
         geoSessionStartedAt = nil
-        geoCoverageConfirmed = false
+        geoCoverageConfirmed = warm
         locationService?.suppressHeadingCalibrationHUD = true
-        startGeoSession()
+        startGeoSession(warm: warm)
     }
 
     /// Pause after a long stretch of no taps and no camera movement, so a phone
@@ -390,6 +426,7 @@ final class ARBuildingOverlayController: NSObject {
     /// the same way as a fresh entry to the tab.
     private func pauseForIdle() {
         stop()
+        stoppedLocalizedAt = nil   // minutes idle: start clean
         idlePaused = true
     }
 
@@ -403,8 +440,10 @@ final class ARBuildingOverlayController: NSObject {
     func stop() {
         guard running else { return }
         idlePaused = false
+        stoppedLocalizedAt = geoModeEnabled && geoLocalized ? CACurrentMediaTime() : nil
         session.pause()
         running = false
+        aimedBin = nil
         clearAllNodes()
         clearGeoAnchors()
         anchorGPS = nil
@@ -606,6 +645,53 @@ final class ARBuildingOverlayController: NSObject {
         return .confident
     }
 
+    // MARK: - Aim
+
+    /// The building the sight line from `origin` along `heading` lands on.
+    /// Keeps the building it already holds while a ray within
+    /// `aimHoldDegrees` of centre still reaches it.
+    private func castAim(origin: CLLocationCoordinate2D, heading: Double) -> String? {
+        let source = occluderFootprints.isEmpty ? pinCandidates.map(\.footprint) : occluderFootprints
+        let moved = aimOccluderOrigin.map { $0.distance(to: origin) > aimOccluderMoveM } ?? true
+        if moved || aimOccluderSourceCount != source.count {
+            aimOccluders = GeoProjection.occluders(from: source, user: origin, maxDistanceM: aimMaxDistanceM)
+            aimOccluderOrigin = origin
+            aimOccluderSourceCount = source.count
+        }
+        // The cached set is projected around `aimOccluderOrigin`, up to
+        // `aimOccluderMoveM` from here. That is inside VPS error.
+        func hit(_ h: Double) -> String? {
+            GeoProjection.firstHit(heading: h, maxDistance: aimMaxDistanceM, occluders: aimOccluders)?.bin
+        }
+        let centre = hit(heading)
+        if let held = aimedBin, centre != held,
+           hit(heading - aimHoldDegrees) == held || hit(heading + aimHoldDegrees) == held {
+            return held
+        }
+        return centre
+    }
+
+    /// Camera position and true heading on VPS, or nil when there is no
+    /// fresh fix or the phone points too steeply up or down to have a heading.
+    /// The position is the last VPS fix carried forward by ARKit's own motion
+    /// since, so it is live between the once-a-second lookups.
+    private func geoAimPose(frame: ARFrame) -> (origin: CLLocationCoordinate2D, heading: Double)? {
+        guard let fix = vpsLocation, let fixCam = vpsFixCam else { return nil }
+        let t = frame.camera.transform
+        let fx = Double(-t.columns.2.x), fz = Double(-t.columns.2.z)
+        guard (fx * fx + fz * fz).squareRoot() > 0.25 else { return nil }
+        let heading = normalizeDeg(atan2(fx, -fz) * 180 / .pi + geoNorthOffsetDeg)
+        // World (+X east, -Z north) to true ENU through the measured offset.
+        let e0 = Double(t.columns.3.x - fixCam.x), n0 = -Double(t.columns.3.z - fixCam.z)
+        let th = geoNorthOffsetDeg * .pi / 180
+        let east = e0 * cos(th) + n0 * sin(th)
+        let north = -e0 * sin(th) + n0 * cos(th)
+        let lat = fix.coordinate.latitude + north / 111_320.0
+        let lng = fix.coordinate.longitude
+            + east / (111_320.0 * max(cos(fix.coordinate.latitude * .pi / 180), 0.01))
+        return (CLLocationCoordinate2D(latitude: lat, longitude: lng), heading)
+    }
+
     // MARK: - Placement
 
     private func refreshPlacement(frame: ARFrame) {
@@ -642,6 +728,7 @@ final class ARBuildingOverlayController: NSObject {
                 trust = .calibrating("LOCATING")
                 labelRoot?.isHidden = true
                 visibleLabelCount = 0
+                aimedBin = nil
                 return
             }
         }
@@ -651,6 +738,7 @@ final class ARBuildingOverlayController: NSObject {
         guard trust.showsLabels, let gps else {
             labelRoot?.isHidden = true
             visibleLabelCount = 0
+            aimedBin = nil
             return
         }
         labelRoot?.isHidden = false
@@ -759,6 +847,13 @@ final class ARBuildingOverlayController: NSObject {
             )
         }
 
+        // What the view centre is on, by ray. Only on the dedicated
+        // GPS/compass engine: while VPS is still locking, this path is the
+        // approximate bridge and must not name a building as aimed-at.
+        let aim: String? = (!geoModeEnabled && hasFootprints)
+            ? castAim(origin: anchor.coordinate, heading: camHeading) : nil
+        aimedBin = aim
+
         let nearestFirst = prioritized.sorted { $0.distance < $1.distance }
         if hasFootprints, let lead = nearestFirst.first {
             let next = nearestFirst.first { $0.candidate.bin != lead.candidate.bin }
@@ -772,7 +867,7 @@ final class ARBuildingOverlayController: NSObject {
             let dominates = next.map { lead.distance / $0.distance < ratioGate } ?? true
             if centred && dominates {
                 lastDominantBin = lead.candidate.bin
-                updateFocus(bin: lead.candidate.bin)
+                updateFocus(bin: aim ?? lead.candidate.bin)
                 let one = [(lead.candidate, lead.distance, confidence(lead, dominant: true))]
                 applyVisibleSet(one, cameraWorld: cameraWorld)
                 return
@@ -795,7 +890,7 @@ final class ARBuildingOverlayController: NSObject {
         // buildings at similar range almost never satisfies, so the photo
         // essentially never appeared.
         let centred = chosen.min { $0.bearingOff < $1.bearingOff }
-        updateFocus(bin: centred.flatMap { $0.bearingOff <= focusMaxOffDegrees ? $0.candidate.bin : nil })
+        updateFocus(bin: aim ?? centred.flatMap { $0.bearingOff <= focusMaxOffDegrees ? $0.candidate.bin : nil })
 
         let visible = chosen.map { ($0.candidate, $0.distance, confidence($0)) }
         applyVisibleSet(visible, cameraWorld: cameraWorld)
@@ -1125,12 +1220,11 @@ final class ARBuildingOverlayController: NSObject {
         guard let view = scnView else { return }
         let point = gesture.location(in: view)
         let hits = view.hitTest(point, options: [.boundingBoxOnly: true])
-        for hit in hits {
-            if let bin = ARBuildingLabelNode.bin(fromNodeName: hit.node.name),
-               let candidate = candidatesByBin[bin] {
-                onSelect?(candidate)
-                return
-            }
+        let bins = hits.compactMap { ARBuildingLabelNode.bin(fromNodeName: $0.node.name) }
+        // Overlapping cards: the one for the building being aimed at wins.
+        let ordered = bins.filter { $0 == aimedBin } + bins.filter { $0 != aimedBin }
+        if let candidate = ordered.lazy.compactMap({ self.candidatesByBin[$0] }).first {
+            onSelect?(candidate)
         }
     }
 
@@ -1186,6 +1280,18 @@ final class ARBuildingOverlayController: NSObject {
     /// by `geoCentreSwitchPx` to take over, so two neighbours at similar
     /// offsets don't trade the card back and forth every frame.
     private var geoCentredBin: String? = nil
+    /// The focused building, pinned regardless of the cap and occlusion.
+    private var geoForcedBin: String? = nil
+    /// Bearing of ARKit's world north (-Z) measured against VPS. The geo
+    /// session's axes are compass-seeded; this is what makes the aim ray true.
+    private var geoNorthOffsetDeg: Double = 0
+    /// Camera world position when the current `vpsFix` was requested.
+    private var vpsFixCam: SIMD3<Float>? = nil
+    /// When the session was last stopped while VPS was locked. A quick
+    /// return resumes that session instead of localizing from scratch.
+    private var stoppedLocalizedAt: CFTimeInterval? = nil
+    private let warmResumeSeconds: CFTimeInterval = 20
+    private var warmResumed = false
     private let geoCentreSwitchPx: CGFloat = 40
     private let geoCardHoldSeconds: TimeInterval = 1.5
 
@@ -1196,6 +1302,7 @@ final class ARBuildingOverlayController: NSObject {
         return fix
     }
     private var vpsFix: CLLocation? = nil
+    private var vpsNorthProbe: (cam: SIMD3<Float>, ahead: CLLocationCoordinate2D)? = nil
     private var vpsFixAt: CFTimeInterval = 0
     /// A fix older than this (VPS dropped back to localizing) is not used:
     /// placement and the scan row fall back to GPS instead of a frozen point.
@@ -1207,7 +1314,7 @@ final class ARBuildingOverlayController: NSObject {
     private let vpsFirstFixWaitSeconds: TimeInterval = 2
     /// Max card textures rendered per refresh; each is a shadowed UIImage
     /// render on main, and first lock can want dozens.
-    private let geoCardRendersPerRefresh = 4
+    private let geoCardRendersPerRefresh = 2
     private var lastVPSLookup: TimeInterval = 0
     /// True once VPS has localized in this session. Anchors stay put in world
     /// space after a brief drop back to `.localizing`, so pins stay up.
@@ -1233,8 +1340,10 @@ final class ARBuildingOverlayController: NSObject {
     /// Re-render a card's texture once its distance text is this stale.
     private let geoCardRefreshM = 10.0
     /// While VPS is still locking on, show nothing for this long, then fall
-    /// back to approximate GPS/compass pins.
-    private let geoApproxAfterSeconds: TimeInterval = 6.0
+    /// back to approximate GPS/compass pins (dimmed, "APPROX"). Was 6s: a
+    /// blank viewfinder that long read as broken. The approximate pins never
+    /// claim `.confident`, and the aim ray stays off until VPS has a fix.
+    private let geoApproxAfterSeconds: TimeInterval = 2.0
 
     /// Analytics for scan events: did VPS lock, how long it took, and where
     /// the session ended up.
@@ -1245,6 +1354,8 @@ final class ARBuildingOverlayController: NSObject {
                 : "world_fallback",
             "geo_localized": everLocalized,
             "geo_coverage": geoCoverageConfirmed,
+            "geo_warm_resume": warmResumed,
+            "geo_aimed": aimedBin != nil,
         ]
         if !geoModeEnabled { m["geo_fallback_reason"] = geoStatusText }
         if let msToLocalize { m["geo_ms_to_localize"] = msToLocalize }
@@ -1285,7 +1396,7 @@ final class ARBuildingOverlayController: NSObject {
         }
     }
 
-    private func startGeoSession() {
+    private func startGeoSession(warm: Bool = false) {
         guard ARGeoTrackingConfiguration.isSupported else {
             fallbackToWorldTracking(status: "UNSUPPORTED DEVICE")
             return
@@ -1295,7 +1406,10 @@ final class ARBuildingOverlayController: NSObject {
         geoStartedWall = CACurrentMediaTime()
         let geoCfg = ARGeoTrackingConfiguration()
         geoCfg.isLightEstimationEnabled = false
-        session.run(geoCfg, options: [.removeExistingAnchors, .resetTracking])
+        // Our anchors were already removed in `stop()`, so a warm resume
+        // passes no options and ARKit carries its tracking state over. The
+        // lock is re-read off the next frames in the session delegate.
+        session.run(geoCfg, options: warm ? [] : [.removeExistingAnchors, .resetTracking])
         // Informational only: even with no VPS coverage the geo config still
         // runs ordinary world tracking, and the bridge below shows pins from the
         // GPS/heading engine immediately. We only hard-switch configs when the
@@ -1414,6 +1528,15 @@ final class ARBuildingOverlayController: NSObject {
            bestPx > currentPx - geoCentreSwitchPx {
             centeredBin = held
         }
+        // The aim ray outranks the nearest pin whenever VPS has a fix. The
+        // pin test above stays as the answer when the ray reaches nothing
+        // (looking down an avenue) or the fix has gone stale.
+        if let pose = geoAimPose(frame: frame) {
+            aimedBin = castAim(origin: pose.origin, heading: pose.heading)
+            if let aimedBin { centeredBin = aimedBin }
+        } else {
+            aimedBin = nil
+        }
         geoCentredBin = centeredBin
         let now = frame.timestamp
 
@@ -1461,6 +1584,12 @@ final class ARBuildingOverlayController: NSObject {
         }
 
         updateFocus(bin: centeredBin)
+        // The building in focus always gets a pin, even past the cap or when
+        // the occlusion test judged it hidden. One re-choose per new focus.
+        if let f = focusedCandidate?.bin, geoNodes[f] == nil, geoForcedBin != f {
+            geoForcedBin = f
+            geoPlacementDirty = true
+        }
         visibleLabelCount = geoNodes.count
     }
 
@@ -1485,7 +1614,8 @@ final class ARBuildingOverlayController: NSObject {
             // A pin already placed keeps its spot a little past the radius
             // and through occlusion edge cases; re-choosing it from a new
             // VPS fix should not make it vanish and reappear.
-            let placed = geoNodes[c.bin] != nil
+            let forced = c.bin == geoForcedBin
+            let placed = geoNodes[c.bin] != nil || forced
             guard dist <= geoPinRadiusM + (placed ? 25 : 0) else { continue }
             // Standing inside or against it: the pin would sit on the lens.
             guard dist > 3 else { continue }
@@ -1504,7 +1634,10 @@ final class ARBuildingOverlayController: NSObject {
             if $0.candidate.hasRealName != $1.candidate.hasRealName { return $0.candidate.hasRealName }
             return $0.dist < $1.dist
         }
-        let chosen = picks.prefix(geoMaxPins)
+        var chosen = Array(picks.prefix(geoMaxPins))
+        if let forced = picks.dropFirst(geoMaxPins).first(where: { $0.candidate.bin == geoForcedBin }) {
+            chosen.append(forced)
+        }
         let want = Set(chosen.map { $0.candidate.bin })
 
         for bin in Array(geoNodes.keys) where !want.contains(bin) { removeGeoNode(bin) }
@@ -1544,12 +1677,23 @@ final class ARBuildingOverlayController: NSObject {
             default: return 30
             }
         }()
-        session.getGeoLocation(forPoint: SIMD3<Float>(cam.x, cam.y, cam.z)) { [weak self] coord, altitude, error in
+        let camPoint = SIMD3<Float>(cam.x, cam.y, cam.z)
+        // A second point 50m along world north (-Z). Its bearing from the
+        // camera, in real coordinates, is how far ARKit's north is off true.
+        session.getGeoLocation(forPoint: camPoint + SIMD3<Float>(0, 0, -50)) { [weak self] ahead, _, error in
+            guard error == nil, CLLocationCoordinate2DIsValid(ahead) else { return }
+            Task { @MainActor [weak self] in
+                self?.vpsNorthProbe = (camPoint, ahead)
+                self?.updateGeoNorthOffset()
+            }
+        }
+        session.getGeoLocation(forPoint: camPoint) { [weak self] coord, altitude, error in
             let failed = error != nil
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.vpsLookupInFlight = false
                 guard !failed, CLLocationCoordinate2DIsValid(coord) else { return }
+                self.vpsFixCam = camPoint
                 let first = self.vpsFix == nil
                 self.vpsFix = CLLocation(
                     coordinate: coord,
@@ -1559,9 +1703,30 @@ final class ARBuildingOverlayController: NSObject {
                     timestamp: Date()
                 )
                 self.vpsFixAt = CACurrentMediaTime()
+                self.updateGeoNorthOffset()
                 // The first pins were chosen from GPS; re-choose from VPS.
                 if first { self.geoPlacementDirty = true }
             }
+        }
+    }
+
+    /// Pair a fix with the north probe taken from the same camera point.
+    /// The two lookups answer separately, so either may land first.
+    private func updateGeoNorthOffset() {
+        guard let fix = vpsFix, let cam = vpsFixCam,
+              let probe = vpsNorthProbe, probe.cam == cam else { return }
+        let (e, n) = GeoProjection.enuOffset(from: fix.coordinate, to: probe.ahead)
+        guard (e * e + n * n).squareRoot() > 10 else { return }
+        geoNorthOffsetDeg = atan2(e, n) * 180 / .pi
+    }
+
+    private func noteGeoLocalized(_ localized: Bool) {
+        geoLocalized = localized
+        if localized, !everLocalized {
+            everLocalized = true
+            msToLocalize = Int((CACurrentMediaTime() - geoStartedWall) * 1000)
+            geoPlacementDirty = true
+            print("[AROverlay] VPS localized in \(msToLocalize ?? -1)ms")
         }
     }
 
@@ -1593,8 +1758,12 @@ extension ARBuildingOverlayController: ARSessionDelegate {
         }()
 
         let timestamp = frame.timestamp
-        Task { @MainActor [headingDeg, normal, timestamp] in
+        let geoLocalizedNow = frame.geoTrackingStatus.map { $0.state == .localized }
+        Task { @MainActor [headingDeg, normal, timestamp, geoLocalizedNow] in
             self.arHeadingDegrees = headingDeg
+            // Read the lock off the frame too: a resumed session that is
+            // already localized may never send a status change.
+            if self.geoModeEnabled, let geoLocalizedNow { self.noteGeoLocalized(geoLocalizedNow) }
             // Idle auto-pause. Movement counts as activity, so only a phone
             // held still and untouched for the full window pauses.
             var moved = self.lastActivityAt == nil
@@ -1676,13 +1845,7 @@ extension ARBuildingOverlayController: ARSessionDelegate {
         let reason = geoTrackingStatus.stateReason
         Task { @MainActor in
             guard self.geoModeEnabled else { return }
-            self.geoLocalized = (state == .localized)
-            if state == .localized, !self.everLocalized {
-                self.everLocalized = true
-                self.msToLocalize = Int((CACurrentMediaTime() - self.geoStartedWall) * 1000)
-                self.geoPlacementDirty = true
-                print("[AROverlay] VPS localized in \(self.msToLocalize ?? -1)ms")
-            }
+            self.noteGeoLocalized(state == .localized)
             switch state {
             case .localized: self.geoStatusText = "LOCALIZED"
             case .localizing: self.geoStatusText = "LOCALIZING — AIM AT BUILDINGS"

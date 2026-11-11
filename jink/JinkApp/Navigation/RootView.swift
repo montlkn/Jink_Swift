@@ -10,6 +10,10 @@ struct RootView: View {
     @State private var showQuiz = false
 
 
+    private var footprintCellKey: String? {
+        locationService.location.map { ScanFootprintService.cellKey(for: $0.coordinate) }
+    }
+
     /// Scan · Map · Spots. Passport is the orb on the map (a full-screen
     /// page), not a tab.
     enum Tab { case scan, map, spots }
@@ -63,6 +67,13 @@ struct RootView: View {
         }
         .sheet(isPresented: $showFeedback) {
             BetaFeedbackView()
+        }
+        // Warm the footprint tiles for wherever the user is, on any tab, so
+        // the scan tab opens with its geometry already on the device.
+        .task(id: footprintCellKey) {
+            if let c = locationService.location?.coordinate {
+                ScanFootprintService.shared.prefetch(around: c)
+            }
         }
         .fullScreenCover(isPresented: $showQuiz) {
             OnboardingQuizView(isPresented: $showQuiz)

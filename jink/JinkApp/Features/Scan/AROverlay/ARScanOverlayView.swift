@@ -49,6 +49,7 @@ struct ARScanOverlayView: View {
     @State private var pinchBase: Double? = nil
     /// bin -> headline from the `building_hooks` job, for the card text.
     @State private var coneHooks: [String: String] = [:]
+    @State private var coneHooksAsked: Set<String> = []
     /// Scan-funnel instrumentation. The core loop had no success event at all —
     /// it was measured only on its failure paths — so `scan_confirmed` here is
     /// the denominator for every retention number that matters.
@@ -179,7 +180,7 @@ struct ARScanOverlayView: View {
                             let next = computeCone()
                             if next != coneBins { coneBins = next }
                             await loadConeHooks(next)
-                            try? await Task.sleep(for: .milliseconds(500))
+                            try? await Task.sleep(for: .milliseconds(250))
                         }
                     }
 
@@ -319,7 +320,16 @@ struct ARScanOverlayView: View {
             // with no retry (the "no pins until I reopen the tab" case). Retry
             // within the cell until something loads or the task is cancelled.
             for _ in 0..<5 {
-                await vm.loadCandidates(locationService: locationService)
+                // Footprints are static CDN files and usually already cached;
+                // the names come from an RPC. Pins go up on the footprints
+                // alone and take their names when the RPC answers, instead of
+                // the whole surface waiting on the slower of the two.
+                async let grid: Void = vm.loadGrid(locationService: locationService)
+                if await vm.loadFootprints(locationService: locationService), !Task.isCancelled {
+                    controller.setCandidates(vm.candidates, occluders: vm.occluderFootprints, pinCandidates: vm.pickerCandidates)
+                }
+                await grid
+                vm.finishLoad()
                 controller.setCandidates(vm.candidates, occluders: vm.occluderFootprints, pinCandidates: vm.pickerCandidates)
                 if !vm.pickerCandidates.isEmpty || Task.isCancelled { break }
                 try? await Task.sleep(for: .seconds(1.2))
@@ -462,13 +472,17 @@ struct ARScanOverlayView: View {
     /// carousel only changes when you really turn.
     private func computeCone() -> [String] {
         guard let here = bestLocation?.coordinate else { return [] }
-        let heading = (lens.usesAR ? controller.arHeadingDegrees : nil) ?? locationService.smoothedHeading
+        let heading = (lens.usesAR ? controller.bestHeading : nil) ?? locationService.smoothedHeading
         let held = Set(coneBins)
+        // The building the view centre is on, by ray cast. It leads the
+        // cards even when it is not an archive building: offering the named
+        // neighbour in its place is how a scan lands on the wrong address.
+        let aimed = lens.usesAR ? controller.aimedBin : nil
         let occluders = GeoProjection.occluders(
             from: vm.occluderFootprints.isEmpty ? vm.candidates.map(\.footprint) : vm.occluderFootprints,
             user: here, maxDistanceM: 200
         )
-        let picked = vm.candidates
+        let ranked = vm.candidates
             .compactMap { c -> (bin: String, hit: Bool, d: Double)? in
                 let isHeld = held.contains(c.bin)
                 let maxD = isHeld ? 170.0 : 150.0
@@ -488,12 +502,17 @@ struct ARScanOverlayView: View {
                 return (c.bin, v.offAxis < 1, v.distance)
             }
             .sorted { ($0.hit ? 0 : 1, $0.d) < ($1.hit ? 0 : 1, $1.d) }
-            .prefix(5)
             .map(\.bin)
+            .filter { $0 != aimed }
+        let picked = Array(((aimed.map { [$0] } ?? []) + ranked).prefix(5))
         // Keep held cards in their old slots; newcomers go after them. A new
         // building the view centre is on outranks held ones.
         let kept = coneBins.filter { picked.contains($0) }
         let fresh = picked.filter { !kept.contains($0) }
+        // The aimed building always leads, even if it already held a slot.
+        if let aimed {
+            return [aimed] + (kept + fresh).filter { $0 != aimed }
+        }
         if let first = picked.first, !kept.contains(first) {
             return [first] + kept + fresh.dropFirst()
         }
@@ -501,13 +520,18 @@ struct ARScanOverlayView: View {
     }
 
     private var coneCandidates: [OverlayCandidate] {
-        let byBin = Dictionary(vm.candidates.map { ($0.bin, $0) }, uniquingKeysWith: { a, _ in a })
+        // The picker set, not the label set: the aimed building can be one
+        // the archive does not cover.
+        let byBin = Dictionary(vm.pickerCandidates.map { ($0.bin, $0) }, uniquingKeysWith: { a, _ in a })
         return coneBins.compactMap { byBin[$0] }
     }
 
     private func loadConeHooks(_ bins: [String]) async {
-        let missing = bins.filter { coneHooks[$0] == nil }
+        // A building with no hook row stayed "missing" forever, so this
+        // queried the server on every pass of the cone loop.
+        let missing = bins.filter { coneHooks[$0] == nil && !coneHooksAsked.contains($0) }
         guard !missing.isEmpty else { return }
+        coneHooksAsked.formUnion(missing)
         struct HookRow: Decodable { let bin: String; let hook: String }
         guard let rows: [HookRow] = try? await SupabaseService.shared.client
             .from("building_hooks")
@@ -889,7 +913,7 @@ struct ARScanOverlayView: View {
     /// This answers it with a photo of whatever the overlay is steadily
     /// pointed at. It rides the controller's debounced focus, not the raw
     /// dominant pin, so panning across a block doesn't strobe a thumbnail —
-    /// the building has to hold the sightline for ~0.9s to appear here, and a
+    /// the building has to hold the sightline for ~0.4s to appear here, and a
     /// momentary loss doesn't take it away.
     @ViewBuilder
     private var referenceStrip: some View {
@@ -1101,27 +1125,36 @@ final class ScanOverlayViewModel {
     private(set) var occluderFootprints: [FootprintBuilding] = []
     private(set) var isLoading = false
 
-    /// Footprint tiles (geometry) joined with the buildings grid cache
-    /// (names, addresses, archetypes). Buildings with neither a name nor an
-    /// address can't be labeled meaningfully and are dropped — they remain
-    /// reachable through the map picker.
-    func loadCandidates(locationService: LocationService) async {
-        guard let loc = locationService.smoothedLocation ?? locationService.location else { return }
+    /// The geometry half of a load: footprint tiles for this spot. Returns
+    /// true when real footprints arrived and candidates were rebuilt, so the
+    /// caller can paint pins before the names are in. Buildings with neither
+    /// a name nor an address are dropped from the label set and stay
+    /// reachable through the picker.
+    func loadFootprints(locationService: LocationService) async -> Bool {
+        guard let loc = locationService.smoothedLocation ?? locationService.location else { return false }
         isLoading = true
         defer { isLoading = false }
+        let fetched = await ScanFootprintService.shared.buildings(around: loc.coordinate)
+        guard !fetched.isEmpty else { return false }
+        apply(tiles: fetched)
+        return true
+    }
 
-        let coord = loc.coordinate
-        async let tilesFetch = ScanFootprintService.shared.buildings(around: coord)
+    /// The names half: refresh the buildings grid cache for this spot.
+    func loadGrid(locationService: LocationService) async {
+        guard let coord = (locationService.smoothedLocation ?? locationService.location)?.coordinate else { return }
         if GPSGridCacheService.shared.shouldRefresh(lat: coord.latitude, lng: coord.longitude) {
             await GPSGridCacheService.shared.initialize(lat: coord.latitude, lng: coord.longitude)
         }
-        var tiles = await tilesFetch
+    }
 
-        // Tiles not generated/reachable yet → degrade to centroid-only
-        // candidates from the buildings grid cache (nearby_buildings RPC).
-        // Labels still register; occlusion and footprint outlines are off
-        // until the tile set exists.
-        if tiles.isEmpty {
+    /// Both halves are in: join them. With no footprint tiles at all,
+    /// degrade to centroid-only candidates from the buildings grid cache
+    /// (nearby_buildings RPC). Labels still register; occlusion and
+    /// footprint outlines are off until the tile set exists.
+    func finishLoad() {
+        var tiles = self.tiles
+        if !tiles.contains(where: { !$0.rings.isEmpty }) {
             tiles = GPSGridCacheService.shared.allBuildings.compactMap { b in
                 guard let lat = b.latitude, let lng = b.longitude, !b.bin.isEmpty else { return nil }
                 return FootprintBuilding(
@@ -1134,15 +1167,16 @@ final class ScanOverlayViewModel {
             }
             print("[AROverlay] tiles empty — centroid fallback with \(tiles.count) cached buildings")
         }
+        apply(tiles: tiles)
+        print("[AROverlay] candidates=\(candidates.count) picker=\(pickerCandidates.count) (tiles=\(tiles.count))")
+    }
 
-        // Keep the full tile set (with rings) for occlusion; candidates below
-        // is the labelable subset only.
+    private func apply(tiles: [FootprintBuilding]) {
+        // Keep the full tile set (with rings) for occlusion; candidates is
+        // the labelable subset only.
         occluderFootprints = tiles.filter { !$0.rings.isEmpty }
-
         self.tiles = tiles
         rebuildCandidates()
-
-        print("[AROverlay] candidates=\(candidates.count) picker=\(pickerCandidates.count) (tiles=\(tiles.count)) around \(coord.latitude),\(coord.longitude)")
     }
 
     /// Names and addresses for the footprints near the user that the local

@@ -311,6 +311,36 @@ enum GeoProjection {
         return out
     }
 
+    /// The building the sight line along `heading` lands on: the first
+    /// footprint wall it crosses, or the footprint the user is standing in.
+    ///
+    /// This is the answer to "what am I pointed at". Picking the nearest PIN
+    /// to the screen centre could not give it: two neighbours on one
+    /// blockfront both pin near their shared party wall, and a building you
+    /// stand right against has no pin at all, so its neighbour won.
+    static func firstHit(
+        heading: Double,
+        maxDistance: Double,
+        occluders: [Occluder]
+    ) -> (bin: String, distance: Double)? {
+        if let inside = occluders.first(where: { $0.containsOrigin }) { return (inside.bin, 0) }
+        let rad = heading * .pi / 180
+        let far = (sin(rad) * maxDistance, cos(rad) * maxDistance)
+        var best: (bin: String, distance: Double)? = nil
+        for occ in occluders where occ.facadeDistance <= (best?.distance ?? maxDistance) {
+            for ring in occ.rings where ring.count > 1 {
+                for i in 0..<ring.count {
+                    let p = ring[i], q = ring[(i + 1) % ring.count]
+                    guard segmentsIntersect((0, 0), far, p, q),
+                          let t = intersectionParameter((0, 0), far, p, q) else { continue }
+                    let d = t * maxDistance
+                    if d < (best?.distance ?? .infinity) { best = (occ.bin, d) }
+                }
+            }
+        }
+        return best
+    }
+
     /// True when another, nearer footprint crosses the user→target sightline.
     /// The user sits at ENU origin; `target` is the candidate's facade point in
     /// ENU. A footprint sharing `selfBin` is skipped (a building never occludes
