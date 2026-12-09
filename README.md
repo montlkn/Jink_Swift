@@ -42,7 +42,3 @@ Jink_Swift/
 ├── supabase/                    # Supabase schema, migrations, and Edge Functions
 └── CLAUDE.md                    # Build/run instructions and architecture rules
 ```
-
-## Setup
-
-See [CLAUDE.md](CLAUDE.md) for build/run commands and the list of required `Secrets.xcconfig` values.
