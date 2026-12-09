@@ -1,5 +1,5 @@
 {
-  "lastSha": "4f3092884267ae2b114838fd62d38c7a68640415",
+  "lastSha": "33787a0b5fd8f4a0c37b15636c64dd96d57b5622",
   "commits": [
     {
       "sha": "9c95a3616166e96965e8c6e72a304bab8cad8f7d",
@@ -225,6 +225,11 @@
       "sha": "4f3092884267ae2b114838fd62d38c7a68640415",
       "date": "2026-10-19",
       "subject": "Import SwiftUI in AppState for UIHostingController"
+    },
+    {
+      "sha": "e96f2aba22591823673b2e0dc22c7357b2b37719",
+      "date": "2026-12-09",
+      "subject": "Remove Setup section from README"
     }
   ]
 }
